@@ -3,18 +3,24 @@
  *
  * Self-contained test runner with passed/failed counters.
  * Run: npx tsx synthesizer.test.ts
+ *
+ * Rewritten 7 Dec 2026 with the brick: of the 41 checks before, 38 were of the
+ * design as it stood (one partner for many, gaps found apart from the mapping,
+ * results that piled up from call to call); the 3 of 29 Nov 2026 on listeners
+ * are kept at the end. These follow the rules proved in Lean on a model
+ * (Level9.lean, synthesizer_*), the same as the Python and Go tests.
  */
 
 import {
   createSynthesizer,
+  analyze,
   type Synthesizer,
+  type SynthesizerConfig,
   type Domain,
   type DomainPrimitive,
   type DomainRelationship,
   type Isomorphism,
-  type SynthesisGap,
   type HybridAbstraction,
-  type SynthesisSnapshot,
 } from './synthesizer'
 
 // ---- Test harness ---------------------------------------------------------
@@ -32,289 +38,335 @@ const assert = (condition: boolean, msg: string): void => {
   }
 }
 
+const same = (got: unknown, want: unknown, msg: string): void => {
+  const g = JSON.stringify(got)
+  const w = JSON.stringify(want)
+  assert(g === w, g === w ? msg : `${msg}\n      got  ${g}\n      want ${w}`)
+}
+
 const assertThrows = (fn: () => void, msg: string): void => {
   try {
     fn()
     failed++
     console.error(`  FAIL: ${msg} (did not throw)`)
-  } catch {
-    passed++
-    console.log(`  PASS: ${msg}`)
+  } catch (e) {
+    assert(e instanceof Error && !(e instanceof TypeError), msg)
   }
 }
 
 // ---- Helpers --------------------------------------------------------------
 
-const makePrimitive = (name: string, properties: readonly string[]): DomainPrimitive => ({
-  name,
-  description: `Primitive ${name}`,
-  properties,
-})
+const P = (name: string, ...properties: string[]): DomainPrimitive => ({ name, description: `Primitive ${name}`, properties })
+const R = (from: string, to: string, type = 'composes'): DomainRelationship => ({ from, to, type, strength: 1 })
+const D = (id: string, primitives: DomainPrimitive[], relationships: DomainRelationship[] = []): Domain =>
+  ({ id, name: id.toUpperCase(), primitives, relationships })
 
-const makeRelationship = (
-  from: string,
-  to: string,
-  type: DomainRelationship['type'] = 'composes',
-): DomainRelationship => ({
-  from,
-  to,
-  type,
-  strength: 0.8,
-})
+const musicDomain = D('music', [
+  P('melody', 'temporal', 'sequential', 'expressive'),
+  P('harmony', 'simultaneous', 'layered', 'expressive'),
+  P('rhythm', 'temporal', 'periodic', 'structural'),
+], [R('melody', 'harmony'), R('rhythm', 'melody', 'constrains')])
 
-const makeDomain = (
-  id: string,
-  primitives: readonly DomainPrimitive[],
-  relationships: readonly DomainRelationship[] = [],
-): Domain => ({
-  id,
-  name: `Domain ${id}`,
-  primitives,
-  relationships,
-})
+const cookingDomain = D('cooking', [
+  P('recipe', 'sequential', 'temporal', 'procedural'),
+  P('flavor', 'layered', 'simultaneous', 'sensory'),
+  P('timing', 'temporal', 'periodic', 'critical'),
+], [R('recipe', 'flavor'), R('timing', 'recipe', 'constrains')])
 
-// Two domains with structural overlap
-const musicDomain = makeDomain('music', [
-  makePrimitive('note', ['pitch', 'duration', 'volume']),
-  makePrimitive('chord', ['notes', 'harmony', 'duration']),
-  makePrimitive('melody', ['sequence', 'tempo', 'key']),
-  makePrimitive('rhythm', ['pattern', 'tempo', 'beat']),
-], [
-  makeRelationship('note', 'chord', 'composes'),
-  makeRelationship('chord', 'melody', 'composes'),
-  makeRelationship('rhythm', 'melody', 'transforms'),
-])
+// a fusion (x with u), a bridge (y with v) and a gap (z)
+const left = D('left', [P('x', 'p', 'q'), P('y', 'r', 's'), P('z', 'zz')])
+const right = D('right', [P('u', 'p', 'q'), P('v', 'r', 's', 'm')])
 
-const cookingDomain = makeDomain('cooking', [
-  makePrimitive('ingredient', ['flavor', 'texture', 'volume']),
-  makePrimitive('mixture', ['ingredients', 'flavor', 'texture']),
-  makePrimitive('recipe', ['sequence', 'timing', 'portions']),
-  makePrimitive('technique', ['pattern', 'timing', 'method']),
-], [
-  makeRelationship('ingredient', 'mixture', 'composes'),
-  makeRelationship('mixture', 'recipe', 'composes'),
-  makeRelationship('technique', 'recipe', 'transforms'),
-])
+const syn = (domains: Domain[], config: SynthesizerConfig = {}): Synthesizer => {
+  const s = createSynthesizer(config)
+  for (const d of domains) s.addDomain(d)
+  return s
+}
 
-// A third domain with no overlap
-const mathDomain = makeDomain('math', [
-  makePrimitive('axiom', ['truth', 'irreducible']),
-  makePrimitive('theorem', ['proof', 'deduction']),
-], [
-  makeRelationship('axiom', 'theorem', 'produces'),
-])
+const pairs = (iso: Isomorphism): unknown[] => iso.mappings.map(m => [m.primitiveA, m.primitiveB, m.structuralSimilarity])
+const concepts = (a: HybridAbstraction): string[] =>
+  a.kind === 'fusion' ? [...a.sourceConcepts] : a.kind === 'bridge' ? [a.fromConcept, a.toConcept] : [a.originalConcept]
+const kinds = (abs: readonly HybridAbstraction[]): unknown[] => abs.map(a => [a.kind, concepts(a), a.novelty])
 
 // ---- Tests ----------------------------------------------------------------
 
 console.log('synthesizer --- Level 9 Primitive Tests\n')
 
-// 1. Factory function returns valid synthesizer
-console.log('--- Creation ---')
-const syn1 = createSynthesizer()
-assert(typeof syn1.synthesize === 'function', 'factory returns synthesizer with synthesize()')
-assert(typeof syn1.on === 'function', 'factory returns synthesizer with on()')
-syn1.destroy()
+console.log('--- The worked example ---')
+{
+  const snap = syn([musicDomain, cookingDomain]).synthesize()
+  const iso = snap.isomorphisms[0]
+  same([snap.isomorphisms.length, iso.domainA, iso.domainB], [1, 'music', 'cooking'], 'one isomorphism, music to cooking')
+  same(pairs(iso), [['melody', 'recipe', 0.7], ['harmony', 'flavor', 0.7], ['rhythm', 'timing', 0.7]], 'each primitive has its partner, at 0.7')
+  same(iso.mappings[0].sharedProperties, ['temporal', 'sequential'], 'the shared properties are listed')
+  same([iso.confidence, iso.preserved, iso.exact], [0.7, 2, true], 'it carries both relationships and is exact')
+  same(snap.gaps, [], 'an exact isomorphism leaves no gap')
+  same(snap.abstractions.map(a => [a.kind, a.name, a.novelty, a.utility, a.feasibility]), [
+    ['fusion', 'melody-recipe-fusion', 0.65, 0.7, 0.85],
+    ['fusion', 'harmony-flavor-fusion', 0.65, 0.7, 0.85],
+    ['fusion', 'rhythm-timing-fusion', 0.65, 0.7, 0.85]], 'three fusions with their scores')
 
-// 2. Initial status is clean
-const syn2 = createSynthesizer()
-const s2 = syn2.status()
-assert(s2.domains === 0, 'initial status: zero domains')
-assert(s2.totalIsomorphisms === 0, 'initial status: zero isomorphisms')
-assert(s2.totalGaps === 0, 'initial status: zero gaps')
-assert(s2.totalAbstractions === 0, 'initial status: zero abstractions')
-syn2.destroy()
+  const turned = D('cooking', [...cookingDomain.primitives], [R('flavor', 'recipe'), R('timing', 'recipe', 'constrains')])
+  const iso2 = syn([musicDomain, turned]).findIsomorphisms()[0]
+  same([iso2.mappings.length, iso2.preserved, iso2.exact], [3, 1, false], 'a relationship that is not carried makes it not exact')
 
-// 3. Add domain
-console.log('\n--- Domain management ---')
-const syn3 = createSynthesizer()
-syn3.addDomain(musicDomain)
-assert(syn3.status().domains === 1, 'domain added')
-syn3.destroy()
+  const more = D('cooking', [...cookingDomain.primitives, P('garnish', 'visual')], [...cookingDomain.relationships])
+  const s3 = syn([musicDomain, more])
+  same([s3.findIsomorphisms()[0].exact, s3.identifyGaps().map(g => [g.sourceDomain, g.targetDomain, g.analogousConcept])],
+    [false, [['cooking', 'music', 'garnish']]], 'a primitive left out makes it not exact, and is a gap')
+}
 
-// 4. Duplicate domain throws
-const syn4 = createSynthesizer()
-syn4.addDomain(musicDomain)
-assertThrows(() => syn4.addDomain(musicDomain), 'duplicate domain throws')
-syn4.destroy()
+console.log('\n--- The mapping ---')
+{
+  // Until 7 Dec 2026 x and y were both given the partner u.
+  const s = syn([D('a', [P('x', 'p', 'q'), P('y', 'p', 'q')]), D('b', [P('u', 'p', 'q'), P('w', 'zz')])])
+  same(pairs(s.findIsomorphisms()[0]), [['x', 'u', 0.6]], 'no primitive is the partner of two')
+  same(s.identifyGaps().map(g => [g.sourceDomain, g.analogousConcept]), [['a', 'y'], ['b', 'w']], 'the one left without a partner is a gap')
+}
+{
+  // Until 7 Dec 2026 ['p', 'p', 'q'] against ['p', 'q'] shared three of two: a similarity of 0.9, 1.5 for the properties.
+  const m = syn([D('a', [P('x', 'p', 'p', 'q')]), D('b', [P('u', 'p', 'q')])]).findIsomorphisms()[0].mappings[0]
+  same([m.structuralSimilarity, m.sharedProperties], [0.6, ['p', 'q']], 'a property listed twice counts once')
+}
+{
+  // Until 7 Dec 2026 the gaps were found by the properties alone and the mapping by properties and
+  // connections, so x was mapped to u and also a gap, and gave a bridge and two transpositions.
+  const a = D('a', [P('x', 'p', 'q', 'r', 's', 't')], [R('x', 'x')])
+  const b = D('b', [P('u', 'p', 'z1', 'z2', 'z3', 'z4', 'z5')], [R('u', 'u')])
+  const snap = syn([a, b]).synthesize()
+  same(pairs(snap.isomorphisms[0]), [['x', 'u', 0.46]], 'x is mapped to u on its connections')
+  same(snap.gaps, [], 'a mapped primitive is no gap')
+  same(snap.abstractions.map(q => [q.kind, q.novelty, q.utility, q.feasibility]), [['bridge', 0.74, 0.638, 0.76]], 'and gives a bridge and nothing else')
+}
+{
+  const snap = syn([left, right]).synthesize()
+  const mappedLeft = snap.isomorphisms[0].mappings.map(m => m.primitiveA)
+  const gapsLeft = snap.gaps.filter(g => g.sourceDomain === 'left').map(g => g.analogousConcept)
+  same([...mappedLeft, ...gapsLeft].sort(), ['x', 'y', 'z'], 'every primitive is mapped or a gap')
+  assert(mappedLeft.every(n => !gapsLeft.includes(n)), 'and never both')
+  const g = snap.gaps[0]
+  same([g.sourceDomain, g.targetDomain, g.analogousConcept, g.missingConcept], ['left', 'right', 'z', 'z-in-right'], 'a gap says where it is from and where it is missing')
+}
+{
+  const a = D('a', [P('x', 'p', 'q', 'r')])
+  const b = D('b', [P('u', 'p', 'm', 'n')]) // one of five: 0.12
+  same(syn([a, b]).findIsomorphisms(), [], 'a pair below the threshold is not mapped')
+  same(pairs(syn([a, b], { similarityThreshold: 0.12 }).findIsomorphisms()[0]), [['x', 'u', 0.12]], 'a pair at the threshold is')
+  same(syn([a, D('b', [P('u', 'm')])], { similarityThreshold: 0 }).findIsomorphisms(), [], 'a score of zero is never mapped')
+  const three = D('b', [P('half', 'p'), P('first', 'p', 'q'), P('second', 'p', 'q')])
+  same(pairs(syn([D('a', [P('x', 'p', 'q')]), three]).findIsomorphisms()[0]), [['x', 'first', 0.6]], 'the best free partner is taken, the first of equals')
+  const s = syn([D('a', [P('x'), P('y')], [R('x', 'y'), R('x', 'y', 'feeds')]), D('b', [P('u'), P('v')], [R('u', 'v')])], { similarityThreshold: 0.1 })
+  same(pairs(s.findIsomorphisms()[0]), [['x', 'u', 0.2], ['y', 'v', 0.2]], 'connections count for four tenths')
+}
 
-// 5. Empty domain id throws
-const syn5 = createSynthesizer()
-assertThrows(
-  () => syn5.addDomain({ id: '', name: 'bad', primitives: [], relationships: [] }),
-  'empty domain id throws',
-)
-syn5.destroy()
+console.log('\n--- The abstractions ---')
+{
+  // Until 7 Dec 2026 they came fusions, then bridges, then transpositions, whatever their novelty, and without a cap.
+  const snap = syn([left, right]).synthesize()
+  same(pairs(snap.isomorphisms[0]), [['x', 'u', 0.6], ['y', 'v', 0.4]], 'left and right: one strong pair, one weak')
+  same(kinds(snap.abstractions), [['bridge', ['y', 'v'], 0.8], ['transpose', ['z'], 0.8], ['fusion', ['x', 'u'], 0.7]],
+    'abstractions come most novel first, equals in their order')
+  const t = snap.abstractions[1]
+  same(t.kind === 'transpose' && [t.name, t.originalDomain, t.targetDomain, t.utility, t.feasibility],
+    ['z-transposed-to-right', 'left', 'right', 0.6, 0.5], 'a gap is transposed into the other domain')
+  same(kinds(syn([left, right], { maxAbstractions: 2 }).generateAbstractions()), [['bridge', ['y', 'v'], 0.8], ['transpose', ['z'], 0.8]],
+    'no more than the cap, and the most novel are kept')
+  same(kinds(syn([left, right], { maxAbstractions: 1 }).generateAbstractions()), [['bridge', ['y', 'v'], 0.8]], 'a cap of one keeps the first')
+  same(syn([left, right], { noveltyThreshold: 0.7 }).generateAbstractions().length, 3, 'novelty at the threshold is kept')
+  same(kinds(syn([left, right], { noveltyThreshold: 0.75 }).generateAbstractions()), [['bridge', ['y', 'v'], 0.8], ['transpose', ['z'], 0.8]],
+    'an abstraction below the novelty threshold is left out')
+  same(syn([left, right], { noveltyThreshold: 0.81 }).generateAbstractions(), [], 'and all of them when none is novel enough')
+  const weak = syn([D('a', [P('x', 'p', 'q')]), D('b', [P('u', 'p', 'm')])], { similarityThreshold: 0.1 }).synthesize()
+  same([pairs(weak.isomorphisms[0]), weak.gaps, weak.abstractions], [[['x', 'u', 0.2]], [], []], 'a pair scoring two tenths or less gives no abstraction')
+  const all = syn([musicDomain, cookingDomain, left, right], { similarityThreshold: 0.05, maxAbstractions: 500 }).synthesize().abstractions
+  assert(all.length > 10 && all.every(a => [a.novelty, a.utility, a.feasibility].every(v => v >= 0 && v <= 1)), 'scores stay between 0 and 1')
+}
 
-// 6. Remove domain
-const syn6 = createSynthesizer()
-syn6.addDomain(musicDomain)
-assert(syn6.removeDomain('music') === true, 'remove existing domain returns true')
-assert(syn6.removeDomain('music') === false, 'remove missing domain returns false')
-assert(syn6.status().domains === 0, 'domain count is 0 after removal')
-syn6.destroy()
+console.log('\n--- Calls do not pile up ---')
+{
+  // Until 7 Dec 2026 every call went over what the calls before had found as well: 3, 6, 9 abstractions.
+  const s = syn([left, right])
+  const runs = [s.synthesize(), s.synthesize(), s.synthesize()]
+  same(runs.map(r => r.abstractions.length), [3, 3, 3], 'synthesizing twice finds the same and no more')
+  same(runs[1], { ...runs[0], timestamp: runs[1].timestamp }, 'the second snapshot holds what the first held')
+  same(s.status(), { domains: 2, isomorphisms: 1, gaps: 1, abstractions: 3, snapshots: 3 }, 'the status counts what the last call found')
+}
+{
+  const s = syn([left, right])
+  same([s.identifyGaps().length, s.generateAbstractions().length, s.isomorphisms().length, s.gaps().length, s.abstractions().length],
+    [1, 3, 0, 1, 3], 'each step keeps what it found')
+  s.removeDomain('right')
+  same([s.generateAbstractions(), s.abstractions(), s.gaps().length], [[], [], 1], 'each step looks at the domains as they are now')
+  same([s.identifyGaps(), s.findIsomorphisms()], [[], []], 'one domain alone has no gap and no isomorphism')
+}
+{
+  const s = syn([D('a', [P('x', 'p')]), D('b', [P('y', 'p')]), D('c', [P('z', 'p'), P('w', 'other')])])
+  same(s.findIsomorphisms().map(i => [i.domainA, i.domainB]), [['a', 'b'], ['a', 'c'], ['b', 'c']], 'three domains are taken two by two in order')
+  same(s.identifyGaps().map(g => [g.sourceDomain, g.targetDomain, g.analogousConcept]), [['c', 'a', 'w'], ['c', 'b', 'w']], 'a gap is of one domain towards another')
+}
 
-// 7. Find isomorphisms between structurally similar domains
-console.log('\n--- Isomorphism detection ---')
-const syn7 = createSynthesizer({ similarityThreshold: 0.1 })
-syn7.addDomain(musicDomain)
-syn7.addDomain(cookingDomain)
-const isos7 = syn7.findIsomorphisms()
-assert(isos7.length > 0, 'isomorphisms found between music and cooking')
-assert(isos7[0].domainA === 'music' || isos7[0].domainB === 'music', 'isomorphism references music domain')
-syn7.destroy()
+console.log('\n--- Domains ---')
+{
+  // The earlier spec asked for this; until 7 Dec 2026 a second domain of one id made addDomain throw.
+  const s = syn([D('a', [P('x', 'p')]), D('b', [P('y', 'p')])])
+  let threw = false
+  try { s.addDomain(D('a', [P('x2', 'p'), P('extra', 'e')])) } catch { threw = true }
+  const iso = s.findIsomorphisms()[0]
+  same([threw, s.status().domains, iso?.domainA, iso?.domainB, iso && pairs(iso)], [false, 2, 'a', 'b', [['x2', 'y', 0.6]]],
+    'a domain of the same id is replaced and keeps its place')
+}
+{
+  const s = createSynthesizer()
+  assertThrows(() => s.addDomain(null as unknown as Domain), 'a null domain is refused, with an error that says so')
+  assertThrows(() => s.addDomain({ ...D('a', []), id: '' }), 'a domain needs an id')
+  assertThrows(() => s.addDomain({ ...D('a', []), name: '' }), 'a domain needs a name')
+  same(s.status().domains, 0, 'a refused domain is not kept')
+}
+{
+  const s = syn([D('a', [P('x', 'p')])])
+  let heard = 0
+  s.on('domain:added', () => { heard++ })
+  assertThrows(() => s.addDomain(D('a', [P('x', 'p'), P('x', 'q')])), 'two primitives of one name are refused')
+  assertThrows(() => s.addDomain(D('b', [P('', 'p')])), 'a primitive needs a name')
+  assertThrows(() => s.addDomain(D('b', [P('x', 'p')], [R('ghost', 'x')])), 'a relationship from a stranger is refused')
+  assertThrows(() => s.addDomain(D('b', [P('x', 'p')], [R('x', 'ghost')])), 'a relationship to a stranger is refused')
+  same([heard, s.status().domains], [0, 1], 'and nothing changes')
+}
+{
+  const s = syn([D('a', [P('x'), P('y')], [R('x', 'y'), R('x', 'y')]), D('b', [P('u'), P('v')], [R('u', 'v')])])
+  const iso = s.findIsomorphisms()[0]
+  same([pairs(iso), iso.preserved, iso.exact], [[['x', 'u', 0.4], ['y', 'v', 0.4]], 1, true], 'a relationship given twice counts once')
+}
+{
+  // Until 7 Dec 2026 the synthesizer kept the caller's object, so a later change by the caller changed what it found.
+  const prims = [P('x', 'p')]
+  const s = syn([D('a', prims), D('b', [P('u', 'p'), P('w', 'zz')])])
+  prims.push(P('late', 'zz'))
+  same(pairs(s.findIsomorphisms()[0]), [['x', 'u', 0.6]], 'the domain is kept as it was given')
+}
+{
+  const s = syn([left])
+  const heard: string[] = []
+  s.on('domain:removed', d => heard.push(d.id))
+  s.on('domain:added', d => heard.push(`+${d.id}`))
+  same([s.removeDomain('left'), s.removeDomain('left')], [true, false], 'remove says whether the domain was there')
+  s.addDomain(right)
+  same(heard, ['left', '+right'], 'adding and removing are announced')
+}
 
-// 8. Isomorphism mappings contain shared properties
-const syn8 = createSynthesizer({ similarityThreshold: 0.1 })
-syn8.addDomain(musicDomain)
-syn8.addDomain(cookingDomain)
-const isos8 = syn8.findIsomorphisms()
-const hasMapping = isos8.some(iso => iso.mappings.length > 0)
-assert(hasMapping, 'isomorphisms contain at least one mapping')
-const volumeMapping = isos8.flatMap(iso => iso.mappings).find(
-  m => m.sharedProperties.includes('volume'),
-)
-assert(volumeMapping !== undefined, 'note-ingredient mapping shares "volume" property')
-syn8.destroy()
+console.log('\n--- Config ---')
+{
+  // Until 7 Dec 2026 a maxSnapshots of NaN kept every snapshot, and a similarityThreshold of NaN found nothing.
+  const bad = [NaN, -0.1, 1.5, 'x', null, true] as unknown as number[]
+  assert(bad.every(v => {
+    const s = syn([left, right], { similarityThreshold: v, noveltyThreshold: v })
+    return s.findIsomorphisms()[0]?.mappings.length === 2 && s.generateAbstractions().length === 3
+  }), 'a threshold that makes no sense counts as the default')
+  const worse = [0, -1, 2.5, NaN, 'x', null, true] as unknown as number[]
+  assert(worse.every(v => {
+    const s = syn([left, right], { maxAbstractions: v, maxSnapshots: v })
+    for (let i = 0; i < 60; i++) s.synthesize()
+    return s.abstractions().length === 3 && s.snapshots().length === 50
+  }), 'a cap that makes no sense counts as the default')
+}
 
-// 9. No isomorphisms for completely different domains
-const syn9 = createSynthesizer({ similarityThreshold: 0.5 })
-syn9.addDomain(musicDomain)
-syn9.addDomain(mathDomain)
-const isos9 = syn9.findIsomorphisms()
-assert(isos9.length === 0, 'no isomorphisms between unrelated domains at high threshold')
-syn9.destroy()
+console.log('\n--- Snapshots, events, destroy ---')
+{
+  const s = syn([left], { maxSnapshots: 3 })
+  const made = [0, 1, 2, 3, 4].map(k => { if (k === 3) s.addDomain(right); return s.synthesize() })
+  const kept = s.snapshots()
+  assert(kept.length === 3 && kept.every((x, i) => x === made[i + 2]), 'the newest snapshots are kept')
+  same(kept.map(x => x.domainsAnalyzed), [1, 2, 2], 'a snapshot says how many domains it looked at')
+  assert(kept[0].timestamp > 0, 'snapshot has a timestamp')
+}
+{
+  const s = syn([left, right])
+  const heard: unknown[] = []
+  for (const e of ['isomorphism:found', 'gap:identified', 'abstraction:generated', 'synthesis:complete'] as const) {
+    s.on(e, () => heard.push([e, s.status().abstractions, s.status().snapshots]))
+  }
+  let told: unknown = null
+  s.on('synthesis:complete', d => { told = d.snapshot })
+  const snap = s.synthesize()
+  same(heard.map(h => (h as unknown[])[0]),
+    ['isomorphism:found', 'gap:identified', 'abstraction:generated', 'abstraction:generated', 'abstraction:generated', 'synthesis:complete'],
+    'events come in order, the snapshot last')
+  assert(heard.every(h => (h as unknown[])[1] === 3 && (h as unknown[])[2] === 1), 'once everything is in place')
+  assert(told === snap, 'synthesis:complete carries the snapshot')
+  let n = 0
+  const stop = s.on('gap:identified', () => { n++ })
+  s.identifyGaps(); stop(); s.identifyGaps()
+  same(n, 1, 'unsubscribe stops the listener')
+}
+{
+  const s = syn([left, right])
+  let heard = 0
+  s.on('synthesis:complete', () => { heard++ })
+  s.synthesize()
+  s.destroy()
+  same(s.status(), { domains: 0, isomorphisms: 0, gaps: 0, abstractions: 0, snapshots: 0 }, 'destroy forgets everything')
+  s.addDomain(left); s.synthesize()
+  same([heard, s.status().snapshots], [1, 1], 'the listeners too, and the synthesizer can be used again')
+}
 
-// 10. Gap identification
-console.log('\n--- Gap identification ---')
-const syn10 = createSynthesizer({ similarityThreshold: 0.5 })
-syn10.addDomain(musicDomain)
-syn10.addDomain(mathDomain)
-const gaps10 = syn10.identifyGaps()
-assert(gaps10.length > 0, 'gaps identified between music and math')
-const musicGap = gaps10.find(g => g.sourceDomain === 'music' && g.targetDomain === 'math')
-assert(musicGap !== undefined, 'gap found: music concept missing in math domain')
-syn10.destroy()
-
-// 11. Generate abstractions -- fusion type
-console.log('\n--- Abstraction generation ---')
-const syn11 = createSynthesizer({ similarityThreshold: 0.1, noveltyThreshold: 0.1 })
-syn11.addDomain(musicDomain)
-syn11.addDomain(cookingDomain)
-syn11.findIsomorphisms()
-syn11.identifyGaps()
-const abs11 = syn11.generateAbstractions()
-assert(abs11.length > 0, 'abstractions generated')
-const hasFusion = abs11.some(a => a.kind === 'fusion')
-const hasTranspose = abs11.some(a => a.kind === 'transpose')
-assert(hasFusion || hasTranspose, 'fusion or transpose abstractions present')
-syn11.destroy()
-
-// 12. Abstractions have valid scores
-const syn12 = createSynthesizer({ similarityThreshold: 0.1, noveltyThreshold: 0.1 })
-syn12.addDomain(musicDomain)
-syn12.addDomain(cookingDomain)
-syn12.findIsomorphisms()
-syn12.identifyGaps()
-const abs12 = syn12.generateAbstractions()
-const allValidScores = abs12.every(a => {
-  const scores = a.kind === 'fusion'
-    ? [a.novelty, a.utility, a.feasibility]
-    : a.kind === 'bridge'
-    ? [a.novelty, a.utility, a.feasibility]
-    : [a.novelty, a.utility, a.feasibility]
-  return scores.every(s => s >= 0 && s <= 1)
-})
-assert(allValidScores, 'all abstraction scores are between 0 and 1')
-syn12.destroy()
-
-// 13. Full synthesis pipeline
-console.log('\n--- Full synthesis ---')
-const syn13 = createSynthesizer({ similarityThreshold: 0.1, noveltyThreshold: 0.1 })
-syn13.addDomain(musicDomain)
-syn13.addDomain(cookingDomain)
-const snap13 = syn13.synthesize()
-assert(snap13.domainsAnalyzed === 2, 'synthesis snapshot has correct domain count')
-assert(snap13.isomorphisms.length > 0, 'synthesis snapshot contains isomorphisms')
-assert(snap13.abstractions.length > 0, 'synthesis snapshot contains abstractions')
-assert(typeof snap13.timestamp === 'number', 'snapshot has a timestamp')
-syn13.destroy()
-
-// 14. Snapshots are retained
-const syn14 = createSynthesizer({ maxSnapshots: 2, similarityThreshold: 0.1 })
-syn14.addDomain(musicDomain)
-syn14.addDomain(cookingDomain)
-syn14.synthesize()
-syn14.synthesize()
-syn14.synthesize()
-assert(syn14.snapshots().length === 2, 'snapshots capped at maxSnapshots')
-syn14.destroy()
-
-// 15. Event: isomorphism:found
-console.log('\n--- Events ---')
-const syn15 = createSynthesizer({ similarityThreshold: 0.1 })
-const foundIsos: Isomorphism[] = []
-syn15.on('isomorphism:found', ({ isomorphism }) => { foundIsos.push(isomorphism) })
-syn15.addDomain(musicDomain)
-syn15.addDomain(cookingDomain)
-syn15.findIsomorphisms()
-assert(foundIsos.length > 0, 'isomorphism:found event emitted')
-syn15.destroy()
-
-// 16. Event: gap:identified
-const syn16 = createSynthesizer({ similarityThreshold: 0.5 })
-const foundGaps: SynthesisGap[] = []
-syn16.on('gap:identified', ({ gap }) => { foundGaps.push(gap) })
-syn16.addDomain(musicDomain)
-syn16.addDomain(mathDomain)
-syn16.identifyGaps()
-assert(foundGaps.length > 0, 'gap:identified event emitted')
-syn16.destroy()
-
-// 17. Event: synthesis:complete
-const syn17 = createSynthesizer({ similarityThreshold: 0.1 })
-let synthCompleteCount = 0
-syn17.on('synthesis:complete', () => { synthCompleteCount++ })
-syn17.addDomain(musicDomain)
-syn17.addDomain(cookingDomain)
-syn17.synthesize()
-assert(synthCompleteCount === 1, 'synthesis:complete event emitted')
-syn17.destroy()
-
-// 18. Unsubscribe works
-const syn18 = createSynthesizer({ similarityThreshold: 0.1 })
-let eventCount = 0
-const unsub = syn18.on('synthesis:complete', () => { eventCount++ })
-syn18.addDomain(musicDomain)
-syn18.addDomain(cookingDomain)
-syn18.synthesize()
-assert(eventCount === 1, 'event received before unsubscribe')
-unsub()
-syn18.synthesize()
-assert(eventCount === 1, 'no event after unsubscribe')
-syn18.destroy()
-
-// 19. Destroy clears all state
-console.log('\n--- Lifecycle ---')
-const syn19 = createSynthesizer({ similarityThreshold: 0.1 })
-syn19.addDomain(musicDomain)
-syn19.addDomain(cookingDomain)
-syn19.synthesize()
-syn19.destroy()
-const s19 = syn19.status()
-assert(s19.domains === 0, 'destroy clears domains')
-assert(s19.snapshots === 0, 'destroy clears snapshots')
-assert(s19.totalIsomorphisms === 0, 'destroy clears isomorphisms')
-
-// 20. Three-domain synthesis
-const syn20 = createSynthesizer({ similarityThreshold: 0.1, noveltyThreshold: 0.1 })
-syn20.addDomain(musicDomain)
-syn20.addDomain(cookingDomain)
-syn20.addDomain(mathDomain)
-const snap20 = syn20.synthesize()
-assert(snap20.domainsAnalyzed === 3, 'three-domain synthesis analyses all domains')
-assert(snap20.isomorphisms.length >= 1, 'three-domain synthesis finds isomorphisms')
-assert(snap20.gaps.length > 0, 'three-domain synthesis finds gaps')
-syn20.destroy()
+console.log('\n--- The rules on many domains (Level9.lean) ---')
+{
+  const someDomains = (seed: number): Domain[] => {
+    let x = (seed * 2654435761 + 40503) % 4294967296
+    const nxt = (n: number): number => { x = (x * 1103515245 + 12345) % 2147483648; return Math.floor(x / 256) % n }
+    const out: Domain[] = []
+    const count = 2 + nxt(2)
+    for (let d = 0; d < count; d++) {
+      const names = Array.from({ length: nxt(5) }, (_, k) => `p${k}`)
+      const prims = names.map(nm => P(nm, ...Array.from({ length: nxt(4) }, () => `q${nxt(4)}`)))
+      const rels = names.length ? Array.from({ length: nxt(5) }, () => R(names[nxt(names.length)], names[nxt(names.length)], `k${nxt(2)}`)) : []
+      out.push(D(`d${d}`, prims, rels))
+    }
+    return out
+  }
+  let oneToOne = true, within = true, mappedOrGap = true, exactIsIso = true, ranked = true, mostNovel = true, inRange = true
+  let exacts = 0
+  for (let seed = 0; seed < 400; seed++) {
+    const doms = someDomains(seed)
+    const threshold = [0, 0.1, 0.3, 0.5][seed % 4]
+    const cap = [1, 2, 5, 50][Math.floor(seed / 4) % 4]
+    const novelty = [0.2, 0.75][seed % 2]
+    const snap = syn(doms, { similarityThreshold: threshold, noveltyThreshold: novelty, maxAbstractions: cap }).synthesize()
+    const byId = new Map(doms.map(d => [d.id, d]))
+    for (const iso of snap.isomorphisms) {
+      const a = byId.get(iso.domainA)!, b = byId.get(iso.domainB)!
+      const l = iso.mappings.map(m => m.primitiveA), r = iso.mappings.map(m => m.primitiveB)
+      oneToOne &&= new Set(l).size === l.length && new Set(r).size === r.length
+      within &&= iso.mappings.every(m => m.structuralSimilarity > 0 && m.structuralSimilarity <= 1 && m.structuralSimilarity >= threshold)
+      const gapsA = snap.gaps.filter(g => g.sourceDomain === a.id && g.targetDomain === b.id).map(g => g.analogousConcept)
+      const gapsB = snap.gaps.filter(g => g.sourceDomain === b.id && g.targetDomain === a.id).map(g => g.analogousConcept)
+      mappedOrGap &&= JSON.stringify([...l, ...gapsA].sort()) === JSON.stringify(a.primitives.map(p => p.name).sort()) &&
+        JSON.stringify([...r, ...gapsB].sort()) === JSON.stringify(b.primitives.map(p => p.name).sort())
+      if (iso.exact) {
+        exacts++
+        const toB = new Map(l.map((n, i) => [n, r[i]]))
+        const key = (f: string, t: string, k: string) => `${f}>${t}>${k}`
+        const image = new Set(a.relationships.map(q => key(toB.get(q.from)!, toB.get(q.to)!, q.type)))
+        const relsB = new Set(b.relationships.map(q => key(q.from, q.to, q.type)))
+        exactIsIso &&= gapsA.length === 0 && gapsB.length === 0 && image.size === relsB.size && [...image].every(q => relsB.has(q))
+      }
+    }
+    const nov = snap.abstractions.map(q => q.novelty)
+    ranked &&= nov.every((v, i) => i === 0 || nov[i - 1] >= v) && nov.length <= cap && nov.every(v => v >= novelty)
+    const everything = analyze(doms.map(d => ({ ...d, primitives: d.primitives.map(p => ({ ...p, properties: [...new Set(p.properties)] })),
+      relationships: d.relationships.filter((q, i) => d.relationships.findIndex(z => z.from === q.from && z.to === q.to && z.type === q.type) === i) })),
+      threshold, novelty, 1e6).abstractions
+    mostNovel &&= JSON.stringify(snap.abstractions) === JSON.stringify(everything.slice(0, cap))
+    inRange &&= everything.every(q => [q.novelty, q.utility, q.feasibility].every(v => v >= 0 && v <= 1))
+  }
+  assert(oneToOne, 'synthesizer_mapping_one_to_one_left, _right: no primitive is mapped twice, none is the partner of two')
+  assert(within, 'synthesizer_mapping_within: every pair reaches the threshold and is above zero')
+  assert(mappedOrGap, 'synthesizer_mapped_or_gap: every primitive is mapped or a gap, never both')
+  assert(exactIsIso && exacts > 0, 'synthesizer_exact_is_isomorphism: an exact mapping carries the relationships of each domain onto the other')
+  assert(ranked, 'synthesizer_abstractions_ranked, _capped, synthesizer_kept_is_novel_candidate')
+  assert(mostNovel, 'synthesizer_most_novel_kept: what is kept is the head of what there is')
+  assert(inRange, 'synthesizer_scores_in_range')
+}
 
 // ---- Summary --------------------------------------------------------------
 
