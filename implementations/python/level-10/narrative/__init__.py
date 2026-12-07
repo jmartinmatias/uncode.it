@@ -1,240 +1,320 @@
 """
 narrative -- Level 10 Primitive
 
-Temporal coherence engine. Maintains a coherent narrative of system
-activity over time. Tracks chapters (logical phases), events within
-those chapters, detects turning points, and summarises the arc of
-interaction for both introspection and user explanation.
+Keeps the story of a system: the events chronicled, the chapters they fall into, the arcs that say
+where the system came from, where it is heading and where it means to go, the arcs whose heading
+has left their mission (drift), and a report of how much of a period fits an arc.
 
-Composes from L10: mirror (self-awareness context), empathy (user context)
-Composes from L4: event-bus (narrative events)
+Rewritten 7 Dec 2026 to the one design of the three languages (specs/level-10/narrative/SPEC.md).
+Until then this file was another brick under the same name: chapters opened and closed by hand,
+events recorded into a chapter, turning points and a tension that fell with the clock. It had no
+arc with an origin and a destination, no drift and no report.
+
+The rules are proved in Lean on a small model (proofs/lean/Uncode/Level10.lean, `narrative_*`).
+This code is tested against them and compared with the Lean definitions; it is not proved.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 # -- Types -------------------------------------------------------------------
 
-class ChapterStatus(Enum):
-    """Status of a narrative chapter."""
-    OPEN = 'open'
-    CLOSED = 'closed'
-    ABANDONED = 'abandoned'
+EVENT_KINDS: Tuple[str, ...] = ('milestone', 'incident', 'shift', 'discovery')
 
+DEFAULT_CHAPTER_MIN_EVENTS = 10
 
-class EventSignificance(Enum):
-    """Significance level of a narrative event."""
-    ROUTINE = 'routine'
-    NOTABLE = 'notable'
-    SIGNIFICANT = 'significant'
-    PIVOTAL = 'pivotal'
-
-
-class TurningPointKind(Enum):
-    """Kind of turning point in the narrative."""
-    BREAKTHROUGH = 'breakthrough'
-    SETBACK = 'setback'
-    SHIFT = 'shift'
-    ESCALATION = 'escalation'
-    RESOLUTION = 'resolution'
-
-
-class ArcPhase(Enum):
-    """Phase within the narrative arc."""
-    INTRODUCTION = 'introduction'
-    RISING = 'rising'
-    CLIMAX = 'climax'
-    FALLING = 'falling'
-    RESOLUTION = 'resolution'
+DEFAULT_DRIFT_THRESHOLD = 0.3
 
 
 @dataclass(frozen=True, slots=True)
-class NarrativeEvent:
-    """An event in the narrative timeline."""
+class ChronicleEvent:
+    """An event of the story. `kind` is 'milestone', 'incident', 'shift' or 'discovery'. A shift
+    says that the story turns to something else: it is where a chapter can end. An incident counts
+    as unresolved unless `resolved` is true. The other fields are kept and not read."""
+    kind: str
     id: str
-    chapter_id: str
-    description: str
-    significance: EventSignificance = EventSignificance.ROUTINE
-    actor: str = ''
-    timestamp: float = 0.0
-    tags: Tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class TurningPoint:
-    """A turning point detected in the narrative."""
-    kind: TurningPointKind
-    event_id: str
-    description: str
-    impact: float = 0.5
-    timestamp: float = 0.0
-
-
-@dataclass(frozen=True, slots=True)
-class ChapterSummary:
-    """Summary of a closed chapter."""
-    chapter_id: str
+    timestamp: float
     title: str
-    event_count: int
-    turning_points: int
-    duration: float
-    outcome: str = ''
+    description: str = ''
+    significance: str = ''
+    severity: str = ''
+    resolved: bool = False
+    source: str = ''
+    target: str = ''
+    impact: str = ''
 
 
 @dataclass(frozen=True, slots=True)
-class ArcSnapshot:
-    """Snapshot of the overall narrative arc."""
-    phase: ArcPhase
-    chapters_total: int
-    chapters_open: int
-    chapters_closed: int
-    events_total: int
-    turning_points_total: int
-    tension: float = 0.0
-    summary: str = ''
-
-
-@dataclass
 class Chapter:
-    """A mutable chapter in the narrative."""
-    __slots__ = (
-        'id', 'title', 'status', 'events', 'turning_points',
-        'opened_at', 'closed_at',
-    )
-
+    """A stretch of the story between two shifts. `open` is true for the last chapter."""
     id: str
     title: str
-    status: ChapterStatus
-    events: List[NarrativeEvent]
-    turning_points: List[TurningPoint]
-    opened_at: float
-    closed_at: float
+    start_time: float
+    end_time: float
+    events: Tuple[ChronicleEvent, ...]
+    summary: str
+    theme: str
+    open: bool
 
 
-@dataclass
-class NarrativeConfig:
-    """Configuration for the narrative engine."""
-    max_open_chapters: int = 5
-    tension_decay: float = 0.1
-    pivot_threshold: float = 0.7
-    max_events_per_chapter: int = 200
+@dataclass(frozen=True, slots=True)
+class ArcStep:
+    """One event put on an arc, and where the arc was heading after it."""
+    event_id: str
+    trajectory: str
+
+
+@dataclass(frozen=True, slots=True)
+class NarrativeArc:
+    """An arc: where it started, where it is heading now, and where it means to go. `coherence`
+    is the share of the words of the trajectory that are words of the origin or the destination."""
+    id: str
+    name: str
+    origin: str
+    trajectory: str
+    destination: str
+    events: Tuple[str, ...]
+    steps: Tuple[ArcStep, ...]
+    status: str
+    coherence: float
+
+
+@dataclass(frozen=True, slots=True)
+class MissionDrift:
+    """An active arc whose heading has left its mission. `direction` is the words of the
+    trajectory that are not of the mission; `causes` the events of the last unbroken run of steps
+    that deviate."""
+    arc_id: str
+    description: str
+    deviation: float
+    severity: str
+    direction: Tuple[str, ...]
+    causes: Tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MeaningReport:
+    """How much of a period fits an arc."""
+    id: str
+    timestamp: float
+    title: str
+    start: float
+    end: float
+    events_reviewed: int
+    chapters_reviewed: int
+    arcs_tracked: int
+    drifts_detected: int
+    value: str
+    value_assessment: str
+    coherence_score: float
+    unaligned: Tuple[str, ...]
+    insights: Tuple[str, ...]
 
 
 @dataclass
 class NarrativeStatus:
-    """Current status of the narrative engine."""
-    chapters_total: int = 0
-    chapters_open: int = 0
-    events_total: int = 0
-    turning_points_total: int = 0
-    current_phase: ArcPhase = ArcPhase.INTRODUCTION
+    """Counts of what the narrative holds."""
+    events_chronicled: int = 0
+    chapters_formed: int = 0
+    arcs_tracked: int = 0
+    arcs_drifting: int = 0
+    reports_generated: int = 0
 
 
-# -- Helpers -----------------------------------------------------------------
-
-_chapter_counter: int = 0
-_event_counter: int = 0
-
-
-def _next_chapter_id() -> str:
-    """Generate a unique chapter ID."""
-    global _chapter_counter
-    _chapter_counter += 1
-    return f'ch-{_chapter_counter:04d}'
+@dataclass
+class NarrativeConfig:
+    """`chapter_min_events`: a shift ends a chapter only when the chapter has at least this many
+    events. `drift_threshold`: an arc drifts when its deviation is above this, 0 to 1."""
+    chapter_min_events: int = DEFAULT_CHAPTER_MIN_EVENTS
+    drift_threshold: float = DEFAULT_DRIFT_THRESHOLD
 
 
-def _next_event_id() -> str:
-    """Generate a unique event ID."""
-    global _event_counter
-    _event_counter += 1
-    return f'ev-{_event_counter:04d}'
+# -- Pure helpers ------------------------------------------------------------
+
+def _blank(text: Any) -> bool:
+    """Not a text, or nothing but spaces, tabs and line ends."""
+    return not isinstance(text, str) or all(ch in ' \t\n\r' for ch in text)
 
 
-def _compute_tension(
-    turning_points: List[TurningPoint],
-    decay: float,
-) -> float:
-    """Compute narrative tension from turning points."""
-    if not turning_points:
-        return 0.0
-
-    now = time.monotonic()
-    tension = 0.0
-    for tp in turning_points:
-        age = max(0.0, now - tp.timestamp)
-        weight = tp.impact * max(0.0, 1.0 - decay * age)
-        if tp.kind in (TurningPointKind.SETBACK, TurningPointKind.ESCALATION):
-            tension += weight
-        elif tp.kind == TurningPointKind.RESOLUTION:
-            tension -= weight * 0.5
-        else:
-            tension += weight * 0.3
-    return max(0.0, min(1.0, tension))
+def _number(value: Any) -> bool:
+    """A number that is not a truth value, not infinite and not NaN."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _infer_phase(
-    chapters_open: int,
-    chapters_closed: int,
-    tension: float,
-) -> ArcPhase:
-    """Infer the current arc phase."""
-    total = chapters_open + chapters_closed
-    if total == 0:
-        return ArcPhase.INTRODUCTION
-    if chapters_closed == 0:
-        return ArcPhase.INTRODUCTION
-    if tension > 0.7:
-        return ArcPhase.CLIMAX
-    if tension > 0.4:
-        return ArcPhase.RISING
-    if chapters_open == 0 and chapters_closed > 0:
-        return ArcPhase.RESOLUTION
-    if chapters_closed > 0 and tension < 0.2:
-        return ArcPhase.FALLING
-    return ArcPhase.RISING
+def _fold(text: str) -> str:
+    """The text with the letters A to Z made small. No other letter is changed."""
+    return ''.join(chr(ord(ch) + 32) if 'A' <= ch <= 'Z' else ch for ch in text)
+
+
+def tokens(text: str) -> List[str]:
+    """The different words of a text, in the order they first come: letters A to Z are made small,
+    and every other character below U+0080 that is not a letter or a digit ends a word. The rule
+    of the transcender (level 9)."""
+    out: List[str] = []
+    word: List[str] = []
+    for ch in _fold(text) + ' ':
+        if ord(ch) >= 128 or 'a' <= ch <= 'z' or '0' <= ch <= '9':
+            word.append(ch)
+        elif word:
+            w = ''.join(word)
+            if w not in out:
+                out.append(w)
+            word = []
+    return out
+
+
+def stray_words(origin: str, destination: str, trajectory: str) -> List[str]:
+    """The words of `trajectory` that are neither of `origin` nor of `destination`."""
+    mission = tokens(origin) + tokens(destination)
+    return [w for w in tokens(trajectory) if w not in mission]
+
+
+def deviation(origin: str, destination: str, trajectory: str) -> float:
+    """The share of the words of `trajectory` that are stray, 0 to 1; 0 when it has no word."""
+    total = len(tokens(trajectory))
+    return 0.0 if total == 0 else len(stray_words(origin, destination, trajectory)) / total
+
+
+def by_time(events: List[ChronicleEvent]) -> List[ChronicleEvent]:
+    """The events in the order of their time; those of the same time in the order given."""
+    return sorted(events, key=lambda e: e.timestamp)
+
+
+def split_chapters(ordered: List[ChronicleEvent], min_events: int) -> List[List[ChronicleEvent]]:
+    """The events, already in the order of their time, cut into chapters: a shift event starts a
+    new chapter when the chapter before it has at least `min_events` events, and joins it
+    otherwise."""
+    out: List[List[ChronicleEvent]] = []
+    current: List[ChronicleEvent] = []
+    for e in ordered:
+        if e.kind == 'shift' and current and len(current) >= min_events:
+            out.append(current)
+            current = []
+        current.append(e)
+    if current:
+        out.append(current)
+    return out
+
+
+_THEMES: Dict[str, str] = {
+    'milestone': 'Progress and Achievement',
+    'incident': 'Challenges and Resolution',
+    'shift': 'Transition and Change',
+    'discovery': 'Exploration and Learning',
+}
+
+
+def _derive_theme(events: List[ChronicleEvent]) -> str:
+    """The theme of the kind most events have; among equals, the kind that comes first."""
+    dominant, most = '', 0
+    for e in events:
+        count = sum(1 for x in events if x.kind == e.kind)
+        if count > most:
+            dominant, most = e.kind, count
+    return _THEMES.get(dominant, 'Diverse Activity')
+
+
+def _summarize(events: List[ChronicleEvent]) -> str:
+    def count(kind: str) -> int:
+        return sum(1 for e in events if e.kind == kind)
+
+    parts: List[str] = []
+    if count('milestone'):
+        parts.append('%d milestone(s)' % count('milestone'))
+    if count('incident'):
+        parts.append('%d incident(s)' % count('incident'))
+    if count('shift'):
+        parts.append('%d shift(s)' % count('shift'))
+    if count('discovery'):
+        parts.append('%d discovery(ies)' % count('discovery'))
+    return '%d events chronicled: %s.' % (len(events), ', '.join(parts))
+
+
+def _min_events(value: Any) -> int:
+    ok = isinstance(value, int) and not isinstance(value, bool) and value >= 1
+    return value if ok else DEFAULT_CHAPTER_MIN_EVENTS
+
+
+def _threshold(value: Any) -> float:
+    return value if _number(value) and 0 <= value <= 1 else DEFAULT_DRIFT_THRESHOLD
+
+
+def _severity(dev: float) -> str:
+    return 'high' if dev > 0.8 else 'medium' if dev > 0.6 else 'low'
+
+
+_ASSESSMENTS: Dict[str, str] = {
+    'unknown': 'Unknown value: nothing was chronicled in the period',
+    'high': 'High value delivery: system narrative is coherent and progressing',
+    'moderate': 'Moderate value delivery: some narrative fragmentation detected',
+    'low': 'Low value delivery: significant narrative fragmentation, recommend review',
+}
+
+
+class _Arc:
+    """An arc as the narrative keeps it."""
+    __slots__ = ('id', 'name', 'origin', 'destination', 'steps', 'status')
+
+    def __init__(self, id: str, name: str, origin: str, destination: str) -> None:
+        self.id = id
+        self.name = name
+        self.origin = origin
+        self.destination = destination
+        self.steps: List[ArcStep] = []
+        self.status = 'active'
+
+    def trajectory(self) -> str:
+        return self.steps[-1].trajectory if self.steps else self.origin
+
+    def view(self) -> NarrativeArc:
+        trajectory = self.trajectory()
+        total = len(tokens(trajectory))
+        stray = len(stray_words(self.origin, self.destination, trajectory))
+        return NarrativeArc(
+            id=self.id, name=self.name, origin=self.origin, trajectory=trajectory,
+            destination=self.destination, events=tuple(s.event_id for s in self.steps),
+            steps=tuple(self.steps), status=self.status,
+            coherence=1.0 if total == 0 else (total - stray) / total,
+        )
 
 
 # -- Narrative ---------------------------------------------------------------
 
 class Narrative:
-    """Level 10 temporal coherence engine.
-
-    Maintains a coherent narrative of system activity over time.
-    Organises events into chapters, detects turning points, tracks
-    tension, and provides arc summaries.
+    """Level 10 story of a system.
 
     Usage::
 
         n = Narrative()
-        ch = n.open_chapter('Setup phase')
-        n.record_event(ch.id, 'User started session')
-        n.record_turning_point(ch.id, TurningPointKind.BREAKTHROUGH, ev_id, 'Got it working')
-        n.close_chapter(ch.id, outcome='Success')
-        arc = n.arc()
+        n.chronicle(ChronicleEvent('milestone', 'e1', 1.0, 'First release'))
+        arc = n.track_arc('speed', 'a slow database', 'a fast database')
+        n.advance_arc(arc.id, 'e1', 'a faster database')
+        n.chapters(), n.detect_drift(), n.generate_report('the first month', 0, 30)
     """
 
-    __slots__ = (
-        '_config', '_chapters', '_all_turning_points',
-        '_event_count', '_handlers',
-    )
+    __slots__ = ('_min_events', '_threshold', '_events', '_arcs', '_reports', '_arc_counter',
+                 '_report_counter', '_handlers')
 
     def __init__(self, config: Optional[NarrativeConfig] = None) -> None:
-        self._config: NarrativeConfig = config or NarrativeConfig()
-        self._chapters: Dict[str, Chapter] = {}
-        self._all_turning_points: List[TurningPoint] = []
-        self._event_count: int = 0
+        self._min_events: int = _min_events(config.chapter_min_events) if config is not None else DEFAULT_CHAPTER_MIN_EVENTS
+        self._threshold: float = _threshold(config.drift_threshold) if config is not None else DEFAULT_DRIFT_THRESHOLD
+        self._events: List[ChronicleEvent] = []
+        self._arcs: List[_Arc] = []
+        self._reports: int = 0
+        # The numbers of the arcs and reports go on after destroy(), so that an id is never given twice.
+        self._arc_counter: int = 0
+        self._report_counter: int = 0
         self._handlers: Dict[str, List[Callable[..., Any]]] = {}
 
-    # -- Event emission ------------------------------------------------------
+    # -- Events --------------------------------------------------------------
 
     def _emit(self, event: str, data: Dict[str, Any]) -> None:
-        """Dispatch an event to all registered handlers."""
         # A listener that fails does not stop the others or the call that emitted, as in the emitter
         # (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make
         # the next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
@@ -244,409 +324,13 @@ class Narrative:
             except Exception as exc:
                 logging.getLogger(__name__).warning("Error in event listener for '%s': %s", event, exc)
 
-    # -- Chapter management --------------------------------------------------
-
-    def open_chapter(self, title: str) -> Chapter:
-        """Open a new narrative chapter.
-
-        Args:
-            title: Chapter title.
-
-        Returns:
-            The opened chapter.
-
-        Raises:
-            ValueError: If title is empty.
-            RuntimeError: If max open chapters reached.
-        """
-        if not title or not title.strip():
-            raise ValueError('Chapter title must not be empty')
-
-        open_count = sum(
-            1 for c in self._chapters.values()
-            if c.status == ChapterStatus.OPEN
-        )
-        if open_count >= self._config.max_open_chapters:
-            raise RuntimeError(
-                f'Maximum open chapters ({self._config.max_open_chapters}) reached'
-            )
-
-        ch = Chapter(
-            id=_next_chapter_id(),
-            title=title,
-            status=ChapterStatus.OPEN,
-            events=[],
-            turning_points=[],
-            opened_at=time.monotonic(),
-            closed_at=0.0,
-        )
-        self._chapters[ch.id] = ch
-        self._emit('chapter:opened', {
-            'id': ch.id,
-            'title': title,
-        })
-        return ch
-
-    def close_chapter(
-        self,
-        chapter_id: str,
-        outcome: str = '',
-    ) -> ChapterSummary:
-        """Close a chapter and produce a summary.
-
-        Args:
-            chapter_id: The chapter to close.
-            outcome: Optional outcome description.
-
-        Returns:
-            Summary of the closed chapter.
-
-        Raises:
-            KeyError: If chapter not found.
-            RuntimeError: If chapter is not open.
-        """
-        ch = self._require_chapter(chapter_id)
-        if ch.status != ChapterStatus.OPEN:
-            raise RuntimeError(f'Chapter {chapter_id} is not open')
-
-        ch.status = ChapterStatus.CLOSED
-        ch.closed_at = time.monotonic()
-
-        summary = ChapterSummary(
-            chapter_id=ch.id,
-            title=ch.title,
-            event_count=len(ch.events),
-            turning_points=len(ch.turning_points),
-            duration=ch.closed_at - ch.opened_at,
-            outcome=outcome,
-        )
-        self._emit('chapter:closed', {
-            'id': ch.id,
-            'title': ch.title,
-            'event_count': len(ch.events),
-            'outcome': outcome,
-        })
-        return summary
-
-    def abandon_chapter(self, chapter_id: str) -> Chapter:
-        """Abandon an open chapter.
-
-        Args:
-            chapter_id: The chapter to abandon.
-
-        Returns:
-            The abandoned chapter.
-
-        Raises:
-            KeyError: If chapter not found.
-            RuntimeError: If chapter is not open.
-        """
-        ch = self._require_chapter(chapter_id)
-        if ch.status != ChapterStatus.OPEN:
-            raise RuntimeError(f'Chapter {chapter_id} is not open')
-
-        ch.status = ChapterStatus.ABANDONED
-        ch.closed_at = time.monotonic()
-        self._emit('chapter:abandoned', {'id': ch.id})
-        return ch
-
-    def _require_chapter(self, chapter_id: str) -> Chapter:
-        """Look up a chapter or raise."""
-        if chapter_id not in self._chapters:
-            raise KeyError(f'Chapter {chapter_id!r} not found')
-        return self._chapters[chapter_id]
-
-    # -- Event recording -----------------------------------------------------
-
-    def record_event(
-        self,
-        chapter_id: str,
-        description: str,
-        significance: EventSignificance = EventSignificance.ROUTINE,
-        actor: str = '',
-        tags: Optional[Tuple[str, ...]] = None,
-    ) -> NarrativeEvent:
-        """Record an event in a chapter.
-
-        Args:
-            chapter_id: Target chapter.
-            description: Event description.
-            significance: Significance level.
-            actor: Who/what caused the event.
-            tags: Optional tags.
-
-        Returns:
-            The recorded event.
-
-        Raises:
-            KeyError: If chapter not found.
-            RuntimeError: If chapter is not open.
-            ValueError: If description is empty.
-        """
-        if not description or not description.strip():
-            raise ValueError('Event description must not be empty')
-
-        ch = self._require_chapter(chapter_id)
-        if ch.status != ChapterStatus.OPEN:
-            raise RuntimeError(f'Chapter {chapter_id} is not open')
-
-        ev = NarrativeEvent(
-            id=_next_event_id(),
-            chapter_id=chapter_id,
-            description=description,
-            significance=significance,
-            actor=actor,
-            timestamp=time.monotonic(),
-            tags=tags or (),
-        )
-        ch.events.append(ev)
-        self._event_count += 1
-
-        if len(ch.events) > self._config.max_events_per_chapter:
-            ch.events = ch.events[-self._config.max_events_per_chapter:]
-
-        self._emit('event:recorded', {
-            'id': ev.id,
-            'chapter_id': chapter_id,
-            'significance': significance.value,
-        })
-        return ev
-
-    # -- Turning points ------------------------------------------------------
-
-    def record_turning_point(
-        self,
-        chapter_id: str,
-        kind: TurningPointKind,
-        event_id: str,
-        description: str,
-        impact: float = 0.5,
-    ) -> TurningPoint:
-        """Record a turning point in a chapter.
-
-        Args:
-            chapter_id: Target chapter.
-            kind: Kind of turning point.
-            event_id: The event that triggered this.
-            description: Description.
-            impact: Impact magnitude (0-1).
-
-        Returns:
-            The recorded turning point.
-
-        Raises:
-            KeyError: If chapter not found.
-            ValueError: If description is empty.
-        """
-        if not description or not description.strip():
-            raise ValueError('Turning point description must not be empty')
-
-        ch = self._require_chapter(chapter_id)
-
-        tp = TurningPoint(
-            kind=kind,
-            event_id=event_id,
-            description=description,
-            impact=max(0.0, min(1.0, impact)),
-            timestamp=time.monotonic(),
-        )
-        ch.turning_points.append(tp)
-        self._all_turning_points.append(tp)
-
-        self._emit('turning_point:recorded', {
-            'kind': kind.value,
-            'chapter_id': chapter_id,
-            'event_id': event_id,
-            'impact': tp.impact,
-        })
-        return tp
-
-    # -- Arc -----------------------------------------------------------------
-
-    def arc(self) -> ArcSnapshot:
-        """Compute the current narrative arc snapshot.
-
-        Returns:
-            Snapshot of the overall arc state.
-        """
-        open_chapters = [
-            c for c in self._chapters.values()
-            if c.status == ChapterStatus.OPEN
-        ]
-        closed_chapters = [
-            c for c in self._chapters.values()
-            if c.status == ChapterStatus.CLOSED
-        ]
-
-        tension = _compute_tension(
-            self._all_turning_points, self._config.tension_decay,
-        )
-        phase = _infer_phase(
-            len(open_chapters), len(closed_chapters), tension,
-        )
-
-        summary = (
-            f'{len(self._chapters)} chapters '
-            f'({len(open_chapters)} open, {len(closed_chapters)} closed), '
-            f'{self._event_count} events, '
-            f'{len(self._all_turning_points)} turning points. '
-            f'Phase: {phase.value}, tension: {tension:.2f}'
-        )
-
-        return ArcSnapshot(
-            phase=phase,
-            chapters_total=len(self._chapters),
-            chapters_open=len(open_chapters),
-            chapters_closed=len(closed_chapters),
-            events_total=self._event_count,
-            turning_points_total=len(self._all_turning_points),
-            tension=tension,
-            summary=summary,
-        )
-
-    # -- Timeline ------------------------------------------------------------
-
-    def timeline(
-        self,
-        chapter_id: Optional[str] = None,
-        significance: Optional[EventSignificance] = None,
-    ) -> List[NarrativeEvent]:
-        """Return events in chronological order.
-
-        Args:
-            chapter_id: Filter by chapter.
-            significance: Filter by significance.
-
-        Returns:
-            List of matching events.
-        """
-        if chapter_id is not None:
-            ch = self._require_chapter(chapter_id)
-            events = list(ch.events)
-        else:
-            events = []
-            for ch in self._chapters.values():
-                events.extend(ch.events)
-            events.sort(key=lambda e: e.timestamp)
-
-        if significance is not None:
-            events = [e for e in events if e.significance == significance]
-
-        return events
-
-    def turning_points(
-        self,
-        chapter_id: Optional[str] = None,
-        kind: Optional[TurningPointKind] = None,
-    ) -> List[TurningPoint]:
-        """Return turning points, optionally filtered.
-
-        Args:
-            chapter_id: Filter by chapter.
-            kind: Filter by kind.
-
-        Returns:
-            List of matching turning points.
-        """
-        if chapter_id is not None:
-            ch = self._require_chapter(chapter_id)
-            tps = list(ch.turning_points)
-        else:
-            tps = list(self._all_turning_points)
-
-        if kind is not None:
-            tps = [tp for tp in tps if tp.kind == kind]
-
-        return tps
-
-    # -- Queries -------------------------------------------------------------
-
-    def chapters(
-        self,
-        status: Optional[ChapterStatus] = None,
-    ) -> List[Chapter]:
-        """Return chapters, optionally filtered by status.
-
-        Args:
-            status: Filter by status.
-
-        Returns:
-            List of matching chapters.
-        """
-        result = list(self._chapters.values())
-        if status is not None:
-            result = [c for c in result if c.status == status]
-        return result
-
-    def get_chapter(self, chapter_id: str) -> Chapter:
-        """Get a single chapter by ID.
-
-        Raises:
-            KeyError: If not found.
-        """
-        return self._require_chapter(chapter_id)
-
-    def summarize_chapter(self, chapter_id: str) -> ChapterSummary:
-        """Produce a summary for any chapter (open or closed).
-
-        Args:
-            chapter_id: The chapter to summarize.
-
-        Returns:
-            Chapter summary.
-
-        Raises:
-            KeyError: If not found.
-        """
-        ch = self._require_chapter(chapter_id)
-        end = ch.closed_at if ch.closed_at > 0 else time.monotonic()
-        return ChapterSummary(
-            chapter_id=ch.id,
-            title=ch.title,
-            event_count=len(ch.events),
-            turning_points=len(ch.turning_points),
-            duration=end - ch.opened_at,
-            outcome='open' if ch.status == ChapterStatus.OPEN else ch.status.value,
-        )
-
-    def status(self) -> NarrativeStatus:
-        """Return current narrative engine status."""
-        open_count = sum(
-            1 for c in self._chapters.values()
-            if c.status == ChapterStatus.OPEN
-        )
-        tension = _compute_tension(
-            self._all_turning_points, self._config.tension_decay,
-        )
-        phase = _infer_phase(
-            open_count,
-            len(self._chapters) - open_count,
-            tension,
-        )
-        return NarrativeStatus(
-            chapters_total=len(self._chapters),
-            chapters_open=open_count,
-            events_total=self._event_count,
-            turning_points_total=len(self._all_turning_points),
-            current_phase=phase,
-        )
-
-    # -- Events --------------------------------------------------------------
-
     def on(self, event: str, fn: Callable[..., Any]) -> Callable[[], None]:
-        """Subscribe to a narrative event.
-
-        Args:
-            event: Event name (e.g. 'chapter:opened', 'event:recorded').
-            fn: Callback function.
-
-        Returns:
-            Unsubscribe function.
-        """
+        """Listen to 'event:chronicled', 'chapter:formed', 'arc:updated', 'drift:detected' or
+        'report:generated'. Returns the function that stops listening."""
         if event not in self._handlers:
             self._handlers[event] = []
         # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
-        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)  # noqa: E731
         self._handlers[event].append(entry)
 
         def unsubscribe() -> None:
@@ -656,11 +340,236 @@ class Narrative:
                 pass
         return unsubscribe
 
+    # -- Chronicle and chapters ----------------------------------------------
+
+    def chronicle(self, event: ChronicleEvent) -> None:
+        """Record an event.
+
+        Raises:
+            ValueError: if it is not a ChronicleEvent, its id or title is empty, its kind is not
+                known, its timestamp is not a number, or its id is already there.
+        """
+        if not isinstance(event, ChronicleEvent):
+            raise ValueError('Event must be a ChronicleEvent')
+        if _blank(event.id):
+            raise ValueError('Event must have a non-empty id')
+        if _blank(event.title):
+            raise ValueError('Event must have a non-empty title')
+        if event.kind not in EVENT_KINDS:
+            raise ValueError('Event kind %r is not known' % (event.kind,))
+        if not _number(event.timestamp):
+            raise ValueError('Event must have a timestamp that is a number')
+        if any(e.id == event.id for e in self._events):
+            raise ValueError('Event with id %r already chronicled' % event.id)
+        self._events.append(event)
+        self._emit('event:chronicled', {'event': event})
+
+    def _groups(self) -> List[List[ChronicleEvent]]:
+        return split_chapters(by_time(self._events), self._min_events)
+
+    def chapters(self) -> List[Chapter]:
+        """The chapters as they are now, the oldest first."""
+        groups = self._groups()
+        return [
+            Chapter(
+                id='ch-%d' % (i + 1), title='Chapter %d' % (i + 1),
+                start_time=g[0].timestamp, end_time=g[-1].timestamp, events=tuple(g),
+                summary=_summarize(g), theme=_derive_theme(g), open=i == len(groups) - 1,
+            )
+            for i, g in enumerate(groups)
+        ]
+
+    def form_chapters(self) -> List[Chapter]:
+        """The chapters as they are now, and 'chapter:formed' for each."""
+        chapters = self.chapters()
+        for chapter in chapters:
+            self._emit('chapter:formed', {'chapter': chapter})
+        return chapters
+
+    def events(self) -> List[ChronicleEvent]:
+        """The events, in the order they were chronicled."""
+        return list(self._events)
+
+    # -- Arcs ----------------------------------------------------------------
+
+    def track_arc(self, name: str, origin: str, destination: str) -> NarrativeArc:
+        """Start an arc.
+
+        Raises:
+            ValueError: if the name, the origin or the destination is empty.
+        """
+        if _blank(name):
+            raise ValueError('Arc name must be a non-empty string')
+        if _blank(origin):
+            raise ValueError('Arc origin must be a non-empty string')
+        if _blank(destination):
+            raise ValueError('Arc destination must be a non-empty string')
+        self._arc_counter += 1
+        record = _Arc('arc-%d' % self._arc_counter, name, origin, destination)
+        self._arcs.append(record)
+        arc = record.view()
+        self._emit('arc:updated', {'arc': arc})
+        return arc
+
+    def _find(self, arc_id: str) -> _Arc:
+        for a in self._arcs:
+            if a.id == arc_id:
+                return a
+        raise KeyError('Arc %r not found' % (arc_id,))
+
+    def _active(self, arc_id: str) -> _Arc:
+        arc = self._find(arc_id)
+        if arc.status != 'active':
+            raise RuntimeError('Arc %r is not active (status: %s)' % (arc_id, arc.status))
+        return arc
+
+    def advance_arc(self, arc_id: str, event_id: str, trajectory: str) -> NarrativeArc:
+        """Put an event on an active arc, with where the arc is heading now.
+
+        Raises:
+            KeyError: if there is no such arc, or no such event was chronicled.
+            RuntimeError: if the arc is not active.
+            ValueError: if the event is already on the arc, or the trajectory is empty.
+        """
+        arc = self._active(arc_id)
+        if not any(e.id == event_id for e in self._events):
+            raise KeyError('Event %r not found in chronicle' % (event_id,))
+        if any(s.event_id == event_id for s in arc.steps):
+            raise ValueError('Event %r is already on arc %r' % (event_id, arc_id))
+        if _blank(trajectory):
+            raise ValueError('Trajectory must be a non-empty string')
+        arc.steps.append(ArcStep(event_id, trajectory))
+        updated = arc.view()
+        self._emit('arc:updated', {'arc': updated})
+        return updated
+
+    def _close(self, arc_id: str, status: str) -> NarrativeArc:
+        arc = self._active(arc_id)
+        arc.status = status
+        updated = arc.view()
+        self._emit('arc:updated', {'arc': updated})
+        return updated
+
+    def complete_arc(self, arc_id: str) -> NarrativeArc:
+        """Close an active arc as completed. KeyError with no such arc, RuntimeError when it is not active."""
+        return self._close(arc_id, 'completed')
+
+    def abandon_arc(self, arc_id: str) -> NarrativeArc:
+        """Close an active arc as abandoned. KeyError with no such arc, RuntimeError when it is not active."""
+        return self._close(arc_id, 'abandoned')
+
+    def arcs(self) -> List[NarrativeArc]:
+        return [a.view() for a in self._arcs]
+
+    # -- Drift ---------------------------------------------------------------
+
+    def _drifts(self) -> List[MissionDrift]:
+        drifts: List[MissionDrift] = []
+        for a in self._arcs:
+            if a.status != 'active':
+                continue
+            trajectory = a.trajectory()
+            dev = deviation(a.origin, a.destination, trajectory)
+            if not dev > self._threshold:
+                continue
+            start = len(a.steps)
+            while start > 0 and deviation(a.origin, a.destination, a.steps[start - 1].trajectory) > self._threshold:
+                start -= 1
+            direction = stray_words(a.origin, a.destination, trajectory)
+            drifts.append(MissionDrift(
+                arc_id=a.id,
+                description="Arc '%s' is heading to '%s', away from '%s': %d of its %d word(s) are not of its mission"
+                % (a.name, trajectory, a.destination, len(direction), len(tokens(trajectory))),
+                deviation=dev, severity=_severity(dev), direction=tuple(direction),
+                causes=tuple(s.event_id for s in a.steps[start:]),
+            ))
+        return drifts
+
+    def detect_drift(self) -> List[MissionDrift]:
+        """The active arcs that drift now, and 'drift:detected' for each."""
+        drifts = self._drifts()
+        for drift in drifts:
+            self._emit('drift:detected', {'drift': drift})
+        return drifts
+
+    # -- Report --------------------------------------------------------------
+
+    def generate_report(self, title: str, start: float, end: float) -> MeaningReport:
+        """Report on the events from `start` to `end`, both counted.
+
+        Raises:
+            ValueError: if the title is empty, start or end is not a number, or start is not before end.
+        """
+        if _blank(title):
+            raise ValueError('Report title must be a non-empty string')
+        if not _number(start) or not _number(end):
+            raise ValueError('Report start and end must be numbers')
+        if start >= end:
+            raise ValueError('Report start must be before end')
+
+        period = [e for e in self._events if start <= e.timestamp <= end]
+        kept = [a for a in self._arcs if a.status != 'abandoned']
+        on_arc = {s.event_id for a in kept for s in a.steps}
+        unaligned = [e.id for e in period if e.id not in on_arc]
+        aligned = len(period) - len(unaligned)
+        coherence = 0.0 if not period else aligned / len(period)
+        drifts = len(self._drifts())
+
+        insights: List[str] = []
+        milestones = sum(1 for e in period if e.kind == 'milestone')
+        if milestones:
+            insights.append('%d milestone(s) achieved in period' % milestones)
+        unresolved = sum(1 for e in period if e.kind == 'incident' and e.resolved is not True)
+        if unresolved:
+            insights.append('%d unresolved incident(s) require attention' % unresolved)
+        if unaligned:
+            insights.append('%d event(s) of the period fit no arc' % len(unaligned))
+        completed = sum(1 for a in self._arcs if a.status == 'completed')
+        if completed:
+            insights.append('%d narrative arc(s) completed' % completed)
+        if drifts:
+            insights.append('%d arc(s) drifting -- review mission alignment' % drifts)
+        if not period:
+            insights.append('Nothing was chronicled in the period')
+        if not insights:
+            insights.append('System is operating within expected narrative bounds')
+
+        value = 'unknown' if not period else 'high' if coherence >= 0.7 else 'moderate' if coherence >= 0.4 else 'low'
+        self._report_counter += 1
+        report = MeaningReport(
+            id='rpt-%d' % self._report_counter, timestamp=time.time(), title=title, start=start, end=end,
+            events_reviewed=len(period),
+            chapters_reviewed=sum(1 for g in self._groups() if g[0].timestamp >= start and g[-1].timestamp <= end),
+            arcs_tracked=len(kept), drifts_detected=drifts, value=value, value_assessment=_ASSESSMENTS[value],
+            coherence_score=coherence, unaligned=tuple(unaligned), insights=tuple(insights),
+        )
+        self._reports += 1
+        self._emit('report:generated', {'report': report})
+        return report
+
+    # -- Status and destroy --------------------------------------------------
+
+    def status(self) -> NarrativeStatus:
+        return NarrativeStatus(
+            events_chronicled=len(self._events),
+            chapters_formed=len(self._groups()),
+            arcs_tracked=len(self._arcs),
+            arcs_drifting=len(self._drifts()),
+            reports_generated=self._reports,
+        )
+
+    def destroy(self) -> None:
+        """Forget everything. The narrative can be used again."""
+        self._events = []
+        self._arcs = []
+        self._reports = 0
+        self._handlers = {}
+
 
 # -- Factory function --------------------------------------------------------
 
 def narrative(config: Optional[NarrativeConfig] = None) -> Narrative:
-    """Create a narrative instance."""
+    """Create a narrative."""
     return Narrative(config)
 
 
@@ -669,13 +578,18 @@ __all__ = [
     'Narrative',
     'NarrativeConfig',
     'NarrativeStatus',
+    'ChronicleEvent',
     'Chapter',
-    'ChapterStatus',
-    'ChapterSummary',
-    'NarrativeEvent',
-    'EventSignificance',
-    'TurningPoint',
-    'TurningPointKind',
-    'ArcPhase',
-    'ArcSnapshot',
+    'ArcStep',
+    'NarrativeArc',
+    'MissionDrift',
+    'MeaningReport',
+    'EVENT_KINDS',
+    'DEFAULT_CHAPTER_MIN_EVENTS',
+    'DEFAULT_DRIFT_THRESHOLD',
+    'tokens',
+    'stray_words',
+    'deviation',
+    'by_time',
+    'split_chapters',
 ]
