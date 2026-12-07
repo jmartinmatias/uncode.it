@@ -1,0 +1,47 @@
+# Level −2, storage and crash: the one hardware fact uncode states as a contract
+# (specs/level-neg2/STORAGE.md), as in Lean (proofs/lean/Uncode/LevelNeg2.lean). lunna cannot read
+# or write files, by design, so this is the model and not a disk. A file is {dur, mem}: what
+# survives a crash and what a running program reads; "torn" is a file that may hold anything. The
+# folder exists twice: dir as programs see it, disk as the disk holds it. Files are named by their
+# place in files.
+fn at(xs, i) = fold(xs, {n: 0, out: nothing}, (s, x) => {n: s.n + 1, out: if s.n == i then x else s.out}).out
+fn put(xs, i, v) = fold(xs, [], (out, x) => out + [if len(out) == i then v else x])
+fn st_clean(a) = let d = {left: [], named: 0, temp: nothing} in {dir: d, disk: d, files: [{dur: a, mem: a}]}
+# The four steps of a save, and the write over the named file itself.
+fn st_write(s, c) = {dir: {left: s.dir.left, named: s.dir.named, temp: len(s.files)}, disk: s.disk, files: s.files + [{dur: "torn", mem: c}]}
+fn st_sync_temp(s) = if s.dir.temp == nothing then s else let f = at(s.files, s.dir.temp) in {dir: s.dir, disk: s.disk, files: put(s.files, s.dir.temp, {dur: f.mem, mem: f.mem})}
+fn st_rename(s) = if s.dir.temp == nothing then s else {dir: {left: s.dir.left, named: s.dir.temp, temp: nothing}, disk: s.disk, files: s.files}
+fn st_sync_dir(s) = {dir: s.dir, disk: s.dir, files: s.files}
+fn st_write_named(s, c) = if s.dir.named == nothing then s else {dir: s.dir, disk: s.disk, files: put(s.files, s.dir.named, {dur: "torn", mem: c})}
+fn st_step(s, op) = if op.kind == "write" then st_write(s, op.c) else if op.kind == "sync_temp" then st_sync_temp(s) else if op.kind == "rename" then st_rename(s) else if op.kind == "sync_dir" then st_sync_dir(s) else st_write_named(s, op.c)
+fn st_save(b) = [{c: b, kind: "write"}, {kind: "sync_temp"}, {kind: "rename"}, {kind: "sync_dir"}]
+# A crash and the restart after it: what was on disk, and a temporary file in the folder is a leftover.
+fn st_crash(s) = let d = {left: s.disk.left + (if s.disk.temp == nothing then [] else [s.disk.temp]), named: s.disk.named, temp: nothing} in {dir: d, disk: d, files: map(s.files, f => {dur: f.dur, mem: f.dur})}
+fn st_sweep(s) = {dir: {left: [], named: s.dir.named, temp: s.dir.temp}, disk: {left: [], named: s.disk.named, temp: s.disk.temp}, files: s.files}
+fn st_read(s) = if s.dir.named == nothing then nothing else at(s.files, s.dir.named).mem
+# Every state a crash may find while a program runs ops from s: before any step, with the system
+# writing the folder on its own between steps or not. With done, only the states the program may
+# have left when it has run every step and returned.
+fn rest(ops) = fold(ops, {n: 0, out: []}, (s, op) => {n: s.n + 1, out: if s.n == 0 then [] else s.out + [op]}).out
+fn st_from(now, ops, done) = if len(ops) == 0 then [now] else (if done then [] else [now]) + st_moments(st_step(now, at(ops, 0)), rest(ops), done)
+fn st_moments(s, ops, done) = st_from(s, ops, done) + st_from(st_sync_dir(s), ops, done)
+fn st_found(a, ops, done) = map(st_moments(st_clean(a), ops, done), t => st_read(st_crash(t)))
+fn has_item(xs, x) = any(xs, y => y == x)
+fn other(a, b) = if a == b then b + 1 else b
+
+test "the save has 62 crash moments, and both contents are found among them" = let found = st_found(1, st_save(2), false) in len(found) == 62 && has_item(found, 1) && has_item(found, 2)
+test "without the temporary file a crash can leave anything" = has_item(st_found(1, [{c: 2, kind: "write_named"}], false), "torn")
+test "without the sync of the temporary file a returned save can hold anything" = has_item(st_found(1, [{c: 2, kind: "write"}, {kind: "rename"}, {kind: "sync_dir"}], true), "torn")
+test "with the rename before the sync a crash can leave anything" = has_item(st_found(1, [{c: 2, kind: "write"}, {kind: "rename"}, {kind: "sync_temp"}, {kind: "sync_dir"}], false), "torn")
+test "without the rename the old content stays" = all(st_found(1, [{c: 2, kind: "write"}, {kind: "sync_temp"}, {kind: "sync_dir"}], true), r => r == 1)
+test "without the sync of the folder a returned save can be lost" = let ops = [{c: 2, kind: "write"}, {kind: "sync_temp"}, {kind: "rename"}] in all(st_moments(st_clean(1), ops, true), t => st_read(t) == 2) && has_item(st_found(1, ops, true), 1)
+test "with the sync of the folder before the rename a returned save can be lost" = has_item(st_found(1, [{c: 2, kind: "write"}, {kind: "sync_temp"}, {kind: "sync_dir"}, {kind: "rename"}], true), 1)
+test "a crash before the rename can leave the temporary file" = any(st_moments(st_clean(1), st_save(2), false), t => st_crash(t).dir.left == [1] && st_read(st_crash(t)) == 1)
+law a_crash_leaves_the_old_content_or_the_new(a: Int, b: Int) = all(st_found(a, st_save(b), false), r => r == a || r == b) proved "storage_crash_old_or_new"
+law the_restart_is_ready_for_the_next_save(a: Int, b: Int) = all(st_moments(st_clean(a), st_save(b), false), t => let r = st_crash(t) in r.dir == r.disk && r.dir.temp == nothing && at(r.files, r.dir.named).dur == at(r.files, r.dir.named).mem) proved "storage_crash_settled"
+law a_returned_save_holds_the_new_content(a: Int, b: Int) = all(st_moments(st_clean(a), st_save(b), true), t => st_read(t) == b) proved "storage_saved_holds"
+law a_returned_save_survives_a_crash(a: Int, b: Int) = all(st_found(a, st_save(b), true), r => r == b) proved "storage_saved_survives"
+law old_or_new_does_not_need_the_sync_of_the_folder(a: Int, b: Int) = all(st_found(a, [{c: b, kind: "write"}, {kind: "sync_temp"}, {kind: "rename"}], false), r => r == a || r == b) proved "storage_old_or_new_without_sync_dir"
+law without_the_sync_of_the_folder_the_old_content_can_come_back(a: Int, b: Int) = has_item(st_found(a, [{c: other(a, b), kind: "write"}, {kind: "sync_temp"}, {kind: "rename"}], true), a) proved "storage_needs_sync_dir"
+law leftovers_change_nothing_at_the_name(a: Int, b: Int) = all(st_moments(st_clean(a), st_save(b), false), t => st_read(st_sweep(st_crash(t))) == st_read(st_crash(t)) && st_read(st_sweep(t)) == st_read(t)) proved "storage_leftover_inert"
+law the_next_save_does_not_touch_a_leftover(a: Int, b: Int) = all(st_moments(st_clean(a), [{c: b, kind: "write"}], false), t => let r = st_crash(t) in all(r.dir.left, k => all(st_moments(r, st_save(a), false), u => at(u.files, k) == at(r.files, k)))) proved "storage_step_leaves_others"

@@ -66,5 +66,9 @@ name = "uncode-level9"
 version = "0.1.0"
 
 [[package]]
+name = "uncode-storage"
+version = "0.1.0"
+
+[[package]]
 name = "uncode-substrate"
 version = "0.1.0"
