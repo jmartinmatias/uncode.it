@@ -128,7 +128,8 @@ class TestRuleManagement:
         g = Governor()
         old = g.add_rule('quality', 'Score check', _no_low_score_rule)
         new = g.evolve_rule(old.id, _no_deprecated_rule, 'Updated check')
-        assert old.status == RuleStatus.SUPERSEDED
+        # Changed 7 Dec 2026: a rule handed out is a copy, so the rule is read back from the governor.
+        assert g.rules()[0].status == RuleStatus.SUPERSEDED
         assert new.status == RuleStatus.ACTIVE
         assert new.version == 2
 
