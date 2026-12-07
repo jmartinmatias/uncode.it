@@ -289,8 +289,9 @@ func TestDeadLetter(t *testing.T) {
 				t.Fatal("timeout waiting for dead-letter")
 			default:
 			}
+			// The listener is told after the list is written, so wait for both.
 			dl := q.DeadLetters()
-			if len(dl) == 1 && dl[0] == "doomed" {
+			if len(dl) == 1 && dl[0] == "doomed" && dlEvent.Load() >= 1 {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)

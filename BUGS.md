@@ -905,6 +905,8 @@ A test removed and not counted as an error, 7 Dec 2026: the Python keeper test `
 
 A test fixed and not counted as an error, 8 Dec 2026: the nolo test "a source path that is a link is followed" compared a folder listing of two names with a list in one order; the order is the file system's, and it differed on GitHub's runner. The listing is sorted now. Nothing but the test changed.
 
+A test fixed and not counted as an error, 7 Dec 2026: the Go queue test "message goes to dead-letter after max retries" waited for the message to appear in the list of dead letters and then at once expected the listener to have been told. The queue writes the list first and tells the listener after, so on a busy machine the test could look in between; it failed once on GitHub's runner and never locally. The test now waits for both. Nothing but the test changed.
+
 GitHub's CI, 8 Dec 2026: no job of the test workflow had started in at least the last 100 runs, because of a billing limit on the account while the repository was private. Every "the suite passed" in this file before that day means the suite run on one machine. The first real run passed 8 of 10 groups and showed row 693 and the test above.
 
 Running figures, every section counted: 693 items; A 314, B 282, C 58, L 39; 587 distinct root causes.
