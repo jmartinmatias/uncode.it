@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-113 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative): 56 faults fixed, 35 behaviours chosen where the spec was silent,
+115 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative): 56 faults fixed, 37 behaviours chosen where the spec was silent,
 14 parts added, 8 spec statements corrected.
 
 ### Not in this release
@@ -29,6 +29,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **record**
 - fixed (lunna): `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. [645]
+
+### Level 4
+
+**auth-system**
+- chosen (Go): A failed read of the random source was not looked at when a session id was made, so the id was then sixteen zero bytes, the same for every session, and anyone could name it. [646]
+- chosen (Python): A session id was `uuid4`: 122 random bits, random in CPython today but not promised to come from the secure source. [647]
 
 ### Level 8
 

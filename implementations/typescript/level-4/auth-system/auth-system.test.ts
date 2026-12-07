@@ -581,6 +581,18 @@ async function run() {
       auth.authorize({ ...s1, id: 'constructor' }, 'read').kind === 'err'
   })
 
+  await test('a session id is 128 bits and never given twice', async () => {
+    // 7 Dec 2026: the rule is written down (spec: a session id comes from the secure source); TypeScript kept it already.
+    const auth = authSystem({ providers: { k: { type: 'api-key', keys: { 'key-1': { userId: 'u', roles: [] } } } } })
+    const ids: string[] = []
+    for (let i = 0; i < 2000; i++) {
+      const r = await auth.authenticate({ provider: 'k', apiKey: 'key-1' })
+      if (r.kind !== 'ok') return false
+      ids.push(r.value.id)
+    }
+    return new Set(ids).size === 2000 && ids.every((id) => /^[0-9a-f]{32,}$/.test(id))
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

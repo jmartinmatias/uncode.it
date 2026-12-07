@@ -18,7 +18,6 @@ import os
 import secrets
 import sys
 import time
-import uuid
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from dataclasses import dataclass, field
 from typing import (
@@ -364,7 +363,10 @@ class AuthSystem:
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def _create_session(self, user_id: str, roles: List[str]) -> Session:
-        session_id = str(uuid.uuid4())
+        # 128 bits from the secure source: a session id is all that stands between a stranger and a
+        # session. Until 7 Dec 2026 it was uuid4, which is random in CPython today but is not
+        # promised to come from the secure source, and holds 122 bits.
+        session_id = secrets.token_hex(16)
         now = self._now()
         token_payload = {
             'session_id': session_id,

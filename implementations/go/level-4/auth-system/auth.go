@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -760,8 +761,13 @@ func newPasswordHash(password string, iterations int) passwordHash {
 	return passwordHash{salt: salt, hash: hashPassword(password, salt, iterations)}
 }
 
+// generateID gives 128 bits from the secure source. A session id is all that stands between a
+// stranger and a session, so it must not be guessable. Until 7 Dec 2026 a failed read was not
+// looked at, and the id was then sixteen zero bytes, the same for every session.
 func generateID() string {
 	b := make([]byte, 16)
-	rand.Read(b)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		panic("auth-system: no randomness for a session id: " + err.Error())
+	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }

@@ -88,6 +88,12 @@ everyone (67), the count kept after a lockout (52), an empty table allowing all 
 - **With no secret given, a random one is made at start** (Python, Go; TypeScript requires one), so tokens are good only for that process. Until 29 Nov 2026 it was the fixed text `default-secret-change-me` (row 274).
 - **Go keeps passwords only as salted PBKDF2-HMAC-SHA256 hashes** (row 275), as Python did.
 
+### A session id cannot be guessed (7 Dec 2026)
+- **A session id is at least 128 bits from the operating system's secure random source**, and no two sessions get the same one. The id is all that stands between a stranger and a session, so a source that can be predicted will not do. With no randomness to be had, no session is made: the system stops with an error.
+- What each language uses: Python `secrets.token_hex(16)`, TypeScript `crypto.randomBytes(16)`, Go `crypto/rand` read in full.
+- Until this date the spec did not say it. Python used `uuid4` (122 random bits, random in CPython today but not promised to come from the secure source). Go did not look at a failed read of the source, and the id was then sixteen zero bytes, the same for every session (rows 646, 647). TypeScript kept the rule already.
+- Tested in each language: 2000 ids, each of 16 bytes or more, none twice; Python also checks that each was asked of `secrets`; Go also checks that no id is made when the source fails. Not proved: no proof can show that bytes are unpredictable.
+
 ### The holdout scenarios against the code (29 Nov 2026)
 Run against TypeScript: authenticate, authorize, revoke and expiry behave as S1-S6 and S8 say.
 - S7 (refresh) works only when the JWT provider sets `refreshTtlMs`; without it a session has no
