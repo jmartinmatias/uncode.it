@@ -19,12 +19,13 @@ tests named "storage:" in `keeper.test.ts` (TypeScript), each in the keeper's fo
 | keeper, a new log | the empty log of `init` and `open_log` | `_create`, `create` |
 | keeper, slips and refused notes | one file each | `_write_new`, `writeNew` |
 | nolo, the lock file | the frozen code of each intent | `save` in `implementations/nolo/nolo.py` |
+| keeper (Python) and nolo, a new key file | the secret key of `keygen` | `keygen`, `cmd_keygen` |
 
 Each of these saves in four steps:
 
 1. Write the new content to a new temporary file in the same folder.
 2. Sync the temporary file.
-3. Rename the temporary file to the name. (A new log is linked to the name instead, which fails when the name is taken.)
+3. Rename the temporary file to the name. (A new log and a new key file are linked to the name instead, which fails when the name is taken.)
 4. Sync the folder.
 
 ## A folder sync that fails (the rule, 8 Dec 2026)
@@ -149,7 +150,7 @@ writes, and uncode has neither.
 - Two saves at once to the same name. The model has one writer. The keeper's lock keeps writers apart (`keeper_lock_*` in `Level4.lean`).
 - A crash of the machine while a second machine reads the same folder.
 - Who may write to the folder. A program that can write there can replace the named file whatever the keeper does.
-- Files that are written with no temporary file. These are outside the contract, and a crash can cut them: the key file of `keygen` (keeper in Python, nolo), and the source file that `nolo format` and `nolo edit` rewrite.
+- Files that are written with no temporary file. These are outside the contract, and a crash can cut them: the source file that `nolo format` and `nolo edit` rewrite.
 - A new inbox folder. `submit` makes the inbox when it is missing and syncs the inbox, not the folder above it. A crash can lose a first slip together with its new inbox.
 
 ## Fixed 8 Dec 2026
@@ -158,6 +159,7 @@ Four places near the save did not keep the contract. They stood under "What is n
 this day.
 
 - A folder sync that failed was dropped, and the save returned as done (keeper in the three languages, nolo). Now the rule of "A folder sync that fails".
+- `keygen` wrote the secret key straight into the key file, with no sync (keeper in Python, nolo; the TypeScript and Go keepers make no key file). A power cut could leave a key file that was empty or cut, which no later `keygen` replaces. Now the four steps, with a link in place of the rename, so a key file that exists is still never replaced, and the new file is readable by its owner only from the moment it is made. When the folder sync fails the new key file is removed and no key is made: nobody had seen its public key.
 
 ## The rest of level −2
 

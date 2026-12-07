@@ -429,3 +429,15 @@ A choice made here, where the decision was silent: a folder that its user may wr
 (mode 0300, or an inbox made 0733 so that askers cannot list it) cannot be opened, so it cannot be
 synced. Outside Windows that is a failure, not silence: every save into such a folder now ends in
 the error above, with the file in place.
+
+**`keygen` writes the key file in the four steps** (Python; the TypeScript and Go keepers have no
+`keygen`). The secret went straight into the key file and was not synced, so a power cut could
+leave a key file that was empty or cut, and since a key file is never overwritten it stayed so.
+Now the secret is written to a new file beside it (`<key file>.new.<pid>.<random>.<tag>`, made
+0600), synced, linked to the name, and the folder is synced. The link fails when the name is
+taken, so a key file that exists is never replaced, as before; the mode is 0600, as before. When
+the folder sync fails (under the rule above) the new key file is removed and `keygen` raises
+"cannot make a key at ...": nobody had seen the public key, so nothing is left half made.
+Two things this changes: the folder of the key file must allow hard links, as the folder of a log
+already must; and a `keygen` killed between the link and the removal of its own file leaves that
+file, holding the secret with mode 0600, beside the key file.

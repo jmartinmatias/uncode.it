@@ -3,6 +3,7 @@
 sign an approval and a denial, resume, replay, audit, and four ways of tampering, including a
 rewritten log with a forged approval. Then a rule that needs two approvers. The keys are made for the test and deleted with it.
 Run: python3 implementations/nolo/gate_selftest.py"""
+import errno
 import importlib.util
 import json
 import os
@@ -215,6 +216,67 @@ with tempfile.TemporaryDirectory() as tmp:
         fh.write(text.replace('"person:ana", "person:ben", "person:cho" needs 2', '"person:ana" needs 2'))
     code, out = nolo("test", f)
     check("a rule that asks for more approvers than it lists is refused", code == 1 and "needs 2 approvers and lists 1" in out, out)
+
+# ---- the key file is written in the four steps (8 Dec 2026): a new file, synced, linked to the
+# name, the folder synced. Until then the secret went straight into the key file, with no sync.
+# nolo is started with a disk that is watched: each sync is written down, with whether the key
+# file was there at that moment. No check here reads, compares or shows the key.
+WATCHED = r"""
+import os, runpy, stat, sys
+keyfile, trace, code, real = sys.argv[1], sys.argv[2], int(sys.argv[3]), os.fsync
+
+def fsync(fd):
+    st, there = os.fstat(fd), os.path.exists(keyfile)
+    with open(trace, "a") as fh:
+        if stat.S_ISDIR(st.st_mode):
+            fh.write("folder %s\n" % there)
+        else:
+            fh.write("file %s %o %d\n" % (there, stat.S_IMODE(st.st_mode), st.st_size))
+    if code and stat.S_ISDIR(st.st_mode):
+        raise OSError(code, os.strerror(code))
+    return real(fd)
+
+os.fsync = fsync
+sys.argv = sys.argv[4:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def watched_keygen(folder, code=0):
+    keyfile, trace = os.path.join(folder, "ana.key"), os.path.join(folder, "trace")
+    r = subprocess.run([sys.executable, "-c", WATCHED, keyfile, trace, str(code)] + NOLO[1:] + ["keygen", keyfile, "--as", "person:ana"],
+                       capture_output=True, text=True, timeout=60)
+    seen = []
+    if os.path.exists(trace):
+        with open(trace) as fh:
+            seen = fh.read().splitlines()
+        os.remove(trace)
+    return r.returncode, r.stdout + r.stderr, seen, keyfile
+
+
+def key_shape(keyfile):
+    with open(keyfile, "rb") as fh:
+        raw = fh.read()
+    return len(raw) == 65 and raw.endswith(b"\n") and all(c in b"0123456789abcdef" for c in raw[:64])
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    code, out, seen, keyfile = watched_keygen(tmp)
+    check("keygen syncs a new file of mode 600 holding the whole key before the key file is there, then the folder",
+          code == 0 and seen == ["file False 600 65", "folder True"], f"{code} {seen}")
+    check("the key file is whole, of mode 600, and alone in its folder",
+          key_shape(keyfile) and oct(os.stat(keyfile).st_mode)[-3:] == "600" and os.listdir(tmp) == ["ana.key"], str(os.listdir(tmp)))
+    before = os.stat(keyfile).st_ino, os.stat(keyfile).st_mtime_ns
+    code, out, seen, keyfile = watched_keygen(tmp)
+    check("a key file that exists is never replaced", code == 1 and "never overwritten" in out and seen == []
+          and (os.stat(keyfile).st_ino, os.stat(keyfile).st_mtime_ns) == before and os.listdir(tmp) == ["ana.key"], out)
+
+with tempfile.TemporaryDirectory() as tmp:
+    code, out, seen, keyfile = watched_keygen(tmp, errno.EIO)
+    check("when the folder sync fails no key is made, and nothing is left", code == 1 and "cannot make a key" in out
+          and "the key file was removed" in out and "Traceback" not in out and os.listdir(tmp) == [], out + str(os.listdir(tmp)))
+    code, out, seen, keyfile = watched_keygen(tmp, errno.EINVAL)
+    check("a system that cannot sync a folder is passed in silence", code == 0 and key_shape(keyfile) and os.listdir(tmp) == ["ana.key"], str(code))
 
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)

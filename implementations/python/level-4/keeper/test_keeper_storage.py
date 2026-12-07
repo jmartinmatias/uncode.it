@@ -250,3 +250,111 @@ def test_an_outcome_that_is_not_known_to_survive_is_said_so(tmp_path, monkeypatc
         assert _in_place(err) and "the effect ran and its outcome is in the log" in str(err.value)
         assert "not recorded" not in str(err.value)
     assert ran == [1] and k.find(log, GATED, rid)["status"] == "done"
+
+
+# ---- the key file is written in the four steps (8 Dec 2026) ----
+# No check here compares or shows the key: each looks at lengths, modes and names, and hands
+# pytest a plain True or False, so a failure prints no key material.
+def _key_shape(keyfile):
+    """True when the key file holds 64 hex characters and a newline, and nothing else."""
+    with open(keyfile, "rb") as fh:
+        raw = fh.read()
+    return len(raw) == 65 and raw.endswith(b"\n") and all(c in b"0123456789abcdef" for c in raw[:64])
+
+
+def test_keygen_writes_the_key_to_a_new_file_syncs_it_and_links_it_to_the_name(tmp_path, monkeypatch):
+    """Until 8 Dec 2026 the secret went straight into the key file, with no sync."""
+    keyfile, seen, real = str(tmp_path / "ana.key"), [], os.fsync
+
+    def fsync(fd):
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            seen.append(("folder", os.path.exists(keyfile), sorted(os.listdir(tmp_path)) == ["ana.key"]))
+        else:
+            names = os.listdir(tmp_path)
+            mine = len(names) == 1 and names[0].startswith("ana.key.new.") and os.stat(tmp_path / names[0]).st_ino == st.st_ino
+            seen.append(("file", os.path.exists(keyfile), mine, stat.S_IMODE(st.st_mode) == 0o600, st.st_size == 65))
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    public = k.keygen(keyfile)
+    # the file synced was a new one of 0600 holding the whole key, with no key file yet; then the
+    # folder, with the key file there and the new file gone
+    assert seen == [("file", False, True, True, True), ("folder", True, True)]
+    assert len(public) == 64 and _key_shape(keyfile) and stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
+    assert os.stat(keyfile).st_nlink == 1
+    same = k.gate._signature.public_key(k.read_key(keyfile)) == public
+    assert same
+
+
+def test_keygen_never_replaces_a_key_file_also_one_that_appears_while_it_writes(tmp_path, monkeypatch):
+    keyfile, real = str(tmp_path / "ana.key"), os.link
+
+    def link(src, dst):
+        with open(dst, "w") as fh:  # another keygen got there first
+            fh.write("theirs\n")
+        return real(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(k.os, "link", link)
+        with pytest.raises(FileExistsError):
+            k.keygen(keyfile)
+    with open(keyfile) as fh:
+        theirs = fh.read() == "theirs\n"
+    assert theirs and os.listdir(tmp_path) == ["ana.key"]
+    with pytest.raises(k.KeeperError, match="never overwritten"):
+        k.keygen(keyfile)
+    with open(keyfile) as fh:
+        theirs = fh.read() == "theirs\n"
+    assert theirs and os.listdir(tmp_path) == ["ana.key"]
+
+
+def test_keygen_makes_no_key_when_the_folder_sync_fails(tmp_path, monkeypatch):
+    keyfile = str(tmp_path / "ana.key")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError, match="cannot make a key at .*could not be synced .*the key file was removed"):
+            k.keygen(keyfile)
+        assert os.listdir(tmp_path) == []  # nobody saw the public key: nothing is left half made
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EINVAL)  # a system that cannot sync a folder: silence
+        made = len(k.keygen(keyfile)) == 64
+    assert made and _key_shape(keyfile) and os.listdir(tmp_path) == ["ana.key"]
+
+
+def test_keygen_killed_at_any_step_leaves_a_whole_key_file_or_none(tmp_path):
+    """A real child runs keygen and kills itself: before the new file is synced, after it, after
+    the link (before the folder is synced), after the folder is synced. The key file is then
+    missing or whole, never empty and never cut."""
+    child = r"""
+import importlib.util, os, signal, stat, sys
+spec = importlib.util.spec_from_file_location("keeper_child", sys.argv[1])
+k = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k)
+moment, real = int(sys.argv[3]), os.fsync
+
+def fsync(fd):
+    at = 2 if stat.S_ISDIR(os.fstat(fd).st_mode) else 0
+    if moment == at:
+        os.kill(os.getpid(), signal.SIGKILL)
+    real(fd)
+    if moment == at + 1:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+k.os.fsync = fsync
+k.keygen(sys.argv[2])
+"""
+    for moment in (0, 1, 2, 3):
+        folder = tmp_path / str(moment)
+        folder.mkdir()
+        keyfile = str(folder / "ana.key")
+        done = subprocess.run([sys.executable, "-B", "-c", child, os.path.join(HERE, "__init__.py"), keyfile, str(moment)],
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == -signal.SIGKILL and done.stdout == "" and done.stderr == ""
+        there = os.path.exists(keyfile)
+        assert there == (moment >= 2)
+        if there:
+            assert _key_shape(keyfile) and stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
+        left = [n for n in os.listdir(folder) if n != "ana.key"]
+        # a keygen killed before it removed its own file leaves it, 0600; it is never the key file
+        assert len(left) <= 1 and all(n.startswith("ana.key.new.") and stat.S_IMODE(os.stat(folder / n).st_mode) == 0o600 for n in left)

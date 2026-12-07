@@ -621,9 +621,35 @@ def cmd_keygen(path, who):
     if os.path.exists(path):
         raise LunnaError(f"{path} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(secret + "\n")
+    # (8 Dec 2026: the key was written straight into the key file and not synced, so a power cut
+    # could leave a key file that was empty or cut. Now the four steps of a save: a new file,
+    # readable by its owner only from the moment it is made, synced, then linked to the name,
+    # which fails when the name is taken and so never replaces a key, then the folder synced.)
+    mine = f"{path}.new.{os.getpid()}.{os.urandom(4).hex()}"
+    try:
+        fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(secret + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(mine, path)
+    except FileExistsError:
+        raise LunnaError(f"{path} exists; a key file is never overwritten") from None
+    finally:
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
+    try:
+        sync_dir(os.path.dirname(os.path.abspath(path)))
+    except OSError as err:
+        # Nobody has seen the public key yet: the key is taken back, so nothing is left half made.
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise LunnaError(f"cannot make a key at {path}: its folder could not be synced ({err.strerror or err}); "
+                         "the key file was removed") from None
     public = gate._signature.public_key(secret)
     return {"ok": True, "keyfile": path, "public_key": public, "declare": f'key {quote(who or "person:<name>")} = "{public}"'}
 
