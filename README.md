@@ -1,23 +1,70 @@
 # uncode.it
 
-98 small building blocks of software ("bricks"), each written once as a specification and then
-built in TypeScript, Python, Go, Rust, a small checked language (lunna) and as a plain-language
-pattern. The rules of 97 of them are proved in Lean on a model, and the code is tested against
-those rules. Every fault found on the way is on record.
+Imagine it is three in the morning and a program you wrote is awake. It reads a request, decides
+an invoice should be paid, and pays it. Then the machine restarts, the program wakes up again,
+reads the same request, and pays it a second time.
 
-The part with the most use is a column of nine bricks for programs that act on their own: an
-agent's tool call is allowed by a rule, approved by a person where the rule says so, done at most
-once, and written to a log that anyone can check again without trusting the machine that wrote it.
+In the morning you have three questions. Who said it could do that? Did it happen once or twice?
+And can anyone find out without taking the program's word for it? The uncomfortable part is that
+most software cannot answer any of the three. The program was tested, and it passed. The tests
+never asked.
 
-## Where it stands (7 Dec 2026)
+This repository is an attempt to ask first. It holds 98 small pieces of software, called bricks,
+and for each one the rules were written down before the code: what must always be true, what must
+never happen. The rules of 97 of them are then proved in Lean, a language in which a proof is
+checked by a machine and a wrong one does not compile. The code, in five languages, is tested
+against those rules. And every time the code or the rules turned out to be wrong, which was often,
+the fault went on a list that anyone can read.
 
-- **What you can use today:** 98 bricks from a checkout. The TypeScript package holds levels 0 and 1, the Python package levels 0 to 5; both are built locally. Nothing is on npm, PyPI or a Go proxy. [catalog/using.md](catalog/using.md) has the steps per language.
+What follows is that story in order: the idea, what "proved" can honestly mean, what went wrong on
+the way, where it leads, how to try it, and what is still not done.
+
+## 1. The idea: the rule comes before the code
+
+Take the smallest brick that matters to the three questions, a chain. Each record in a log carries
+a stamp worked out from the record before it. Change one old record and every stamp after it is
+wrong. The rule is one sentence: a chain that verifies has not been edited. That sentence is
+written in the brick's specification, proved in Lean, and only then built.
+
+Every brick is made the same way, once as a specification and then in six forms:
+
+- TypeScript, Python and Go, which are working code;
+- Rust and a small checked language called lunna, which are models of the rules: files, clocks and
+  the network are handed to them as values;
+- a pattern in plain language, for a person or a model to think with.
+
+Small bricks are stacked into larger ones. That is the whole method, and the rest of this page is
+about how far it holds.
+
+## 2. What "proved" means here, exactly
+
+It would be easy to say the software is proved correct. It is not, and the difference matters.
+
 - **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1406 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 43 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (45 scripts in the test suite). The other 55 bricks, most of them at levels 0 to 2, are held by tests written by hand.
-- **What the review found:** 663 faults listed in `BUGS.md`: 307 failed the spec as it stood, 277 were choices where the spec was silent, 33 were wrong statements in the specs, 46 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
-- **Who has used it:** the gate runs in one of the author's own projects and under every tool call of a nolo agent. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
 
-## What it is for
+So there are three strengths of claim on this page, and each sentence uses the one it has earned:
+proved in Lean on a model, compared with the Lean definition on random cases, or tested by hand.
+
+## 3. What went wrong on the way
+
+Here is the number that makes the case for the method, and it is not a flattering one.
+
+- **What the review found:** 663 faults listed in `BUGS.md`: 307 failed the spec as it stood, 277 were choices where the spec was silent, 33 were wrong statements in the specs, 46 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+
+About one fault in twenty was in the rules themselves, a sentence in a specification that was
+simply false. Some of those came to light when a proof would not go through. Many of the rest were places where two
+languages had quietly made different choices and nobody had noticed, because each passed its own
+tests. Each row in `BUGS.md` says what was wrong, in which languages, what kind of fault it was and
+how it was found.
+
+## 4. Where it leads: a program that can answer the three questions
+
+Nine of the bricks stand in one column: hash, valid-text, chain, signature, record, gate, keeper,
+toolbox, kept-machine. Together they give a program that acts on its own a way to answer the
+morning's questions. A tool call is allowed by a rule. Where the rule says so, a person other than
+the asker approves it. It is done at most once, across crashes and restarts. And it is written to
+a log that anyone can check again without trusting the machine that wrote it.
 
 | If you build | Use | Read |
 |---|---|---|
@@ -29,7 +76,7 @@ once, and written to a log that anyone can check again without trusting the mach
 [catalog/use-cases.md](catalog/use-cases.md) gives each case with what is proved, what is only
 tested and where it stops, and the order to adopt them in.
 
-## Try it
+## 5. Try it
 
 ```bash
 git clone https://github.com/jmartinmatias/uncode.it.git
@@ -63,27 +110,9 @@ To check a log that some keeper wrote, with nothing but the log and its rules:
 verify/verify.sh <log.json> <rules.json> --head <the last stamp you expect>
 ```
 
-## The catalog
+## 6. The whole shelf
 
-Every brick has a numbered sheet in [`catalog/`](catalog/README.md): what it does, when it was
-introduced, the rules proved about it with the theorem names, the forms it exists in, whether it is
-compared with its Lean definition, what it is built from and what is built on it, and the faults
-found in it. The sheets and indexes are written from the repository by
-`scripts/build_catalog.py`, so they cannot drift from the code without the suite failing.
-
-| Page | What it answers |
-|---|---|
-| [index.md](catalog/index.md) | every brick on one line, by number |
-| [by-level.md](catalog/by-level.md), [by-family.md](catalog/by-family.md), [by-date.md](catalog/by-date.md) | the same bricks by level, by what they are for, by when they came |
-| [lineage.md](catalog/lineage.md) | what each brick imports and what imports it |
-| [use-cases.md](catalog/use-cases.md) | what to build with it, agentic systems first |
-| [improving.md](catalog/improving.md), [gaps.md](catalog/gaps.md) | the open work, in order of worth, and the lists a program can work out |
-| [cross-pollination.md](catalog/cross-pollination.md) | ideas that moved from one brick to others, and moves not yet made |
-| [contributing.md](catalog/contributing.md) | how to fix a fault, add a brick or add a language |
-| [using.md](catalog/using.md) | import a brick from each language |
-| [what-proved-means.md](catalog/what-proved-means.md) | exactly what is and is not shown |
-
-## The levels
+The column of nine is the part with the most use. The shelf it stands on is larger.
 
 Each level is built on the ones below it. Below level 0 there is no library code, only what the
 code stands on; `specs/LEVELS.md` describes all of it.
@@ -128,7 +157,31 @@ effects. Reasoning is each brick as a pattern in plain language, for a person or
 with (`implementations/reasoning/`). nolo (`implementations/nolo/`) is a small agent language
 whose every effect goes through the gate.
 
-## How it is checked
+## 7. The catalog
+
+Every brick has a numbered sheet in [`catalog/`](catalog/README.md): what it does, when it was
+introduced, the rules proved about it with the theorem names, the forms it exists in, whether it is
+compared with its Lean definition, what it is built from and what is built on it, and the faults
+found in it. The sheets and indexes are written from the repository by
+`scripts/build_catalog.py`, so they cannot drift from the code without the suite failing.
+
+| Page | What it answers |
+|---|---|
+| [index.md](catalog/index.md) | every brick on one line, by number |
+| [by-level.md](catalog/by-level.md), [by-family.md](catalog/by-family.md), [by-date.md](catalog/by-date.md) | the same bricks by level, by what they are for, by when they came |
+| [lineage.md](catalog/lineage.md) | what each brick imports and what imports it |
+| [use-cases.md](catalog/use-cases.md) | what to build with it, agentic systems first |
+| [improving.md](catalog/improving.md), [gaps.md](catalog/gaps.md) | the open work, in order of worth, and the lists a program can work out |
+| [cross-pollination.md](catalog/cross-pollination.md) | ideas that moved from one brick to others, and moves not yet made |
+| [contributing.md](catalog/contributing.md) | how to fix a fault, add a brick or add a language |
+| [using.md](catalog/using.md) | import a brick from each language |
+| [what-proved-means.md](catalog/what-proved-means.md) | exactly what is and is not shown |
+
+## 8. How it is checked, every time
+
+A claim on this page is only worth something if it is still true next month. So the numbers above
+are not typed in and hoped for: the test suite counts the files and fails when this page disagrees
+with them.
 
 ```bash
 npm ci
@@ -155,9 +208,16 @@ The lean group fails on a skipped proof, an added axiom, a theorem that rests on
 Lean's three standard axioms, or a count in the documents that differs from the files. The readme
 group holds the numbers on this page to the files and the catalog to the repository.
 
-## Open work
+## 9. Who has used it
 
-The five that matter most to a user, from [catalog/improving.md](catalog/improving.md):
+The gate runs in one of the author's own projects and under every tool call of a nolo agent. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
+
+As of 7 Dec 2026 you can use 98 bricks from a checkout. The TypeScript package holds levels 0 and 1, the Python package levels 0 to 5; both are built locally. Nothing is on npm, PyPI or a Go proxy. [catalog/using.md](catalog/using.md) has the steps per language.
+
+## 10. What is not done
+
+A page that lists only what works would be the kind of page this project exists to distrust. The
+five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
 2. 55 bricks have no comparison with their Lean definition, and no proof reads the code of any.
