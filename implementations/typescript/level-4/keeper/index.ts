@@ -327,7 +327,33 @@ export function load(path: string, rolled = false): Chain {
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
-const whole = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x);
+
+// A count as it is written. The limit of a file, and the number of the file and the count of
+// records in a carry record, are whole numbers as written: 2, not 2.0 and not 2e0. The Python and
+// Go keepers refuse the other spellings, the stamps do not tell them apart, and JavaScript reads
+// both as the same number: so the text of the file is asked. Which names were written with a
+// fraction or an exponent is kept here, by the object that holds them.
+const COUNTS = ['limit', 'file', 'records'];
+const notWhole = new WeakMap<object, Set<string>>();
+// No number with a fraction or an exponent anywhere in the text: the usual file, read the fast way.
+const HAS_FRACTION = /[0-9]\.[0-9]|[0-9][eE][+-]?[0-9]+(?:[\s,}\]]|$)/;
+type Reviver = (this: unknown, key: string, value: unknown, context?: { source?: string }) => unknown;
+
+/** JSON.parse, which also remembers the counts that were not written as whole numbers. */
+export function parse(text: string): unknown {
+  if (!HAS_FRACTION.test(text)) return JSON.parse(text);
+  return (JSON.parse as (text: string, reviver: Reviver) => unknown)(text, function (key, value, context) {
+    if (typeof value === 'number' && COUNTS.includes(key) && typeof context?.source === 'string' && !/^-?[0-9]+$/.test(context.source) && typeof this === 'object' && this !== null) {
+      if (!notWhole.has(this)) notWhole.set(this, new Set());
+      notWhole.get(this)!.add(key);
+    }
+    return value;
+  });
+}
+
+/** Whether holder[key] is a whole number, and was written as one in the file parse read it from. */
+export const whole = (holder: Record<string, unknown>, key: string): boolean =>
+  typeof holder[key] === 'number' && Number.isInteger(holder[key]) && !notWhole.get(holder)?.has(key);
 
 /** What the keeper adds to the gate's part of a carry record. */
 interface Carry extends gate.CarryState { kind: 'carry'; file: number; from: string; records: number; slips: string[] }
@@ -335,7 +361,7 @@ interface Carry extends gate.CarryState { kind: 'carry'; file: number; from: str
 /** Whether the detail of a carry record has the keeper's own fields; the gate judges the rest. */
 function carryOk(d: Record<string, unknown>): boolean {
   const taken = d.slips;
-  return whole(d.file) && d.file >= 1 && gate.isId(d.from) && whole(d.records) && d.records >= d.file
+  return whole(d, 'file') && (d.file as number) >= 1 && gate.isId(d.from) && whole(d, 'records') && (d.records as number) >= (d.file as number)
     && Array.isArray(d.open) && d.open.every(isObject) && isObject(d.finished)
     && Array.isArray(taken) && taken.every(gate.isId) && taken.every((x, i) => i === 0 || taken[i - 1] < x);
 }
@@ -349,13 +375,13 @@ const carriedBy = (log: Chain): Carry | null => gate.carried(log) as Carry | nul
 function readFile(path: string): { log: Chain; limit: number | null } {
   let log: Chain, stored: string, rolled: boolean, limit: number | null;
   try {
-    const got: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    const got: unknown = parse(readFileSync(path, 'utf8'));
     if (!isObject(got)) throw new Error('shape');
     rolled = Object.prototype.hasOwnProperty.call(got, 'rolled');
     if (rolled === Object.prototype.hasOwnProperty.call(got, 'log')) throw new Error('shape');
     const links = got[rolled ? 'rolled' : 'log'];
     if (!Array.isArray(links) || typeof got.head !== 'string') throw new Error('shape');
-    if (got.limit !== undefined && got.limit !== null && !limitOk(got.limit)) throw new Error('limit');
+    if (got.limit !== undefined && got.limit !== null && !(limitOk(got.limit) && whole(got, 'limit'))) throw new Error('limit');
     log = links;
     stored = got.head;
     limit = (got.limit as number | null | undefined) ?? null;

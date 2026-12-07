@@ -9,6 +9,7 @@ import { hostname } from 'node:os';
 import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
 import { start as gateStart } from '../../level-3/gate/index';
+import { rolloverCases } from './rollover.cases';
 
 let passed = 0;
 let failed = 0;
@@ -1071,7 +1072,10 @@ async function storageKills(): Promise<void> {
   });
 }
 
-asyncEffects().then(asyncFaults).then(storageKills).then(() => {
+// A log in several files (7 Dec 2026): the cases are in rollover.cases.ts, and run here.
+const rollover = async (): Promise<void> => { const r = await rolloverCases(); passed += r.passed; failed += r.failed; };
+
+asyncEffects().then(asyncFaults).then(storageKills).then(rollover).then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);
 });

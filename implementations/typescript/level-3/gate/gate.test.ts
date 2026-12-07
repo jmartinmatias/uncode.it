@@ -1,7 +1,7 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, Rules } from './index';
+import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, carried, carryState, Rules } from './index';
 import { hash } from '../../level-0/hash/index';
 import { sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
@@ -200,6 +200,45 @@ test('a rule that cannot be read is refused, not guessed at', () => [1, 'true', 
   const refused = (r: unknown) => { try { request(r as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z'); return false; } catch (e) { return String(e).includes('rule is not well formed'); } };
   return refused({ x: { approval: odd, approvers: ['person:ana'] } }) && refused({ x: { approval: false, check: odd } });
 }));
+
+// 7 Dec 2026: a log that starts with a carry record (specs/level-3/gate/SPEC.md). The keeper writes
+// one as the first record of a file that goes on from another; the gate takes its state from it.
+const A6 = request(RULES, A5, BOT, 'close account 7', 'delete-account', '2026-11-22T10:05:02Z');
+const OPENED = head(A6);
+const CARRY = make('keeper', 'carry', 'carry', '2026-11-22T10:05:02Z', { kind: 'carry', ...carryState(RULES, A6) });
+const K1 = add([], CARRY);
+test('a carry record holds the open requests in full and the finished ones by id, under rule and ending', () => {
+  const state = carryState(RULES, A6);
+  return JSON.stringify(state.finished) === JSON.stringify({ 'refunds-under-50': { done: [SMALL] }, 'refunds-over-50': { done: [BIG] } })
+    && JSON.stringify(state.open) === JSON.stringify(requests(RULES, A6).slice(2)) && state.open[0].id === OPENED
+    && carried(K1) !== null && carried(A6) === null && carried([]) === null;
+});
+test('a log that starts with a carry record is replayed from it', () => {
+  const K2 = approve(RULES, K1, 'person:zoe', OPENED, T);
+  const K3 = start(RULES, K2, OPENED, T);
+  return is(audit(RULES, K1), -1, '') && status(RULES, K1, OPENED) === 'waiting' && status(RULES, K1, BIG) === 'done' && status(RULES, K1, 'f'.repeat(64)) === 'unknown'
+    && JSON.stringify(requests(RULES, K1)) === JSON.stringify(requests(RULES, A6).slice(2))
+    && why(() => approve(RULES, K1, BOT, OPENED, T)) === 'gate: self approval'
+    && status(RULES, K3, OPENED) === 'started' && why(() => start(RULES, K3, OPENED, T)) === 'gate: not allowed'
+    && JSON.stringify(carryState(RULES, done(RULES, K3, OPENED, T)).finished) === JSON.stringify({ 'refunds-under-50': { done: [SMALL] }, 'refunds-over-50': { done: [BIG] }, 'delete-account': { done: [OPENED] } });
+});
+test('a record on a request that finished before the carry record is refused as with the whole history', () =>
+  why(() => start(RULES, K1, BIG, T)) === why(() => start(RULES, A6, BIG, T)) && why(() => start(RULES, K1, BIG, T)) === 'gate: not allowed'
+  && why(() => done(RULES, K1, SMALL, T)) === 'gate: not allowed' && why(() => fail(RULES, K1, BIG, T, 'x')) === 'gate: not started'
+  && why(() => approve(RULES, K1, 'person:ana', BIG, T)) === why(() => approve(RULES, A6, 'person:ana', BIG, T))
+  && why(() => approve(RULES, K1, 'person:ana', SMALL, T)) === 'gate: no approval needed'
+  && is(audit(RULES, slip(K1, BOT, 'start', T, { kind: 'start', ref: BIG })), 1, 'not allowed'));
+test('a carry record that is not first, or not well formed, is refused', () => {
+  const odd = (change: (d: { open: Record<string, unknown>[]; finished: Record<string, Record<string, string[]>> }) => void, who = 'keeper'): boolean => {
+    const r = JSON.parse(JSON.stringify(CARRY));
+    change(r.detail); r.who = who;
+    return is(audit(RULES, add([], r)), 0, 'carry record is not well formed');
+  };
+  return is(audit(RULES, add(K1, CARRY)), 1, 'not a gate record') && is(audit(RULES, add(A6, CARRY)), 6, 'not a gate record')
+    && odd(() => undefined, 'agent:a') && odd((d) => { d.open.push({ ...d.open[0] }); }) && odd((d) => { d.open[0].status = 'done'; })
+    && odd((d) => { d.finished['delete-account'] = { done: [OPENED] }; }) && odd((d) => { d.finished['refunds-over-50'].done.push(BIG); })
+    && odd((d) => { d.finished['refunds-over-50'] = { lost: [BIG] }; }) && odd((d) => { delete d.open[0].data; }) && odd((d) => { d.open[0].id = 'abc'; });
+});
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);
