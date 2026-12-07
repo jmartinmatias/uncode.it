@@ -5,50 +5,63 @@ an invoice should be paid, and pays it. Then the machine restarts, the program w
 reads the same request, and pays it a second time.
 
 In the morning you have three questions. Who said it could do that? Did it happen once or twice?
-And can anyone find out without taking the program's word for it? The uncomfortable part is that
-most software cannot answer any of the three. The program was tested, and it passed. The tests
-never asked.
+And can anyone find out without taking the program's word for it?
 
-This repository is an attempt to ask first. It holds 98 small pieces of software, called bricks,
-and for each one the rules were written down before the code: what must always be true, what must
-never happen. The rules of 97 of them are then proved in Lean, a language in which a proof is
-checked by a machine and a wrong one does not compile. The code, in five languages, is tested
-against those rules. And every time the code or the rules turned out to be wrong, which was often,
-the fault went on a list that anyone can read.
+Here is the uncomfortable part. Most software cannot answer any of the three. The program was
+tested, and it passed. The tests never asked.
 
-What follows is that story in order: the idea, what "proved" can honestly mean, what went wrong on
-the way, where it leads, how to try it, and what is still not done.
+This repository is an attempt to ask first. It holds 98 small pieces of software, called bricks.
+For each one, the rules were written down before the code: what must always be true, what must
+never happen. Then a machine checked that the rules hold together, the code was tested against
+them in five languages, and every mistake found on the way, and there were many, went on a list
+that anyone can read.
+
+If you are a person, read on in order; it is a short story with a few tables at the end. If you
+are an AI agent, or you are building one, section 6 is written for you.
 
 ## 1. The idea: the rule comes before the code
 
-Take the smallest brick that matters to the three questions, a chain. Each record in a log carries
-a stamp worked out from the record before it. Change one old record and every stamp after it is
-wrong. The rule is one sentence: a chain that verifies has not been edited. That sentence is
-written in the brick's specification, proved in Lean, and only then built.
+Think of a ledger where every line is sealed with wax, and each seal is pressed from the line
+above it. Scratch out one old line and its seal no longer fits, nor does any seal below it. You
+cannot change the past quietly.
 
-Every brick is made the same way, once as a specification and then in six forms:
+That is the brick called chain. Its rule is one sentence: a chain that verifies has not been
+edited. The sentence was written first, in the brick's specification. Then it was proved. Only then
+was the code built.
+
+Every brick is made that way, once as a rule and then in six forms:
 
 - TypeScript, Python and Go, which are working code;
 - Rust and a small checked language called lunna, which are models of the rules: files, clocks and
   the network are handed to them as values;
 - a pattern in plain language, for a person or a model to think with.
 
-Small bricks are stacked into larger ones. That is the whole method, and the rest of this page is
-about how far it holds.
+Small bricks are stacked into larger ones. That is the whole method. The rest of this page is about
+how far it holds.
 
 ## 2. What "proved" means here, exactly
 
-It would be easy to say the software is proved correct. It is not, and the difference matters.
+How does a mathematician know a proof is right? For centuries the answer was: other mathematicians
+read it and could not find a hole. That works until the proof is too long for anyone to hold in
+their head. So some of them now do something stricter. They write the proof in a language a
+machine can check, line by line, and the machine refuses anything that does not follow. Lean is
+such a language. A wrong proof in Lean does not compile.
 
-- **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1494 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
+
+- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1494 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
-One assumption sits under every sentence about a log that cannot be changed unnoticed: the proofs
-assume a seal that never gives the same value twice. SHA-256 is not that; it is only believed
-that nobody can find two inputs that collide. Read each such sentence as "unless a collision was
-found".
+In plain words: the machine has checked the rules. It has not read the code. The code is held to
+the rules by tests, and for most bricks by running it side by side with the proved definition and
+demanding the same answer.
 
-So there are three strengths of claim on this page, and each sentence uses the one it has earned:
+One more caveat, about the wax seals. The proofs assume a seal that never comes out the same for
+two different lines. The real seal, SHA-256, is not that; it is only believed that nobody can find
+two inputs that collide. So read every sentence here about a log that cannot be changed unnoticed
+as "unless a collision was found".
+
+That gives three strengths of claim, and each sentence on this page uses the one it has earned:
 proved in Lean on a model, compared with the Lean definition on random cases, or tested by hand.
 
 ## 3. What went wrong on the way
@@ -57,20 +70,24 @@ Here is the number that makes the case for the method, and it is not a flatterin
 
 - **What the review found:** 693 faults listed in `BUGS.md`: 314 failed the spec as it stood, 282 were choices where the spec was silent, 39 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
-About one fault in twenty was in the rules themselves, a sentence in a specification that was
-simply false. Some of those came to light when a proof would not go through. Many of the rest were places where two
-languages had quietly made different choices and nobody had noticed, because each passed its own
-tests. Each row in `BUGS.md` says what was wrong, in which languages, what kind of fault it was and
-how it was found.
+Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
+specification that was simply false, and some of those only came to light when a proof would not go
+through. Many of the rest were places where two languages had quietly made different choices, and
+nobody had noticed, because each passed its own tests.
+
+Every one of those programs had passed. That is the point. Each row in `BUGS.md` says what was
+wrong, in which languages, what kind of fault it was and how it was found.
 
 ## 4. Where it leads: a program that can answer the three questions
 
 Nine of the bricks stand in one column: hash, valid-text, chain, signature, record, gate, keeper,
-toolbox, kept-machine. Together they give a program that acts on its own a way to answer the
-morning's questions. A tool call is allowed by a rule. Where the rule says so, a person other than
+toolbox, kept-machine. Stacked, they give a program that acts on its own a way to answer the
+morning's questions. An action is allowed by a rule. Where the rule says so, a person other than
 the asker approves it. The start is noted before the act, and by default a request found started
-after a crash is never acted on again: a person looks at it. And it is written to
-a log that anyone can check again without trusting the machine that wrote it.
+after a crash is never acted on again: a person looks at it. And all of it is written to a log
+that anyone can check again without trusting the machine that wrote it.
+
+Four situations where that is useful today:
 
 **1. An agent that pays, sends or publishes.**
 An agent decides at three in the morning to pay an invoice. With the toolbox, the payment tool runs
@@ -109,6 +126,8 @@ tested and where it stops, and the order to adopt them in.
 
 ## 5. Try it
 
+Nothing here is on npm or PyPI yet, so you start from a copy of the repository.
+
 ```bash
 git clone https://github.com/jmartinmatias/uncode.it.git
 ```
@@ -141,7 +160,77 @@ To check a log that some keeper wrote, with nothing but the log and its rules:
 verify/verify.sh <log.json> <rules.json> --head <the last stamp you expect>
 ```
 
-## 6. The whole shelf
+## 6. If you are an AI agent, or you are building one
+
+This section is written to you, the agent, in the order you will need it.
+
+**What this is.** A library of 98 small parts with written rules. The parts that concern you most
+put a checkpoint between your decision to act and the act itself, and keep a log of both that a
+third party can check.
+
+**When to reach for it.**
+
+| You are about to | Use | Why |
+|---|---|---|
+| call a tool that changes something outside (pay, send, publish, delete) | toolbox | the call runs only if a rule allows it, and is not repeated by itself after a crash |
+| run a job of several steps that may be killed | kept-machine | you find your place again from the log |
+| show someone later what you did | `verify/verify.sh` | they check the log without your code or your word |
+| call a model or an API that may fail | retry, timeout, fallback, circuit-breaker | stated behaviour, no log needed |
+
+**How to use the toolbox.** Wrap each tool once. Then never call the tool directly; call it through
+the box.
+
+```python
+from uncode import keeper
+from uncode.toolbox import toolbox
+
+rules = {
+    "free":  {"approval": False},
+    "money": {"approval": True, "approvers": ["person:ana"]},
+}
+keeper.init("log.json")
+box = toolbox("log.json", rules, "agent:a", {
+    "read_rate":  {"fn": read_rate,  "rule": "free"},
+    "send_money": {"fn": send_money, "rule": "money"},
+})
+
+box.call("read_rate", {}, key="step-1")                           # status: done
+box.call("send_money", {"to": "bob", "amount": 10}, key="step-2")  # status: waiting
+```
+
+A tool is a function of one argument, the `args`, which must be plain data. The `key` names the
+step: after a restart, make the same call with the same key and you get the same request back, not
+a second one. `waiting` means a person has to approve; that is done outside you, with
+`keeper.answer(path, rules, "approve", request_id, "person:ana")`, and then the same call runs the
+tool. `box.stuck()` lists calls that were started and never finished. Do not run those again; hand
+them to a person.
+
+Without the installed package, load a brick from the checkout:
+`sys.path.insert(0, "<checkout>/implementations/python")`, then `from bricks import brick` and
+`brick(5, "toolbox")`. [catalog/using.md](catalog/using.md) has TypeScript, Go and the others.
+
+**What you must not do.**
+
+- Do not approve your own request, and do not hold an approver's secret key. With `keys` in a rule,
+  approvals are signed and the log shows who gave them; without keys an approver's name is only a
+  name.
+- Do not give a tool several tries or declare it repeatable unless a second run is harmless. Reading
+  a rate is. Sending money is not.
+- Do not say the action happened once in the world because the log says `done`. The log records
+  what was asked, allowed and noted. The bank's receipt says what happened at the bank.
+- Do not say the code is proved. The rules are proved on models; the code is tested against them.
+
+**What it cannot stop.** If you hold the credentials for a tool, nothing here physically prevents
+you from calling it around the box. The log would not show that call. Closing that gap, by keeping
+the credentials where only the gate can reach them, is planned and not built
+([LEAN-FOR-AGENTS.md](LEAN-FOR-AGENTS.md)).
+
+**If you change this repository.** A fix comes with a test that shows the fault in every language
+that has it, and a row in `BUGS.md`. Run `scripts/test_all.sh` and read its last lines: a group
+marked SKIP did not run. Each brick has a sheet in `catalog/bricks/` with its interface and rules,
+and a plain-language pattern in `implementations/reasoning/` that you can read as a prompt.
+
+## 7. The whole shelf
 
 The column of nine is the part with the most use. The shelf it stands on is larger.
 
@@ -163,9 +252,9 @@ code stands on; `specs/LEVELS.md` describes all of it.
 | 9 | 3 | philosopher, synthesizer, transcender: questioning the model |
 | 10 | 3 | mirror, empathy, narrative: a model of the system, its users and its story |
 
-Levels 0 to 5 are the library. Levels 6 to 10 are a worked study of a system that describes and
-changes itself: specified, built, proved on models and compared like the rest, and used by nobody
-yet.
+Levels 0 to 5 are the library. Levels 6 to 10 are an experiment: what would it take for a system to
+describe and change itself? They are specified, built, proved on models and compared like the rest,
+and used by nobody yet.
 
 | Metric | Value |
 |--------|-------|
@@ -188,13 +277,13 @@ effects. Reasoning is each brick as a pattern in plain language, for a person or
 with (`implementations/reasoning/`). nolo (`implementations/nolo/`) is a small agent language
 whose every effect goes through the gate.
 
-## 7. The catalog
+## 8. The catalog
 
 Every brick has a numbered sheet in [`catalog/`](catalog/README.md): what it does, when it was
 introduced, the rules proved about it with the theorem names, the forms it exists in, whether it is
 compared with its Lean definition, what it is built from and what is built on it, and the faults
-found in it. The sheets and indexes are written from the repository by
-`scripts/build_catalog.py`, so they cannot drift from the code without the suite failing.
+found in it. Nobody types those sheets. `scripts/build_catalog.py` writes them from the repository,
+so they cannot drift from the code without the suite failing.
 
 | Page | What it answers |
 |---|---|
@@ -208,7 +297,7 @@ found in it. The sheets and indexes are written from the repository by
 | [using.md](catalog/using.md) | import a brick from each language |
 | [what-proved-means.md](catalog/what-proved-means.md) | exactly what is and is not shown |
 
-## 8. How it is checked, every time
+## 9. How it is checked, every time
 
 A claim on this page is only worth something if it is still true next month. So the numbers above
 are not typed in and hoped for: the test suite counts the files and fails when this page disagrees
@@ -239,20 +328,20 @@ The lean group fails on a skipped proof, an added axiom, a theorem that rests on
 Lean's three standard axioms, or a count in the documents that differs from the files. The readme
 group holds the numbers on this page to the files and the catalog to the repository.
 
-## 9. Who has used it
+## 10. Who has used it
 
-The gate runs in one of the author's own projects and under every tool call of a nolo agent. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
+Not many, and it is better to say so. The gate runs in one of the author's own projects and under every tool call of a nolo agent. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
 
 As of 7 Dec 2026 you can use 98 bricks from a checkout. The TypeScript package holds levels 0 and 1, the Python package levels 0 to 5; both are built locally. Nothing is on npm, PyPI or a Go proxy. [catalog/using.md](catalog/using.md) has the steps per language.
 
-## 10. What is not done
+## 11. What is not done
 
 A page that lists only what works would be the kind of page this project exists to distrust. The
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
 2. 13 bricks have no comparison with their Lean definition, and no proof reads the code of any.
-3. A keeper log is one file that grows without end.
+3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
 
