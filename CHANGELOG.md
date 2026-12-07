@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-139 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 62 faults fixed, 44 behaviours chosen where the spec was silent,
-22 parts added, 11 spec statements corrected.
+144 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 62 faults fixed, 44 behaviours chosen where the spec was silent,
+26 parts added, 12 spec statements corrected.
 
 ### Not in this release
 
@@ -26,7 +26,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks): 13 bricks are still not compared; forms one language lacks, found while writing it and left: Go's pipe has no pipe of steps that return an error though the spec states the rule, lunna's is-type has no `is_nothing_type`, lunna's option has no `equals`, Go's option has no `from_nullable`, Python's chainable transformer has no tap.
+- Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log, and a toolbox call costs 7 to 11 requests.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
@@ -41,6 +41,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **hash, record, valid-text**
 - chosen (Python, TypeScript, Go, Rust, lunna): Chosen with the limit: hash refuses a value nested deeper than 200 in every language, not only in Go where the crash was, so one log cannot get two verdicts; record's limit on detail is 198, because a record is sealed as a list holding an object holding the ... [658]
+
+**is-type, list**
+- added (lunna): lunna's is-type had no `is_nothing_type`, and its list offered no map, filter, fold or length under the brick's names. [674]
 
 ### Level 0
 
@@ -57,10 +60,16 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **chain**
 - chosen (Python): `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. [661]
 
+**pipe**
+- added (Go): Go had no pipe of steps that return an error, though the pipe SPEC states the error rule (the first error comes out and no later step runs). [672]
+
 **race**
 - fixed (Python): When every function of `race_settled` failed, the failure given was the last in the order of the arguments whenever two failures landed between two looks of its loop, not the last to arrive. [664]
 
 ### Level 2
+
+**option**
+- added (Go, lunna): Go's option had no `from_nullable` and lunna's had no `equals`. [673]
 
 **record**
 - fixed (lunna): `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. [645]
@@ -70,6 +79,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **record, hash**
 - added (Go): A value that holds itself (`loop[1] = loop`) was accepted by `record.Make`, and `Add` and `hash.Hash` then ended the process. [657]
+
+### Level 2
+
+**transformer**
+- added (Python): Python's chainable transformer had no tap. [675]
 
 ### Level 4
 
@@ -237,6 +251,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **nolo**
 - added (nolo): `nolo format` and `nolo edit` wrote over the source file itself, so a crash while they wrote could leave it cut. [651]
+- spec corrected (spec): `specs/nolo/LANGUAGE.md` said "the 18 level 0 bricks and the level −1 probe" pass under `nolo test`; level 0 has 20 lunna files and the suite runs levels 0 to 10, −1 and −2. [676]
 
 **package**
 - added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]

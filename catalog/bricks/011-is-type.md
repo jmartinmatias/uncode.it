@@ -47,7 +47,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-No row of `BUGS.md` names this brick.
+1 rows in `BUGS.md`: 0 failed the spec as it stood, 0 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 674.
 
 ## Spec
 
