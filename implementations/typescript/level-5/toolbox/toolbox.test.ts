@@ -8,6 +8,7 @@ import { head } from '../../level-1/chain/index';
 import { start as gateStart } from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
 import { toolbox, history, timeline, ToolboxError, Rules, Tool, LEFT_STARTED } from './index';
+import { rolloverCases } from './rollover.cases';
 
 let passed = 0;
 let failed = 0;
@@ -284,6 +285,11 @@ async function run() {
       && second.status === 'failed' && third.status === 'done' && sent.length === 1 && statuses === 'failed,failed,done'
       && refused[0].includes('not failed') && refused[1].includes('no call') && refused[2].includes('not repeatable');
   });
+
+  // A log in several files (7 Dec 2026): the cases of rollover.cases.ts, run here because the
+  // runner takes the first test file of a brick only.
+  const more = await rolloverCases();
+  passed += more.passed; failed += more.failed;
 
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

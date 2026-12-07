@@ -220,6 +220,12 @@ def run_other(cases, cmd, cwd, work):
     return json.loads(out.stdout)
 
 
+# TypeScript on a log in several files (7 Dec 2026): the same runner, which runs a case that has a
+# "limit" on a log that rolls over and ends it with what run_python(rolled=True) ends it with.
+if shutil.which("node"):
+    ROLLERS["typescript"] = lambda cases, work: run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "toolbox_diff_ts.ts")], ROOT, work)
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129

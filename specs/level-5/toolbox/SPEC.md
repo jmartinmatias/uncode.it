@@ -86,7 +86,7 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 - **The whole result goes into the log.** A tool that returns a large value makes every later
   write slower; return a summary or a fingerprint.
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
-- **On a log in several files, the first keyed call of a process reads every older file once** (Python; TypeScript and Go refuse such a log): see "A log in several files".
+- **On a log in several files, the first keyed call of a process reads every older file once** (Python and TypeScript; Go refuses such a log): see "A log in several files".
 
 ## The Python names
 ```python
@@ -108,8 +108,8 @@ The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; 
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick (`uncode.toolbox`); it alone reads a log in several files (7 Dec 2026) |
-| TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` and `onlyIf` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
+| Python | the brick (`uncode.toolbox`); it reads a log in several files (7 Dec 2026) |
+| TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` and `onlyIf` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`). It reads a log in several files (7 Dec 2026, see "TypeScript" under "A log in several files") |
 | Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `StoryOf`, `Stuck`; `Tool{Repeatable: true, OnlyIf: func() string}` ("" is yes). An empty key means no key. The same steps give the same head as in Python and TypeScript |
 | lunna | the model the rules are proved on |
 | Rust | the model the rules are proved on (`level-5/src/toolbox.rs`), as lunna; not the brick, which reads and writes a file |
@@ -168,14 +168,14 @@ is not repeatable (13 of 300 cases disagreed), `only_if` ignored at the run (42)
 left open when asking again (10), asking again when `only_if` says no (3, the weakest). Not part
 of it: several keys or tools at once, `run_allowed`, two processes at the same moment, signatures.
 
-## A log in several files (7 Dec 2026, Python)
+## A log in several files (7 Dec 2026, Python and TypeScript)
 A keeper's log may go on in a new file once it holds a set number of records
 (`specs/level-4/keeper/SPEC.md`, "A log in several files"). Until 7 Dec 2026 the toolbox read the
 whole history from the one file and refused a rolled log, because the newest file alone would
 have misled it: its carry record holds of a finished request only the id, the rule and how it
 ended, not the key it was asked under, so a finished call of the same key would have been asked
-and run a second time. The Python toolbox now reads a log in several files. TypeScript and Go
-still refuse one ("cannot read a log from ...").
+and run a second time. The Python toolbox now reads a log in several files, and so does the
+TypeScript toolbox ("TypeScript" below). Go still refuses one ("cannot read a log from ...").
 
 ### What the toolbox reads from the history, and where it now comes from
 | What is read | Who reads it | Where it comes from on a rolled log |
@@ -279,8 +279,37 @@ one `tStep` gives and every log checking out. Six faults were planted one at a t
 
 (afternoon) At the end of each rolled case the comparison now also reads the carry record: under the asker and the key it must name exactly the calls of that key that ended before the newest file, each with a file that holds the record that ended it, and a toolbox loaded afresh must tell the same calls. Three faults were planted in the reading through the carry record and taken out again (the comparison run with 10 rolled cases): the keys of the carry record not read (the tests stopped at the first failure, a call run twice after a kill; 5 of 10 cases disagreed); a request carried open not found under its key (a test failed; the comparison stopped with an error); the story of a call read from the newest file when the carry record names an older one (3 tests failed; the comparison does not read stories and did not see it).
 
+### TypeScript (7 Dec 2026, later)
+The TypeScript toolbox reads and writes a log in several files as the Python toolbox does: the
+list under "What the other languages need" below, each point. `forget()` drops what the process
+keeps of the older files (for tests and for the comparison). What it keeps is kept by the id of
+the request, in Python too: an id is a stamp and names one request.
+- The tests of `test_toolbox_rollover.py` are in
+  `implementations/typescript/level-5/toolbox/rollover.cases.ts`, run from `toolbox.test.ts`:
+  47 tests. The calls killed are child processes killed by a signal, at seven moments of a
+  roll-over and from outside. On the toolbox as it was, 45 of the 46 written first failed
+  ("goes on from an older file").
+- One test is not in Python: the file before the newest, cut by one record and made whole
+  again, is refused at a call of a key that ended in it ("does not end at the stamp the file
+  after it names"). It was added when a planted fault went through (below).
+- **One thing changed on a log in one file.** A key the asker had used for a step of a kept
+  machine was not seen by `call`: the TypeScript toolbox looked only at requests that are tool
+  calls, and filed a second request under the key. Python refuses ("the key 'k' was already
+  used for a different call"), and TypeScript now does too. Tested on one file and on several.
+- `scripts/toolbox_diff.py` runs the TypeScript toolbox on the same rolled cases
+  (`scripts/toolbox_diff_ts.ts`, a case with a `limit`): 100 cases, 450 events, 726 roll-overs,
+  every answer the one `tStep` gives, every log checking out and every carry record naming the
+  calls of the key.
+- Five faults were planted one at a time and taken out again (the comparison run with 50
+  rolled cases): the keys of the carry record not read (42 tests failed, 22 of 50 cases
+  disagreed); a call carried open not counted under its key (26 tests, 19 cases); the file at
+  the name of the log not read while a roll-over is under way (8 tests, 1 case); how a call
+  ended in an older file not read from the carry record (35 tests, 2 cases). The fifth went
+  through the tests and the comparison: the stamp of the file before the newest not checked. The
+  test above was added and catches it now.
+
 ### What the other languages need
-TypeScript and Go, once their keeper writes and reads the carry record with `keys`: `ask`,
+Go, once its keeper writes and reads the carry record with `keys` (TypeScript has it, above): `ask`,
 `retry` and asking again call the keeper's update with the rules; the requests of a key are,
 in this order, the pairs of `keys[who][key]` of the carry record of the newest file, then the
 rows of its `open` whose data has that key, then the requests asked in the newest file with it;

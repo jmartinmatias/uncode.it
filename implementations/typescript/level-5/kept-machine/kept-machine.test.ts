@@ -8,6 +8,7 @@ import { head } from '../../level-1/chain/index';
 import type { Context, MachineConfig } from '../../level-3/state-machine/state-machine';
 import * as keeper from '../../level-4/keeper/index';
 import { keptMachine, KeptMachineError, Rules } from './index';
+import { rolloverCases } from './rollover.cases';
 
 let passed = 0;
 let failed = 0;
@@ -153,5 +154,10 @@ test('shared head: the same events give the same log as in Python', () => {
   return sent && head(keeper.load(p)) === readFileSync(fixture, 'utf8').trim();
 });
 
-console.log(`\n${passed}/${passed + failed} tests passed`);
-process.exit(failed > 0 ? 1 : 0);
+// A log in several files (7 Dec 2026): the cases of rollover.cases.ts, run here because the
+// runner takes the first test file of a brick only.
+rolloverCases().then((more) => {
+  passed += more.passed; failed += more.failed;
+  console.log(`\n${passed}/${passed + failed} tests passed`);
+  process.exit(failed > 0 ? 1 : 0);
+}, (e) => { console.log('the cases of a log in several files stopped: ' + (e as Error).message); process.exit(1); });

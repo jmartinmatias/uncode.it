@@ -118,7 +118,7 @@ function writeAll(fd: number, text: string): void {
 /** The file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was replaced
  *  by a regular file at the first save, and the file it pointed to was left behind with the old
  *  log. Now the link is followed once, here, and the real file is the one locked and written.) */
-function real(path: string): string {
+export function real(path: string): string {
   try {
     return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
   } catch {

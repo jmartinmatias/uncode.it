@@ -537,6 +537,10 @@ this paragraph is the newer one for TypeScript; Go is as described above until i
      `"b"` and `"7"`, asked in that order, Python writes `b` first and TypeScript `7` (tested:
      the files differ in that order alone, the stamps are the same, both checkers accept both).
   2. The sentence of the refusal names the call of the language: `load(path, true)`.
+- The TypeScript toolbox and kept machine (level 5) read and write a log in several files since
+  the second form (their SPECs, "TypeScript" under "A log in several files"). For them the
+  keeper now also gives `real(path)`, the file a log path stands for; it was there before and
+  was not given out.
 - Not ported: the command (`init --limit`), which only Python has.
 
 ### Rules proved (7 Dec 2026)

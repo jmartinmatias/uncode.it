@@ -50,7 +50,7 @@ m.events()                         → list of { id, n, event, payload, key, whe
   acted and before the event was recorded, the event is not in the log and will be sent again.
   Things that must happen at most once go through the keeper's `act`, or the toolbox.
 - **Three log entries per event.** A long-running machine makes a long log; see the keeper's
-  note on long logs, and "A log in several files" below (Python reads one; TypeScript and Go refuse it).
+  note on long logs, and "A log in several files" below (Python and TypeScript read one; Go refuses it).
 
 ## Binding a tool to a stage (25 Nov 2026)
 `only_in(states...)` gives a function that says yes while the machine is in one of those states and otherwise gives the reason ("'release' is in 'preparing', not in 'publishing'"). It is what the toolbox's `only_if` asks, so a tool is bound to a stage of the workflow with `"only_if": machine.only_in("publishing")`. The state is read from the log each time, so the binding holds across restarts and for every process on the log. In TypeScript `onlyIn`, in Go `OnlyIn`. No rule of this brick is proved for it; the toolbox's rules say what a refused tool does.
@@ -78,8 +78,8 @@ A refused event is an `Err` (falsy) and writes nothing. What is wrong with the c
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick (`uncode.kept_machine`); it alone reads a log in several files (7 Dec 2026) |
-| TypeScript | the brick (`level-5/kept-machine/index`): `keptMachine(path, rules, who, name, config, rule)`. The log is the same file, and the same events at the same times give the same head as in Python (`fixture-head.txt`) |
+| Python | the brick (`uncode.kept_machine`); it reads a log in several files (7 Dec 2026) |
+| TypeScript | the brick (`level-5/kept-machine/index`): `keptMachine(path, rules, who, name, config, rule)`. The log is the same file, and the same events at the same times give the same head as in Python (`fixture-head.txt`). It reads a log in several files (7 Dec 2026, see "TypeScript" under "A log in several files") |
 | Go | the brick (`level-5/kept-machine`). States and events are text and the context is a map; inside a guard or action a number is always a float64, because the context is copied through JSON whenever the machine is read. Go's state machine gives guards and actions the context only: a payload is recorded but they do not see it. `Send` gives the state, whether it was accepted, why not, and a separate error for what is wrong with the call or the log. The same events, sent without a payload, give the same head as in Python (`fixture-head-plain.txt`) |
 | Rust | the model the rules are proved on (`level-5/src/kept_machine.rs`), as lunna; not the brick, which reads and writes a file |
 | lunna | the model the rules are proved on |
@@ -104,13 +104,14 @@ fault, a refused event still written to the log, first got through: state and co
 and the count of records was not compared yet. Now it is, and the fault is caught (381 of 400
 cases disagreed).
 
-## A log in several files (7 Dec 2026, Python)
+## A log in several files (7 Dec 2026, Python and TypeScript)
 A keeper's log may go on in a new file once it holds a set number of records
 (`specs/level-4/keeper/SPEC.md`, "A log in several files"). Until 7 Dec 2026 the kept machine
 read the whole history from the one file and refused a rolled log: a step of a machine is a
 finished request, and the carry record a new file starts with holds of a finished request only
 its id, its rule and how it ended, so the newest file alone does not say where a machine is.
-The Python kept machine now reads a log in several files. TypeScript and Go still refuse one.
+The Python kept machine now reads a log in several files, and so does the TypeScript kept
+machine ("TypeScript" below). Go still refuses one.
 
 ### What the kept machine reads from the history, and where it now comes from
 | What is read | Who reads it | Where it comes from on a rolled log |
@@ -191,9 +192,37 @@ every count of steps the one the Lean definition gives. Five faults were planted
 
 (afternoon) At the end of each rolled case the comparison now also reads the carry record: the steps it counts for the machine, with those done in the newest file, must be the steps the definition accepted; its last step must be done in the file it names, with no step in a file after that one but the newest; and a kept machine loaded afresh must stand in the same state with the same context. Four faults were planted in the reading through the carry record and taken out again (the comparison run with 10 rolled cases): the last step looked for in the newest file alone (a test failed, 8 of 10 cases disagreed); a key looked for in the newest file alone (a test failed, 3 of 10 cases); the number of a step counted from the newest file alone (14 tests; the comparison does not read the number and did not see it); a key of a tool call or of another machine taken for this machine's (1 test; the comparison has one machine and no tool call and did not see it).
 
+### TypeScript (7 Dec 2026, later)
+The TypeScript kept machine reads and writes a log in several files as the Python kept machine
+does: the list under "What the other languages need" below, each point. `forget()` drops what
+the process keeps of the older files (for tests and for the comparison). What it keeps is kept
+by the id of the request, in Python too: an id is a stamp and names one request.
+- The tests of `test_kept_machine_rollover.py` are in
+  `implementations/typescript/level-5/kept-machine/rollover.cases.ts`, run from
+  `kept-machine.test.ts`: 25 tests. The steps killed are child processes killed by a signal, at
+  seven moments of a roll-over and from outside. On the kept machine as it was, 22 of the 24
+  written first failed ("goes on from an older file").
+- One test is not in Python: a carry record that names, as the last step of the machine, a done
+  step of another machine of the same owner in the same file stops the machine ("does not hold
+  the step ..."). It was added when a planted fault went through (below).
+- `scripts/machine_diff.py` runs the TypeScript kept machine on the same rolled cases
+  (`scripts/machine_diff_ts.ts`, given the limits): 133 cases, 851 events, 507 roll-overs,
+  every answer and every count of steps the one the Lean definition gives, every log checking
+  out and every carry record holding the machine.
+- Six faults were planted one at a time and taken out again (the comparison run with 66 rolled
+  cases): the steps of the carry record not counted in the number of a step (14 tests failed;
+  the comparison does not read the number and did not see it); the keys of the carry record not
+  read (10 tests, 11 of 66 cases disagreed); a key of a tool call or of another machine taken
+  for this machine's (1 test; the comparison has one machine and no tool call); the file at the
+  name of the log not read while a roll-over is under way (17 tests; the comparison stopped
+  with an error); the last step of the newest file not taken before the one the carry record
+  names (14 tests, 39 cases). The sixth went through the tests and the comparison: the last
+  step the carry record names not checked to be a step of this machine. The test above was
+  added and catches it now.
+
 ### What the other languages need
-TypeScript and Go, once their keeper writes and reads the carry record with `keys` and
-`machines`: `send` calls the keeper's update with the rules; the last step is the last one done
+Go, once its keeper writes and reads the carry record with `keys` and
+`machines` (TypeScript has it, above): `send` calls the keeper's update with the rules; the last step is the last one done
 in the newest file, or else the request `machines[who][name].last` read from the file
 `machines[who][name].file` (an error when that file does not hold it as a done step of this
 machine); the number of the next step is `machines[who][name].steps` plus the steps done in

@@ -206,6 +206,20 @@ def run_other(cases, cmd, cwd, work):
     return got["plain"], got["kept"]
 
 
+def run_typescript_roll(cases, limits, work):
+    """TypeScript on a log in several files (7 Dec 2026): scripts/machine_diff_ts.ts, given the limits,
+    runs the cases as run_python_roll does and ends each as it does."""
+    cmd = ["npx", "tsx", os.path.join(ROOT, "scripts", "machine_diff_ts.ts")]
+    out = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"work": work, "cases": cases, "limits": limits}), capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
+    return json.loads(out.stdout)["kept"]
+
+
+if shutil.which("node"):
+    ROLLERS["typescript"] = run_typescript_roll
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129
