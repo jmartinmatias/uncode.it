@@ -1,334 +1,333 @@
 /**
  * philosopher --- Level 9 Primitive
  *
- * Foundation questioning engine. Loads a system description and generates
- * deep structural questions, runs what-if simulations (removal, merge,
- * restructuring), and produces proposals with impact analysis. Challenges
- * assumptions at every level of the hierarchy.
+ * Questions the structure of a system and shows what a change to it would do. It is given a
+ * description of a system (primitives, what each depends on, rules), asks the questions that weigh
+ * most, simulates a removal, a merge or a move to another level without changing anything, and
+ * makes proposals that carry their simulations and a recommendation.
+ *
+ * The rules are proved in Lean on a small model (proofs/lean/Uncode/Level9.lean, `philosopher_*`)
+ * and this code is compared with those definitions by scripts/philosopher_diff.py.
+ *
+ * Until 8 Dec 2026 the three languages held three designs under this name. This one and the Python
+ * one had the same shape (load a system, generate questions, simulate a removal, a merge and a
+ * restructure, propose), so that shape is now the design in every language. What changed here: the
+ * graph is each primitive's `dependsOn` alone (it was `composesFrom` for some answers and a separate
+ * `dependencies` list for others, and the two could disagree), a removal stops at
+ * `maxSimulationDepth`, its impact is the share of the system it affects, questions are ranked and
+ * kept to a budget, and a proposal is made from the changes a caller gives and carries a
+ * recommendation (`generateProposals`, which made its own, is gone).
  *
  * Composes from:
- *   - Level-8 governor             (rule analysis and impact tracing)
- *   - Level-8 observer             (pattern and anomaly awareness)
- *   - Level-8 discoverer           (gap detection)
+ *   - Level-8 governor             (the rules)
+ *   - Level-8 observer             (what depends on what)
  */
 
 // ---- Types ----------------------------------------------------------------
 
-/** A primitive within the system description. */
+/** A primitive of the system: its name, its level and the names it depends on. */
 export interface SystemPrimitive {
   readonly name: string
   readonly level: number
-  readonly description: string
-  readonly composesFrom: readonly string[]
-  readonly tags: readonly string[]
+  readonly dependsOn: readonly string[]
+  readonly tags?: readonly string[]
+  readonly essential?: boolean
+  readonly description?: string
 }
 
-/** A rule / invariant of the system. */
+/** A rule of the system and the primitives it is about. */
 export interface SystemRule {
-  readonly id: string
   readonly name: string
-  readonly description: string
+  readonly description?: string
   readonly appliesTo: readonly string[]
 }
 
-/** A dependency between two primitives. */
-export interface SystemDependency {
-  readonly from: string
-  readonly to: string
-  readonly type: 'composition' | 'runtime' | 'conceptual'
-}
-
-/** The full system description loaded into the philosopher. */
+/** The system the philosopher looks at. */
 export interface SystemDescription {
   readonly name: string
   readonly primitives: readonly SystemPrimitive[]
-  readonly rules: readonly SystemRule[]
-  readonly dependencies: readonly SystemDependency[]
-  readonly hierarchy: readonly HierarchyLevel[]
+  readonly rules?: readonly SystemRule[]
 }
 
-/** A level in the hierarchy. */
-export interface HierarchyLevel {
-  readonly level: number
-  readonly name: string
-  readonly primitiveCount: number
-}
+/** How much of the system a change touches, least first. */
+export type ImpactLevel = 'none' | 'low' | 'medium' | 'high' | 'critical'
+export type Recommendation = 'proceed' | 'defer' | 'reject'
+export type QuestionKind = 'foundation' | 'necessity' | 'redundancy' | 'missing' | 'coherence'
 
-/** Discriminated union for question types. */
-export type Question =
-  | ExistenceQuestion
-  | StructureQuestion
-  | NecessityQuestion
-  | AlternativeQuestion
-
-export interface ExistenceQuestion {
-  readonly kind: 'existence'
+/**
+ * A question about the system. `weight` is what ranks it; `other` is the second name the question
+ * is about (the other primitive, the missing name), or ''.
+ */
+export interface Question {
+  readonly kind: QuestionKind
   readonly target: string
-  readonly question: string
-  readonly depth: 'surface' | 'deep' | 'foundational'
+  readonly other: string
+  readonly weight: number
+  readonly text: string
 }
 
-export interface StructureQuestion {
-  readonly kind: 'structure'
-  readonly target: string
-  readonly question: string
-  readonly depth: 'surface' | 'deep' | 'foundational'
-}
-
-export interface NecessityQuestion {
-  readonly kind: 'necessity'
-  readonly target: string
-  readonly question: string
-  readonly depth: 'surface' | 'deep' | 'foundational'
-}
-
-export interface AlternativeQuestion {
-  readonly kind: 'alternative'
-  readonly target: string
-  readonly question: string
-  readonly depth: 'surface' | 'deep' | 'foundational'
-}
-
-/** Discriminated union for simulation types. */
-export type Simulation =
-  | RemovalSimulation
-  | MergeSimulation
-  | RestructureSimulation
-
+/** What removing a primitive would do. `affected`: the primitives that rest on it, nearest first. */
 export interface RemovalSimulation {
   readonly kind: 'removal'
   readonly target: string
-  readonly affectedPrimitives: readonly string[]
-  readonly brokenDependencies: number
-  readonly cascadeDepth: number
-  readonly severity: 'low' | 'medium' | 'high' | 'critical'
+  readonly affected: readonly string[]
+  readonly impact: ImpactLevel
   readonly description: string
+  readonly cascadeDepth: number
+  readonly brokenDependencies: number
 }
 
+/** What merging two primitives would do. `affected`: the primitives that refer to one of the two. */
 export interface MergeSimulation {
   readonly kind: 'merge'
-  readonly targets: readonly [string, string]
-  readonly mergedName: string
-  readonly eliminatedDependencies: number
-  readonly newDependencies: number
-  readonly complexity: 'low' | 'medium' | 'high'
+  readonly target: string
+  readonly other: string
+  readonly affected: readonly string[]
+  readonly impact: ImpactLevel
   readonly description: string
+  readonly mergedName: string
+  readonly dependsOn: readonly string[]
+  readonly eliminatedDependencies: number
 }
 
+/** What moving a primitive to another level would do. `affected`: whose level order it breaks. */
 export interface RestructureSimulation {
   readonly kind: 'restructure'
   readonly target: string
+  readonly affected: readonly string[]
+  readonly impact: ImpactLevel
+  readonly description: string
   readonly fromLevel: number
   readonly toLevel: number
-  readonly affectedPrimitives: readonly string[]
-  readonly brokenRules: readonly string[]
-  readonly description: string
+  readonly rules: readonly string[]
 }
 
-/** A proposal from the philosopher with impact analysis. */
-export interface PhilosophyProposal {
+export type Simulation = RemovalSimulation | MergeSimulation | RestructureSimulation
+
+/** One change of a proposal. */
+export type Change =
+  | { readonly kind: 'removal'; readonly target: string }
+  | { readonly kind: 'merge'; readonly target: string; readonly other: string }
+  | { readonly kind: 'restructure'; readonly target: string; readonly toLevel: number }
+
+/** A proposal: its changes, the simulation of each, the worst impact among them, what is recommended. */
+export interface Proposal {
   readonly id: string
   readonly title: string
+  readonly changes: readonly Change[]
+  readonly simulations: readonly Simulation[]
+  readonly impact: ImpactLevel
+  readonly recommendation: Recommendation
   readonly description: string
-  readonly simulation: Simulation
-  readonly questions: readonly Question[]
-  readonly impactScore: number
-  readonly riskScore: number
-  readonly benefitScore: number
+  readonly createdAt: number
 }
 
-/** Status summary of the philosopher. */
+/** The counts. */
 export interface PhilosopherStatus {
   readonly loaded: boolean
   readonly systemName: string
   readonly primitives: number
   readonly rules: number
-  readonly dependencies: number
-  readonly questionsGenerated: number
-  readonly simulationsRun: number
-  readonly proposalsGenerated: number
+  readonly questions: number
+  readonly simulations: number
+  readonly proposals: number
 }
 
 export interface PhilosopherEventMap {
-  'system:loaded': { name: string; primitives: number }
+  'system:loaded': { name: string; primitives: number; rules: number }
   'question:generated': { question: Question }
   'simulation:complete': { simulation: Simulation }
-  'proposal:generated': { proposal: PhilosophyProposal }
+  'proposal:created': { proposal: Proposal }
 }
 
 type PhilosopherEventName = keyof PhilosopherEventMap
 type Unsubscribe = () => void
 
 export interface Philosopher {
-  /** Load a system description for analysis. */
+  /** Load a system description; it replaces the one before. The philosopher keeps its own copy. */
   loadSystem(system: SystemDescription): void
-  /** Generate questions about structural aspects. */
+  /** Ask the questions that weigh most, heaviest first. They replace those of the call before. */
   generateQuestions(): readonly Question[]
-  /** Run a what-if removal simulation. */
+  /** What removing a primitive would do. */
   simulateRemoval(primitiveName: string): RemovalSimulation
-  /** Run a what-if merge simulation. */
+  /** What merging two primitives into one would do. */
   simulateMerge(nameA: string, nameB: string): MergeSimulation
-  /** Run a what-if restructuring simulation (move primitive to different level). */
+  /** What moving a primitive to another level would do. */
   simulateRestructure(primitiveName: string, toLevel: number): RestructureSimulation
-  /** Generate proposals with impact analysis. */
-  generateProposals(): readonly PhilosophyProposal[]
-  /** Get all generated questions. */
+  /** Make a proposal from changes: each is simulated, the worst impact decides the recommendation. */
+  propose(title: string, changes: readonly Change[]): Proposal
+  /** The questions of the last generateQuestions(). */
   questions(): readonly Question[]
-  /** Get all simulations. */
+  /** Every simulation run, oldest first. */
   simulations(): readonly Simulation[]
-  /** Get all proposals. */
-  proposals(): readonly PhilosophyProposal[]
+  /** Every proposal, oldest first. */
+  proposals(): readonly Proposal[]
   /** Current status. */
   status(): PhilosopherStatus
   /** Subscribe to events. */
   on<E extends PhilosopherEventName>(event: E, fn: (data: PhilosopherEventMap[E]) => void): Unsubscribe
-  /** Tear down. */
+  /** Forget the system, the questions, the simulations, the proposals and the listeners. */
   destroy(): void
 }
 
 export interface PhilosopherConfig {
-  /** Minimum cascade depth to flag a removal as critical. Default 3. */
-  readonly criticalCascadeDepth?: number
-  /** Maximum proposals to generate per run. Default 20. */
-  readonly maxProposals?: number
+  /** How many steps of dependents a simulation follows. Default 5. */
+  readonly maxSimulationDepth?: number
+  /** How many questions are asked at most. Default 10. */
+  readonly maxQuestions?: number
 }
 
-// ---- Pure helpers ---------------------------------------------------------
+// ---- The model (Level9.lean) ----------------------------------------------
+
+const IMPACTS: readonly ImpactLevel[] = ['none', 'low', 'medium', 'high', 'critical']
+
+const whole = (value: unknown, least: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= least
+
+const distinct = (names: readonly string[]): string[] => {
+  const out: string[] = []
+  for (const n of names) if (!out.includes(n)) out.push(n)
+  return out
+}
 
 /**
- * Build a reverse dependency map: for each primitive, which others depend on it.
+ * What rests on `target`, step by step (`phLayers`): the first list is the primitives that depend
+ * on the target, the next those that depend on one of the first and were not met yet, and so on for
+ * at most `depth` steps. Each list is in the order of the system; the target is in none.
  */
-const buildDependents = (
-  dependencies: readonly SystemDependency[],
-): Map<string, readonly string[]> => {
-  const result = new Map<string, string[]>()
-  for (const dep of dependencies) {
-    const list = result.get(dep.to) ?? []
-    list.push(dep.from)
-    result.set(dep.to, list)
+export const cascadeLayers = (
+  primitives: readonly SystemPrimitive[], target: string, depth: number,
+): string[][] => {
+  const seen = new Set<string>([target])
+  let frontier = new Set<string>([target])
+  const layers: string[][] = []
+  for (let i = 0; i < depth; i++) {
+    const next = primitives
+      .filter(p => !seen.has(p.name) && p.dependsOn.some(d => frontier.has(d)))
+      .map(p => p.name)
+    if (next.length === 0) break
+    layers.push(next)
+    for (const n of next) seen.add(n)
+    frontier = new Set(next)
   }
-  return result
+  return layers
 }
 
 /**
- * Trace cascade from a removal using BFS.
+ * How much `affected` of `total` primitives is (`phImpact`): none for 0, low below a tenth, medium
+ * below three tenths, high below six tenths, critical from there. Whole numbers only, so that every
+ * language draws the lines at the same place.
  */
-const traceCascade = (
-  target: string,
-  dependents: ReadonlyMap<string, readonly string[]>,
-): { affected: readonly string[]; depth: number } => {
-  const visited = new Set<string>()
-  const queue: Array<{ name: string; depth: number }> = [{ name: target, depth: 0 }]
-  let maxDepth = 0
+export const impactLevel = (affected: number, total: number): ImpactLevel => {
+  if (affected <= 0) return 'none'
+  if (10 * affected < total) return 'low'
+  if (10 * affected < 3 * total) return 'medium'
+  if (10 * affected < 6 * total) return 'high'
+  return 'critical'
+}
 
-  while (queue.length > 0) {
-    const { name, depth } = queue.shift()!
-    const deps = dependents.get(name) ?? []
-    for (const dep of deps) {
-      if (!visited.has(dep)) {
-        visited.add(dep)
-        maxDepth = Math.max(maxDepth, depth + 1)
-        queue.push({ name: dep, depth: depth + 1 })
+/** The worst of some impacts (`phWorst`); none when there is none. */
+export const worstImpact = (impacts: readonly ImpactLevel[]): ImpactLevel =>
+  IMPACTS[impacts.reduce((m, i) => Math.max(m, IMPACTS.indexOf(i)), 0)]
+
+/** Proceed on none or low, defer on medium, reject on high or critical (`phRecommend`). */
+export const recommend = (impact: ImpactLevel): Recommendation => {
+  const rank = IMPACTS.indexOf(impact)
+  return rank <= 1 ? 'proceed' : rank === 2 ? 'defer' : 'reject'
+}
+
+/**
+ * Every question the system raises (`phCandidates`), before ranking: what rests on each primitive,
+ * each primitive nothing depends on, each pair of one level sharing two dependencies or more, each
+ * dependency that is not in the system, each rule about a name that is not.
+ */
+export const candidateQuestions = (system: SystemDescription, depth: number): Question[] => {
+  const prims = system.primitives
+  const names = new Set(prims.map(p => p.name))
+  const total = prims.length
+  const reach = new Map<string, number>()
+  for (const p of prims) {
+    reach.set(p.name, cascadeLayers(prims, p.name, depth).reduce((n, layer) => n + layer.length, 0))
+  }
+  const out: Question[] = []
+  for (const p of prims) {
+    const n = reach.get(p.name)!
+    if (n >= 1) {
+      out.push({
+        kind: 'foundation', target: p.name, other: '', weight: n,
+        text: `What would break if ${p.name} were removed? ${n} of ${total} primitives rest on it.`,
+      })
+    }
+  }
+  for (const p of prims) {
+    if (!p.essential && !prims.some(q => q.name !== p.name && q.dependsOn.includes(p.name))) {
+      out.push({
+        kind: 'necessity', target: p.name, other: '', weight: 1,
+        text: `Is ${p.name} necessary? Nothing depends on it.`,
+      })
+    }
+  }
+  for (let i = 0; i < prims.length; i++) {
+    for (let j = i + 1; j < prims.length; j++) {
+      const p = prims[i]
+      const q = prims[j]
+      if (p.level !== q.level) continue
+      const shared = distinct(p.dependsOn).filter(d => q.dependsOn.includes(d))
+      if (shared.length >= 2) {
+        out.push({
+          kind: 'redundancy', target: p.name, other: q.name, weight: shared.length,
+          text: `Are ${p.name} and ${q.name} redundant? They share ${shared.length} dependencies.`,
+        })
       }
     }
   }
-
-  return { affected: Array.from(visited), depth: maxDepth }
+  for (const p of prims) {
+    for (const d of distinct(p.dependsOn)) {
+      if (!names.has(d)) {
+        out.push({
+          kind: 'missing', target: p.name, other: d, weight: 1 + reach.get(p.name)!,
+          text: `${p.name} depends on ${d}, which is not in the system.`,
+        })
+      }
+    }
+  }
+  for (const rule of system.rules ?? []) {
+    for (const t of distinct(rule.appliesTo)) {
+      if (!names.has(t)) {
+        out.push({
+          kind: 'coherence', target: rule.name, other: t, weight: 1,
+          text: `Rule "${rule.name}" applies to ${t}, which is not in the system.`,
+        })
+      }
+    }
+  }
+  return out
 }
 
 /**
- * Generate structural questions about the system.
+ * The `budget` heaviest candidates, heaviest first, those of one weight in the order they came
+ * (`phRank`).
  */
-const generateSystemQuestions = (system: SystemDescription): Question[] => {
-  const questions: Question[] = []
-  const primsByLevel = new Map<number, SystemPrimitive[]>()
-
-  for (const p of system.primitives) {
-    const list = primsByLevel.get(p.level) ?? []
-    list.push(p)
-    primsByLevel.set(p.level, list)
-  }
-
-  // Existence questions for each primitive
-  for (const p of system.primitives) {
-    questions.push({
-      kind: 'existence',
-      target: p.name,
-      question: `Why does '${p.name}' exist as a separate primitive at level ${p.level}?`,
-      depth: p.level <= 1 ? 'foundational' : p.level <= 4 ? 'deep' : 'surface',
-    })
-  }
-
-  // Structure questions about levels with many primitives
-  for (const [level, prims] of primsByLevel) {
-    if (prims.length >= 3) {
-      questions.push({
-        kind: 'structure',
-        target: `level-${level}`,
-        question: `Level ${level} has ${prims.length} primitives. Could some be merged or factored differently?`,
-        depth: 'deep',
-      })
-    }
-  }
-
-  // Necessity questions for rules
-  for (const rule of system.rules) {
-    questions.push({
-      kind: 'necessity',
-      target: rule.id,
-      question: `Is rule '${rule.name}' still necessary? What would happen if it were removed?`,
-      depth: 'deep',
-    })
-  }
-
-  // Alternative questions for high-level primitives
-  for (const p of system.primitives) {
-    if (p.level >= 3 && p.composesFrom.length >= 2) {
-      questions.push({
-        kind: 'alternative',
-        target: p.name,
-        question: `Could '${p.name}' be composed differently? It currently depends on [${p.composesFrom.join(', ')}].`,
-        depth: 'surface',
-      })
-    }
-  }
-
-  // Questions about dependency patterns
-  const depCounts = new Map<string, number>()
-  for (const dep of system.dependencies) {
-    depCounts.set(dep.to, (depCounts.get(dep.to) ?? 0) + 1)
-  }
-  for (const [name, count] of depCounts) {
-    if (count >= 3) {
-      questions.push({
-        kind: 'structure',
-        target: name,
-        question: `'${name}' is depended upon by ${count} other primitives. Is this coupling appropriate?`,
-        depth: 'deep',
-      })
-    }
-  }
-
-  return questions
-}
-
-let proposalCounter = 0
-const nextProposalId = (): string => `phil-${++proposalCounter}-${Date.now()}`
+export const rankQuestions = (candidates: readonly Question[], budget: number): Question[] =>
+  candidates
+    .map((q, i) => ({ q, i }))
+    .sort((a, b) => b.q.weight - a.q.weight || a.i - b.i)
+    .slice(0, budget)
+    .map(x => x.q)
 
 // ---- Implementation -------------------------------------------------------
 
 /** Create a philosopher for foundation questioning. */
 export const createPhilosopher = (config: PhilosopherConfig = {}): Philosopher => {
-  const {
-    criticalCascadeDepth = 3,
-    maxProposals = 20,
-  } = config
+  const depth = whole(config.maxSimulationDepth, 1) ? config.maxSimulationDepth : 5
+  const budget = whole(config.maxQuestions, 1) ? config.maxQuestions : 10
 
   let system: SystemDescription | null = null
-  const allQuestions: Question[] = []
+  let lastQuestions: Question[] = []
   const allSimulations: Simulation[] = []
-  const allProposals: PhilosophyProposal[] = []
+  const allProposals: Proposal[] = []
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
+  let nextId = 0
 
   const emit = <E extends PhilosopherEventName>(event: E, data: PhilosopherEventMap[E]): void => {
     const handlers = eventHandlers.get(event)
@@ -347,216 +346,194 @@ export const createPhilosopher = (config: PhilosopherConfig = {}): Philosopher =
     return system
   }
 
+  const find = (sys: SystemDescription, name: string): SystemPrimitive => {
+    const prim = sys.primitives.find(p => p.name === name)
+    if (!prim) throw new Error(`Primitive '${name}' not found in system`)
+    return prim
+  }
+
+  const checkLevel = (level: unknown): void => {
+    if (!whole(level, 0)) throw new Error('Level must be a whole number of 0 or more')
+  }
+
+  const removal = (sys: SystemDescription, name: string): RemovalSimulation => {
+    const layers = cascadeLayers(sys.primitives, name, depth)
+    const affected = layers.flat()
+    const total = sys.primitives.length
+    return {
+      kind: 'removal',
+      target: name,
+      affected,
+      impact: impactLevel(affected.length, total),
+      description: `Removing ${name} affects ${affected.length}/${total} primitives`,
+      cascadeDepth: layers.length,
+      brokenDependencies: layers.length > 0 ? layers[0].length : 0,
+    }
+  }
+
+  const merge = (sys: SystemDescription, a: SystemPrimitive, b: SystemPrimitive): MergeSimulation => {
+    const affected = sys.primitives
+      .filter(p => p.name !== a.name && p.name !== b.name
+        && (p.dependsOn.includes(a.name) || p.dependsOn.includes(b.name)))
+      .map(p => p.name)
+    const total = sys.primitives.length
+    return {
+      kind: 'merge',
+      target: a.name,
+      other: b.name,
+      affected,
+      impact: impactLevel(affected.length, total),
+      description: `Merging ${a.name} and ${b.name}: ${affected.length}/${total} primitives refer to them`,
+      mergedName: `${a.name}-${b.name}`,
+      dependsOn: distinct([...a.dependsOn, ...b.dependsOn]).filter(d => d !== a.name && d !== b.name),
+      eliminatedDependencies:
+        (a.dependsOn.includes(b.name) ? 1 : 0) + (b.dependsOn.includes(a.name) ? 1 : 0),
+    }
+  }
+
+  const restructure = (
+    sys: SystemDescription, prim: SystemPrimitive, toLevel: number,
+  ): RestructureSimulation => {
+    const affected = sys.primitives
+      .filter(p => p.name !== prim.name && (
+        (prim.dependsOn.includes(p.name) && p.level >= toLevel)
+        || (p.dependsOn.includes(prim.name) && p.level <= toLevel)))
+      .map(p => p.name)
+    return {
+      kind: 'restructure',
+      target: prim.name,
+      affected,
+      impact: affected.length > 0 ? 'high' : toLevel !== prim.level ? 'low' : 'none',
+      description: `Moving ${prim.name} from level ${prim.level} to level ${toLevel} breaks the level order with ${affected.length} primitives`,
+      fromLevel: prim.level,
+      toLevel,
+      rules: (sys.rules ?? []).filter(r => r.appliesTo.includes(prim.name)).map(r => r.name),
+    }
+  }
+
+  const record = <S extends Simulation>(sim: S): S => {
+    allSimulations.push(sim)
+    emit('simulation:complete', { simulation: sim })
+    return sim
+  }
+
   const instance: Philosopher = {
     loadSystem(desc: SystemDescription): void {
-      if (!desc.name || desc.name.length === 0) {
+      if (!desc || typeof desc.name !== 'string' || desc.name.trim().length === 0) {
         throw new Error('System name must be a non-empty string')
       }
-      system = desc
-      emit('system:loaded', { name: desc.name, primitives: desc.primitives.length })
+      const seen = new Set<string>()
+      const prims: SystemPrimitive[] = []
+      for (const p of desc.primitives ?? []) {
+        if (!p || typeof p.name !== 'string' || p.name.trim().length === 0) {
+          throw new Error('Primitive name must be a non-empty string')
+        }
+        if (seen.has(p.name)) throw new Error(`Primitive '${p.name}' is in the system twice`)
+        if (!whole(p.level, 0)) {
+          throw new Error(`Level of '${p.name}' must be a whole number of 0 or more`)
+        }
+        seen.add(p.name)
+        prims.push({
+          name: p.name,
+          level: p.level,
+          dependsOn: [...(p.dependsOn ?? [])],
+          tags: [...(p.tags ?? [])],
+          essential: p.essential === true,
+          description: p.description ?? '',
+        })
+      }
+      const rules: SystemRule[] = (desc.rules ?? []).map(r => ({
+        name: r.name, description: r.description ?? '', appliesTo: [...(r.appliesTo ?? [])],
+      }))
+      system = { name: desc.name, primitives: prims, rules }
+      emit('system:loaded', { name: desc.name, primitives: prims.length, rules: rules.length })
     },
 
     generateQuestions(): readonly Question[] {
       const sys = ensureLoaded()
-      const questions = generateSystemQuestions(sys)
-      for (const q of questions) {
-        allQuestions.push(q)
-        emit('question:generated', { question: q })
-      }
-      return questions
+      const asked = rankQuestions(candidateQuestions(sys, depth), budget)
+      lastQuestions = [...asked]
+      for (const q of asked) emit('question:generated', { question: q })
+      return asked
     },
 
     simulateRemoval(primitiveName: string): RemovalSimulation {
       const sys = ensureLoaded()
-      const prim = sys.primitives.find(p => p.name === primitiveName)
-      if (!prim) throw new Error(`Primitive '${primitiveName}' not found in system`)
-
-      const dependents = buildDependents(sys.dependencies)
-      const { affected, depth } = traceCascade(primitiveName, dependents)
-
-      const brokenDeps = sys.dependencies.filter(
-        d => d.to === primitiveName || affected.includes(d.to),
-      ).length
-
-      const severity: 'low' | 'medium' | 'high' | 'critical' =
-        depth >= criticalCascadeDepth ? 'critical' :
-        depth >= 2 ? 'high' :
-        affected.length >= 2 ? 'medium' : 'low'
-
-      const sim: RemovalSimulation = {
-        kind: 'removal',
-        target: primitiveName,
-        affectedPrimitives: affected,
-        brokenDependencies: brokenDeps,
-        cascadeDepth: depth,
-        severity,
-        description: `Removing '${primitiveName}' would affect ${affected.length} primitives with cascade depth ${depth}`,
-      }
-
-      allSimulations.push(sim)
-      emit('simulation:complete', { simulation: sim })
-      return sim
+      find(sys, primitiveName)
+      return record(removal(sys, primitiveName))
     },
 
     simulateMerge(nameA: string, nameB: string): MergeSimulation {
       const sys = ensureLoaded()
-      const primA = sys.primitives.find(p => p.name === nameA)
-      const primB = sys.primitives.find(p => p.name === nameB)
-      if (!primA) throw new Error(`Primitive '${nameA}' not found in system`)
-      if (!primB) throw new Error(`Primitive '${nameB}' not found in system`)
-
-      const depsToA = sys.dependencies.filter(d => d.to === nameA).length
-      const depsToB = sys.dependencies.filter(d => d.to === nameB).length
-      const depsFromA = sys.dependencies.filter(d => d.from === nameA).length
-      const depsFromB = sys.dependencies.filter(d => d.from === nameB).length
-
-      // Merging eliminates cross-dependencies between A and B
-      const crossDeps = sys.dependencies.filter(
-        d => (d.from === nameA && d.to === nameB) || (d.from === nameB && d.to === nameA),
-      ).length
-
-      // New dependencies: union of both, minus cross-dependencies
-      const totalDeps = depsToA + depsToB + depsFromA + depsFromB
-      const complexity: 'low' | 'medium' | 'high' =
-        totalDeps >= 8 ? 'high' : totalDeps >= 4 ? 'medium' : 'low'
-
-      const sim: MergeSimulation = {
-        kind: 'merge',
-        targets: [nameA, nameB],
-        mergedName: `${nameA}-${nameB}`,
-        eliminatedDependencies: crossDeps,
-        newDependencies: totalDeps - crossDeps * 2,
-        complexity,
-        description: `Merging '${nameA}' and '${nameB}' into '${nameA}-${nameB}' with complexity: ${complexity}`,
-      }
-
-      allSimulations.push(sim)
-      emit('simulation:complete', { simulation: sim })
-      return sim
+      const a = find(sys, nameA)
+      const b = find(sys, nameB)
+      if (a.name === b.name) throw new Error('A primitive cannot be merged with itself')
+      return record(merge(sys, a, b))
     },
 
     simulateRestructure(primitiveName: string, toLevel: number): RestructureSimulation {
       const sys = ensureLoaded()
-      const prim = sys.primitives.find(p => p.name === primitiveName)
-      if (!prim) throw new Error(`Primitive '${primitiveName}' not found in system`)
-
-      // Find primitives affected by the level change
-      const affected: string[] = []
-      for (const p of sys.primitives) {
-        if (p.composesFrom.includes(primitiveName) && p.level <= toLevel) {
-          affected.push(p.name)
-        }
-      }
-
-      // Find rules that would be broken
-      const brokenRules: string[] = []
-      for (const rule of sys.rules) {
-        if (rule.appliesTo.includes(primitiveName)) {
-          brokenRules.push(rule.id)
-        }
-      }
-
-      const sim: RestructureSimulation = {
-        kind: 'restructure',
-        target: primitiveName,
-        fromLevel: prim.level,
-        toLevel,
-        affectedPrimitives: affected,
-        brokenRules,
-        description: `Moving '${primitiveName}' from L${prim.level} to L${toLevel} affects ${affected.length} primitives and breaks ${brokenRules.length} rules`,
-      }
-
-      allSimulations.push(sim)
-      emit('simulation:complete', { simulation: sim })
-      return sim
+      const prim = find(sys, primitiveName)
+      checkLevel(toLevel)
+      return record(restructure(sys, prim, toLevel))
     },
 
-    generateProposals(): readonly PhilosophyProposal[] {
+    propose(title: string, changes: readonly Change[]): Proposal {
       const sys = ensureLoaded()
-      const proposals: PhilosophyProposal[] = []
-      const dependents = buildDependents(sys.dependencies)
-
-      // Generate removal proposals for primitives with low dependency counts
-      for (const p of sys.primitives) {
-        if (proposals.length >= maxProposals) break
-        const depCount = (dependents.get(p.name) ?? []).length
-
-        if (depCount === 0 && p.level > 0) {
-          const sim = instance.simulateRemoval(p.name)
-          const questions = allQuestions.filter(q => q.target === p.name)
-          const impactScore = sim.affectedPrimitives.length / Math.max(sys.primitives.length, 1)
-          const riskScore = sim.severity === 'critical' ? 1 : sim.severity === 'high' ? 0.7 : sim.severity === 'medium' ? 0.4 : 0.1
-          const benefitScore = 1 - impactScore
-
-          proposals.push({
-            id: nextProposalId(),
-            title: `Consider removing '${p.name}'`,
-            description: `'${p.name}' at level ${p.level} has no dependents. ${sim.description}`,
-            simulation: sim,
-            questions,
-            impactScore: Math.round(impactScore * 1000) / 1000,
-            riskScore: Math.round(riskScore * 1000) / 1000,
-            benefitScore: Math.round(benefitScore * 1000) / 1000,
-          })
+      if (typeof title !== 'string' || title.trim().length === 0) {
+        throw new Error('Proposal title must be a non-empty string')
+      }
+      if (!Array.isArray(changes) || changes.length === 0) {
+        throw new Error('A proposal needs at least one change')
+      }
+      const kept: Change[] = []
+      const sims: Simulation[] = []
+      for (const c of changes) { // every change is checked and worked out before anything is kept
+        if (c && c.kind === 'removal') {
+          find(sys, c.target)
+          sims.push(removal(sys, c.target))
+          kept.push({ kind: 'removal', target: c.target })
+        } else if (c && c.kind === 'merge') {
+          const a = find(sys, c.target)
+          const b = find(sys, c.other)
+          if (a.name === b.name) throw new Error('A primitive cannot be merged with itself')
+          sims.push(merge(sys, a, b))
+          kept.push({ kind: 'merge', target: c.target, other: c.other })
+        } else if (c && c.kind === 'restructure') {
+          const prim = find(sys, c.target)
+          checkLevel(c.toLevel)
+          sims.push(restructure(sys, prim, c.toLevel))
+          kept.push({ kind: 'restructure', target: c.target, toLevel: c.toLevel })
+        } else {
+          throw new Error(`Unknown kind of change: ${String((c as { kind?: unknown } | null)?.kind)}`)
         }
       }
-
-      // Generate merge proposals for primitives at same level with similar compositions
-      const byLevel = new Map<number, SystemPrimitive[]>()
-      for (const p of sys.primitives) {
-        const list = byLevel.get(p.level) ?? []
-        list.push(p)
-        byLevel.set(p.level, list)
+      for (const sim of sims) record(sim)
+      const impact = worstImpact(sims.map(s => s.impact))
+      const proposal: Proposal = {
+        id: `proposal-${++nextId}`,
+        title,
+        changes: kept,
+        simulations: sims,
+        impact,
+        recommendation: recommend(impact),
+        description: `${sims.length} changes, worst impact ${impact}`,
+        createdAt: Date.now(),
       }
-
-      for (const [, prims] of byLevel) {
-        for (let i = 0; i < prims.length; i++) {
-          for (let j = i + 1; j < prims.length; j++) {
-            if (proposals.length >= maxProposals) break
-            const sharedDeps = prims[i].composesFrom.filter(
-              d => prims[j].composesFrom.includes(d),
-            )
-            if (sharedDeps.length >= 2) {
-              const sim = instance.simulateMerge(prims[i].name, prims[j].name)
-              const questions = allQuestions.filter(
-                q => q.target === prims[i].name || q.target === prims[j].name,
-              )
-              const impactScore = sim.newDependencies / Math.max(sys.dependencies.length, 1)
-              const riskScore = sim.complexity === 'high' ? 0.8 : sim.complexity === 'medium' ? 0.5 : 0.2
-              const benefitScore = sim.eliminatedDependencies > 0 ? 0.7 : 0.4
-
-              proposals.push({
-                id: nextProposalId(),
-                title: `Consider merging '${prims[i].name}' and '${prims[j].name}'`,
-                description: `Both share dependencies on [${sharedDeps.join(', ')}]. ${sim.description}`,
-                simulation: sim,
-                questions,
-                impactScore: Math.round(impactScore * 1000) / 1000,
-                riskScore: Math.round(riskScore * 1000) / 1000,
-                benefitScore: Math.round(benefitScore * 1000) / 1000,
-              })
-            }
-          }
-        }
-      }
-
-      for (const prop of proposals) {
-        allProposals.push(prop)
-        emit('proposal:generated', { proposal: prop })
-      }
-
-      return proposals
+      allProposals.push(proposal)
+      emit('proposal:created', { proposal })
+      return proposal
     },
 
     questions(): readonly Question[] {
-      return [...allQuestions]
+      return [...lastQuestions]
     },
 
     simulations(): readonly Simulation[] {
       return [...allSimulations]
     },
 
-    proposals(): readonly PhilosophyProposal[] {
+    proposals(): readonly Proposal[] {
       return [...allProposals]
     },
 
@@ -565,11 +542,10 @@ export const createPhilosopher = (config: PhilosopherConfig = {}): Philosopher =
         loaded: system !== null,
         systemName: system?.name ?? '',
         primitives: system?.primitives.length ?? 0,
-        rules: system?.rules.length ?? 0,
-        dependencies: system?.dependencies.length ?? 0,
-        questionsGenerated: allQuestions.length,
-        simulationsRun: allSimulations.length,
-        proposalsGenerated: allProposals.length,
+        rules: system?.rules?.length ?? 0,
+        questions: lastQuestions.length,
+        simulations: allSimulations.length,
+        proposals: allProposals.length,
       }
     },
 
@@ -589,7 +565,7 @@ export const createPhilosopher = (config: PhilosopherConfig = {}): Philosopher =
 
     destroy(): void {
       system = null
-      allQuestions.length = 0
+      lastQuestions = []
       allSimulations.length = 0
       allProposals.length = 0
       eventHandlers.clear()
