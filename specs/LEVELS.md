@@ -43,7 +43,7 @@ category theory     — composition, morphisms, functors (Mac Lane)
 ---
 
 ## Level -2: Hardware (the physical contract)
-The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists. Documentation only: nothing here is specified or tested, because the hardware facts that matter (number formats) reach uncode through Level -1, where they are tested.
+The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists. One line below is a contract since 7 Dec 2026: I/O, for storage only. specs/level-neg2/STORAGE.md states what the keeper's save relies on when the machine stops at any moment, proofs/lean/Uncode/LevelNeg2.lean proves it on a model, and the keeper is tested against it in Python, TypeScript and Go. The other five lines (registers, arithmetic, addressing, branching, clock) are named assumptions: nothing here specifies or tests them, because the hardware facts that matter there (number formats) reach uncode through Level -1, where they are tested. The rest of I/O is a named assumption too.
 
 ```
 registers    — store/retrieve bits
