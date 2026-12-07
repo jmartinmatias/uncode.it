@@ -17,6 +17,19 @@ How a death is made: in Python the effect raises KeyboardInterrupt, which the ke
 catch, as a real death; in TypeScript and Go, which record every throw or panic as a failure, the
 start is written and nothing after it, which is what a death leaves. The attempts made by a dying
 act are not compared: what a dead process tried is not in the log.
+
+A log in several files (7 Dec 2026). A second set of cases, a third as many, crosses file
+boundaries: a log with a small limit (2, 3, 5 or 7 records a file, or 0 for a log that never
+rolls) and up to 40 records on up to 8 requests: asked under a rule that wants 0, 1 or 2
+approvals, approved, denied, started, done, failed, also by the wrong people, twice, and on
+requests that finished some files back. The definition is `Uncode.L4.rWrite`, the keeper that
+rolls, which the `keeper_roll_*` theorems are about. After every record the Python keeper, on a
+real log, must have given the same answer (written, or refused for the same reason), stand in
+the same number of files and hold the same number of records in the newest; at the end every
+request must stand where the definition says, read from all the files, and the files must check
+out. Only Python is compared here: TypeScript and Go do not roll a log yet, and run the cases
+above on logs in one file. To switch one on, give it a runner of these cases and add it to
+ROLLERS.
 """
 import json
 import os
@@ -62,11 +75,91 @@ def run_lean(cases):
     return [l.split(" ") for l in lines]
 
 
-def run_python(cases, work):
+def python_keeper():
     import importlib.util
     spec = importlib.util.spec_from_file_location("keeper_for_diff", os.path.join(ROOT, "implementations", "python", "level-4", "keeper", "__init__.py"))
     k = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(k)
+    return k
+
+
+# ---- a log in several files ----
+ROLL_RULES = {"free": {"approval": False}, "one": {"approval": True}, "two": {"approval": True, "needs": 2}}
+ROLL_RULE = {0: "free", 1: "one", 2: "two"}
+REASONS = {"no such request": "unknown", "not allowed": "notAllowed", "not started": "notStarted", "wrong actor": "wrongActor",
+           "no approval needed": "noApprovalNeeded", "already decided": "alreadyDecided", "self approval": "selfApproval",
+           "already approved by this person": "twice"}
+
+
+def some_roll_case(rng):
+    """Records on requests 0, 1, ...: mostly sensible ones, so that requests finish and files
+    fill, with enough wrong ones to reach every refusal."""
+    recs, who = [], []
+    for _ in range(rng.randint(4, 40)):
+        if not who or (len(who) < 8 and rng.random() < 0.3):
+            who.append(rng.randint(1, 3))
+            recs.append("a%d:%d:%d" % (len(who) - 1, who[-1], rng.choice((0, 0, 1, 1, 2))))
+            continue
+        rid = rng.randrange(len(who)) if rng.random() < 0.95 else len(who) + 3  # now and then a request nobody asked
+        kind = rng.choice("ppnssddff")
+        # the gate itself writes a start, a done and a failure in the name of whoever asked
+        actor = rng.randint(1, 4) if kind in "pn" else (who[rid] if rid < len(who) else 1)
+        recs.append("%s%d:%d" % (kind, rid, actor))
+    return {"limit": rng.choice((0, 2, 2, 3, 3, 5, 7)), "recs": recs}
+
+
+def roll_line(c):
+    return "roll %d ; %s" % (c["limit"], " ".join(c["recs"]))
+
+
+def run_lean_roll(cases):
+    out = subprocess.run(["lake", "env", "lean", "--run", "diff/KeeperDiff.lean"], cwd=LEAN,
+                         input="".join(roll_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
+    lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
+    if out.returncode != 0 or len(lines) != len(cases):
+        sys.exit("lean did not answer every roll case:\n" + out.stderr[-2000:])
+    return [l.split(" ") for l in lines]
+
+
+def run_python_roll(cases, work):
+    k = python_keeper()
+    gate, answers = k.gate, []
+    for n, c in enumerate(cases):
+        path = os.path.join(work, "py-roll-%d.json" % n)
+        k.init(path, limit=c["limit"])
+        ids, out = [], []
+        for step, rec in enumerate(c["recs"]):
+            kind, fields = rec[0], [int(x) for x in rec[1:].split(":")]
+            at = "2026-12-07T%02d:%02d:%02dZ" % (10 + step // 3600, step // 60 % 60, step % 60)
+            rid = ids[fields[0]] if kind != "a" and fields[0] < len(ids) else "f" * 64
+            try:
+                if kind == "a":
+                    ids.append(k.request(path, ROLL_RULES, "x%d" % fields[1], "request %d" % fields[0], ROLL_RULE[fields[2]], at=at))
+                elif kind in "pn":
+                    k.answer(path, ROLL_RULES, "approve" if kind == "p" else "deny", rid, "x%d" % fields[1], at=at)
+                else:
+                    write = {"s": lambda log: gate.start(ROLL_RULES, log, rid, at), "d": lambda log: gate.done(ROLL_RULES, log, rid, at),
+                             "f": lambda log: gate.fail(ROLL_RULES, log, rid, at, "it failed")}[kind]
+                    k.update(path, write, rules=ROLL_RULES)
+                answer = "ok"
+            except (k.KeeperError, ValueError) as err:
+                text = str(err)
+                answer = "unknown" if "no request starts with" in text else REASONS.get(text.replace("gate: ", "", 1), text)
+            newest = k.load(path, rolled=True)
+            carry = gate.carried(newest)
+            out.append("%s/%d/%d" % (answer, carry["file"] if carry else 0, len(newest)))
+        ends = {q["id"]: q["status"] for q in k.requests(path, ROLL_RULES)}
+        if not k.audit(path, ROLL_RULES)["ok"] or len(ends) != len(ids):
+            out.append("the files do not check out")
+        answers.append(out + ["|"] + [ends.get(rid, "none") for rid in ids])
+    return answers
+
+
+ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
+
+
+def run_python(cases, work):
+    k = python_keeper()
     answers = []
     for n, c in enumerate(cases):
         path = os.path.join(work, "py-%d.json" % n)
@@ -175,6 +268,26 @@ def main():
             print("   case:", lean_line(cases[i]))
             print("   lean:", " ".join(want[i]))
             print("   %s:" % lang, " ".join(got[i]))
+    # a log in several files
+    m = max(n // 3, 1)
+    rolls = [some_roll_case(rng) for _ in range(m)]
+    want = run_lean_roll(rolls)
+    records = sum(len(c["recs"]) for c in rolls)
+    files = sum(int(w[w.index("|") - 1].split("/")[1]) for w in want)
+    work = tempfile.mkdtemp(prefix="keeper-diff-roll-")
+    try:
+        for lang, runner in ROLLERS.items():
+            got = runner(rolls, work)
+            diffs = [i for i in range(m) if got[i] != want[i]]
+            bad += len(diffs)
+            print("%-14s %d of %d cases of a log in several files agree with the Lean definition (%d records, %d roll-overs)"
+                  % (lang, m - len(diffs), m, records, files))
+            for i in diffs[:5]:
+                print("   case:", roll_line(rolls[i]))
+                print("   lean:", " ".join(want[i]))
+                print("   %s:" % lang, " ".join(got[i]))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     sys.exit(1 if bad else 0)
 
 
