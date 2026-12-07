@@ -330,6 +330,25 @@ is not well formed is not read: "keeper: <path> does not hold a log".
   read it". Python and Go say the same words. A carry record with one of the two fields and not
   the other is not well formed ("does not hold a log").
 
+**Rust and lunna (7 Dec 2026).** Neither has a file keeper, so neither writes a carry record or
+computes the two fields. What reads a log there is the gate, and their gates do what the Python
+keeper does when it reads a file. A carry record with neither `keys` nor `machines` is refused
+by name, before anything else is asked of it: `audit` gives record 0 and the reason "starts with
+a carry record of the first form, without "keys" and "machines": no released keeper wrote that
+form, and this keeper does not read it", the words of Python and Go without the path. A carry
+record whose `file` is not a whole number of at least 1, or whose `keys` or `machines` are not
+well formed by the rules above, or that has one of the two fields and not the other, is "carry
+record is not well formed". A call on either log is "gate: the log does not check out". A
+carry record of the second form is read as before: the gate takes nothing from the two fields.
+Tested against these rules, in `implementations/rust/level-3/src/gate.rs` (28 ways a carry
+record is not well formed in `keys`, `machines` or `file`) and
+`implementations/lunna/level-3/gate.lunna` (35 ways).
+
+Two things differ, and both are choices (class B). The Python and Go gates do not look at the
+two fields, their keepers do: a carry record of the first form handed straight to the Python
+gate, with no file, is still read by it. And in Rust a number is one kind of value, so a file
+written `2.0` is the file 2 there; lunna tells the two apart and refuses it, as Python and Go do.
+
 What it costs, measured (7 Dec 2026, the machine of the measurements, by hand with the method
 of `scripts/measure.py`: 2 warm-ups, the median of 7, smallest and largest; each run a new
 process; the time taken inside it, from making the toolbox to the answer). A log of 10 012

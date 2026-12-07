@@ -176,6 +176,16 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
 // log is refused like any record that is not the gate's.
 const BAD_CARRY: &str = "carry record is not well formed";
 
+// The second form of the carry record (7 Dec 2026, the same day; SPEC.md, "The keys and the
+// machines"). A carry record also holds `keys` and `machines`, which the toolbox and the kept
+// machine of level 5 read. The gate reads neither, but it takes a carry record only when both
+// have their shape, and it refuses by name the form of that morning, which has neither. In
+// Python and Go the file keeper says this when it reads a file; Rust has no file keeper (its
+// keeper is the model), so the gate, which is what reads a log here, says the same words.
+/// Why a carry record without `keys` and `machines` is refused: the words of the Python keeper.
+pub const FIRST_FORM: &str =
+    "starts with a carry record of the first form, without \"keys\" and \"machines\": no released keeper wrote that form, and this keeper does not read it";
+
 fn as_id(x: &Value) -> Option<&str> {
     match x {
         Value::Str(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => Some(s),
@@ -235,14 +245,69 @@ fn open_row(row: &Value) -> Option<(&str, Req)> {
     Some((id, Req { who: Some(who.to_string()), rule: rule.to_string(), status, approved, checked }))
 }
 
+/// A whole number from 1 to `top`. A number of this crate is an f64, so 2 and 2.0 are one value
+/// here: the Python and Go keepers also refuse a number written with a fraction part.
+fn whole(x: Option<&Value>, top: f64) -> Option<f64> {
+    match x {
+        Some(Value::Number(n)) if n.fract() == 0.0 && *n >= 1.0 && *n <= top => Some(*n),
+        _ => None,
+    }
+}
+
+/// `keys` of a carry record: `{ who: { key: [[id, file], ...] } }`, no empty part, each file from
+/// 1 to the number of the file before (`top`), and the files of one key never go down.
+fn keys_ok(keys: Option<&Value>, top: f64) -> bool {
+    let Some(Value::Object(keys)) = keys else { return false };
+    keys.iter().all(|(who, by)| {
+        let Value::Object(by) = by else { return false };
+        !who.is_empty() && !by.is_empty() && by.values().all(|ended| {
+            let Value::List(pairs) = ended else { return false };
+            let mut last = 1.0;
+            !pairs.is_empty() && pairs.iter().all(|pair| match pair {
+                Value::List(p) if p.len() == 2 && as_id(&p[0]).is_some() => match whole(p.get(1), top) {
+                    Some(n) if n >= last => {
+                        last = n;
+                        true
+                    }
+                    _ => false,
+                },
+                _ => false,
+            })
+        })
+    })
+}
+
+/// `machines` of a carry record: `{ who: { machine: { last, file, steps } } }`, no empty part: the
+/// id of the last step, the file it is in (from 1 to `top`) and how many steps, at least 1.
+fn machines_ok(machines: Option<&Value>, top: f64) -> bool {
+    let Some(Value::Object(machines)) = machines else { return false };
+    machines.iter().all(|(who, by)| {
+        let Value::Object(by) = by else { return false };
+        !who.is_empty() && !by.is_empty() && by.values().all(|m| {
+            let Value::Object(m) = m else { return false };
+            m.len() == 3 && m.get("last").and_then(as_id).is_some() && whole(m.get("file"), top).is_some() && whole(m.get("steps"), f64::INFINITY).is_some()
+        })
+    })
+}
+
 /// Take the state from a carry record. Returns the reason it is refused, or "".
 /// `open` holds every request that is waiting, allowed or started, in full, oldest first.
 /// `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
 /// finished request the gate reads only its rule and that it is finished.
+/// `keys` and `machines` (the second form) must have their shape; the gate reads nothing from
+/// them. A carry record with neither is the first form and is refused by that name, before
+/// anything else is asked of it, as the Python keeper does when it reads the file.
 fn seed(state: &mut State, r: &Record) -> &'static str {
     let Value::Object(d) = &r.detail else { return BAD_CARRY };
+    if !d.contains_key("keys") && !d.contains_key("machines") {
+        return FIRST_FORM;
+    }
     let (Some(Value::List(rows)), Some(Value::Object(ended))) = (d.get("open"), d.get("finished")) else { return BAD_CARRY };
     if (r.who.as_str(), r.what.as_str(), r.rule.as_str()) != ("keeper", "carry", "carry") {
+        return BAD_CARRY;
+    }
+    let Some(top) = whole(d.get("file"), f64::INFINITY) else { return BAD_CARRY };
+    if !keys_ok(d.get("keys"), top) || !machines_ok(d.get("machines"), top) {
         return BAD_CARRY;
     }
     for row in rows {
@@ -822,7 +887,8 @@ mod tests {
     fn obj(pairs: &[(&str, Value)]) -> Value {
         Value::Object(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
     }
-    /// A carry record as the keeper writes it after `old`, alone in a new log.
+    /// A carry record as the keeper writes it after `old`, alone in a new log: the second form,
+    /// with `keys` and `machines`, both empty here because no request of these stories has a key.
     fn carry_after(r: &Rules, old: &[Link], when: &str) -> Vec<Link> {
         let Value::Object(mut d) = carry_state(r, old).unwrap() else { panic!("an object") };
         d.insert("kind".into(), Value::Str("carry".into()));
@@ -830,6 +896,8 @@ mod tests {
         d.insert("from".into(), Value::Str(chain::head(old)));
         d.insert("records".into(), Value::Number(old.len() as f64));
         d.insert("slips".into(), Value::List(vec![]));
+        d.insert("keys".into(), Value::Object(BTreeMap::new()));
+        d.insert("machines".into(), Value::Object(BTreeMap::new()));
         record::add(&[], &record::make("keeper", "carry", "carry", when, Value::Object(d)).unwrap()).unwrap()
     }
     /// An old file with one request done, one waiting for a second approval, one denied, one
@@ -864,7 +932,7 @@ mod tests {
         let (old, ids, new) = rolled();
         assert_eq!(chain::head(&old), "d68b15672d47901ac00c6556e30bd19f2683cd5c717563b63d2c4562c8fc8e35");
         assert_eq!(uncode_level0::hash::hash(&carry_state(&r, &old).unwrap()).unwrap(), "fafba4862701aa11d8a65b5966609742b2cd08893534cfc5871aa3483718c98a");
-        assert_eq!(chain::head(&new), "da478e8bc89aea83ecc6a23497d6b73df7f9e6f39cf30b274e4afffe2665bdec");
+        assert_eq!(chain::head(&new), "97e542bfc22b4cc5b68e5e0158769f814a4ff03e6969d714340968ab58101dfe");
         assert!(carried(&old).is_none() && carried(&new).is_some() && carried(&[]).is_none());
         // requests: the open ones the carry holds, oldest first, as they stood
         let rows = requests(&r, &new).unwrap();
@@ -913,7 +981,7 @@ mod tests {
         assert_eq!(status(&r, &n, r2), Ok(Status::Allowed));
         n = done(&r, &n, r2, &at(12)).unwrap();
         n = done(&r, &n, r4, &at(13)).unwrap();
-        assert_eq!(chain::head(&n), "c2df5e6e4ebd6ce4171af24b2261419a69552885b0f6818736184f6a7bb60aee");
+        assert_eq!(chain::head(&n), "1a104d0a14440196fd0c847fdaf4d89c210f04b219493d5a05e0c6cdfe620096");
         assert!(audit(&r, &n).ok && requests(&r, &n).unwrap().iter().all(|q| q.status == Status::Done));
         // the next carry holds the finished ids of both files (keeper_roll_needs_the_finished_keys)
         let next = carry_state(&r, &n).unwrap();
@@ -990,5 +1058,123 @@ mod tests {
         assert_eq!(forged("agent:pay-1", &|_| {}).0, found(0, BAD_CARRY)); // written by someone who is not the keeper
         assert!(forged("keeper", &|_| {}).0.ok); // and the record as it was is taken
         assert!(forged("keeper", &|d| ended(d, "free", "done", vec![s(&"0".repeat(64)), s(&ids[0])])).0.ok); // the same two ids in text order too
+    }
+
+    // ---- the second form of the carry record: `keys` and `machines` (7 Dec 2026) ----
+
+    /// The carry record of `rolled()` with its detail changed, alone in a log: what audit says
+    /// of it and what a call on it is told.
+    fn carry_with(change: &dyn Fn(&mut BTreeMap<String, Value>)) -> (Check, String) {
+        let r = carry_rules();
+        let (_, ids, new) = rolled();
+        let Value::Object(mut d) = Record::from_value(&new[0].entry).unwrap().detail else { panic!("an object") };
+        change(&mut d);
+        let log = record::add(&[], &record::make("keeper", "carry", "carry", &at(10), Value::Object(d)).unwrap()).unwrap();
+        (audit(&r, &log), why(start(&r, &log, &ids[3], &at(11))))
+    }
+    fn pair(id: &str, file: f64) -> Value {
+        Value::List(vec![Value::Str(id.to_string()), Value::Number(file)])
+    }
+    /// A third file's carry: under `agent:a` two keys and the machine `run`, as the SPEC's example.
+    fn with_keys(d: &mut BTreeMap<String, Value>) {
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        d.insert("file".into(), Value::Number(2.0));
+        d.insert("keys".into(), obj(&[("agent:a", obj(&[("k1", Value::List(vec![pair(&a, 1.0), pair(&b, 2.0)])), ("k2", Value::List(vec![pair(&c, 2.0)]))]))]));
+        let run = obj(&[("last", Value::Str(b)), ("file", Value::Number(2.0)), ("steps", Value::Number(2.0))]);
+        d.insert("machines".into(), obj(&[("agent:a", obj(&[("run", run)]))]));
+    }
+    /// The object under `field`, then under each name of `path`, changed.
+    fn inside(d: &mut BTreeMap<String, Value>, field: &str, path: &[&str], change: &dyn Fn(&mut BTreeMap<String, Value>)) {
+        let mut at = d.get_mut(field).expect("the field");
+        for name in path {
+            let Value::Object(m) = at else { panic!("an object") };
+            at = m.get_mut(*name).expect("the name");
+        }
+        let Value::Object(m) = at else { panic!("an object") };
+        change(m);
+    }
+
+    #[test]
+    fn a_carry_record_of_the_first_form_is_refused_by_name() {
+        // The words are the Python keeper's (FIRST_FORM in implementations/python/level-4/keeper).
+        let words = "starts with a carry record of the first form, without \"keys\" and \"machines\": no released keeper wrote that form, and this keeper does not read it";
+        assert_eq!(FIRST_FORM, words);
+        let first = |d: &mut BTreeMap<String, Value>| {
+            d.remove("keys");
+            d.remove("machines");
+        };
+        let (check, call) = carry_with(&first);
+        assert_eq!(check, found(0, FIRST_FORM));
+        assert_eq!(call, "gate: the log does not check out");
+        // whatever else is wrong with it, a carry record without both is told by that name
+        assert_eq!(carry_with(&|d| { first(d); d.remove("open"); }).0, found(0, FIRST_FORM));
+        // one of the two and not the other is not the first form: it is not well formed
+        assert_eq!(carry_with(&|d| drop(d.remove("keys"))).0, found(0, BAD_CARRY));
+        assert_eq!(carry_with(&|d| drop(d.remove("machines"))).0, found(0, BAD_CARRY));
+        // and the second form is read
+        assert_eq!(carry_with(&|_| {}), (Check { ok: true, at: None, reason: "" }, "gate: not allowed".to_string()));
+    }
+
+    #[test]
+    fn keys_and_machines_of_a_carry_record_have_their_shape() {
+        let (check, call) = carry_with(&with_keys);
+        assert_eq!((check.ok, call.as_str()), (true, "gate: not allowed")); // taken, and the gate answers from it as before
+        let (e, f) = ("e".repeat(64), "f".repeat(64));
+        let s = |x: &str| Value::Str(x.to_string());
+        let list = |x: Vec<Value>| Value::List(x);
+        type Change<'a> = Box<dyn Fn(&mut BTreeMap<String, Value>) + 'a>;
+        let k1 = |v: Value| -> Change { Box::new(move |d| inside(d, "keys", &["agent:a"], &|m| drop(m.insert("k1".into(), v.clone())))) };
+        let run = |name: &'static str, v: Option<Value>| -> Change {
+            Box::new(move |d| {
+                inside(d, "machines", &["agent:a", "run"], &|m| {
+                    drop(match &v {
+                        Some(v) => m.insert(name.into(), v.clone()),
+                        None => m.remove(name),
+                    })
+                })
+            })
+        };
+        let changes: Vec<(&str, Change)> = vec![
+            ("a file the log does not have yet", k1(list(vec![pair(&e, 3.0)]))),
+            ("the file 0", k1(list(vec![pair(&e, 0.0)]))),
+            ("a file with a fraction", k1(list(vec![pair(&e, 1.5)]))),
+            ("the files of one key going down", k1(list(vec![pair(&f, 2.0), pair(&e, 1.0)]))),
+            ("a key with no request", k1(list(vec![]))),
+            ("a key that holds no list", k1(obj(&[]))),
+            ("a pair that is not an id and a file", k1(list(vec![pair("k1", 1.0)]))),
+            ("a pair of three", k1(list(vec![list(vec![s(&e), Value::Number(1.0), Value::Number(1.0)])]))),
+            ("a pair that is no list", k1(list(vec![s(&e)]))),
+            ("true for the file", k1(list(vec![list(vec![s(&e), Value::Bool(true)])]))),
+            ("an asker with no key", Box::new(|d| inside(d, "keys", &[], &|m| drop(m.insert("agent:z".into(), obj(&[])))))),
+            ("an asker that is the empty text", Box::new(|d| inside(d, "keys", &[], &|m| drop(m.insert(String::new(), m["agent:a"].clone()))))),
+            ("an asker that holds no object", Box::new(|d| inside(d, "keys", &[], &|m| drop(m.insert("agent:z".into(), Value::List(vec![])))))),
+            ("the keys as a list", Box::new(|d| drop(d.insert("keys".into(), Value::List(vec![]))))),
+            ("no keys", Box::new(|d| drop(d.remove("keys")))),
+            ("a machine of no steps", run("steps", Some(Value::Number(0.0)))),
+            ("steps with a fraction", run("steps", Some(Value::Number(1.5)))),
+            ("a machine with one field more", run("state", Some(s("s9")))),
+            ("a machine with one field less", run("steps", None)),
+            ("a last step that is no id", run("last", Some(s("s1")))),
+            ("a machine in a file the log does not have yet", run("file", Some(Value::Number(3.0)))),
+            ("a machine that is no object", Box::new(|d| inside(d, "machines", &["agent:a"], &|m| drop(m.insert("run".into(), Value::Number(2.0)))))),
+            ("an asker with no machine", Box::new(|d| inside(d, "machines", &[], &|m| drop(m.insert("agent:z".into(), obj(&[])))))),
+            ("a machine of the empty asker", Box::new(|d| inside(d, "machines", &[], &|m| drop(m.insert(String::new(), m["agent:a"].clone()))))),
+            ("the machines as a list", Box::new(|d| drop(d.insert("machines".into(), Value::List(vec![]))))),
+            ("no machines", Box::new(|d| drop(d.remove("machines")))),
+            ("no number of the file before", Box::new(|d| drop(d.remove("file")))),
+            ("the file before with the number 0", Box::new(|d| drop(d.insert("file".into(), Value::Number(0.0))))),
+        ];
+        for (name, change) in &changes {
+            let (check, call) = carry_with(&|d| {
+                with_keys(d);
+                change(d);
+            });
+            assert_eq!(check, found(0, BAD_CARRY), "{name}");
+            assert_eq!(call, "gate: the log does not check out", "{name}");
+        }
+        // the same file twice under one key is not going down, and two askers may hold the same key
+        let twice = k1(list(vec![pair(&e, 2.0), pair(&f, 2.0)]));
+        assert!(carry_with(&|d| { with_keys(d); twice(d); }).0.ok);
+        assert!(carry_with(&|d| { with_keys(d); inside(d, "keys", &[], &|m| drop(m.insert("agent:b".into(), m["agent:a"].clone()))); }).0.ok);
     }
 }
