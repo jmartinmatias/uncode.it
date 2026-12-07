@@ -43,6 +43,7 @@ from bricks import brick  # noqa: E402
 
 chain = brick(1, "chain")
 validator = brick(2, "validator")
+registry_brick = brick(7, "registry")
 REGISTER = "data/register.json"
 
 
@@ -265,7 +266,22 @@ def build():
     order = [(e["level"], e["name"]) for e in chain.entries(log)]
     number = {b: i + 1 for i, b in enumerate(order)}
     builds = {b: imports(b[0], b[1], known) for b in all_bricks}
-    used = {b: sorted(o for o in all_bricks if b in builds[o]) for b in all_bricks}
+    # What is built on what is asked of the level 7 registry: every brick is published into one with what it imports.
+    by_name = {name: (level, name) for level, name in all_bricks}
+    reg = registry_brick.registry()
+    for level, name in all_bricks:
+        reg.publish(registry_brick.PrimitiveMetadata(name=name, level=level, lang="spec", composes_from=[o[1] for o in builds[(level, name)]]))
+    used = {b: [by_name[n] for n in reg.dependents(b[1])] for b in all_bricks}
+
+    def reach(b):
+        """Every brick that rests on b at any distance; the registry gives one step at a time."""
+        seen, todo = [], list(used[b])
+        while todo:
+            o = todo.pop(0)
+            if o not in seen:
+                seen.append(o)
+                todo += used[o]
+        return sorted(seen)
 
     def link(b, here="bricks"):
         prefix = "" if here == "bricks" else "bricks/"
@@ -296,6 +312,10 @@ def build():
                 else "Imports no other brick."]
         out += ["", "## Used by", ""]
         out += [(", ".join(f"{link(o)} (level {o[0]})" for o in used[b]) + ".") if used[b] else "No other brick imports it."]
+        far = [o for o in reach(b) if o not in used[b]]
+        if far:
+            out += ["", f"A change here reaches {len(used[b]) + len(far)} bricks in all. Beyond the ones above, through them: "
+                    + ", ".join(f"{link(o)} (level {o[0]})" for o in far) + "."]
         out += ["", "## Rules proved", ""]
         if mine["count"]:
             out += [f"{mine['count']} theorems in `proofs/lean/{mine['file']}`, proved in Lean on a small model written by hand from the spec. "

@@ -55,6 +55,7 @@ The generator uses the Python bricks, loaded from the checkout as [using.md](usi
 |---|---|---|
 | [chain](bricks/091-chain.md), and [hash](bricks/090-hash.md) under it | `data/register.json` is a chain with one entry per brick: number, level, name, day. A brick is added at the end when it is first catalogued. | A number, once given, cannot change or be given again. Swap two entries, edit one, or delete the file, and the build stops and says which entry. A new brick with an early day gets the next number, not an old one. |
 | [validator](bricks/053-validator.md), with [result](bricks/049-result.md) | Checks the shape of the two tables kept by hand, and of every entry of the register. | A brick named in two families, or a day not written as a date, is reported by name. Before, the second family silently won. |
+| [registry](bricks/079-registry.md) | Every brick is published into one, with what it imports. "Used by" is its `dependents`. | The first use of a level 7 brick outside its tests. It found that the registry could not hold levels 8 to 10. |
 
 The last seal of the register is printed at the top of [index.md](index.md). It guards against a
 renumbering by mistake. It does not guard against someone who rewrites the register and the index
@@ -64,10 +65,11 @@ together; for that the seal would have to be kept outside the repository, as the
 `chain.verify` raised an error on a file holding nothing, where TypeScript answers false. It is
 row 661 of `BUGS.md`, fixed the same day.
 
-**What was tried and not adopted.** The registry (level 7) is the brick meant for a list of
-bricks. `examples/catalog-on-registry/` puts the catalog's data into it: its answers on what is
-built on what agree with the generator for all 89 bricks it holds, and it refuses the 9 bricks of
-levels 8 to 10. The generator keeps its own code until that limit is settled.
+**The registry (level 7), tried and then adopted for one job.** `examples/catalog-on-registry/`
+put the catalog's data into it. It refused the 9 bricks of levels 8 to 10 (row 662 of `BUGS.md`,
+fixed). Since then the generator publishes every brick into a registry and takes "Used by" from
+it; the line "A change here reaches" on 23 sheets is new with it. The example's README lists
+seven more points that are not fixed, on its search and on what an entry can hold.
 
 **What is not used, and why.** pipe, map, filter and reduce were tried for the lists and tables.
 Python's own comprehensions say the same in less, and the bricks added nothing a rule could

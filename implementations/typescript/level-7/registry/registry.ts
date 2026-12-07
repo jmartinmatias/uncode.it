@@ -154,8 +154,8 @@ export function registry(config: RegistryConfig = {}): Registry {
       if (primitive.name.includes(':')) {
         throw new Error('Primitive name must not contain ":"')
       }
-      if (primitive.level < 0 || primitive.level > 7) {
-        throw new Error('Primitive level must be between 0 and 7')
+      if (primitive.level < 0 || primitive.level > 10) {
+        throw new Error('Primitive level must be between 0 and 10')
       }
 
       const key = entryKey(primitive.name, primitive.lang)

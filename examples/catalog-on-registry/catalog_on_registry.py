@@ -39,16 +39,16 @@ def main():
                                                    description=purpose, composes_from=[o[1] for o in builds[(level, name)]]))
         except ValueError as error:
             refused.append((level, name, str(error)))
-    held = [b for b in bricks if b[0] <= 7]
+    held = [b for b in bricks if b not in {(r[0], r[1]) for r in refused}]
 
     problems = []
     print(f"published: {len(registry.list())} of {len(bricks)} bricks")
-    print(f"refused:   {len(refused)}, all for one reason: {sorted({r[2].split(',')[0] for r in refused})}")
-    if sorted((r[0], r[1]) for r in refused) != [b for b in bricks if b[0] > 7]:
-        problems.append("the bricks refused are not exactly those above level 7")
+    print(f"refused:   {len(refused)}" + (f": {refused}" if refused else " (until 7 Dec 2026 the 9 bricks of levels 8 to 10 were, row 662)"))
+    if refused:
+        problems.append("a brick of the library is refused")
 
     # 1. lineage: "what is built on this brick" must be what the generator reads from the imports
-    differ = [b[1] for b in held if registry.dependents(b[1]) != [n for n in used[b] if (min(lv for lv, nm in bricks if nm == n)) <= 7]]
+    differ = [b[1] for b in held if registry.dependents(b[1]) != used[b]]
     print(f"lineage:   dependents() agrees with the imports for {len(held) - len(differ)} of {len(held)} bricks, in the same order")
     if differ:
         problems.append("dependents() differs from the imports for: " + ", ".join(differ))

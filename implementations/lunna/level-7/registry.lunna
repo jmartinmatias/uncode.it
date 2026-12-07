@@ -1,4 +1,4 @@
-# registry: a primitive with an empty name, a ":" in its name or a level past 7 is refused and
+# registry: a primitive with an empty name, a ":" in its name or a level past 10 is refused and
 # changes nothing; the same name and language is replaced in its place; a search gives only live
 # entries that score, best first with ties in catalog order, at most max; resolve never gives a
 # deprecated entry; the dependents of a name are exactly the live entries that compose from it.
@@ -7,7 +7,7 @@
 fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
 fn in_list(xs, v) = any(xs, x => x == v)
 fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
-fn valid(e) = e.name != 0 && e.name < 90 && e.level <= 7
+fn valid(e) = e.name != 0 && e.name < 90 && e.level <= 10
 fn live(e) = {deprecated: false, deps: e.deps, lang: e.lang, level: e.level, name: e.name, words: e.words}
 fn same(x, e) = x.name == e.name && x.lang == e.lang
 fn publish(cat, e) = if valid(e) == false then cat else if any(cat, x => same(x, e)) then map(cat, x => if same(x, e) then live(e) else x) else cat + [live(e)]
@@ -21,7 +21,7 @@ fn removed(cat, n, nd) = dedup(filter(fold(filter(cat, e => e.name == n), [], (a
 fn breaking(cat, n, nd) = if removed(cat, n, nd) == [] then [] else dependents(cat, n)
 fn deprecate(cat, n) = {cat: map(cat, e => if e.name == n then {deprecated: true, deps: e.deps, lang: e.lang, level: e.level, name: e.name, words: e.words} else e), found: any(cat, e => e.name == n)}
 fn nat(n) = if n < 0 then 0 - n else n
-fn entry(x) = {deprecated: false, deps: map(range(x % 3), j => 1 + (x + j) % 4), lang: x % 2, level: x % 3 * 4, name: nth([0, 1, 2, 3, 4, 95], x % 6), words: map(range(x % 4), j => ((x - x % 3) / 3 + j) % 5)}
+fn entry(x) = {deprecated: false, deps: map(range(x % 3), j => 1 + (x + j) % 4), lang: x % 2, level: x % 3 * 6, name: nth([0, 1, 2, 3, 4, 95], x % 6), words: map(range(x % 4), j => ((x - x % 3) / 3 + j) % 5)}
 fn cat(seed) = let x = nat(seed) in fold(range(x % 7), [], (c, k) => let y = x * 31 + k * 17 in let p = publish(c, entry(y)) in if (y - y % 7) / 7 % 4 == 0 then deprecate(p, 1 + y % 4).cat else p)
 fn q(seed) = map(range(nat(seed) % 4), j => (nat(seed) + j) % 5)
 
@@ -34,4 +34,4 @@ law dependents_exact(seed: Int, n: Int) = let c = cat(seed) in all(range(5), d =
 law breaking_reaches_the_dependents(seed: Int, n: Int) = let c = cat(seed) in let m = nat(n) % 5 in breaking(c, m, [m % 3]) == (if removed(c, m, [m % 3]) == [] then [] else dependents(c, m)) proved "registry_breaking_reaches_the_dependents"
 law published_is_in(seed: Int, k: Int) = let e = entry(nat(k)) in valid(e) == false || any(publish(cat(seed), e), x => same(x, e) && x.deprecated == false) proved "registry_published_is_in"
 law deprecate(seed: Int, n: Int) = let c = cat(seed) in let d = deprecate(c, nat(n) % 5) in d.found == any(c, e => e.name == nat(n) % 5) && all(d.cat, e => e.name != nat(n) % 5 || e.deprecated) proved "registry_deprecate"
-law catalog_is_valid(seed: Int) = all(cat(seed), e => e.name != 0 && e.name < 90 && e.level <= 7)
+law catalog_is_valid(seed: Int) = all(cat(seed), e => e.name != 0 && e.name < 90 && e.level <= 10)

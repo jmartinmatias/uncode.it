@@ -21,6 +21,8 @@ Imports no other brick.
 
 [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [keeper](095-keeper.md) (level 4), [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
 
+A change here reaches 7 bricks in all. Beyond the ones above, through them: [gate](094-gate.md) (level 3).
+
 ## Rules proved
 
 2 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

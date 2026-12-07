@@ -35,6 +35,8 @@ Imports, in the TypeScript code: [cache](055-cache.md) (level 3), [middleware](0
 
 [council](074-council.md) (level 6), [evolver](075-evolver.md) (level 6), [factory](076-factory.md) (level 6).
 
+A change here reaches 5 bricks in all. Beyond the ones above, through them: [federation](077-federation.md) (level 7), [genesis](078-genesis.md) (level 7).
+
 ## Rules proved
 
 8 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

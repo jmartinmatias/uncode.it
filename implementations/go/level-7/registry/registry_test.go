@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -255,9 +256,29 @@ func TestANameWithAColonIsRefused(t *testing.T) {
 		t.Fatal("a name with a colon got in")
 	}
 	bad := prim("a")
-	bad.Level = 9
+	bad.Level = 11
 	if _, err := r.Publish(bad); err == nil {
-		t.Fatal("level 9 got in")
+		t.Fatal("level 11 got in")
+	}
+}
+
+// 7 Dec 2026 (row 662): the limit was 7, from the time level 7 was the top, so the registry
+// refused the bricks of levels 8 to 10 of its own library.
+func TestLevels0To10AreTakenAnd11IsRefused(t *testing.T) {
+	r := New(Config{})
+	for _, level := range []int{0, 7, 8, 9, 10} {
+		p := prim(fmt.Sprintf("brick%d", level))
+		p.Level = level
+		if _, err := r.Publish(p); err != nil {
+			t.Fatalf("level %d was refused: %v", level, err)
+		}
+	}
+	for _, level := range []int{11, 12, 99, -1} {
+		p := prim("x")
+		p.Level = level
+		if _, err := r.Publish(p); err == nil {
+			t.Fatalf("level %d got in", level)
+		}
 	}
 }
 

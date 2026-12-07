@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-129 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
-20 parts added, 9 spec statements corrected.
+130 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
+20 parts added, 10 spec statements corrected.
 
 ### Not in this release
 
@@ -25,7 +25,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
-- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`), not changed, waiting for the owner: `publish` takes levels 0 to 7 only, so the registry cannot hold the 9 bricks of levels 8 to 10 (the limit is a proved rule and the Lean definition must change first); every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family.
+- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 - Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
@@ -80,6 +80,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python, nolo): Key generation wrote the secret straight into the key file with no sync, so a power cut could leave a key file that was empty or cut, and a key file is never overwritten. [650]
 - chosen (Python, TypeScript, Go, nolo): With the rule of row 649, a folder that can be written and not read (so it cannot be opened to be synced) now makes a save fail, where it used to pass in silence. [653]
 - chosen (Python, nolo): Key generation now needs a file system with hard links, and when the folder sync fails it removes the new key file and makes no key. [654]
+
+### Level 7
+
+**registry**
+- spec corrected (Python, TypeScript, Go, Rust, lunna): `publish` took levels 0 to 7 only. The rule was written when level 7 was the top of the library, and stayed when levels 8 to 10 were added, so the registry refused 9 of the library's own 98 bricks. [662]
 
 ### Level 8
 

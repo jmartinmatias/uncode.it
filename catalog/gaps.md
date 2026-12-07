@@ -33,8 +33,8 @@ Where review has found the most; a high number means much was looked at, not tha
 - [empathy](bricks/086-empathy.md) (L10): 18 rows
 - [mirror](bricks/087-mirror.md) (L10): 18 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 17 rows
+- [registry](bricks/079-registry.md) (L7): 17 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 16 rows
-- [registry](bricks/079-registry.md) (L7): 16 rows
 - [governor](bricks/081-governor.md) (L8): 15 rows
 - [synthesizer](bricks/084-synthesizer.md) (L9): 15 rows
 - [worker](bricks/063-worker.md) (L3): 14 rows
@@ -56,7 +56,7 @@ Where review has found the most; a high number means much was looked at, not tha
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
-- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`), not changed, waiting for the owner: `publish` takes levels 0 to 7 only, so the registry cannot hold the 9 bricks of levels 8 to 10 (the limit is a proved rule and the Lean definition must change first); every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family.
+- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 - Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).

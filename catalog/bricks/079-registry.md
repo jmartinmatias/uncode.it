@@ -93,11 +93,11 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-16 rows in `BUGS.md`: 8 failed the spec as it stood, 7 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 360 to 372, 422, 436, 529.
+17 rows in `BUGS.md`: 8 failed the spec as it stood, 7 were choices where the spec was silent, 1 were missing parts, 1 were wrong statements in the spec. Rows 360 to 372, 422, 436, 529, 662.
 
 ## Limits and open points
 
-- Still open: Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`), not changed, waiting for the owner: `publish` takes levels 0 to 7 only, so the registry cannot hold the 9 bricks of levels 8 to 10 (the limit is a proved rule and the Lean definition must change first); every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family.
+- Still open: Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 - Still open: Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
 
 ## Spec

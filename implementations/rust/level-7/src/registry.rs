@@ -1,4 +1,4 @@
-//! registry: a primitive with an empty name, a ":" in its name or a level past 7 is refused and
+//! registry: a primitive with an empty name, a ":" in its name or a level past 10 is refused and
 //! changes nothing; the same name and language is replaced in its place; a search gives only live
 //! entries that score, best first with ties in catalog order, at most `max`; resolve never gives a
 //! deprecated entry; the dependents of a name are exactly the live entries that compose from it
@@ -21,7 +21,7 @@ pub fn colon(name: u32) -> bool {
 }
 
 pub fn valid(e: &Entry) -> bool {
-    e.name != 0 && !colon(e.name) && e.level <= 7
+    e.name != 0 && !colon(e.name) && e.level <= 10
 }
 
 pub fn publish(cat: &mut Vec<Entry>, e: &Entry) {
@@ -99,7 +99,7 @@ mod tests {
         publish(&mut cat, &entry(2, 0, vec![1], vec![7]));
         publish(&mut cat, &entry(1, 0, vec![], vec![7, 8]));
         publish(&mut cat, &entry(95, 0, vec![], vec![7]));
-        publish(&mut cat, &Entry { level: 8, ..entry(3, 0, vec![], vec![7]) });
+        publish(&mut cat, &Entry { level: 11, ..entry(3, 0, vec![], vec![7]) });
         assert_eq!(cat.len(), 2);
         assert_eq!(dependents(&cat, 1), vec![2]);
         assert_eq!(find(10, &[7, 8], &cat).iter().map(|e| e.name).collect::<Vec<_>>(), vec![1, 2]);
