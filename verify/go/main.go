@@ -15,12 +15,32 @@ func main() {
 		os.Exit(2)
 	}
 	out := map[string]any{"checker": "go", "ok": false, "records": 0, "head": "", "reason": ""}
+	// A log may be in several files (7 Dec 2026): the file given is the newest, its records are
+	// under "rolled", its first record says how many records the older files hold, and the older
+	// files stand beside it as <log>.1, <log>.2 and so on. The keeper's Audit reads them all and
+	// computes every carry record again from the file before it.
 	var stored struct {
-		Log  []json.RawMessage `json:"log"`
-		Head string            `json:"head"`
+		Log    []json.RawMessage `json:"log"`
+		Rolled []struct {
+			Entry struct {
+				Detail struct {
+					Kind    string `json:"kind"`
+					File    int    `json:"file"`
+					Records int    `json:"records"`
+				} `json:"detail"`
+			} `json:"entry"`
+		} `json:"rolled"`
+		Head string `json:"head"`
 	}
 	if data, err := os.ReadFile(os.Args[1]); err == nil && json.Unmarshal(data, &stored) == nil {
 		out["records"], out["head"] = len(stored.Log), stored.Head
+		if stored.Log == nil && len(stored.Rolled) > 0 {
+			carry := stored.Rolled[0].Entry.Detail
+			out["records"] = len(stored.Rolled)
+			if carry.Kind == "carry" {
+				out["records"], out["files"] = len(stored.Rolled)+carry.Records, carry.File+1
+			}
+		}
 	}
 	rules, err := keeper.ReadRules(os.Args[2])
 	if err != nil {

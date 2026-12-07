@@ -99,5 +99,78 @@ cut = resealed(ENTRIES[:4])
 run("the newest record cut off and resealed: accepted without a pinned head (the known limit)", cut, RULES, True)
 run("the same cut log with the head pinned: refused", cut, RULES, False, head=GOOD["head"])
 
+
+# ---- a log in several files, by the Go checker (7 Dec 2026; verify/README.md) ----
+# The Python keeper rolls a log over into three files; the Go checker must give the verdict of
+# the Python checker on it, to the word, and refuse each forgery with the same reason.
+def go_rolled():
+    import shutil
+    if not shutil.which("go"):
+        return
+    keeper = brick(4, "keeper")
+    rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
+
+    def verdict(cmd, cwd, log, rules_path):
+        r = subprocess.run(cmd + [log, rules_path], cwd=cwd, capture_output=True, text=True)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        out.pop("checker")
+        return r.returncode, out
+
+    def both(name, log, rules_path, expect_ok):
+        py = verdict([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT, log, rules_path)
+        go = verdict(["go", "run", "."], os.path.join(ROOT, "verify", "go"), log, rules_path)
+        good = go == py and go[1]["ok"] is expect_ok and go[0] == (0 if expect_ok else 1)
+        results.append(good)
+        print(("ok   " if good else "FAIL ") + name + "  [go, as python]" + ("" if good else "\n     go: %s\n     python: %s" % (go, py)))
+
+    def forged(log, change):
+        with open(log) as fh:
+            stored = json.load(fh)
+        entries = [link["entry"] for link in stored["rolled"]]
+        change(entries[0]["detail"])
+        links = chain.build(entries)
+        with open(log, "w") as fh:
+            json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
+
+    forgeries = [
+        ("a finished request the file before does not show", lambda d: d["finished"]["notes"]["done"].append("f" * 64)),
+        ("a finished request left out", lambda d: d["finished"]["notes"]["done"].pop(0)),
+        ("the waiting wire called done", lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})),
+        ("the waiting wire made allowed", lambda d: d["open"][0].update(status="allowed")),
+        ("the amount of the waiting wire changed", lambda d: d["open"][0]["data"].update(amount=9)),
+        ("a slip claimed as taken", lambda d: d["slips"].append("a" * 64)),
+        ("the count of records changed", lambda d: d.update(records=d["records"] + 1)),
+        ("another stamp named for the file before", lambda d: d.update({"from": "c" * 64})),
+        ("the second file skipped", lambda d: d.update(file=1)),
+    ]
+    for at in range(-1, len(forgeries) + 2):
+        with tempfile.TemporaryDirectory() as tmp:
+            log, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
+            with open(rules_path, "w") as fh:
+                json.dump(rules, fh)
+            keeper.init(log, limit=4)
+            keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
+            for n in range(3):
+                rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", at="2026-12-07T10:00:0%dZ" % n)
+                keeper.act(log, rules, rid, lambda q: "written", at="2026-12-07T10:00:0%dZ" % n)
+            if at < 0:
+                both("a log in three files is accepted, with its records and files counted", log, rules_path, True)
+            elif at < len(forgeries):
+                forged(log, forgeries[at][1])
+                both("a carry record forged and sealed again: " + forgeries[at][0], log, rules_path, False)
+            elif at == len(forgeries):
+                os.remove(log + ".1")
+                both("an older file is missing", log, rules_path, False)
+            else:
+                with open(log + ".2") as fh:
+                    stored = json.load(fh)
+                stored["rolled"][1]["entry"]["what"] = "wire 999"
+                with open(log + ".2", "w") as fh:
+                    json.dump(stored, fh)
+                both("a record changed inside an older file, seals untouched", log, rules_path, False)
+
+
+go_rolled()
+
 print(f"{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
