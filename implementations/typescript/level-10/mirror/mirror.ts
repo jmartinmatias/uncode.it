@@ -243,7 +243,8 @@ export const findBiases = (decisions: readonly TracedDecision[], threshold: numb
   }
 
   // stable: those of the same frequency stay in the order above
-  return found.map((b, i) => ({ b, i })).sort((x, y) => y.b.frequency - x.b.frequency || x.i - y.i).map((x) => x.b)
+  return found.map((b, i) => ({ b, i })).sort((x, y) => y.b.frequency - x.b.frequency || x.i - y.i)
+    .map((x) => Object.freeze({ ...x.b, affectedDecisions: Object.freeze([...x.b.affectedDecisions]) }))
 }
 
 /** The text a blind spot is about. */
@@ -281,7 +282,7 @@ export const findBlindSpotsIn = (decisions: readonly TracedDecision[]): BlindSpo
       spots.push({ kind: 'neglected', topic, lastConsidered, severity: 'low' })
     }
   }
-  return spots
+  return spots.map((s) => Object.freeze(s))
 }
 
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')

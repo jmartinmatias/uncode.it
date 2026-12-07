@@ -133,6 +133,12 @@ console.log('\n--- Decision tracing ---')
   const had = now.chain.length
   try { (now.chain as ReasoningStep[]).push(makeStep('x')); wrote = now.chain.length !== had } catch { /* frozen */ }
   assert(!wrote, 'a traced decision cannot be written to [old: fails]')
+  const f = attached()
+  for (let i = 0; i < 3; i++) trace(f, 'same', 'premise', [], ['never'])
+  let changed = false
+  try { (f.detectBiases()[0] as { frequency: number }).frequency = 99; changed = f.biases()[0].frequency === 99 } catch { /* frozen */ }
+  try { (f.findBlindSpots()[0] as { severity: string }).severity = 'none'; changed = changed || (f.blindSpots()[0].severity as string) === 'none' } catch { /* frozen */ }
+  assert(!changed, 'a bias or blind spot handed out cannot be written to [old: fails]')
 
   // what is traced is checked when it is traced
   const before = m.decisions().length
