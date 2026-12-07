@@ -54,7 +54,7 @@ A change here reaches 22 bricks in all. Beyond the ones above, through them: [ag
 | lunna | `implementations/lunna/level-2/result.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/result` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/pure_diff.py`, 300 cases.
 
 ## Faults found
 

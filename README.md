@@ -41,7 +41,7 @@ about how far it holds.
 It would be easy to say the software is proved correct. It is not, and the difference matters.
 
 - **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1429 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
-- **What is compared:** for 43 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (45 scripts in the test suite). The other 55 bricks, most of them at levels 0 to 2, are held by tests written by hand.
+- **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
 So there are three strengths of claim on this page, and each sentence uses the one it has earned:
 proved in Lean on a model, compared with the Lean definition on random cases, or tested by hand.
@@ -202,7 +202,7 @@ scripts/test_all.sh python go
 `npm test` runs ten groups: typescript, python, go, rust, lunna, nolo, readme, package, verify,
 lean. Each language runs its static check first (tsc, ruff, gofmt and go vet, clippy); Go tests run
 under the race detector. A group whose tool is not installed is listed as SKIP, so read the last
-lines before trusting a run: without Lean on the PATH the proofs and the 45 comparisons do not run.
+lines before trusting a run: without Lean on the PATH the proofs and the 46 comparisons do not run.
 
 The lean group fails on a skipped proof, an added axiom, a theorem that rests on anything but
 Lean's three standard axioms, or a count in the documents that differs from the files. The readme
@@ -220,9 +220,9 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. 55 bricks have no comparison with their Lean definition, and no proof reads the code of any.
+2. 13 bricks have no comparison with their Lean definition, and no proof reads the code of any.
 3. A keeper log is one file that grows without end.
-4. Nothing is measured: there is no benchmark and no stated speed.
+4. The first measurement (`reports/measurements/`) was made on a busy machine and is to be run again; it shows a keeper request growing with the length of the log.
 5. Levels 6 to 10 have no user outside this repository.
 
 ## Contributing

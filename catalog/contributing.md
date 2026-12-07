@@ -26,7 +26,7 @@ scripts/test_all.sh python go
 ```
 
 The groups are: typescript, python, go, rust, lunna, nolo, readme, package, verify, lean. The lean
-group needs `lake` on the PATH; without it the proofs and all 45 comparisons are skipped, so check
+group needs `lake` on the PATH; without it the proofs and all 46 comparisons are skipped, so check
 the output for `SKIP lean` before you trust a green run.
 
 ## What a brick is made of

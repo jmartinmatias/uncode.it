@@ -11,8 +11,9 @@ the second is a list of invitations.
 **Where it started.** The gate (level 3). Its Lean definition was run through Lean's interpreter
 beside the code in three languages on random cases, and every answer had to agree.
 
-**Where it went.** To 45 comparison scripts covering 43 bricks of levels 0 to 10, each in five
-languages.
+**Where it went.** To 46 comparison scripts covering 85 bricks of levels 0 to 10, each in five
+languages. One of them, `scripts/pure_diff.py`, is a single driver with a table for 42 plain
+functions of levels 0 to 2 (7 Dec 2026).
 
 **What it found.** The comparison catches what a hand-written test does not think of: an order
 that changes from run to run, a result that grows on a second call, a boundary off by one. When

@@ -19,14 +19,15 @@ useful work before it is a release script that refuses to run on a failing suite
 ## 2. The code is tested against the rules, not proved
 
 **Today.** Each proof is about a small model written by hand from the spec. No proof reads the
-TypeScript, Python, Go or Rust code. For 43 bricks the Lean definition is run beside the code on
-random cases; for the other 55 the link between model and code is tests written by hand.
+TypeScript, Python, Go or Rust code. For 85 bricks the Lean definition is run beside the code on
+random cases; for the other 13 the link between model and code is tests written by hand.
 [what-proved-means.md](what-proved-means.md) is exact about it.
 
 **Done when,** in steps:
-1. Every brick has a comparison with its Lean definition. Levels 0 to 2 are the gap and the
-   cheapest to close ([cross-pollination.md](cross-pollination.md) has a way to do it with one
-   driver).
+1. Every brick has a comparison with its Lean definition. One driver, `scripts/pure_diff.py`,
+   closed 42 bricks of levels 0 to 2 on 7 Dec 2026. Left: timeout, race, debounce, throttle and
+   defer, whose code takes time from a real clock where the model takes a timeline; and retry,
+   fetcher, circuit-breaker, scheduler, pool, stream, emitter and chain, not yet reached.
 2. Each comparison has its planted-fault check recorded: which faults were planted and that each
    was caught.
 3. For the audit trail only, code produced from the Lean definitions, or a proof about the code
@@ -64,11 +65,14 @@ stated. The design is chosen (decision 2 in `CHANGELOG.md`) and not started.
 
 ## 6. Nothing is measured
 
-**Today.** There is no benchmark in the repository. No sheet states a speed or a size, and this
-catalog makes no such claim.
+**Today.** `scripts/measure.py` times chain, gate, keeper, toolbox and `verify/` by log length in
+Python, TypeScript and Go. Its first run, `reports/measurements/2026-12-07.md`, was made on a busy
+machine and is to be run again, at lengths up to 100 000. It shows every keeper call loading,
+checking and rewriting the whole log, so a request grows with the length of the log. No sheet
+states a speed yet.
 
 **Done when.** One script measures, per language, the cost of a gate request, a keeper save and a
-toolbox call, at log lengths of 100, 10 000 and 1 000 000, and the numbers are written to the
+toolbox call, at log lengths of 100, 10 000 and 1 000 000, on a quiet machine, and the numbers are written to the
 sheets with the machine and the date.
 
 ## 7. The gate proves who approved, not who asked
