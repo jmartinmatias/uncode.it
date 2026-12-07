@@ -11,7 +11,6 @@ target/
 
 # local state that must not be committed (XenHub todo, 23 Nov 2026)
 .DS_Store
-webapp/factory_sessions.db
 scripts/*_cache.json
 scripts/gate_diff_go/gate_diff_go
 scripts/keeper_diff_go/keeper_diff_go
