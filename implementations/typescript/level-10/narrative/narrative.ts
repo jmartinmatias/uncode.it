@@ -1,16 +1,30 @@
 /**
- * narrative --- Level 10 Primitive (Conscience)
+ * narrative --- Level 10 Primitive
  *
- * Temporal coherence engine. Chronicles system events, organizes into
- * chapters, tracks narrative arcs (origin -> trajectory -> destination),
- * detects mission drift, and generates meaning reports (value assessment
- * for stakeholders).
+ * Keeps the story of a system: the events chronicled, the chapters they fall into, the arcs that
+ * say where the system came from, where it is heading and where it means to go, the arcs whose
+ * heading has left their mission (drift), and a report of how much of a period fits an arc.
  *
- * Composes from:
- *   - Level-9 philosopher   (structural questioning and impact analysis)
+ * Rewritten 7 Dec 2026 to the one design of the three languages
+ * (specs/level-10/narrative/SPEC.md). This file had the shape that is now common. What changed
+ * here: the chapters were cut every ten events and are now cut where a shift event comes; they
+ * went stale after a chronicle and got new ids on every call; a drift was counted again on every
+ * detectDrift; an event could be put on an arc twice; the words of a heading were cut at spaces
+ * only, so `Fast, reliable database.` shared nothing with `fast reliable database`; a report of an
+ * empty period said `High value delivery`; and the progress of an arc, a number that rose with
+ * every call and measured nothing, is gone with the scope drift made from it.
+ *
+ * The rules are proved in Lean on a small model (proofs/lean/Uncode/Level10.lean, `narrative_*`).
+ * This code is tested against them and compared with the Lean definitions; it is not proved.
  */
 
 // ---- Types ----------------------------------------------------------------
+
+export const EVENT_KINDS = ['milestone', 'incident', 'shift', 'discovery'] as const
+
+export const DEFAULT_CHAPTER_MIN_EVENTS = 10
+
+export const DEFAULT_DRIFT_THRESHOLD = 0.3
 
 /** Discriminated union for chronicle event types. */
 export type ChronicleEvent =
@@ -24,8 +38,8 @@ export interface MilestoneEvent {
   readonly id: string
   readonly timestamp: number
   readonly title: string
-  readonly description: string
-  readonly significance: 'minor' | 'moderate' | 'major'
+  readonly description?: string
+  readonly significance?: 'minor' | 'moderate' | 'major'
 }
 
 export interface IncidentEvent {
@@ -33,19 +47,21 @@ export interface IncidentEvent {
   readonly id: string
   readonly timestamp: number
   readonly title: string
-  readonly description: string
-  readonly severity: 'low' | 'medium' | 'high' | 'critical'
-  readonly resolved: boolean
+  readonly description?: string
+  readonly severity?: 'low' | 'medium' | 'high' | 'critical'
+  /** An incident counts as unresolved unless this is true. */
+  readonly resolved?: boolean
 }
 
+/** A shift says that the story turns to something else. It is where a chapter can end. */
 export interface ShiftEvent {
   readonly kind: 'shift'
   readonly id: string
   readonly timestamp: number
   readonly title: string
-  readonly description: string
-  readonly from: string
-  readonly to: string
+  readonly description?: string
+  readonly from?: string
+  readonly to?: string
 }
 
 export interface DiscoveryEvent {
@@ -53,12 +69,13 @@ export interface DiscoveryEvent {
   readonly id: string
   readonly timestamp: number
   readonly title: string
-  readonly description: string
-  readonly impact: 'low' | 'medium' | 'high'
+  readonly description?: string
+  readonly impact?: 'low' | 'medium' | 'high'
 }
 
-/** A chapter grouping related events. */
+/** A stretch of the story between two shifts. */
 export interface Chapter {
+  /** `ch-1`, `ch-2`, ... by its place. */
   readonly id: string
   readonly title: string
   readonly startTime: number
@@ -66,75 +83,73 @@ export interface Chapter {
   readonly events: readonly ChronicleEvent[]
   readonly summary: string
   readonly theme: string
+  /** True for the last chapter: the next event joins it or follows it. */
+  readonly open: boolean
 }
 
-/** A narrative arc tracking trajectory from origin to destination. */
+/** One event put on an arc, and where the arc was heading after it. */
+export interface ArcStep {
+  readonly eventId: string
+  readonly trajectory: string
+}
+
+/** An arc: where it started, where it is heading now, and where it means to go. */
 export interface NarrativeArc {
   readonly id: string
   readonly name: string
   readonly origin: string
+  /** The heading given with the last event, or the origin when there is none. */
   readonly trajectory: string
   readonly destination: string
-  readonly progress: number
   readonly events: readonly string[]
-  readonly status: 'active' | 'completed' | 'abandoned' | 'drifted'
+  readonly steps: readonly ArcStep[]
+  readonly status: 'active' | 'completed' | 'abandoned'
+  /** The share of the words of the trajectory that are words of the origin or the destination. */
+  readonly coherence: number
 }
 
-/** Discriminated union for drift types. */
-export type MissionDrift =
-  | GradualDrift
-  | SuddenDrift
-  | ScopeDrift
-
-export interface GradualDrift {
-  readonly kind: 'gradual'
+/** An active arc whose heading has left its mission. */
+export interface MissionDrift {
   readonly arcId: string
   readonly description: string
+  /** The share of the words of the trajectory that are not words of the origin or the destination. */
+  readonly deviation: number
   readonly severity: 'low' | 'medium' | 'high'
-  readonly eventCount: number
+  /** Those words: what the arc is drifting toward. */
+  readonly direction: readonly string[]
+  /** The events of the last unbroken run of steps that deviate: since when the arc is off its mission. */
+  readonly causes: readonly string[]
 }
 
-export interface SuddenDrift {
-  readonly kind: 'sudden'
-  readonly arcId: string
-  readonly description: string
-  readonly severity: 'low' | 'medium' | 'high'
-  readonly triggerEvent: string
-}
-
-export interface ScopeDrift {
-  readonly kind: 'scope'
-  readonly arcId: string
-  readonly description: string
-  readonly severity: 'low' | 'medium' | 'high'
-  readonly originalScope: string
-  readonly currentScope: string
-}
-
-/** A meaning report assessing value for stakeholders. */
+/** How much of a period fits an arc. */
 export interface MeaningReport {
   readonly id: string
   readonly timestamp: number
   readonly title: string
   readonly period: { readonly start: number; readonly end: number }
+  readonly eventsReviewed: number
   readonly chaptersReviewed: number
   readonly arcsTracked: number
   readonly driftsDetected: number
+  /** 'unknown' when the period has no event. */
+  readonly value: 'high' | 'moderate' | 'low' | 'unknown'
   readonly valueAssessment: string
+  /** The share of the events of the period that are on an arc not abandoned; 0 with no event. */
   readonly coherenceScore: number
+  /** The events of the period that are on no such arc. */
+  readonly unaligned: readonly string[]
   readonly insights: readonly string[]
 }
 
-/** Status summary of the narrative engine. */
+/** Counts of what the narrative holds. */
 export interface NarrativeStatus {
   readonly eventsChronicled: number
   readonly chaptersFormed: number
   readonly arcsTracked: number
-  readonly driftsDetected: number
+  readonly arcsDrifting: number
   readonly reportsGenerated: number
 }
 
-/** Event map for narrative events. */
 export interface NarrativeEventMap {
   'event:chronicled': { event: ChronicleEvent }
   'chapter:formed': { chapter: Chapter }
@@ -146,126 +161,156 @@ export interface NarrativeEventMap {
 type NarrativeEventName = keyof NarrativeEventMap
 type Unsubscribe = () => void
 
-/** Configuration for the narrative engine. */
 export interface NarrativeConfig {
-  /** Maximum events per chapter before auto-splitting. Default 10. */
-  readonly maxEventsPerChapter?: number
-  /** Drift detection sensitivity (0-1). Default 0.5. */
-  readonly driftSensitivity?: number
+  /** A shift ends a chapter only when the chapter has at least this many events. Default 10. */
+  readonly chapterMinEvents?: number
+  /** An arc drifts when its deviation is above this, 0 to 1. Default 0.3. */
+  readonly driftThreshold?: number
 }
 
-/** The Narrative interface -- temporal coherence engine. */
 export interface Narrative {
-  /** Chronicle a system event. */
+  /** Record an event. Refuses an empty id or title, an unknown kind, a time that is not a number, and an id already there. */
   chronicle(event: ChronicleEvent): void
-  /** Organize events into chapters. */
+  /** The chapters as they are now, and `chapter:formed` for each. */
   formChapters(): readonly Chapter[]
-  /** Define or update a narrative arc. */
+  /** Start an arc. Refuses an empty name, origin or destination. */
   trackArc(name: string, origin: string, destination: string): NarrativeArc
-  /** Advance an arc with a new event. */
+  /** Put an event on an active arc, with where the arc is heading now. */
   advanceArc(arcId: string, eventId: string, trajectory: string): NarrativeArc
-  /** Complete an arc. */
+  /** Close an active arc as completed. */
   completeArc(arcId: string): NarrativeArc
-  /** Detect mission drift across active arcs. */
+  /** Close an active arc as abandoned. */
+  abandonArc(arcId: string): NarrativeArc
+  /** The active arcs that drift now, and `drift:detected` for each. */
   detectDrift(): readonly MissionDrift[]
-  /** Generate a meaning report for a time period. */
+  /** Report on the events from `start` to `end`, both counted. */
   generateReport(title: string, start: number, end: number): MeaningReport
-  /** Get all chronicled events. */
+  /** The events, in the order they were chronicled. */
   events(): readonly ChronicleEvent[]
-  /** Get all chapters. */
+  /** The chapters as they are now, the oldest first. */
   chapters(): readonly Chapter[]
-  /** Get all arcs. */
   arcs(): readonly NarrativeArc[]
-  /** Current status. */
   status(): NarrativeStatus
-  /** Subscribe to events. */
   on<E extends NarrativeEventName>(event: E, fn: (data: NarrativeEventMap[E]) => void): Unsubscribe
-  /** Tear down. */
+  /** Forget everything. The narrative can be used again. */
   destroy(): void
 }
 
 // ---- Pure helpers ---------------------------------------------------------
 
-let chapterCounter = 0
-const nextChapterId = (): string => `ch-${++chapterCounter}-${Date.now()}`
+const blank = (text: unknown): boolean => typeof text !== 'string' || /^[ \t\n\r]*$/.test(text)
 
-let arcCounter = 0
-const nextArcId = (): string => `arc-${++arcCounter}-${Date.now()}`
-
-let reportCounter = 0
-const nextReportId = (): string => `rpt-${++reportCounter}-${Date.now()}`
+/** The text with the letters A to Z made small. No other letter is changed. */
+const fold = (text: string): string => text.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32))
 
 /**
- * Derive a theme from a set of events based on their dominant kind.
+ * The different words of a text, in the order they first come: letters A to Z are made small, and
+ * every other character below U+0080 that is not a letter or a digit ends a word. The rule of the
+ * transcender (level 9).
  */
-const deriveTheme = (events: readonly ChronicleEvent[]): string => {
-  const counts = new Map<string, number>()
-  for (const e of events) {
-    counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1)
+export const tokens = (text: string): string[] => {
+  const out: string[] = []
+  for (const w of fold(text).split(/[\u0000-/:-`{-\u007f]+/)) {
+    if (w !== '' && !out.includes(w)) out.push(w)
   }
-  let dominant = 'mixed'
-  let maxCount = 0
-  for (const [kind, count] of counts) {
-    if (count > maxCount) {
-      dominant = kind
-      maxCount = count
-    }
-  }
-  const themeMap: Record<string, string> = {
-    milestone: 'Progress and Achievement',
-    incident: 'Challenges and Resolution',
-    shift: 'Transition and Change',
-    discovery: 'Exploration and Learning',
-    mixed: 'Diverse Activity',
-  }
-  return themeMap[dominant] ?? 'Diverse Activity'
+  return out
 }
 
+/** The words of `trajectory` that are neither of `origin` nor of `destination`. */
+export const strayWords = (origin: string, destination: string, trajectory: string): string[] => {
+  const mission = [...tokens(origin), ...tokens(destination)]
+  return tokens(trajectory).filter((w) => !mission.includes(w))
+}
+
+/** The share of the words of `trajectory` that are stray, 0 to 1; 0 when it has no word. */
+export const deviation = (origin: string, destination: string, trajectory: string): number => {
+  const total = tokens(trajectory).length
+  return total === 0 ? 0 : strayWords(origin, destination, trajectory).length / total
+}
+
+/** The events in the order of their time; those of the same time in the order given. */
+export const byTime = (events: readonly ChronicleEvent[]): ChronicleEvent[] =>
+  events.map((e, i) => ({ e, i })).sort((a, b) => a.e.timestamp - b.e.timestamp || a.i - b.i).map((x) => x.e)
+
 /**
- * Generate a chapter summary from its events.
+ * The events, already in the order of their time, cut into chapters: a shift event starts a new
+ * chapter when the chapter before it has at least `minEvents` events, and joins it otherwise.
  */
+export const splitChapters = (sorted: readonly ChronicleEvent[], minEvents: number): ChronicleEvent[][] => {
+  const out: ChronicleEvent[][] = []
+  let current: ChronicleEvent[] = []
+  for (const e of sorted) {
+    if (e.kind === 'shift' && current.length > 0 && current.length >= minEvents) {
+      out.push(current)
+      current = []
+    }
+    current.push(e)
+  }
+  if (current.length > 0) out.push(current)
+  return out
+}
+
+const THEMES: Record<string, string> = {
+  milestone: 'Progress and Achievement',
+  incident: 'Challenges and Resolution',
+  shift: 'Transition and Change',
+  discovery: 'Exploration and Learning',
+}
+
+/** The theme of the kind most events have; among equals, the kind that comes first in the chapter. */
+const deriveTheme = (events: readonly ChronicleEvent[]): string => {
+  let dominant = ''
+  let most = 0
+  for (const e of events) {
+    const count = events.filter((x) => x.kind === e.kind).length
+    if (count > most) {
+      dominant = e.kind
+      most = count
+    }
+  }
+  return THEMES[dominant] ?? 'Diverse Activity'
+}
+
 const summarizeChapter = (events: readonly ChronicleEvent[]): string => {
-  const milestones = events.filter(e => e.kind === 'milestone').length
-  const incidents = events.filter(e => e.kind === 'incident').length
-  const shifts = events.filter(e => e.kind === 'shift').length
-  const discoveries = events.filter(e => e.kind === 'discovery').length
-
+  const count = (kind: string): number => events.filter((e) => e.kind === kind).length
   const parts: string[] = []
-  if (milestones > 0) parts.push(`${milestones} milestone(s)`)
-  if (incidents > 0) parts.push(`${incidents} incident(s)`)
-  if (shifts > 0) parts.push(`${shifts} shift(s)`)
-  if (discoveries > 0) parts.push(`${discoveries} discovery(ies)`)
-
+  if (count('milestone') > 0) parts.push(`${count('milestone')} milestone(s)`)
+  if (count('incident') > 0) parts.push(`${count('incident')} incident(s)`)
+  if (count('shift') > 0) parts.push(`${count('shift')} shift(s)`)
+  if (count('discovery') > 0) parts.push(`${count('discovery')} discovery(ies)`)
   return `${events.length} events chronicled: ${parts.join(', ')}.`
 }
 
-/**
- * Compute coherence score: how well events align with active arcs.
- */
-const computeCoherence = (
-  events: readonly ChronicleEvent[],
-  arcs: readonly NarrativeArc[],
-): number => {
-  if (events.length === 0) return 1
-  const arcEventIds = new Set(arcs.flatMap(a => a.events))
-  const alignedCount = events.filter(e => arcEventIds.has(e.id)).length
-  return Math.round((alignedCount / events.length) * 100) / 100
-}
+const minEventsOf = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : DEFAULT_CHAPTER_MIN_EVENTS
+
+const thresholdOf = (value: unknown): number =>
+  typeof value === 'number' && value >= 0 && value <= 1 ? value : DEFAULT_DRIFT_THRESHOLD
+
+const severityOf = (dev: number): 'low' | 'medium' | 'high' => (dev > 0.8 ? 'high' : dev > 0.6 ? 'medium' : 'low')
 
 // ---- Implementation -------------------------------------------------------
 
-/** Create a narrative engine for temporal coherence. */
-export const createNarrative = (config: NarrativeConfig = {}): Narrative => {
-  const {
-    maxEventsPerChapter = 10,
-    driftSensitivity = 0.5,
-  } = config
+interface ArcRecord {
+  id: string
+  name: string
+  origin: string
+  destination: string
+  steps: ArcStep[]
+  status: 'active' | 'completed' | 'abandoned'
+}
 
-  const allEvents: ChronicleEvent[] = []
-  const allChapters: Chapter[] = []
-  const allArcs: NarrativeArc[] = []
-  const allDrifts: MissionDrift[] = []
-  const allReports: MeaningReport[] = []
+/** Create a narrative. */
+export const createNarrative = (config: NarrativeConfig = {}): Narrative => {
+  const minEvents = minEventsOf(config?.chapterMinEvents)
+  const threshold = thresholdOf(config?.driftThreshold)
+
+  let allEvents: ChronicleEvent[] = []
+  let allArcs: ArcRecord[] = []
+  let reportCount = 0
+  // The numbers of the arcs and reports go on after destroy(), so that an id is never given twice.
+  let arcCounter = 0
+  let reportCounter = 0
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
 
   const emit = <E extends NarrativeEventName>(event: E, data: NarrativeEventMap[E]): void => {
@@ -280,224 +325,187 @@ export const createNarrative = (config: NarrativeConfig = {}): Narrative => {
     }
   }
 
+  const trajectoryOf = (a: ArcRecord): string => (a.steps.length === 0 ? a.origin : a.steps[a.steps.length - 1].trajectory)
+
+  const view = (a: ArcRecord): NarrativeArc => {
+    const trajectory = trajectoryOf(a)
+    const total = tokens(trajectory).length
+    return {
+      id: a.id,
+      name: a.name,
+      origin: a.origin,
+      trajectory,
+      destination: a.destination,
+      events: a.steps.map((s) => s.eventId),
+      steps: [...a.steps],
+      status: a.status,
+      coherence: total === 0 ? 1 : (total - strayWords(a.origin, a.destination, trajectory).length) / total,
+    }
+  }
+
+  const currentChapters = (): Chapter[] => {
+    const groups = splitChapters(byTime(allEvents), minEvents)
+    return groups.map((group, i) => ({
+      id: `ch-${i + 1}`,
+      title: `Chapter ${i + 1}`,
+      startTime: group[0].timestamp,
+      endTime: group[group.length - 1].timestamp,
+      events: group,
+      summary: summarizeChapter(group),
+      theme: deriveTheme(group),
+      open: i === groups.length - 1,
+    }))
+  }
+
+  const currentDrifts = (): MissionDrift[] => {
+    const drifts: MissionDrift[] = []
+    for (const a of allArcs) {
+      if (a.status !== 'active') continue
+      const trajectory = trajectoryOf(a)
+      const dev = deviation(a.origin, a.destination, trajectory)
+      if (!(dev > threshold)) continue
+      let from = a.steps.length
+      while (from > 0 && deviation(a.origin, a.destination, a.steps[from - 1].trajectory) > threshold) from--
+      const direction = strayWords(a.origin, a.destination, trajectory)
+      drifts.push({
+        arcId: a.id,
+        description: `Arc '${a.name}' is heading to '${trajectory}', away from '${a.destination}': ${direction.length} of its ${tokens(trajectory).length} word(s) are not of its mission`,
+        deviation: dev,
+        severity: severityOf(dev),
+        direction,
+        causes: a.steps.slice(from).map((s) => s.eventId),
+      })
+    }
+    return drifts
+  }
+
+  const find = (arcId: string): ArcRecord => {
+    const arc = allArcs.find((a) => a.id === arcId)
+    if (!arc) throw new Error(`Arc '${arcId}' not found`)
+    return arc
+  }
+
+  const active = (arcId: string): ArcRecord => {
+    const arc = find(arcId)
+    if (arc.status !== 'active') throw new Error(`Arc '${arcId}' is not active (status: ${arc.status})`)
+    return arc
+  }
+
+  const close = (arcId: string, status: 'completed' | 'abandoned'): NarrativeArc => {
+    const arc = active(arcId)
+    arc.status = status
+    const updated = view(arc)
+    emit('arc:updated', { arc: updated })
+    return updated
+  }
+
   const instance: Narrative = {
     chronicle(event: ChronicleEvent): void {
-      if (!event.id || event.id.length === 0) {
-        throw new Error('Event must have a non-empty id')
-      }
-      if (!event.title || event.title.length === 0) {
-        throw new Error('Event must have a non-empty title')
-      }
-      if (allEvents.some(e => e.id === event.id)) {
-        throw new Error(`Event with id '${event.id}' already chronicled`)
-      }
-      allEvents.push(event)
-      emit('event:chronicled', { event })
+      if (event === null || typeof event !== 'object') throw new Error('Event must be an object')
+      if (blank(event.id)) throw new Error('Event must have a non-empty id')
+      if (blank(event.title)) throw new Error('Event must have a non-empty title')
+      if (!(EVENT_KINDS as readonly string[]).includes(event.kind)) throw new Error(`Event kind '${String(event.kind)}' is not known`)
+      if (typeof event.timestamp !== 'number' || !Number.isFinite(event.timestamp)) throw new Error('Event must have a timestamp that is a number')
+      if (allEvents.some((e) => e.id === event.id)) throw new Error(`Event with id '${event.id}' already chronicled`)
+      // A copy that cannot be changed: what the caller does to its own object afterwards changes no history.
+      const kept = Object.freeze({ ...event })
+      allEvents.push(kept)
+      emit('event:chronicled', { event: kept })
     },
 
     formChapters(): readonly Chapter[] {
-      if (allEvents.length === 0) return []
-
-      const sorted = [...allEvents].sort((a, b) => a.timestamp - b.timestamp)
-      const newChapters: Chapter[] = []
-
-      for (let i = 0; i < sorted.length; i += maxEventsPerChapter) {
-        const chunk = sorted.slice(i, i + maxEventsPerChapter)
-        const chapterNum = Math.floor(i / maxEventsPerChapter) + 1
-        const chapter: Chapter = {
-          id: nextChapterId(),
-          title: `Chapter ${chapterNum}`,
-          startTime: chunk[0].timestamp,
-          endTime: chunk[chunk.length - 1].timestamp,
-          events: chunk,
-          summary: summarizeChapter(chunk),
-          theme: deriveTheme(chunk),
-        }
-        newChapters.push(chapter)
-        emit('chapter:formed', { chapter })
-      }
-
-      allChapters.length = 0
-      allChapters.push(...newChapters)
-      return newChapters
+      const chapters = currentChapters()
+      for (const chapter of chapters) emit('chapter:formed', { chapter })
+      return chapters
     },
 
     trackArc(name: string, origin: string, destination: string): NarrativeArc {
-      if (!name || name.length === 0) {
-        throw new Error('Arc name must be a non-empty string')
-      }
-      const arc: NarrativeArc = {
-        id: nextArcId(),
-        name,
-        origin,
-        trajectory: origin,
-        destination,
-        progress: 0,
-        events: [],
-        status: 'active',
-      }
-      allArcs.push(arc)
+      if (blank(name)) throw new Error('Arc name must be a non-empty string')
+      if (blank(origin)) throw new Error('Arc origin must be a non-empty string')
+      if (blank(destination)) throw new Error('Arc destination must be a non-empty string')
+      const record: ArcRecord = { id: `arc-${++arcCounter}`, name, origin, destination, steps: [], status: 'active' }
+      allArcs.push(record)
+      const arc = view(record)
       emit('arc:updated', { arc })
       return arc
     },
 
     advanceArc(arcId: string, eventId: string, trajectory: string): NarrativeArc {
-      const idx = allArcs.findIndex(a => a.id === arcId)
-      if (idx === -1) throw new Error(`Arc '${arcId}' not found`)
-
-      const existing = allArcs[idx]
-      if (existing.status !== 'active') {
-        throw new Error(`Arc '${arcId}' is not active (status: ${existing.status})`)
-      }
-
-      const eventExists = allEvents.some(e => e.id === eventId)
-      if (!eventExists) throw new Error(`Event '${eventId}' not found in chronicle`)
-
-      const newProgress = Math.min(existing.progress + (1 / Math.max(allEvents.length, 5)), 1)
-
-      const updated: NarrativeArc = {
-        ...existing,
-        trajectory,
-        progress: Math.round(newProgress * 100) / 100,
-        events: [...existing.events, eventId],
-      }
-
-      allArcs[idx] = updated
+      const arc = active(arcId)
+      if (!allEvents.some((e) => e.id === eventId)) throw new Error(`Event '${eventId}' not found in chronicle`)
+      if (arc.steps.some((s) => s.eventId === eventId)) throw new Error(`Event '${eventId}' is already on arc '${arcId}'`)
+      if (blank(trajectory)) throw new Error('Trajectory must be a non-empty string')
+      arc.steps.push({ eventId, trajectory })
+      const updated = view(arc)
       emit('arc:updated', { arc: updated })
       return updated
     },
 
     completeArc(arcId: string): NarrativeArc {
-      const idx = allArcs.findIndex(a => a.id === arcId)
-      if (idx === -1) throw new Error(`Arc '${arcId}' not found`)
+      return close(arcId, 'completed')
+    },
 
-      const updated: NarrativeArc = {
-        ...allArcs[idx],
-        progress: 1,
-        status: 'completed',
-      }
-      allArcs[idx] = updated
-      emit('arc:updated', { arc: updated })
-      return updated
+    abandonArc(arcId: string): NarrativeArc {
+      return close(arcId, 'abandoned')
     },
 
     detectDrift(): readonly MissionDrift[] {
-      const drifts: MissionDrift[] = []
-      const activeArcs = allArcs.filter(a => a.status === 'active')
-
-      for (const arc of activeArcs) {
-        // Gradual drift: trajectory diverged significantly from origin->destination line
-        if (arc.events.length >= 3 && arc.trajectory !== arc.origin && arc.trajectory !== arc.destination) {
-          const originWords = new Set(arc.origin.toLowerCase().split(/\s+/))
-          const destWords = new Set(arc.destination.toLowerCase().split(/\s+/))
-          const trajWords = arc.trajectory.toLowerCase().split(/\s+/)
-          const relevantWords = trajWords.filter(w => originWords.has(w) || destWords.has(w))
-          const relevance = trajWords.length > 0 ? relevantWords.length / trajWords.length : 0
-
-          if (relevance < driftSensitivity) {
-            drifts.push({
-              kind: 'gradual',
-              arcId: arc.id,
-              description: `Arc '${arc.name}' trajectory '${arc.trajectory}' has drifted from origin '${arc.origin}' toward '${arc.destination}'`,
-              severity: relevance < 0.2 ? 'high' : relevance < 0.4 ? 'medium' : 'low',
-              eventCount: arc.events.length,
-            })
-          }
-        }
-
-        // Shift events on an arc may indicate sudden drift
-        const arcEventObjects = allEvents.filter(e => arc.events.includes(e.id))
-        const shifts = arcEventObjects.filter(e => e.kind === 'shift')
-        if (shifts.length > 0) {
-          drifts.push({
-            kind: 'sudden',
-            arcId: arc.id,
-            description: `Arc '${arc.name}' experienced ${shifts.length} shift event(s)`,
-            severity: shifts.length >= 2 ? 'high' : 'medium',
-            triggerEvent: shifts[shifts.length - 1].id,
-          })
-        }
-
-        // Scope drift: many events but low progress
-        if (arc.events.length >= 4 && arc.progress < 0.3) {
-          drifts.push({
-            kind: 'scope',
-            arcId: arc.id,
-            description: `Arc '${arc.name}' has ${arc.events.length} events but only ${Math.round(arc.progress * 100)}% progress`,
-            severity: 'medium',
-            originalScope: arc.origin,
-            currentScope: arc.trajectory,
-          })
-        }
-      }
-
-      for (const drift of drifts) {
-        allDrifts.push(drift)
-        emit('drift:detected', { drift })
-      }
-
+      const drifts = currentDrifts()
+      for (const drift of drifts) emit('drift:detected', { drift })
       return drifts
     },
 
     generateReport(title: string, start: number, end: number): MeaningReport {
-      if (!title || title.length === 0) {
-        throw new Error('Report title must be a non-empty string')
+      if (blank(title)) throw new Error('Report title must be a non-empty string')
+      if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) {
+        throw new Error('Report start and end must be numbers')
       }
-      if (start >= end) {
-        throw new Error('Report start must be before end')
-      }
+      if (start >= end) throw new Error('Report start must be before end')
 
-      const periodEvents = allEvents.filter(e => e.timestamp >= start && e.timestamp <= end)
-      const periodChapters = allChapters.filter(c => c.startTime >= start && c.endTime <= end)
-      const activeArcs = allArcs.filter(a => a.status === 'active' || a.status === 'completed')
-      const coherenceScore = computeCoherence(periodEvents, activeArcs)
+      const period = allEvents.filter((e) => e.timestamp >= start && e.timestamp <= end)
+      const kept = allArcs.filter((a) => a.status !== 'abandoned')
+      const onArc = (id: string): boolean => kept.some((a) => a.steps.some((s) => s.eventId === id))
+      const unaligned = period.filter((e) => !onArc(e.id)).map((e) => e.id)
+      const aligned = period.length - unaligned.length
+      const coherenceScore = period.length === 0 ? 0 : aligned / period.length
+      const drifts = currentDrifts().length
 
       const insights: string[] = []
+      const milestones = period.filter((e) => e.kind === 'milestone').length
+      if (milestones > 0) insights.push(`${milestones} milestone(s) achieved in period`)
+      const unresolved = period.filter((e) => e.kind === 'incident' && e.resolved !== true).length
+      if (unresolved > 0) insights.push(`${unresolved} unresolved incident(s) require attention`)
+      if (unaligned.length > 0) insights.push(`${unaligned.length} event(s) of the period fit no arc`)
+      const completed = allArcs.filter((a) => a.status === 'completed').length
+      if (completed > 0) insights.push(`${completed} narrative arc(s) completed`)
+      if (drifts > 0) insights.push(`${drifts} arc(s) drifting -- review mission alignment`)
+      if (period.length === 0) insights.push('Nothing was chronicled in the period')
+      if (insights.length === 0) insights.push('System is operating within expected narrative bounds')
 
-      const milestones = periodEvents.filter(e => e.kind === 'milestone')
-      if (milestones.length > 0) {
-        insights.push(`${milestones.length} milestone(s) achieved in period`)
-      }
-
-      const incidents = periodEvents.filter(e => e.kind === 'incident')
-      const unresolvedIncidents = incidents.filter(e => e.kind === 'incident' && !e.resolved)
-      if (unresolvedIncidents.length > 0) {
-        insights.push(`${unresolvedIncidents.length} unresolved incident(s) require attention`)
-      }
-
-      const completedArcs = allArcs.filter(a => a.status === 'completed')
-      if (completedArcs.length > 0) {
-        insights.push(`${completedArcs.length} narrative arc(s) completed`)
-      }
-
-      if (allDrifts.length > 0) {
-        insights.push(`${allDrifts.length} drift(s) detected -- review mission alignment`)
-      }
-
-      if (insights.length === 0) {
-        insights.push('System is operating within expected narrative bounds')
-      }
-
-      const valueAssessment = coherenceScore >= 0.7
-        ? 'High value delivery: system narrative is coherent and progressing'
-        : coherenceScore >= 0.4
-        ? 'Moderate value delivery: some narrative fragmentation detected'
-        : 'Low value delivery: significant narrative fragmentation, recommend review'
+      const value = period.length === 0 ? 'unknown' : coherenceScore >= 0.7 ? 'high' : coherenceScore >= 0.4 ? 'moderate' : 'low'
+      const valueAssessment = {
+        unknown: 'Unknown value: nothing was chronicled in the period',
+        high: 'High value delivery: system narrative is coherent and progressing',
+        moderate: 'Moderate value delivery: some narrative fragmentation detected',
+        low: 'Low value delivery: significant narrative fragmentation, recommend review',
+      }[value]
 
       const report: MeaningReport = {
-        id: nextReportId(),
+        id: `rpt-${++reportCounter}`,
         timestamp: Date.now(),
         title,
         period: { start, end },
-        chaptersReviewed: periodChapters.length,
-        arcsTracked: activeArcs.length,
-        driftsDetected: allDrifts.length,
+        eventsReviewed: period.length,
+        chaptersReviewed: currentChapters().filter((c) => c.startTime >= start && c.endTime <= end).length,
+        arcsTracked: kept.length,
+        driftsDetected: drifts,
+        value,
         valueAssessment,
         coherenceScore,
+        unaligned,
         insights,
       }
-
-      allReports.push(report)
+      reportCount++
       emit('report:generated', { report })
       return report
     },
@@ -507,20 +515,20 @@ export const createNarrative = (config: NarrativeConfig = {}): Narrative => {
     },
 
     chapters(): readonly Chapter[] {
-      return [...allChapters]
+      return currentChapters()
     },
 
     arcs(): readonly NarrativeArc[] {
-      return [...allArcs]
+      return allArcs.map(view)
     },
 
     status(): NarrativeStatus {
       return {
         eventsChronicled: allEvents.length,
-        chaptersFormed: allChapters.length,
+        chaptersFormed: splitChapters(byTime(allEvents), minEvents).length,
         arcsTracked: allArcs.length,
-        driftsDetected: allDrifts.length,
-        reportsGenerated: allReports.length,
+        arcsDrifting: currentDrifts().length,
+        reportsGenerated: reportCount,
       }
     },
 
@@ -539,11 +547,9 @@ export const createNarrative = (config: NarrativeConfig = {}): Narrative => {
     },
 
     destroy(): void {
-      allEvents.length = 0
-      allChapters.length = 0
-      allArcs.length = 0
-      allDrifts.length = 0
-      allReports.length = 0
+      allEvents = []
+      allArcs = []
+      reportCount = 0
       eventHandlers.clear()
     },
   }

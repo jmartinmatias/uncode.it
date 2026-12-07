@@ -1,0 +1,77 @@
+# narrative: the events chronicled are cut into chapters in the order of their time, a shift
+# starting a new chapter when the one before has at least `min` events; an arc has the words of
+# its origin and of its destination and a step for each event put on it, with the words of where
+# it was heading; an active arc drifts when its heading has more words outside its mission than
+# the threshold allows, and the causes are the last unbroken run of steps that are off; a report
+# counts as aligned the events of a period that are on an arc not abandoned.
+# This is the model the Lean proofs use (narrative section of Level10.lean): events, arcs and
+# words are numbers, a deviation and a coherence are fractions {n, d}, the threshold is tn / td,
+# a status is 0 (active), 1 (completed) or 2 (abandoned), and a call is {k: 0 chronicle, 1 track,
+# 2 advance, 3 complete, 4 abandon}.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn insert(e, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && e.time < y.time then {out: a.out + [e, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [e]
+fn by_time(evs) = fold(evs, [], (acc, e) => insert(e, acc))
+fn split(min, sorted) = let r = fold(sorted, {cur: [], out: []}, (a, e) => if e.shift && len(a.cur) > 0 && len(a.cur) >= min then {cur: [e], out: a.out + [a.cur]} else {cur: a.cur + [e], out: a.out}) in if len(r.cur) == 0 then r.out else r.out + [r.cur]
+fn chapters(min, evs) = split(min, by_time(evs))
+fn flat(cs) = fold(cs, [], (a, c) => a + c)
+fn mission(a) = a.origin + a.destination
+fn heading(a) = if len(a.steps) == 0 then a.origin else nth(a.steps, len(a.steps) - 1).words
+fn stray(m, ws) = filter(dedup(ws), w => in_list(m, w) == false)
+fn dev(m, ws) = {d: len(dedup(ws)), n: len(stray(m, ws))}
+fn over(tn, td, x) = tn * x.d < x.n * td
+fn off(tn, td, a, ws) = over(tn, td, dev(mission(a), ws))
+fn drifting(tn, td, a) = a.status == 0 && off(tn, td, a, heading(a))
+fn drifts(tn, td, arcs) = filter(arcs, a => drifting(tn, td, a))
+fn cause_steps(tn, td, a) = fold(a.steps, [], (run, s) => if off(tn, td, a, s.words) then run + [s] else [])
+fn causes(tn, td, a) = map(cause_steps(tn, td, a), s => s.event)
+fn severity(x) = if 4 * x.d < 5 * x.n then 2 else if 3 * x.d < 5 * x.n then 1 else 0
+fn known(s, id) = any(s.events, e => e.id == id)
+fn put(op, a) = if a.id == op.arc && a.status == 0 && any(a.steps, st => st.event == op.event) == false then {destination: a.destination, id: a.id, origin: a.origin, status: a.status, steps: a.steps + [{event: op.event, words: op.words}]} else a
+fn close(arc, to, a) = if a.id == arc && a.status == 0 then {destination: a.destination, id: a.id, origin: a.origin, status: to, steps: a.steps} else a
+fn step(s, op) = if op.k == 0 then if known(s, op.e.id) then s else {arcs: s.arcs, events: s.events + [op.e], next: s.next} else if op.k == 1 then {arcs: s.arcs + [{destination: op.destination, id: s.next, origin: op.origin, status: 0, steps: []}], events: s.events, next: s.next + 1} else if op.k == 2 then if known(s, op.event) then {arcs: map(s.arcs, a => put(op, a)), events: s.events, next: s.next} else s else {arcs: map(s.arcs, a => close(op.arc, op.k - 2, a)), events: s.events, next: s.next}
+fn run(ops) = fold(ops, {arcs: [], events: [], next: 1}, (s, op) => step(s, op))
+fn period(lo, hi, evs) = filter(evs, e => lo <= e.time && e.time <= hi)
+fn on_arc(arcs, id) = any(arcs, a => a.status != 2 && any(a.steps, st => st.event == id))
+fn aligned(arcs, evs) = filter(evs, e => on_arc(arcs, e.id))
+fn unaligned(arcs, evs) = filter(evs, e => on_arc(arcs, e.id) == false)
+fn coherence(arcs, evs) = {d: len(evs), n: len(aligned(arcs, evs))}
+fn value(x) = if x.d == 0 then 0 else if 7 * x.d <= 10 * x.n then 3 else if 4 * x.d <= 10 * x.n then 2 else 1
+fn within(lo, hi, cs) = filter(cs, c => all(c, e => lo <= e.time && e.time <= hi))
+fn nat(n) = if n < 0 then 0 - n else n
+fn mix(seed, k) = ((nat(seed) + 1) * 2654435761 + k * 2246822519 + 12345) % 2147483648
+fn pick(seed, k, n) = (mix(seed, k) - mix(seed, k) % 65536) / 65536 % n
+fn story(seed) = map(range(pick(seed, 1, 12)), i => {id: i + 1, shift: pick(seed, 20 + 2 * i, 3) == 0, time: pick(seed, 21 + 2 * i, 7)})
+fn words(seed, k, top) = map(range(pick(seed, k, 5)), j => pick(seed, k + j + 1, top) + 1)
+fn call(seed, j) = let w = pick(seed, 100 + 10 * j, 10) in if w < 4 then {e: {id: pick(seed, 101 + 10 * j, 8) + 1, shift: pick(seed, 102 + 10 * j, 3) == 0, time: pick(seed, 103 + 10 * j, 7)}, k: 0} else if w < 5 then {destination: words(seed, 1000 + 20 * j, 6), k: 1, origin: words(seed, 1010 + 20 * j, 6)} else if w < 9 then {arc: pick(seed, 104 + 10 * j, 4) + 1, event: pick(seed, 105 + 10 * j, 9) + 1, k: 2, words: words(seed, 1000 + 20 * j, 6 + 4 * pick(seed, 106 + 10 * j, 2))} else {arc: pick(seed, 104 + 10 * j, 4) + 1, k: 3 + pick(seed, 107 + 10 * j, 2)}
+fn calls(seed) = map(range(pick(seed, 2, 26)), j => call(seed, j))
+fn threshold(k) = nth([{d: 1, n: 0}, {d: 10, n: 1}, {d: 10, n: 3}, {d: 3, n: 1}, {d: 2, n: 1}, {d: 5, n: 3}, {d: 5, n: 4}, {d: 1, n: 1}], nat(k) % 8)
+fn ids(xs) = map(xs, x => x.id)
+
+test "the chapters of a small story" = let evs = [{id: 1, shift: false, time: 9}, {id: 2, shift: true, time: 5}, {id: 3, shift: false, time: 1}, {id: 4, shift: false, time: 5}, {id: 5, shift: false, time: 1}] in map(chapters(2, evs), c => ids(c)) == [[3, 5], [2, 4, 1]] && map(chapters(3, evs), c => ids(c)) == [[3, 5, 2, 4, 1]] && chapters(1, []) == []
+test "the drift of a small arc" = let s = run([{e: {id: 1, shift: false, time: 1}, k: 0}, {e: {id: 2, shift: false, time: 2}, k: 0}, {e: {id: 3, shift: false, time: 3}, k: 0}, {e: {id: 4, shift: false, time: 4}, k: 0}, {destination: [2, 3], k: 1, origin: [1, 2]}, {arc: 1, event: 1, k: 2, words: [1, 2]}, {arc: 1, event: 2, k: 2, words: [7, 8]}, {arc: 1, event: 3, k: 2, words: [7, 8, 9, 1]}, {arc: 1, event: 3, k: 2, words: [1]}, {arc: 1, event: 9, k: 2, words: [1]}, {arc: 1, event: 4, k: 2, words: [7, 7, 1]}]) in let a = nth(s.arcs, 0) in len(a.steps) == 4 && dev(mission(a), heading(a)) == {d: 2, n: 1} && stray(mission(a), heading(a)) == [7] && drifting(3, 10, a) && drifting(1, 2, a) == false && causes(3, 10, a) == [2, 3, 4] && causes(1, 2, a) == [] && coherence(s.arcs, period(2, 9, s.events)) == {d: 3, n: 3} && coherence(step(s, {arc: 1, k: 4}).arcs, s.events) == {d: 4, n: 0}
+law chapters_keep_every_event(seed: Int, m: Int) = let evs = story(seed) in let f = flat(chapters(nat(m) % 5, evs)) in f == by_time(evs) && len(f) == len(evs) && all(evs, e => len(filter(f, x => x == e)) == 1) proved "narrative_chapters_keep_every_event"
+law chapters_in_time_order(seed: Int, m: Int) = let f = flat(chapters(nat(m) % 5, story(seed))) in all(range(len(f)), i => i == 0 || nth(f, i - 1).time <= nth(f, i).time) proved "narrative_chapters_in_time_order"
+law no_empty_chapter(seed: Int, m: Int) = all(chapters(nat(m) % 5, story(seed)), c => len(c) > 0) proved "narrative_no_empty_chapter"
+law later_chapter_starts_with_shift(seed: Int, m: Int) = let cs = chapters(nat(m) % 5, story(seed)) in all(range(len(cs)), i => i == 0 || nth(nth(cs, i), 0).shift) proved "narrative_later_chapter_starts_with_shift"
+law closed_chapter_long_enough(seed: Int, m: Int) = let cs = chapters(nat(m) % 5, story(seed)) in all(range(len(cs)), i => i == len(cs) - 1 || len(nth(cs, i)) >= nat(m) % 5) proved "narrative_closed_chapter_long_enough"
+law shift_inside_came_early(seed: Int, m: Int) = all(chapters(nat(m) % 5, story(seed)), c => all(range(len(c)), k => k == 0 || nth(c, k).shift == false || k < nat(m) % 5)) proved "narrative_shift_inside_came_early"
+law no_shift_one_chapter(seed: Int, m: Int) = let evs = map(story(seed), e => {id: e.id, shift: false, time: e.time}) in chapters(nat(m) % 5, evs) == (if len(evs) == 0 then [] else [by_time(evs)]) proved "narrative_no_shift_one_chapter"
+law ids_unique(seed: Int) = let s = run(calls(seed)) in dedup(ids(s.events)) == ids(s.events) && dedup(ids(s.arcs)) == ids(s.arcs) proved "narrative_event_ids_unique"
+law arc_holds_event_once(seed: Int) = all(run(calls(seed)).arcs, a => let on = map(a.steps, st => st.event) in dedup(on) == on) proved "narrative_arc_holds_event_once"
+law arc_events_were_chronicled(seed: Int) = let s = run(calls(seed)) in all(s.arcs, a => all(a.steps, st => known(s, st.event))) proved "narrative_arc_events_were_chronicled"
+law closed_arc_stays(seed: Int, j: Int) = let s = run(calls(seed)) in let after = step(s, call(nat(j), 3)) in all(s.arcs, a => a.status == 0 || in_list(after.arcs, a)) && all(range(len(s.events)), i => nth(after.events, i) == nth(s.events, i)) proved "narrative_closed_arc_stays"
+law stray_exact(seed: Int) = all(run(calls(seed)).arcs, a => let m = mission(a) in let h = heading(a) in let out = stray(m, h) in dedup(out) == out && all(range(12), w => in_list(out, w) == (in_list(h, w) && in_list(m, w) == false))) proved "narrative_stray_exact"
+law deviation_bounded(seed: Int) = all(run(calls(seed)).arcs, a => let x = dev(mission(a), heading(a)) in x.n <= x.d && x.n == 0 == all(heading(a), w => in_list(mission(a), w))) proved "narrative_deviation_bounded"
+law drift_exact(seed: Int, k: Int) = let t = threshold(k) in let arcs = run(calls(seed)).arcs in all(arcs, a => let x = dev(mission(a), heading(a)) in in_list(drifts(t.n, t.d, arcs), a) == (a.status == 0 && t.n * x.d < x.n * t.d)) proved "narrative_drift_exact"
+law on_mission_never_drifts(seed: Int, k: Int) = let t = threshold(k) in all(run(calls(seed)).arcs, a => dev(mission(a), heading(a)).n > 0 && len(a.steps) > 0 || drifting(t.n, t.d, a) == false) && all(run(calls(seed)).arcs, a => drifting(1, 1, a) == false) proved "narrative_on_mission_never_drifts"
+law causes_are_the_whole_run(seed: Int, k: Int) = let t = threshold(k) in all(run(calls(seed)).arcs, a => let r = cause_steps(t.n, t.d, a) in let pre = len(a.steps) - len(r) in all(r, s => off(t.n, t.d, a, s.words)) && all(range(len(r)), i => nth(a.steps, pre + i) == nth(r, i)) && (pre == 0 || off(t.n, t.d, a, nth(a.steps, pre - 1).words) == false)) proved "narrative_causes_are_the_whole_run"
+law drift_has_a_cause(seed: Int, k: Int) = let t = threshold(k) in all(run(calls(seed)).arcs, a => drifting(t.n, t.d, a) == false || len(causes(t.n, t.d, a)) > 0) proved "narrative_drift_has_a_cause"
+law severity_exact(n: Int, d: Int) = let x = {d: nat(d) % 9 + nat(n) % 9, n: nat(n) % 9} in let v = severity(x) in v <= 2 && v == 2 == 4 * x.d < 5 * x.n && v == 0 == 5 * x.n <= 3 * x.d proved "narrative_severity_exact"
+law period_exact(seed: Int, lo: Int, more: Int) = let evs = run(calls(seed)).events in let p = period(nat(lo) % 6, nat(lo) % 6 + nat(more) % 6, evs) in all(evs, e => in_list(p, e) == (nat(lo) % 6 <= e.time && e.time <= nat(lo) % 6 + nat(more) % 6)) && all(p, e => in_list(evs, e)) proved "narrative_period_exact"
+law aligned_or_not(seed: Int) = let s = run(calls(seed)) in let yes = aligned(s.arcs, s.events) in let no = unaligned(s.arcs, s.events) in all(s.events, e => in_list(yes, e) != in_list(no, e)) && len(yes) + len(no) == len(s.events) proved "narrative_aligned_or_not"
+law fully_coherent_exact(seed: Int) = let s = run(calls(seed)) in let c = coherence(s.arcs, s.events) in c.n <= c.d && c.n == c.d == (len(unaligned(s.arcs, s.events)) == 0) proved "narrative_fully_coherent_exact"
+law value_follows_coherence(seed: Int) = let s = run(calls(seed)) in let v = value(coherence(s.arcs, s.events)) in v == 0 == (len(s.events) == 0) && (len(s.events) == 0 || len(unaligned(s.arcs, s.events)) > 0 || v == 3) && (len(s.events) == 0 || len(aligned(s.arcs, s.events)) > 0 || v == 1) proved "narrative_value_unknown_exact"
+law abandoned_arcs_align_nothing(seed: Int) = let s = run(calls(seed)) in aligned(map(s.arcs, a => close(a.id, 2, a)), s.events) == aligned(filter(s.arcs, a => a.status != 0), s.events) && aligned(filter(s.arcs, a => a.status == 2), s.events) == [] proved "narrative_abandoned_arcs_align_nothing"
+law chapter_within_exact(seed: Int, lo: Int, more: Int) = let cs = chapters(2, story(seed)) in let inside = within(nat(lo) % 6, nat(lo) % 6 + nat(more) % 6, cs) in all(cs, c => in_list(inside, c) == all(c, e => nat(lo) % 6 <= e.time && e.time <= nat(lo) % 6 + nat(more) % 6)) proved "narrative_chapter_within_exact"

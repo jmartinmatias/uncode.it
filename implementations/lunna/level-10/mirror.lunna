@@ -1,0 +1,69 @@
+# mirror: the decisions are numbered as they are traced; a confirmation bias is a key that the
+# outcomes of at least the threshold of decisions have, an anchoring bias a first step that at
+# least the threshold of chains start with, a recency bias evidence that at least two of the last
+# three decisions rely on; the biases come most frequent first, each once; a blind spot is an
+# untested assumption, an alternative never chosen, or a topic of the first half of the decisions
+# that the second half lacks, most severe first, each once; what is found is told of once; the
+# journal keeps the last entries up to its capacity. This is the model the Lean proofs use (mirror
+# section of Level10.lean): outcomes, alternatives, steps and evidence are numbers, a confidence
+# is in hundredths, and the key of the outcome n is n / 10.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn take(xs, n) = map(range(if n < len(xs) then n else len(xs)), i => nth(xs, i))
+fn drop(xs, n) = map(range(if n < len(xs) then len(xs) - n else 0), i => nth(xs, i + n))
+fn trace(ds, o, alts, chain) = ds + [{alts: alts, chain: chain, id: len(ds) + 1, outcome: o}]
+fn key(n) = (n - n % 10) / 10
+fn anchor(d) = if len(d.chain) == 0 then 0 - 1 else nth(d.chain, 0).desc
+fn conf_ids(ds, k) = map(filter(ds, d => key(d.outcome) == k), d => d.id)
+fn anch_ids(ds, k) = map(filter(ds, d => anchor(d) == k), d => d.id)
+fn confirmation(th, ds) = map(filter(dedup(map(ds, d => key(d.outcome))), k => len(conf_ids(ds, k)) >= th), k => {ids: conf_ids(ds, k), key: k, kind: "confirmation"})
+fn anchoring(th, ds) = map(filter(dedup(map(filter(ds, d => len(d.chain) > 0), d => anchor(d))), k => len(anch_ids(ds, k)) >= th), k => {ids: anch_ids(ds, k), key: k, kind: "anchoring"})
+fn evidence(d) = fold(d.chain, [], (a, s) => a + s.evidence)
+fn shared(a, b, c) = let ea = evidence(a) in let eb = evidence(b) in let ec = evidence(c) in dedup(filter(ea + eb + ec, e => in_list(ea, e) && in_list(eb, e) || in_list(ea, e) && in_list(ec, e) || in_list(eb, e) && in_list(ec, e)))
+fn recency(ds) = let n = len(ds) in if n < 3 then [] else let a = nth(ds, n - 3) in let b = nth(ds, n - 2) in let c = nth(ds, n - 1) in if len(shared(a, b, c)) == 0 then [] else [{ids: [a.id, b.id, c.id], key: 0, kind: "recency"}]
+fn insert(x, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && len(x.ids) > len(y.ids) then {out: a.out + [x, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [x]
+fn biases(th, ds) = if len(ds) < th then [] else fold(confirmation(th, ds) + recency(ds) + anchoring(th, ds), [], (acc, x) => insert(x, acc))
+fn topics(ds) = fold(ds, [], (a, d) => a + map(d.chain, s => s.desc))
+fn assumed(ds) = dedup(fold(ds, [], (a, d) => a + map(filter(d.chain, s => s.conf < 30 && len(s.evidence) == 0), s => s.desc)))
+fn unexplored(ds) = dedup(filter(fold(ds, [], (a, d) => a + d.alts), x => any(ds, d => d.outcome == x) == false))
+fn half(ds) = (len(ds) - len(ds) % 2) / 2
+fn neglected(ds) = if len(ds) < 4 then [] else dedup(filter(topics(take(ds, half(ds))), t => in_list(topics(drop(ds, half(ds))), t) == false))
+fn spots(ds) = map(assumed(ds), t => {kind: "assumed", text: t}) + map(unexplored(ds), t => {kind: "unexplored", text: t}) + map(neglected(ds), t => {kind: "neglected", text: t})
+fn severity(k) = if k == "assumed" then 3 else if k == "unexplored" then 2 else 1
+fn last_seen(ds, t) = fold(ds, 0, (a, d) => if any(d.chain, s => s.desc == t) then d.id else a)
+fn bias_id(b) = {key: b.key, kind: b.kind}
+fn fresh_biases(seen, found) = filter(found, b => in_list(seen, bias_id(b)) == false)
+fn fresh(seen, found) = filter(found, x => in_list(seen, x) == false)
+fn write(cap, j, e) = drop(j + [e], if len(j) + 1 > cap then len(j) + 1 - cap else 0)
+fn nat(n) = if n < 0 then 0 - n else n
+fn mix(seed, k) = ((nat(seed) + 1) * 2654435761 + k * 2246822519 + 12345) % 2147483648
+fn pick(seed, k, n) = (mix(seed, k) - mix(seed, k) % 65536) / 65536 % n
+fn a_step(seed, c) = {conf: nth([0, 10, 29, 30, 31, 80, 100], pick(seed, c + 7, 7)), desc: pick(seed, c + 6, 4), evidence: map(range(pick(seed, c, 4)), e => pick(seed, c + 1 + e, 4))}
+fn a_dec(seed, i) = let b = 100 * (i + 1) in {alts: map(range(pick(seed, b + 3, 4)), j => 10 * pick(seed, b + 10 + 2 * j, 3) + pick(seed, b + 11 + 2 * j, 3)), chain: map(range(1 + pick(seed, b + 4, 3)), j => a_step(seed, b + 30 + 10 * j)), id: i + 1, outcome: 10 * pick(seed, b, 3) + pick(seed, b + 1, 3)}
+fn decs(seed) = map(range(pick(seed, 2, 10)), i => a_dec(seed, i))
+fn th_of(k) = nat(k) % 3 + 2
+fn four() = trace(trace(trace(trace([], 10, [11, 20], [{conf: 80, desc: 1, evidence: [5]}, {conf: 10, desc: 2, evidence: []}]), 12, [20], [{conf: 80, desc: 1, evidence: [6, 7]}]), 11, [], [{conf: 29, desc: 1, evidence: [7, 6, 7]}]), 30, [10], [{conf: 30, desc: 3, evidence: []}])
+
+test "the case of the Lean runner" = let ds = four() in map(ds, d => d.id) == [1, 2, 3, 4] && biases(3, ds) == [{ids: [1, 2, 3], key: 1, kind: "confirmation"}, {ids: [2, 3, 4], key: 0, kind: "recency"}, {ids: [1, 2, 3], key: 1, kind: "anchoring"}] && shared(nth(ds, 1), nth(ds, 2), nth(ds, 3)) == [6, 7] && biases(5, ds) == [] && spots(ds) == [{kind: "assumed", text: 2}, {kind: "unexplored", text: 20}, {kind: "neglected", text: 2}] && last_seen(ds, 2) == 1 && last_seen(ds, 1) == 3
+test "the journal of a small case" = write(2, [1, 2], 3) == [2, 3] && write(5, [1, 2], 3) == [1, 2, 3] && write(1, [], 9) == [9]
+law trace_numbered(seed: Int) = let ds = decs(seed) in let m = trace(ds, 7, [1], []) in map(m, d => d.id) == map(range(len(ds) + 1), i => i + 1) && take(m, len(ds)) == ds proved "mirror_trace_numbered"
+law below_threshold_none(seed: Int, k: Int) = let ds = decs(seed) in len(ds) >= th_of(k) || biases(th_of(k), ds) == [] proved "mirror_below_threshold_none"
+law confirmation_exact(seed: Int, k: Int) = let ds = decs(seed) in let th = th_of(k) in let bs = biases(th, ds) in all(range(4), x => let there = filter(bs, b => b.kind == "confirmation" && b.key == x) in len(there) == (if len(conf_ids(ds, x)) >= th then 1 else 0) && all(there, b => b.ids == conf_ids(ds, x))) proved "mirror_confirmation_exact"
+law anchoring_exact(seed: Int, k: Int) = let ds = decs(seed) in let th = th_of(k) in let bs = biases(th, ds) in all(range(5), x => let there = filter(bs, b => b.kind == "anchoring" && b.key == x) in len(there) == (if len(anch_ids(ds, x)) >= th then 1 else 0) && all(there, b => b.ids == anch_ids(ds, x))) proved "mirror_anchoring_exact"
+law shared_exact(seed: Int) = let ds = decs(seed) in len(ds) < 3 || (let a = nth(ds, 0) in let b = nth(ds, 1) in let c = nth(ds, 2) in let sh = shared(a, b, c) in dedup(sh) == sh && all(range(5), e => in_list(sh, e) == (in_list(evidence(a), e) && in_list(evidence(b), e) || in_list(evidence(a), e) && in_list(evidence(c), e) || in_list(evidence(b), e) && in_list(evidence(c), e)))) proved "mirror_shared_exact"
+law recency_exact(seed: Int, k: Int) = let ds = decs(seed) in let th = th_of(k) in let n = len(ds) in let there = filter(biases(th, ds), b => b.kind == "recency") in if n < 3 || n < th then there == [] else let a = nth(ds, n - 3) in let b = nth(ds, n - 2) in let c = nth(ds, n - 1) in there == (if len(shared(a, b, c)) == 0 then [] else [{ids: [a.id, b.id, c.id], key: 0, kind: "recency"}]) proved "mirror_recency_exact"
+law biases_ranked(seed: Int, k: Int) = let bs = biases(th_of(k), decs(seed)) in all(range(len(bs)), i => i == 0 || len(nth(bs, i - 1).ids) >= len(nth(bs, i).ids)) proved "mirror_biases_ranked"
+law bias_once(seed: Int, k: Int) = let bs = map(biases(th_of(k), decs(seed)), b => bias_id(b)) in dedup(bs) == bs proved "mirror_bias_once"
+law assumed_exact(seed: Int) = let ds = decs(seed) in all(range(5), t => in_list(spots(ds), {kind: "assumed", text: t}) == any(ds, d => any(d.chain, s => s.desc == t && s.conf < 30 && s.evidence == []))) proved "mirror_assumed_exact"
+law unexplored_exact(seed: Int) = let ds = decs(seed) in all(range(30), x => in_list(spots(ds), {kind: "unexplored", text: x}) == (any(ds, d => in_list(d.alts, x)) && all(ds, d => d.outcome != x))) proved "mirror_unexplored_exact"
+law chosen_is_explored(seed: Int) = let ds = decs(seed) in all(ds, d => in_list(spots(ds), {kind: "unexplored", text: d.outcome}) == false) proved "mirror_chosen_is_explored"
+law neglected_exact(seed: Int) = let ds = decs(seed) in all(range(5), t => in_list(spots(ds), {kind: "neglected", text: t}) == (len(ds) >= 4 && in_list(topics(take(ds, half(ds))), t) && in_list(topics(drop(ds, half(ds))), t) == false)) proved "mirror_neglected_exact"
+law spots_by_severity(seed: Int) = let ss = spots(decs(seed)) in all(range(len(ss)), i => i == 0 || severity(nth(ss, i - 1).kind) >= severity(nth(ss, i).kind)) proved "mirror_spots_by_severity"
+law spots_once(seed: Int) = let ss = spots(decs(seed)) in dedup(ss) == ss proved "mirror_spots_once"
+law last_considered(seed: Int) = let ds = decs(seed) in all(range(5), t => let i = last_seen(ds, t) in if i == 0 then in_list(topics(ds), t) == false else any(nth(ds, i - 1).chain, s => s.desc == t) && in_list(topics(drop(ds, i)), t) == false) proved "mirror_last_considered"
+law fresh_exact(seed: Int, k: Int) = let ds = decs(seed) in let th = th_of(k) in let found = biases(th, ds) in let seen = map(biases(th, take(ds, len(ds) - 1)), b => bias_id(b)) in let new = fresh_biases(seen, found) in all(found, b => in_list(new, b) == (in_list(seen, bias_id(b)) == false)) && all(new, b => in_list(found, b)) proved "mirror_fresh_exact"
+law told_once(seed: Int, k: Int) = let ds = decs(seed) in let th = th_of(k) in let found = biases(th, ds) in let seen = map(biases(th, take(ds, len(ds) - 1)), b => bias_id(b)) in fresh_biases(seen + map(fresh_biases(seen, found), b => bias_id(b)), found) == [] && (let ss = spots(ds) in let before = spots(take(ds, len(ds) - 1)) in fresh(before + fresh(before, ss), ss) == []) proved "mirror_told_once"
+law journal_bounded(seed: Int, k: Int) = let cap = nat(k) % 4 + 1 in let j = fold(range(nat(seed) % 7), [], (a, e) => write(cap, a, e)) in len(j) <= cap && len(write(cap, j, 99)) <= cap proved "mirror_journal_bounded"
+law journal_keeps_newest(seed: Int, k: Int) = let cap = nat(k) % 4 + 1 in let n = nat(seed) % 7 in let j = fold(range(n), [], (a, e) => write(cap, a, e)) in j == drop(range(n), if n > cap then n - cap else 0) && nth(write(cap, j, 99), len(write(cap, j, 99)) - 1) == 99 proved "mirror_journal_keeps_newest"
+law journal_under_cap(seed: Int, k: Int) = let cap = nat(k) % 4 + 1 in let j = take(range(nat(seed) % 7), cap - 1) in write(cap, j, 99) == j + [99] proved "mirror_journal_under_cap"

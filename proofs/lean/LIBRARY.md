@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 716 definitions and 1181 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 813 definitions and 1339 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2599,3 +2599,247 @@ Theorems:
 - `transcender_one_mapping_per_concept`: No concept gets two mappings.
 - `transcender_unmapped_exact`: The unmapped are exactly the concepts no mapping is for.
 - Without a sentence (the name says it, or it is a helper step): `tr_dedup_mem`, `tr_dedup_nodup`, `tr_ready_mem`, `tr_rounds_head`, `tr_rounds_lower`, `tr_rounds_tight`, `tr_rounds_nonempty`, `tr_rounds_sub`, `tr_rounds_nodup`, `tr_filter_lt`, `tr_rounds_stuck`, `tr_layered_false`, `tr_descent`, `tr_not_layered`, `tr_frac_trans`, `tr_more_false`, `tr_le_trans`, `tr_more_asymm`, `tr_bar_mono`, `tr_best_spec`, `tr_best_none`, `tr_one_some`, `tr_insert_perm`, `tr_fold_perm`, `tr_mappings_mem`, `tr_insert_sorted`, `tr_fold_sorted`, `tr_found_sub`
+
+## Level 10: all 3 bricks
+
+`import Uncode.Level10`, namespace `Uncode.L10`. 97 definitions, 158 theorems.
+
+
+### mirror: the decisions traced, the biases and blind spots they show, and the journal
+
+
+Definitions:
+
+- `MiStep`: A step of a chain of reasoning: what it says, the evidence it relies on, its confidence in hundredths.
+- `MiDec`: A traced decision: its number, what was decided, what else could have been, and the chain.
+- `MiKind`: The kinds of bias, in the order they come among biases of the same frequency.
+- `MiBias`: A bias: its kind, what the decisions share (0 for recency), and the decisions that show it.
+- `MiSpotKind`: The kinds of blind spot.
+- `MiSpot`: A blind spot: its kind and the text it is about.
+- `miSeverity`: How severe a kind of blind spot is: high 3, medium 2, low 1.
+- `miTrace`: Tracing a decision: it comes after the others, under the next number.
+- `miDedup`: Each value once, in the order first seen.
+- `miIds`: The numbers of the decisions whose value under `f` is `k`, oldest first.
+- `miGroups`: A bias of the kind for every value under `f` that at least `th` decisions have, in the order first seen.
+- `miOutcome`: What a confirmation bias groups by: the key of the outcome.
+- `miAnchor`: What an anchoring bias groups by: the first step of the chain.
+- `miEvidence`: The evidence a decision relies on.
+- `miShared`: The evidence at least two of three decisions rely on, each once, in the order first seen.
+- `miRecency`: The recency bias: the last three decisions, when they share evidence.
+- `miInsert`: Insert keeping the frequencies going down, after those of the same frequency.
+- `miRank`: Most frequent first, those of the same frequency in the order given.
+- `miFound`: The biases before they are ranked: confirmation, recency, anchoring.
+- `miBiases`: The biases the decisions show, none with fewer than `th` decisions.
+- `miTopics`: The descriptions of the steps of some decisions.
+- `miAssumed`: The untested assumptions: steps with a confidence below 0.3 and no evidence.
+- `miUnexplored`: The alternatives that are the outcome of no decision.
+- `miNeglected`: With four decisions or more: the topics of the first half that the second half does not have.
+- `miSpots`: The blind spots, most severe first.
+- `miLastSeen`: The number of the last decision that has a step of description `t`.
+- `miFresh`: What is told of: what was found and never found before, `ident` saying what makes two the same.
+- `miBiasId`: What makes two biases the same: the kind and what the decisions share.
+- `miWrite`: Writing a journal entry: it comes last, and only the last `cap` entries are kept.
+
+Theorems:
+
+- `mi_groups_mem`: What a group holds: a bias of the kind whose decisions are all those of its value, `th` or more.
+- `mirror_trace_keeps`: Tracing changes no decision already traced: they are the first part of what is there after.
+- `mirror_trace_numbered`: The decisions are numbered 1, 2, 3 in the order traced, so no two share a number.
+- `mirror_below_threshold_none`: With fewer decisions than the threshold there is no bias.
+- `mirror_confirmation_exact`: A confirmation bias is exactly a key that the outcomes of at least `th` decisions have, with all the decisions of that key.
+- `mirror_anchoring_exact`: An anchoring bias is exactly a first step that the chains of at least `th` decisions start with, with all the decisions that start so.
+- `mirror_shared_exact`: A piece of evidence is shared by three decisions exactly when at least two of them rely on it.
+- `mirror_recency_exact`: A recency bias is there exactly when there are at least `th` decisions and the last three share evidence; it is of those three.
+- `mirror_biases_ranked`: The biases come most frequent first.
+- `mirror_bias_once`: No bias is listed twice: no two have the same kind and share the same thing.
+- `mirror_assumed_exact`: An untested assumption is exactly the description of a step, of some decision, with a confidence below 0.3 and no evidence.
+- `mirror_unexplored_exact`: An unexplored area is exactly an alternative of some decision that is the outcome of none.
+- `mirror_chosen_is_explored`: An alternative that was chosen once is not an unexplored area, however often it was passed over.
+- `mirror_neglected_exact`: A neglected topic is exactly, with four decisions or more, the description of a step of the first half of the decisions that no step of the second half has.
+- `mirror_spots_by_severity`: The blind spots come most severe first.
+- `mirror_spots_once`: No blind spot is listed twice.
+- `mirror_last_considered`: The last time a topic was considered is the last decision that has it: no later one does.
+- `mirror_fresh_exact`: What is told of is exactly what was found and had not been found before.
+- `mirror_told_once`: Nothing is told of twice: once what was found is remembered, finding the same again tells of nothing.
+- `mirror_journal_bounded`: The journal never holds more than its capacity.
+- `mirror_journal_keeps_newest`: The entry written is the last of the journal, and the journal is the end of what was written.
+- `mirror_journal_under_cap`: While the journal is under its capacity nothing is dropped.
+- Without a sentence (the name says it, or it is a helper step): `mi_dedup_mem`, `mi_dedup_nodup`, `mi_insert_mem`, `mi_fold_mem`, `mi_rank_mem`, `mi_insert_sorted`, `mi_fold_sorted`, `mi_insert_perm`, `mi_fold_perm`, `mi_rank_perm`, `mi_ids_length`, `mi_recency_mem`, `mi_groups_nodup`
+
+### empathy: a user is read from the newest interactions kept of that user and from nothing
+
+
+Definitions:
+
+- `EmKind`: What a user was seen to do: a query of a complexity, a navigation to a destination, an error of a type, or a feedback that is negative or not.
+- `EmInt`: An interaction: when, and what.
+- `emKeep`: The newest `depth` of a list whose last is the newest.
+- `emOf`: The interactions kept of user `u`, oldest first, after the observations `obs`.
+- `emQueries`: The complexities of the queries, in order.
+- `emDests`: The destinations of the navigations, in order.
+- `emErrs`: The types of the errors, in order.
+- `emErrTimes`: The times of the errors of type `t`.
+- `emNegTimes`: The times of the negative feedback.
+- `emDedup`: The different numbers of a list, in the order they first come.
+- `emLevel`: The expertise of a user with `c` complex queries, `s` simple ones and `e` errors among `n` interactions.
+- `emExpertise`: The expertise the interactions show.
+- `emNavPrefs`: The navigation preferences: each destination gone to at least twice, with how often.
+- `emBest`: The first of a list with the greatest score.
+- `emCxPref`: The complexity asked most often, the first seen among equals.
+- `EmGoal`: A goal: learning or exploring, how far it is out of 5, and how many interactions are behind it.
+- `emWhen`: `[x]` when `c` holds, nothing otherwise.
+- `emGoals`: The goals: exploring with three different destinations, learning with two complex queries.
+- `EmFr`: A frustration: its source (an error type, or `none` for negative feedback), how often, how severe, and when last.
+- `emErrSev`: The severity of an error type met `n` times.
+- `emFbSev`: The severity of `n` negative feedbacks.
+- `emFrustrations`: The frustrations: each error type met at least twice, then the negative feedback when there is any.
+- `EmNeed`: A need: its kind (0 guidance, 1 recovery, 2 advanced, 3 simplification), its confidence in tenths, and the frustration it answers when it is a recovery.
+- `emRaw`: The needs in the order they are found.
+- `emInsert`: Put `x` before the first with a smaller key.
+- `emSort`: The greatest key first, those of one key in the order they came.
+- `emNeeds`: The needs, most certain first.
+- `emRecs`: The needs a recommendation is made for: the `cap` most certain.
+- `emPriority`: The priority of a confidence: 0 low, 1 medium, 2 high, 3 critical.
+- `emFirst`: When a user was seen first: the least time of the interactions (0 when there is none).
+- `emLast`: When a user was seen last: the greatest time of the interactions.
+- `emUsers`: The users, in the order they were first seen.
+- `emProfiled`: The users that have a profile: those with at least `th` interactions kept.
+- `emProfiles`: The profiles, the user seen last first; equals in the order they were first seen.
+
+Theorems:
+
+- `empathy_kept_bounded`: No more interactions are kept of a user than the depth.
+- `empathy_kept_are_newest`: The interactions kept of a user are the newest observed of that user, in their order.
+- `empathy_kept_all_when_room`: While a user has no more interactions than the depth, all are kept.
+- `empathy_observed_is_newest`: An interaction just observed is kept, and is the newest of its user.
+- `empathy_users_apart`: What is observed of one user changes nothing of what is kept of another.
+- `empathy_expert_iff`: A user is expert exactly when the complex queries outnumber the simple ones and the errors are under a tenth of the interactions.
+- `empathy_novice_iff`: A user is novice exactly when the errors are over two fifths of the interactions.
+- `empathy_advanced_iff`: A user is advanced exactly when not expert, the complex queries are at least one and no fewer than the simple ones, and the errors are under a fifth of the interactions.
+- `empathy_expertise_bounded`: The expertise is one of the four levels.
+- `empathy_no_complex_query_not_advanced`: Without a complex query nobody is advanced or expert: there is nothing to show it.
+- `empathy_navigation_preference_exact`: A destination is a navigation preference exactly when the user went there at least twice, and the preference says how often.
+- `empathy_navigation_preference_once`: No destination is a preference twice.
+- `empathy_navigation_confidence_bounded`: A destination is counted no more often than there are navigations: the confidence of a navigation preference is at most 1.
+- `empathy_complexity_is_most_asked`: The preferred complexity is one the user asked, and none was asked more often.
+- `empathy_complexity_none_iff`: There is a preferred complexity exactly when the user asked something.
+- `empathy_explore_goal_iff`: There is an exploring goal exactly when the user went to three different destinations.
+- `empathy_learn_goal_iff`: There is a learning goal exactly when the user asked two complex queries.
+- `empathy_goal_progress_in_range`: A goal is from two to five fifths done, and never further than the interactions behind it.
+- `empathy_error_frustration_iff`: An error type is a frustration exactly when the user met it at least twice.
+- `empathy_error_frustration_counts`: The frustration of an error type says how often the type was met, and is high from four times, medium at three, low at two.
+- `empathy_feedback_frustration_iff`: Negative feedback is a frustration exactly when there is any.
+- `empathy_feedback_frustration_counts`: The frustration of negative feedback says how many there were, and is high from three, medium at two, low at one.
+- `empathy_severity_monotone`: More of the same never makes a frustration less severe.
+- `empathy_severity_in_range`: A severity is low, medium or high.
+- `empathy_one_frustration_per_source`: No error type is a frustration twice, and the negative feedback is one frustration.
+- `empathy_needs_ranked`: The needs come most certain first.
+- `empathy_guidance_iff_novice`: Guidance is a need exactly when the user is a novice.
+- `empathy_recovery_exact`: A frustration gets a recovery need exactly when it is medium or high: a low one gets none.
+- `empathy_recovery_confidence`: A recovery need is as certain as its frustration is severe: nine tenths for a high one, seven for a medium one.
+- `empathy_advanced_need_iff`: Advanced tools are a need exactly when the user is advanced or expert and asked two complex queries.
+- `empathy_simplification_need_iff`: Simplification is a need exactly when the user is intermediate and asked three simple queries.
+- `empathy_one_need_from_expertise`: Guidance, advanced tools and simplification never come together: each is for another expertise.
+- `empathy_confidence_in_range`: A confidence is from six to nine tenths.
+- `empathy_priority_monotone`: A more certain need never has a lower priority.
+- `empathy_priority_never_low`: No need has the priority low: the least certain need is of medium priority.
+- `empathy_recommendations_capped`: No more recommendations are made than the cap.
+- `empathy_recommendations_ranked`: The recommendations come most certain first.
+- `empathy_recommendations_are_needs`: Every recommendation is made for a need.
+- `empathy_recommendations_keep_most_certain`: A need left without a recommendation is no more certain than any need that has one.
+- `empathy_recommendations_all_when_room`: When the needs fit in the cap, each gets a recommendation.
+- `empathy_last_seen_is_upper`: No interaction of a user is later than when the user was seen last.
+- `empathy_last_seen_is_one`: When a user was seen last is the time of one of the interactions.
+- `empathy_first_seen_is_lower`: No interaction of a user is earlier than when the user was seen first.
+- `empathy_frustration_seen_before_user`: A frustration was last seen no later than its user.
+- `empathy_profiles_exact`: A user has a profile exactly when the user was observed and at least `th` interactions are kept.
+- `empathy_one_profile_per_user`: No user has two profiles.
+- `empathy_profiles_ranked`: The profiles come the user seen last first.
+- `empathy_unseen_has_no_profile`: A user never observed has nothing kept, and with a threshold of at least one, no profile.
+- Without a sentence (the name says it, or it is a helper step): `em_dedup_mem`, `em_dedup_nodup`, `em_dedup_length`, `em_best_spec`, `em_best_none`, `em_when_mem`, `em_insert_perm`, `em_fold_perm`, `em_sort_perm`, `em_insert_sorted`, `em_fold_sorted`, `em_sort_sorted`, `em_raw_mem`, `em_needs_mem`, `em_foldl_max_le`, `em_foldl_max_mem`, `em_foldl_min_le`
+
+### narrative: the chapters of the events chronicled, cut where a shift comes; the arcs, each with
+
+
+Definitions:
+
+- `NaEvent`: An event: its id, its time, and whether it is a shift.
+- `naByTime`: The events in the order of their time; those of the same time stay in the order given.
+- `naSplit`: The events cut into chapters, `cur` being the chapter still open: a shift starts a new chapter when the open one has at least `min` events, and joins it otherwise.
+- `naChapters`: The chapters of the events chronicled, the oldest first.
+- `NaTight`: No shift sits inside the list after at least `min` events.
+- `NaStatus`: Whether an arc is still followed, or closed as completed or as abandoned.
+- `NaStep`: An event put on an arc, with the words of where the arc was heading after it.
+- `NaArc`: An arc: the words of its origin and of its destination, its steps and its status.
+- `naMission`: The words of the mission of an arc: those of its origin and of its destination.
+- `naHeading`: The words of where the arc is heading: those of its last step, or of its origin.
+- `naStray`: The words of `ws`, each once, that are not words of the mission.
+- `naDev`: The deviation of `ws` from the mission, as a fraction: the stray words over all the words.
+- `naOver`: Whether the fraction `x` is above the threshold `tn / td`.
+- `naOff`: Whether the words `ws` are off the mission of the arc.
+- `naDrifting`: Whether the arc drifts: it is active and its heading is off its mission.
+- `naDrifts`: The arcs that drift, in the order of the arcs.
+- `naCauseSteps`: The last unbroken run of steps that are off the mission.
+- `naCauses`: The events of that run: since when the arc is off its mission.
+- `naSeverity`: The severity of a deviation: 2 (high) above 4/5, 1 (medium) above 3/5, else 0 (low).
+- `NaState`: What the narrative holds: the events chronicled, the arcs, and the number of the next arc.
+- `NaOp`: A call that changes the narrative.
+- `naKnown`: Whether an event of this id was chronicled.
+- `naPut`: Put the event on the arc `arc`, when that arc is active and does not have it.
+- `naClose`: Close the arc `arc` with the status `st`, when it is active.
+- `naStep`: One call.
+- `naRun`: The narrative after the calls, from an empty one.
+- `NaOk`: What holds of a narrative after any calls.
+- `naPeriod`: The events of the period: those from `lo` to `hi`, both counted, in the order chronicled.
+- `naOnArc`: Whether the event is on an arc that is not abandoned.
+- `naAligned`: The events that are on an arc, and those that are on none.
+- `naUnaligned`
+- `naCoherence`: The coherence of the events, as a fraction: those on an arc over all.
+- `naValue`: The value: 0 (unknown) with no event, 3 (high) from 7/10, 2 (moderate) from 4/10, else 1 (low).
+- `naWithin`: The chapters that are wholly inside the period.
+
+Theorems:
+
+- `narrative_chapters_keep_every_event`: The chapters, one after the other, are the events in the order of their time: no event is left out and none is added.
+- `narrative_chapters_hold_the_events`: Every event chronicled is in the chapters as often as it was given: once.
+- `narrative_chapters_in_time_order`: Read from the first chapter to the last, no event comes before an earlier one.
+- `narrative_no_empty_chapter`: No chapter is empty.
+- `narrative_later_chapter_starts_with_shift`: Every chapter after the first starts with a shift.
+- `narrative_closed_chapter_long_enough`: Every chapter but the last has at least `min` events.
+- `narrative_shift_inside_came_early`: A shift that is inside a chapter, not at its start, came when the chapter had fewer than `min` events.
+- `narrative_no_shift_one_chapter`: With no shift among the events, there is one chapter and it holds them all.
+- `narrative_no_event_no_chapter`: With no event there is no chapter.
+- `narrative_stray_exact`: A word is stray exactly when it is a word of the heading and not a word of the mission.
+- `narrative_stray_once`: No stray word is listed twice.
+- `narrative_deviation_bounded`: A deviation is from 0 to 1: the stray words are never more than the words.
+- `narrative_no_deviation_exact`: The deviation is 0 exactly when every word of the heading is a word of the mission.
+- `narrative_on_mission_never_drifts`: An arc whose heading has only words of its mission does not drift, whatever the threshold.
+- `narrative_new_arc_does_not_drift`: An arc with no event on it does not drift: it is heading where it started.
+- `narrative_drift_exact`: The drifts are exactly the active arcs whose deviation is above the threshold.
+- `narrative_closed_arc_never_drifts`: An arc that is completed or abandoned is never among the drifts.
+- `narrative_threshold_one_no_drift`: With a threshold of 1 or more, nothing drifts.
+- `narrative_lower_threshold_keeps_drifts`: Under a lower threshold every drift is still a drift.
+- `narrative_causes_are_on_the_arc`: Every cause is an event of the arc.
+- `narrative_causes_are_all_off`: Every step among the causes is off the mission.
+- `narrative_causes_are_the_whole_run`: The causes are the end of the steps of the arc, and the step just before them, when there is one, is on the mission: the run is whole.
+- `narrative_drift_has_a_cause`: An arc that drifts has a cause: its last event is one.
+- `narrative_severity_exact`: A severity is 0, 1 or 2, and it is 2 exactly when the deviation is above 4/5.
+- `narrative_event_ids_unique`: After any calls, no two events chronicled have the same id.
+- `narrative_arc_ids_unique`: After any calls, no two arcs have the same id.
+- `narrative_arc_holds_event_once`: After any calls, no event is on one arc twice.
+- `narrative_arc_events_were_chronicled`: After any calls, every event on an arc was chronicled.
+- `narrative_events_stay`: No call takes an event away or changes the order: what was chronicled stays as the start of what is chronicled.
+- `narrative_closed_arc_stays`: An arc that is completed or abandoned is changed by no call.
+- `narrative_unknown_event_changes_nothing`: A call that puts on an arc an event that was not chronicled changes nothing.
+- `narrative_period_exact`: The events of a period are exactly the events chronicled whose time is in it.
+- `narrative_aligned_exact`: An event is aligned exactly when some arc that is not abandoned has it.
+- `narrative_aligned_or_not`: Every event of the period is aligned or unaligned, and never both.
+- `narrative_aligned_and_not_count`: The aligned and the unaligned together are as many as the events.
+- `narrative_coherence_bounded`: A coherence is from 0 to 1.
+- `narrative_fully_coherent_exact`: The coherence is 1 exactly when no event is unaligned.
+- `narrative_value_unknown_exact`: The value is unknown exactly when the period has no event.
+- `narrative_all_aligned_is_high`: When the period has an event and none is unaligned, the value is high.
+- `narrative_none_aligned_is_low`: When the period has an event and none is aligned, the value is low.
+- `narrative_abandoned_arcs_align_nothing`: An abandoned arc aligns nothing: with only abandoned arcs, no event is aligned.
+- `narrative_chapter_within_exact`: A chapter is counted in a report exactly when every one of its events is in the period.
+- Without a sentence (the name says it, or it is a helper step): `na_split_flatten`, `na_split_no_empty`, `na_split_first`, `na_split_later_start`, `na_split_closed_long`, `na_split_tight`, `na_split_no_shift`, `na_over_zero`, `na_take_while_all`, `na_known_iff`, `na_put_id`, `na_close_id`, `na_close_steps`, `na_map_ids`, `na_step_ok`, `na_run_ok`

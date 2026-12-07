@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 93,
-  "theorems": 1181,
-  "definitions": 716,
-  "links_between_bricks": 60
+  "bricks": 96,
+  "theorems": 1339,
+  "definitions": 813,
+  "links_between_bricks": 61
  },
  "bricks": [
   {
@@ -21242,6 +21242,3066 @@
     }
    ],
    "builds_on": [],
+   "used_by": [
+    "L10/narrative"
+   ]
+  },
+  {
+   "id": "L10/mirror",
+   "level": "10",
+   "file": "Uncode/Level10.lean",
+   "title": "mirror",
+   "plain": "The decisions traced, the biases and blind spots they show, and the journal",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "MiStep",
+     "full": "Uncode.L10.MiStep",
+     "says": "A step of a chain of reasoning: what it says, the evidence it relies on, its confidence in hundredths.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MiDec",
+     "full": "Uncode.L10.MiDec",
+     "says": "A traced decision: its number, what was decided, what else could have been, and the chain.",
+     "uses": [
+      "Uncode.L10.MiStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "MiKind",
+     "full": "Uncode.L10.MiKind",
+     "says": "The kinds of bias, in the order they come among biases of the same frequency.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MiBias",
+     "full": "Uncode.L10.MiBias",
+     "says": "A bias: its kind, what the decisions share (0 for recency), and the decisions that show it.",
+     "uses": [
+      "Uncode.L10.MiKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "MiSpotKind",
+     "full": "Uncode.L10.MiSpotKind",
+     "says": "The kinds of blind spot.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MiSpot",
+     "full": "Uncode.L10.MiSpot",
+     "says": "A blind spot: its kind and the text it is about.",
+     "uses": [
+      "Uncode.L10.MiSpotKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miSeverity",
+     "full": "Uncode.L10.miSeverity",
+     "says": "How severe a kind of blind spot is: high 3, medium 2, low 1.",
+     "uses": [
+      "Uncode.L10.MiSpotKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miTrace",
+     "full": "Uncode.L10.miTrace",
+     "says": "Tracing a decision: it comes after the others, under the next number.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miDedup",
+     "full": "Uncode.L10.miDedup",
+     "says": "Each value once, in the order first seen.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "miIds",
+     "full": "Uncode.L10.miIds",
+     "says": "The numbers of the decisions whose value under `f` is `k`, oldest first.",
+     "uses": [
+      "Uncode.L10.MiDec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miGroups",
+     "full": "Uncode.L10.miGroups",
+     "says": "A bias of the kind for every value under `f` that at least `th` decisions have, in the order first seen.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miIds"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miOutcome",
+     "full": "Uncode.L10.miOutcome",
+     "says": "What a confirmation bias groups by: the key of the outcome.",
+     "uses": [
+      "Uncode.L10.MiDec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miAnchor",
+     "full": "Uncode.L10.miAnchor",
+     "says": "What an anchoring bias groups by: the first step of the chain.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miEvidence",
+     "full": "Uncode.L10.miEvidence",
+     "says": "The evidence a decision relies on.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miShared",
+     "full": "Uncode.L10.miShared",
+     "says": "The evidence at least two of three decisions rely on, each once, in the order first seen.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miEvidence"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miRecency",
+     "full": "Uncode.L10.miRecency",
+     "says": "The recency bias: the last three decisions, when they share evidence.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miShared"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miInsert",
+     "full": "Uncode.L10.miInsert",
+     "says": "Insert keeping the frequencies going down, after those of the same frequency.",
+     "uses": [
+      "Uncode.L10.MiBias"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miRank",
+     "full": "Uncode.L10.miRank",
+     "says": "Most frequent first, those of the same frequency in the order given.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miFound",
+     "full": "Uncode.L10.miFound",
+     "says": "The biases before they are ranked: confirmation, recency, anchoring.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miAnchor",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miOutcome",
+      "Uncode.L10.miRecency"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miBiases",
+     "full": "Uncode.L10.miBiases",
+     "says": "The biases the decisions show, none with fewer than `th` decisions.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miRank"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miTopics",
+     "full": "Uncode.L10.miTopics",
+     "says": "The descriptions of the steps of some decisions.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miAssumed",
+     "full": "Uncode.L10.miAssumed",
+     "says": "The untested assumptions: steps with a confidence below 0.3 and no evidence.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miUnexplored",
+     "full": "Uncode.L10.miUnexplored",
+     "says": "The alternatives that are the outcome of no decision.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miNeglected",
+     "full": "Uncode.L10.miNeglected",
+     "says": "With four decisions or more: the topics of the first half that the second half does not have.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miTopics"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miSpots",
+     "full": "Uncode.L10.miSpots",
+     "says": "The blind spots, most severe first.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.miAssumed",
+      "Uncode.L10.miNeglected",
+      "Uncode.L10.miUnexplored"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miLastSeen",
+     "full": "Uncode.L10.miLastSeen",
+     "says": "The number of the last decision that has a step of description `t`.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miFresh",
+     "full": "Uncode.L10.miFresh",
+     "says": "What is told of: what was found and never found before, `ident` saying what makes two the same.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "miBiasId",
+     "full": "Uncode.L10.miBiasId",
+     "says": "What makes two biases the same: the kind and what the decisions share.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "miWrite",
+     "full": "Uncode.L10.miWrite",
+     "says": "Writing a journal entry: it comes last, and only the last `cap` entries are kept.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_dedup_mem",
+     "full": "Uncode.L10.mi_dedup_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.miDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_dedup_nodup",
+     "full": "Uncode.L10.mi_dedup_nodup",
+     "says": "",
+     "uses": [
+      "Uncode.L10.miDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_insert_mem",
+     "full": "Uncode.L10.mi_insert_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_fold_mem",
+     "full": "Uncode.L10.mi_fold_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert",
+      "Uncode.L10.mi_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_rank_mem",
+     "full": "Uncode.L10.mi_rank_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert",
+      "Uncode.L10.miRank",
+      "Uncode.L10.mi_fold_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_insert_sorted",
+     "full": "Uncode.L10.mi_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert",
+      "Uncode.L10.mi_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_fold_sorted",
+     "full": "Uncode.L10.mi_fold_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert",
+      "Uncode.L10.mi_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_insert_perm",
+     "full": "Uncode.L10.mi_insert_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_fold_perm",
+     "full": "Uncode.L10.mi_fold_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert",
+      "Uncode.L10.mi_insert_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_rank_perm",
+     "full": "Uncode.L10.mi_rank_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.miInsert",
+      "Uncode.L10.miRank",
+      "Uncode.L10.mi_fold_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_ids_length",
+     "full": "Uncode.L10.mi_ids_length",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miIds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_groups_mem",
+     "full": "Uncode.L10.mi_groups_mem",
+     "says": "What a group holds: a bias of the kind whose decisions are all those of its value, `th` or more.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miIds",
+      "Uncode.L10.mi_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_recency_mem",
+     "full": "Uncode.L10.mi_recency_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miRecency",
+      "Uncode.L10.miShared"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_trace_keeps",
+     "full": "Uncode.L10.mirror_trace_keeps",
+     "says": "Tracing changes no decision already traced: they are the first part of what is there after.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miTrace"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_trace_numbered",
+     "full": "Uncode.L10.mirror_trace_numbered",
+     "says": "The decisions are numbered 1, 2, 3 in the order traced, so no two share a number.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miTrace"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_below_threshold_none",
+     "full": "Uncode.L10.mirror_below_threshold_none",
+     "says": "With fewer decisions than the threshold there is no bias.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miBiases",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miRank"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_confirmation_exact",
+     "full": "Uncode.L10.mirror_confirmation_exact",
+     "says": "A confirmation bias is exactly a key that the outcomes of at least `th` decisions have, with all the decisions of that key.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miAnchor",
+      "Uncode.L10.miBiases",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miIds",
+      "Uncode.L10.miOutcome",
+      "Uncode.L10.miRank",
+      "Uncode.L10.miRecency",
+      "Uncode.L10.miShared",
+      "Uncode.L10.mi_groups_mem",
+      "Uncode.L10.mi_ids_length",
+      "Uncode.L10.mi_rank_mem",
+      "Uncode.L10.mi_recency_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_anchoring_exact",
+     "full": "Uncode.L10.mirror_anchoring_exact",
+     "says": "An anchoring bias is exactly a first step that the chains of at least `th` decisions start with, with all the decisions that start so.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miAnchor",
+      "Uncode.L10.miBiases",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miIds",
+      "Uncode.L10.miOutcome",
+      "Uncode.L10.miRank",
+      "Uncode.L10.miRecency",
+      "Uncode.L10.miShared",
+      "Uncode.L10.mi_groups_mem",
+      "Uncode.L10.mi_ids_length",
+      "Uncode.L10.mi_rank_mem",
+      "Uncode.L10.mi_recency_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_shared_exact",
+     "full": "Uncode.L10.mirror_shared_exact",
+     "says": "A piece of evidence is shared by three decisions exactly when at least two of them rely on it.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miEvidence",
+      "Uncode.L10.miShared",
+      "Uncode.L10.mi_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_recency_exact",
+     "full": "Uncode.L10.mirror_recency_exact",
+     "says": "A recency bias is there exactly when there are at least `th` decisions and the last three share evidence; it is of those three.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miAnchor",
+      "Uncode.L10.miBiases",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miIds",
+      "Uncode.L10.miOutcome",
+      "Uncode.L10.miRank",
+      "Uncode.L10.miRecency",
+      "Uncode.L10.miShared",
+      "Uncode.L10.mi_groups_mem",
+      "Uncode.L10.mi_rank_mem",
+      "Uncode.L10.mi_recency_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_biases_ranked",
+     "full": "Uncode.L10.mirror_biases_ranked",
+     "says": "The biases come most frequent first.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.miBiases",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miRank",
+      "Uncode.L10.mi_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mi_groups_nodup",
+     "full": "Uncode.L10.mi_groups_nodup",
+     "says": "",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miBiasId",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miIds",
+      "Uncode.L10.mi_dedup_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_bias_once",
+     "full": "Uncode.L10.mirror_bias_once",
+     "says": "No bias is listed twice: no two have the same kind and share the same thing.",
+     "uses": [
+      "Uncode.L10.MiBias",
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiKind",
+      "Uncode.L10.miAnchor",
+      "Uncode.L10.miBiasId",
+      "Uncode.L10.miBiases",
+      "Uncode.L10.miFound",
+      "Uncode.L10.miGroups",
+      "Uncode.L10.miIds",
+      "Uncode.L10.miOutcome",
+      "Uncode.L10.miRank",
+      "Uncode.L10.miRecency",
+      "Uncode.L10.miShared",
+      "Uncode.L10.mi_groups_mem",
+      "Uncode.L10.mi_groups_nodup",
+      "Uncode.L10.mi_rank_perm",
+      "Uncode.L10.mi_recency_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_assumed_exact",
+     "full": "Uncode.L10.mirror_assumed_exact",
+     "says": "An untested assumption is exactly the description of a step, of some decision, with a confidence below 0.3 and no evidence.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miNeglected",
+      "Uncode.L10.miSpots",
+      "Uncode.L10.miUnexplored",
+      "Uncode.L10.mi_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_unexplored_exact",
+     "full": "Uncode.L10.mirror_unexplored_exact",
+     "says": "An unexplored area is exactly an alternative of some decision that is the outcome of none.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.miAssumed",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miNeglected",
+      "Uncode.L10.miSpots",
+      "Uncode.L10.mi_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_chosen_is_explored",
+     "full": "Uncode.L10.mirror_chosen_is_explored",
+     "says": "An alternative that was chosen once is not an unexplored area, however often it was passed over.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.miSpots",
+      "Uncode.L10.mirror_unexplored_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_neglected_exact",
+     "full": "Uncode.L10.mirror_neglected_exact",
+     "says": "A neglected topic is exactly, with four decisions or more, the description of a step of the first half of the decisions that no step of the second half has.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.miAssumed",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miSpots",
+      "Uncode.L10.miTopics",
+      "Uncode.L10.miUnexplored",
+      "Uncode.L10.mi_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_spots_by_severity",
+     "full": "Uncode.L10.mirror_spots_by_severity",
+     "says": "The blind spots come most severe first.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.miAssumed",
+      "Uncode.L10.miNeglected",
+      "Uncode.L10.miSeverity",
+      "Uncode.L10.miSpots",
+      "Uncode.L10.miUnexplored"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_spots_once",
+     "full": "Uncode.L10.mirror_spots_once",
+     "says": "No blind spot is listed twice.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiSpot",
+      "Uncode.L10.MiSpotKind",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miAssumed",
+      "Uncode.L10.miDedup",
+      "Uncode.L10.miNeglected",
+      "Uncode.L10.miSpots",
+      "Uncode.L10.miTopics",
+      "Uncode.L10.miUnexplored",
+      "Uncode.L10.mi_dedup_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_last_considered",
+     "full": "Uncode.L10.mirror_last_considered",
+     "says": "The last time a topic was considered is the last decision that has it: no later one does.",
+     "uses": [
+      "Uncode.L10.MiDec",
+      "Uncode.L10.MiStep",
+      "Uncode.L10.miLastSeen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_fresh_exact",
+     "full": "Uncode.L10.mirror_fresh_exact",
+     "says": "What is told of is exactly what was found and had not been found before.",
+     "uses": [
+      "Uncode.L10.miFresh"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_told_once",
+     "full": "Uncode.L10.mirror_told_once",
+     "says": "Nothing is told of twice: once what was found is remembered, finding the same again tells of nothing.",
+     "uses": [
+      "Uncode.L10.miFresh"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_journal_bounded",
+     "full": "Uncode.L10.mirror_journal_bounded",
+     "says": "The journal never holds more than its capacity.",
+     "uses": [
+      "Uncode.L10.miWrite"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_journal_keeps_newest",
+     "full": "Uncode.L10.mirror_journal_keeps_newest",
+     "says": "The entry written is the last of the journal, and the journal is the end of what was written.",
+     "uses": [
+      "Uncode.L10.miWrite"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "mirror_journal_under_cap",
+     "full": "Uncode.L10.mirror_journal_under_cap",
+     "says": "While the journal is under its capacity nothing is dropped.",
+     "uses": [
+      "Uncode.L10.miWrite"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L10/empathy",
+   "level": "10",
+   "file": "Uncode/Level10.lean",
+   "title": "empathy",
+   "plain": "A user is read from the newest interactions kept of that user and from nothing",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "EmKind",
+     "full": "Uncode.L10.EmKind",
+     "says": "What a user was seen to do: a query of a complexity, a navigation to a destination, an error of a type, or a feedback that is negative or not.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "EmInt",
+     "full": "Uncode.L10.EmInt",
+     "says": "An interaction: when, and what.",
+     "uses": [
+      "Uncode.L10.EmKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emKeep",
+     "full": "Uncode.L10.emKeep",
+     "says": "The newest `depth` of a list whose last is the newest.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emOf",
+     "full": "Uncode.L10.emOf",
+     "says": "The interactions kept of user `u`, oldest first, after the observations `obs`.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emKeep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emQueries",
+     "full": "Uncode.L10.emQueries",
+     "says": "The complexities of the queries, in order.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emDests",
+     "full": "Uncode.L10.emDests",
+     "says": "The destinations of the navigations, in order.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emErrs",
+     "full": "Uncode.L10.emErrs",
+     "says": "The types of the errors, in order.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emErrTimes",
+     "full": "Uncode.L10.emErrTimes",
+     "says": "The times of the errors of type `t`.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emNegTimes",
+     "full": "Uncode.L10.emNegTimes",
+     "says": "The times of the negative feedback.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emDedup",
+     "full": "Uncode.L10.emDedup",
+     "says": "The different numbers of a list, in the order they first come.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emLevel",
+     "full": "Uncode.L10.emLevel",
+     "says": "The expertise of a user with `c` complex queries, `s` simple ones and `e` errors among `n` interactions.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emExpertise",
+     "full": "Uncode.L10.emExpertise",
+     "says": "The expertise the interactions show.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emLevel",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emNavPrefs",
+     "full": "Uncode.L10.emNavPrefs",
+     "says": "The navigation preferences: each destination gone to at least twice, with how often.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emBest",
+     "full": "Uncode.L10.emBest",
+     "says": "The first of a list with the greatest score.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emCxPref",
+     "full": "Uncode.L10.emCxPref",
+     "says": "The complexity asked most often, the first seen among equals.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emBest",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "EmGoal",
+     "full": "Uncode.L10.EmGoal",
+     "says": "A goal: learning or exploring, how far it is out of 5, and how many interactions are behind it.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emWhen",
+     "full": "Uncode.L10.emWhen",
+     "says": "`[x]` when `c` holds, nothing otherwise.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emGoals",
+     "full": "Uncode.L10.emGoals",
+     "says": "The goals: exploring with three different destinations, learning with two complex queries.",
+     "uses": [
+      "Uncode.L10.EmGoal",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emWhen"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "EmFr",
+     "full": "Uncode.L10.EmFr",
+     "says": "A frustration: its source (an error type, or `none` for negative feedback), how often, how severe, and when last.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emErrSev",
+     "full": "Uncode.L10.emErrSev",
+     "says": "The severity of an error type met `n` times.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emFbSev",
+     "full": "Uncode.L10.emFbSev",
+     "says": "The severity of `n` negative feedbacks.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emFrustrations",
+     "full": "Uncode.L10.emFrustrations",
+     "says": "The frustrations: each error type met at least twice, then the negative feedback when there is any.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "EmNeed",
+     "full": "Uncode.L10.EmNeed",
+     "says": "A need: its kind (0 guidance, 1 recovery, 2 advanced, 3 simplification), its confidence in tenths, and the frustration it answers when it is a recovery.",
+     "uses": [
+      "Uncode.L10.EmFr"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emRaw",
+     "full": "Uncode.L10.emRaw",
+     "says": "The needs in the order they are found.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emWhen"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emInsert",
+     "full": "Uncode.L10.emInsert",
+     "says": "Put `x` before the first with a smaller key.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emSort",
+     "full": "Uncode.L10.emSort",
+     "says": "The greatest key first, those of one key in the order they came.",
+     "uses": [
+      "Uncode.L10.emInsert"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emNeeds",
+     "full": "Uncode.L10.emNeeds",
+     "says": "The needs, most certain first.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.emSort"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emRecs",
+     "full": "Uncode.L10.emRecs",
+     "says": "The needs a recommendation is made for: the `cap` most certain.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emPriority",
+     "full": "Uncode.L10.emPriority",
+     "says": "The priority of a confidence: 0 low, 1 medium, 2 high, 3 critical.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "emFirst",
+     "full": "Uncode.L10.emFirst",
+     "says": "When a user was seen first: the least time of the interactions (0 when there is none).",
+     "uses": [
+      "Uncode.L10.EmInt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emLast",
+     "full": "Uncode.L10.emLast",
+     "says": "When a user was seen last: the greatest time of the interactions.",
+     "uses": [
+      "Uncode.L10.EmInt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emUsers",
+     "full": "Uncode.L10.emUsers",
+     "says": "The users, in the order they were first seen.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emProfiled",
+     "full": "Uncode.L10.emProfiled",
+     "says": "The users that have a profile: those with at least `th` interactions kept.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emOf",
+      "Uncode.L10.emUsers"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "emProfiles",
+     "full": "Uncode.L10.emProfiles",
+     "says": "The profiles, the user seen last first; equals in the order they were first seen.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emLast",
+      "Uncode.L10.emOf",
+      "Uncode.L10.emProfiled",
+      "Uncode.L10.emSort"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_kept_bounded",
+     "full": "Uncode.L10.empathy_kept_bounded",
+     "says": "No more interactions are kept of a user than the depth.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_kept_are_newest",
+     "full": "Uncode.L10.empathy_kept_are_newest",
+     "says": "The interactions kept of a user are the newest observed of that user, in their order.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_kept_all_when_room",
+     "full": "Uncode.L10.empathy_kept_all_when_room",
+     "says": "While a user has no more interactions than the depth, all are kept.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_observed_is_newest",
+     "full": "Uncode.L10.empathy_observed_is_newest",
+     "says": "An interaction just observed is kept, and is the newest of its user.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_users_apart",
+     "full": "Uncode.L10.empathy_users_apart",
+     "says": "What is observed of one user changes nothing of what is kept of another.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emKeep",
+      "Uncode.L10.emOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_expert_iff",
+     "full": "Uncode.L10.empathy_expert_iff",
+     "says": "A user is expert exactly when the complex queries outnumber the simple ones and the errors are under a tenth of the interactions.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_novice_iff",
+     "full": "Uncode.L10.empathy_novice_iff",
+     "says": "A user is novice exactly when the errors are over two fifths of the interactions.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_advanced_iff",
+     "full": "Uncode.L10.empathy_advanced_iff",
+     "says": "A user is advanced exactly when not expert, the complex queries are at least one and no fewer than the simple ones, and the errors are under a fifth of the interactions.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_expertise_bounded",
+     "full": "Uncode.L10.empathy_expertise_bounded",
+     "says": "The expertise is one of the four levels.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_no_complex_query_not_advanced",
+     "full": "Uncode.L10.empathy_no_complex_query_not_advanced",
+     "says": "Without a complex query nobody is advanced or expert: there is nothing to show it.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emQueries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_dedup_mem",
+     "full": "Uncode.L10.em_dedup_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_dedup_nodup",
+     "full": "Uncode.L10.em_dedup_nodup",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_dedup_length",
+     "full": "Uncode.L10.em_dedup_length",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_navigation_preference_exact",
+     "full": "Uncode.L10.empathy_navigation_preference_exact",
+     "says": "A destination is a navigation preference exactly when the user went there at least twice, and the preference says how often.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emNavPrefs",
+      "Uncode.L10.em_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_navigation_preference_once",
+     "full": "Uncode.L10.empathy_navigation_preference_once",
+     "says": "No destination is a preference twice.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emNavPrefs",
+      "Uncode.L10.em_dedup_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_navigation_confidence_bounded",
+     "full": "Uncode.L10.empathy_navigation_confidence_bounded",
+     "says": "A destination is counted no more often than there are navigations: the confidence of a navigation preference is at most 1.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emNavPrefs",
+      "Uncode.L10.empathy_navigation_preference_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_best_spec",
+     "full": "Uncode.L10.em_best_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emBest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_best_none",
+     "full": "Uncode.L10.em_best_none",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emBest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_complexity_is_most_asked",
+     "full": "Uncode.L10.empathy_complexity_is_most_asked",
+     "says": "The preferred complexity is one the user asked, and none was asked more often.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emCxPref",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.em_best_spec",
+      "Uncode.L10.em_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_complexity_none_iff",
+     "full": "Uncode.L10.empathy_complexity_none_iff",
+     "says": "There is a preferred complexity exactly when the user asked something.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emBest",
+      "Uncode.L10.emCxPref",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.em_best_none"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_when_mem",
+     "full": "Uncode.L10.em_when_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emWhen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_explore_goal_iff",
+     "full": "Uncode.L10.empathy_explore_goal_iff",
+     "says": "There is an exploring goal exactly when the user went to three different destinations.",
+     "uses": [
+      "Uncode.L10.EmGoal",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emGoals",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_learn_goal_iff",
+     "full": "Uncode.L10.empathy_learn_goal_iff",
+     "says": "There is a learning goal exactly when the user asked two complex queries.",
+     "uses": [
+      "Uncode.L10.EmGoal",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emGoals",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_goal_progress_in_range",
+     "full": "Uncode.L10.empathy_goal_progress_in_range",
+     "says": "A goal is from two to five fifths done, and never further than the interactions behind it.",
+     "uses": [
+      "Uncode.L10.EmGoal",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emDests",
+      "Uncode.L10.emGoals",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_dedup_length",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_error_frustration_iff",
+     "full": "Uncode.L10.empathy_error_frustration_iff",
+     "says": "An error type is a frustration exactly when the user met it at least twice.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_dedup_mem",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_error_frustration_counts",
+     "full": "Uncode.L10.empathy_error_frustration_counts",
+     "says": "The frustration of an error type says how often the type was met, and is high from four times, medium at three, low at two.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_dedup_mem",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_feedback_frustration_iff",
+     "full": "Uncode.L10.empathy_feedback_frustration_iff",
+     "says": "Negative feedback is a frustration exactly when there is any.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_dedup_mem",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_feedback_frustration_counts",
+     "full": "Uncode.L10.empathy_feedback_frustration_counts",
+     "says": "The frustration of negative feedback says how many there were, and is high from three, medium at two, low at one.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_dedup_mem",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_severity_monotone",
+     "full": "Uncode.L10.empathy_severity_monotone",
+     "says": "More of the same never makes a frustration less severe.",
+     "uses": [
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emFbSev"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_severity_in_range",
+     "full": "Uncode.L10.empathy_severity_in_range",
+     "says": "A severity is low, medium or high.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_one_frustration_per_source",
+     "full": "Uncode.L10.empathy_one_frustration_per_source",
+     "says": "No error type is a frustration twice, and the negative feedback is one frustration.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_dedup_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_insert_perm",
+     "full": "Uncode.L10.em_insert_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_fold_perm",
+     "full": "Uncode.L10.em_fold_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emInsert",
+      "Uncode.L10.em_insert_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_sort_perm",
+     "full": "Uncode.L10.em_sort_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emInsert",
+      "Uncode.L10.emSort",
+      "Uncode.L10.em_fold_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_insert_sorted",
+     "full": "Uncode.L10.em_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emInsert",
+      "Uncode.L10.em_insert_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_fold_sorted",
+     "full": "Uncode.L10.em_fold_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emInsert",
+      "Uncode.L10.em_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_sort_sorted",
+     "full": "Uncode.L10.em_sort_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L10.emSort",
+      "Uncode.L10.em_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_raw_mem",
+     "full": "Uncode.L10.em_raw_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_when_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_needs_mem",
+     "full": "Uncode.L10.em_needs_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.emSort",
+      "Uncode.L10.em_sort_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_needs_ranked",
+     "full": "Uncode.L10.empathy_needs_ranked",
+     "says": "The needs come most certain first.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_sort_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_guidance_iff_novice",
+     "full": "Uncode.L10.empathy_guidance_iff_novice",
+     "says": "Guidance is a need exactly when the user is a novice.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recovery_exact",
+     "full": "Uncode.L10.empathy_recovery_exact",
+     "says": "A frustration gets a recovery need exactly when it is medium or high: a low one gets none.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recovery_confidence",
+     "full": "Uncode.L10.empathy_recovery_confidence",
+     "says": "A recovery need is as certain as its frustration is severe: nine tenths for a high one, seven for a medium one.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_advanced_need_iff",
+     "full": "Uncode.L10.empathy_advanced_need_iff",
+     "says": "Advanced tools are a need exactly when the user is advanced or expert and asked two complex queries.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_simplification_need_iff",
+     "full": "Uncode.L10.empathy_simplification_need_iff",
+     "says": "Simplification is a need exactly when the user is intermediate and asked three simple queries.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_one_need_from_expertise",
+     "full": "Uncode.L10.empathy_one_need_from_expertise",
+     "says": "Guidance, advanced tools and simplification never come together: each is for another expertise.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_confidence_in_range",
+     "full": "Uncode.L10.empathy_confidence_in_range",
+     "says": "A confidence is from six to nine tenths.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emExpertise",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emQueries",
+      "Uncode.L10.emRaw",
+      "Uncode.L10.em_needs_mem",
+      "Uncode.L10.em_raw_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_priority_monotone",
+     "full": "Uncode.L10.empathy_priority_monotone",
+     "says": "A more certain need never has a lower priority.",
+     "uses": [
+      "Uncode.L10.emPriority"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_priority_never_low",
+     "full": "Uncode.L10.empathy_priority_never_low",
+     "says": "No need has the priority low: the least certain need is of medium priority.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emPriority",
+      "Uncode.L10.empathy_confidence_in_range"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recommendations_capped",
+     "full": "Uncode.L10.empathy_recommendations_capped",
+     "says": "No more recommendations are made than the cap.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRecs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recommendations_ranked",
+     "full": "Uncode.L10.empathy_recommendations_ranked",
+     "says": "The recommendations come most certain first.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRecs",
+      "Uncode.L10.empathy_needs_ranked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recommendations_are_needs",
+     "full": "Uncode.L10.empathy_recommendations_are_needs",
+     "says": "Every recommendation is made for a need.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRecs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recommendations_keep_most_certain",
+     "full": "Uncode.L10.empathy_recommendations_keep_most_certain",
+     "says": "A need left without a recommendation is no more certain than any need that has one.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRecs",
+      "Uncode.L10.empathy_needs_ranked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_recommendations_all_when_room",
+     "full": "Uncode.L10.empathy_recommendations_all_when_room",
+     "says": "When the needs fit in the cap, each gets a recommendation.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmNeed",
+      "Uncode.L10.emNeeds",
+      "Uncode.L10.emRecs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "em_foldl_max_le",
+     "full": "Uncode.L10.em_foldl_max_le",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "em_foldl_max_mem",
+     "full": "Uncode.L10.em_foldl_max_mem",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "em_foldl_min_le",
+     "full": "Uncode.L10.em_foldl_min_le",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_last_seen_is_upper",
+     "full": "Uncode.L10.empathy_last_seen_is_upper",
+     "says": "No interaction of a user is later than when the user was seen last.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emLast",
+      "Uncode.L10.em_foldl_max_le"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_last_seen_is_one",
+     "full": "Uncode.L10.empathy_last_seen_is_one",
+     "says": "When a user was seen last is the time of one of the interactions.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emLast",
+      "Uncode.L10.em_foldl_max_mem",
+      "Uncode.L10.empathy_last_seen_is_upper"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_first_seen_is_lower",
+     "full": "Uncode.L10.empathy_first_seen_is_lower",
+     "says": "No interaction of a user is earlier than when the user was seen first.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emFirst",
+      "Uncode.L10.em_foldl_min_le"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_frustration_seen_before_user",
+     "full": "Uncode.L10.empathy_frustration_seen_before_user",
+     "says": "A frustration was last seen no later than its user.",
+     "uses": [
+      "Uncode.L10.EmFr",
+      "Uncode.L10.EmInt",
+      "Uncode.L10.EmKind",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emErrSev",
+      "Uncode.L10.emErrTimes",
+      "Uncode.L10.emErrs",
+      "Uncode.L10.emFbSev",
+      "Uncode.L10.emFrustrations",
+      "Uncode.L10.emLast",
+      "Uncode.L10.emNegTimes",
+      "Uncode.L10.emWhen",
+      "Uncode.L10.em_foldl_max_le",
+      "Uncode.L10.em_when_mem",
+      "Uncode.L10.empathy_last_seen_is_upper"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_profiles_exact",
+     "full": "Uncode.L10.empathy_profiles_exact",
+     "says": "A user has a profile exactly when the user was observed and at least `th` interactions are kept.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emDedup",
+      "Uncode.L10.emLast",
+      "Uncode.L10.emOf",
+      "Uncode.L10.emProfiles",
+      "Uncode.L10.emSort",
+      "Uncode.L10.em_dedup_mem",
+      "Uncode.L10.em_sort_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_one_profile_per_user",
+     "full": "Uncode.L10.empathy_one_profile_per_user",
+     "says": "No user has two profiles.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emLast",
+      "Uncode.L10.emOf",
+      "Uncode.L10.emProfiled",
+      "Uncode.L10.emProfiles",
+      "Uncode.L10.emSort",
+      "Uncode.L10.emUsers",
+      "Uncode.L10.em_dedup_nodup",
+      "Uncode.L10.em_sort_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_profiles_ranked",
+     "full": "Uncode.L10.empathy_profiles_ranked",
+     "says": "The profiles come the user seen last first.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emLast",
+      "Uncode.L10.emOf",
+      "Uncode.L10.emProfiled",
+      "Uncode.L10.emProfiles",
+      "Uncode.L10.em_sort_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "empathy_unseen_has_no_profile",
+     "full": "Uncode.L10.empathy_unseen_has_no_profile",
+     "says": "A user never observed has nothing kept, and with a threshold of at least one, no profile.",
+     "uses": [
+      "Uncode.L10.EmInt",
+      "Uncode.L10.emOf",
+      "Uncode.L10.emProfiles",
+      "Uncode.L10.empathy_profiles_exact"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L10/narrative",
+   "level": "10",
+   "file": "Uncode/Level10.lean",
+   "title": "narrative",
+   "plain": "The chapters of the events chronicled, cut where a shift comes; the arcs, each with",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "NaEvent",
+     "full": "Uncode.L10.NaEvent",
+     "says": "An event: its id, its time, and whether it is a shift.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "naByTime",
+     "full": "Uncode.L10.naByTime",
+     "says": "The events in the order of their time; those of the same time stay in the order given.",
+     "uses": [
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naSplit",
+     "full": "Uncode.L10.naSplit",
+     "says": "The events cut into chapters, `cur` being the chapter still open: a shift starts a new chapter when the open one has at least `min` events, and joins it otherwise.",
+     "uses": [
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naChapters",
+     "full": "Uncode.L10.naChapters",
+     "says": "The chapters of the events chronicled, the oldest first.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_flatten",
+     "full": "Uncode.L10.na_split_flatten",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_no_empty",
+     "full": "Uncode.L10.na_split_no_empty",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_first",
+     "full": "Uncode.L10.na_split_first",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_later_start",
+     "full": "Uncode.L10.na_split_later_start",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naSplit",
+      "Uncode.L10.na_split_first"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_closed_long",
+     "full": "Uncode.L10.na_split_closed_long",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naSplit",
+      "Uncode.L10.na_split_first"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NaTight",
+     "full": "Uncode.L10.NaTight",
+     "says": "No shift sits inside the list after at least `min` events.",
+     "uses": [
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_tight",
+     "full": "Uncode.L10.na_split_tight",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaTight",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_chapters_keep_every_event",
+     "full": "Uncode.L10.narrative_chapters_keep_every_event",
+     "says": "The chapters, one after the other, are the events in the order of their time: no event is left out and none is added.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.na_split_flatten"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_chapters_hold_the_events",
+     "full": "Uncode.L10.narrative_chapters_hold_the_events",
+     "says": "Every event chronicled is in the chapters as often as it was given: once.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.narrative_chapters_keep_every_event"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_chapters_in_time_order",
+     "full": "Uncode.L10.narrative_chapters_in_time_order",
+     "says": "Read from the first chapter to the last, no event comes before an earlier one.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.narrative_chapters_keep_every_event"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_no_empty_chapter",
+     "full": "Uncode.L10.narrative_no_empty_chapter",
+     "says": "No chapter is empty.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.na_split_no_empty"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_later_chapter_starts_with_shift",
+     "full": "Uncode.L10.narrative_later_chapter_starts_with_shift",
+     "says": "Every chapter after the first starts with a shift.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.na_split_later_start"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_closed_chapter_long_enough",
+     "full": "Uncode.L10.narrative_closed_chapter_long_enough",
+     "says": "Every chapter but the last has at least `min` events.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.na_split_closed_long"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_shift_inside_came_early",
+     "full": "Uncode.L10.narrative_shift_inside_came_early",
+     "says": "A shift that is inside a chapter, not at its start, came when the chapter had fewer than `min` events.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.na_split_tight"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_split_no_shift",
+     "full": "Uncode.L10.na_split_no_shift",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_no_shift_one_chapter",
+     "full": "Uncode.L10.narrative_no_shift_one_chapter",
+     "says": "With no shift among the events, there is one chapter and it holds them all.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.naSplit",
+      "Uncode.L10.na_split_no_shift"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_no_event_no_chapter",
+     "full": "Uncode.L10.narrative_no_event_no_chapter",
+     "says": "With no event there is no chapter.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naByTime",
+      "Uncode.L10.naChapters",
+      "Uncode.L10.naSplit"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NaStatus",
+     "full": "Uncode.L10.NaStatus",
+     "says": "Whether an arc is still followed, or closed as completed or as abandoned.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "NaStep",
+     "full": "Uncode.L10.NaStep",
+     "says": "An event put on an arc, with the words of where the arc was heading after it.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "NaArc",
+     "full": "Uncode.L10.NaArc",
+     "says": "An arc: the words of its origin and of its destination, its steps and its status.",
+     "uses": [
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naMission",
+     "full": "Uncode.L10.naMission",
+     "says": "The words of the mission of an arc: those of its origin and of its destination.",
+     "uses": [
+      "Uncode.L10.NaArc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naHeading",
+     "full": "Uncode.L10.naHeading",
+     "says": "The words of where the arc is heading: those of its last step, or of its origin.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naStray",
+     "full": "Uncode.L10.naStray",
+     "says": "The words of `ws`, each once, that are not words of the mission.",
+     "uses": [
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naDev",
+     "full": "Uncode.L10.naDev",
+     "says": "The deviation of `ws` from the mission, as a fraction: the stray words over all the words.",
+     "uses": [
+      "Uncode.L10.naStray",
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naOver",
+     "full": "Uncode.L10.naOver",
+     "says": "Whether the fraction `x` is above the threshold `tn / td`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "naOff",
+     "full": "Uncode.L10.naOff",
+     "says": "Whether the words `ws` are off the mission of the arc.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.naDev",
+      "Uncode.L10.naMission",
+      "Uncode.L10.naOver"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naDrifting",
+     "full": "Uncode.L10.naDrifting",
+     "says": "Whether the arc drifts: it is active and its heading is off its mission.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naOff"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naDrifts",
+     "full": "Uncode.L10.naDrifts",
+     "says": "The arcs that drift, in the order of the arcs.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.naDrifting"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naCauseSteps",
+     "full": "Uncode.L10.naCauseSteps",
+     "says": "The last unbroken run of steps that are off the mission.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naOff"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naCauses",
+     "full": "Uncode.L10.naCauses",
+     "says": "The events of that run: since when the arc is off its mission.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naCauseSteps"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naSeverity",
+     "full": "Uncode.L10.naSeverity",
+     "says": "The severity of a deviation: 2 (high) above 4/5, 1 (medium) above 3/5, else 0 (low).",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_stray_exact",
+     "full": "Uncode.L10.narrative_stray_exact",
+     "says": "A word is stray exactly when it is a word of the heading and not a word of the mission.",
+     "uses": [
+      "Uncode.L10.naStray",
+      "Uncode.L9.trDedup",
+      "Uncode.L9.tr_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_stray_once",
+     "full": "Uncode.L10.narrative_stray_once",
+     "says": "No stray word is listed twice.",
+     "uses": [
+      "Uncode.L10.naStray",
+      "Uncode.L9.trDedup",
+      "Uncode.L9.tr_dedup_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_deviation_bounded",
+     "full": "Uncode.L10.narrative_deviation_bounded",
+     "says": "A deviation is from 0 to 1: the stray words are never more than the words.",
+     "uses": [
+      "Uncode.L10.naDev",
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_no_deviation_exact",
+     "full": "Uncode.L10.narrative_no_deviation_exact",
+     "says": "The deviation is 0 exactly when every word of the heading is a word of the mission.",
+     "uses": [
+      "Uncode.L10.naDev",
+      "Uncode.L10.naStray",
+      "Uncode.L10.narrative_stray_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_over_zero",
+     "full": "Uncode.L10.na_over_zero",
+     "says": "",
+     "uses": [
+      "Uncode.L10.naOver"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_on_mission_never_drifts",
+     "full": "Uncode.L10.narrative_on_mission_never_drifts",
+     "says": "An arc whose heading has only words of its mission does not drift, whatever the threshold.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naDev",
+      "Uncode.L10.naDrifting",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naMission",
+      "Uncode.L10.naOff",
+      "Uncode.L10.na_over_zero",
+      "Uncode.L10.narrative_no_deviation_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_new_arc_does_not_drift",
+     "full": "Uncode.L10.narrative_new_arc_does_not_drift",
+     "says": "An arc with no event on it does not drift: it is heading where it started.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naDrifting",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.narrative_on_mission_never_drifts"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_drift_exact",
+     "full": "Uncode.L10.narrative_drift_exact",
+     "says": "The drifts are exactly the active arcs whose deviation is above the threshold.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naDev",
+      "Uncode.L10.naDrifting",
+      "Uncode.L10.naDrifts",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naMission"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_closed_arc_never_drifts",
+     "full": "Uncode.L10.narrative_closed_arc_never_drifts",
+     "says": "An arc that is completed or abandoned is never among the drifts.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naDev",
+      "Uncode.L10.naDrifts",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naMission",
+      "Uncode.L10.narrative_drift_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_threshold_one_no_drift",
+     "full": "Uncode.L10.narrative_threshold_one_no_drift",
+     "says": "With a threshold of 1 or more, nothing drifts.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naDev",
+      "Uncode.L10.naDrifts",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naMission",
+      "Uncode.L10.narrative_deviation_bounded",
+      "Uncode.L10.narrative_drift_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_lower_threshold_keeps_drifts",
+     "full": "Uncode.L10.narrative_lower_threshold_keeps_drifts",
+     "says": "Under a lower threshold every drift is still a drift.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naDev",
+      "Uncode.L10.naDrifts",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naMission",
+      "Uncode.L10.narrative_drift_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_take_while_all",
+     "full": "Uncode.L10.na_take_while_all",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_causes_are_on_the_arc",
+     "full": "Uncode.L10.narrative_causes_are_on_the_arc",
+     "says": "Every cause is an event of the arc.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naCauses",
+      "Uncode.L10.naOff"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_causes_are_all_off",
+     "full": "Uncode.L10.narrative_causes_are_all_off",
+     "says": "Every step among the causes is off the mission.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naCauseSteps",
+      "Uncode.L10.naOff",
+      "Uncode.L10.na_take_while_all"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_causes_are_the_whole_run",
+     "full": "Uncode.L10.narrative_causes_are_the_whole_run",
+     "says": "The causes are the end of the steps of the arc, and the step just before them, when there is one, is on the mission: the run is whole.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naCauseSteps",
+      "Uncode.L10.naOff"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_drift_has_a_cause",
+     "full": "Uncode.L10.narrative_drift_has_a_cause",
+     "says": "An arc that drifts has a cause: its last event is one.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naCauseSteps",
+      "Uncode.L10.naCauses",
+      "Uncode.L10.naDrifting",
+      "Uncode.L10.naHeading",
+      "Uncode.L10.naOff",
+      "Uncode.L10.narrative_new_arc_does_not_drift"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_severity_exact",
+     "full": "Uncode.L10.narrative_severity_exact",
+     "says": "A severity is 0, 1 or 2, and it is 2 exactly when the deviation is above 4/5.",
+     "uses": [
+      "Uncode.L10.naSeverity"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NaState",
+     "full": "Uncode.L10.NaState",
+     "says": "What the narrative holds: the events chronicled, the arcs, and the number of the next arc.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NaOp",
+     "full": "Uncode.L10.NaOp",
+     "says": "A call that changes the narrative.",
+     "uses": [
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naKnown",
+     "full": "Uncode.L10.naKnown",
+     "says": "Whether an event of this id was chronicled.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naPut",
+     "full": "Uncode.L10.naPut",
+     "says": "Put the event on the arc `arc`, when that arc is active and does not have it.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naClose",
+     "full": "Uncode.L10.naClose",
+     "says": "Close the arc `arc` with the status `st`, when it is active.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naStep",
+     "full": "Uncode.L10.naStep",
+     "says": "One call.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naClose",
+      "Uncode.L10.naKnown",
+      "Uncode.L10.naPut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naRun",
+     "full": "Uncode.L10.naRun",
+     "says": "The narrative after the calls, from an empty one.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.naStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NaOk",
+     "full": "Uncode.L10.NaOk",
+     "says": "What holds of a narrative after any calls.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_known_iff",
+     "full": "Uncode.L10.na_known_iff",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaState",
+      "Uncode.L10.naKnown"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_put_id",
+     "full": "Uncode.L10.na_put_id",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naPut"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_close_id",
+     "full": "Uncode.L10.na_close_id",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.naClose"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_close_steps",
+     "full": "Uncode.L10.na_close_steps",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naClose"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_map_ids",
+     "full": "Uncode.L10.na_map_ids",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_step_ok",
+     "full": "Uncode.L10.na_step_ok",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOk",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naClose",
+      "Uncode.L10.naKnown",
+      "Uncode.L10.naPut",
+      "Uncode.L10.naStep",
+      "Uncode.L10.na_close_id",
+      "Uncode.L10.na_close_steps",
+      "Uncode.L10.na_known_iff",
+      "Uncode.L10.na_map_ids",
+      "Uncode.L10.na_put_id"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "na_run_ok",
+     "full": "Uncode.L10.na_run_ok",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOk",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naRun",
+      "Uncode.L10.naStep",
+      "Uncode.L10.na_step_ok"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_event_ids_unique",
+     "full": "Uncode.L10.narrative_event_ids_unique",
+     "says": "After any calls, no two events chronicled have the same id.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naRun",
+      "Uncode.L10.na_run_ok"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_arc_ids_unique",
+     "full": "Uncode.L10.narrative_arc_ids_unique",
+     "says": "After any calls, no two arcs have the same id.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naRun",
+      "Uncode.L10.na_run_ok"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_arc_holds_event_once",
+     "full": "Uncode.L10.narrative_arc_holds_event_once",
+     "says": "After any calls, no event is on one arc twice.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naRun",
+      "Uncode.L10.na_run_ok"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_arc_events_were_chronicled",
+     "full": "Uncode.L10.narrative_arc_events_were_chronicled",
+     "says": "After any calls, every event on an arc was chronicled.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naRun",
+      "Uncode.L10.na_run_ok"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_events_stay",
+     "full": "Uncode.L10.narrative_events_stay",
+     "says": "No call takes an event away or changes the order: what was chronicled stays as the start of what is chronicled.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.naKnown",
+      "Uncode.L10.naPut",
+      "Uncode.L10.naStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_closed_arc_stays",
+     "full": "Uncode.L10.narrative_closed_arc_stays",
+     "says": "An arc that is completed or abandoned is changed by no call.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naClose",
+      "Uncode.L10.naKnown",
+      "Uncode.L10.naPut",
+      "Uncode.L10.naStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_unknown_event_changes_nothing",
+     "full": "Uncode.L10.narrative_unknown_event_changes_nothing",
+     "says": "A call that puts on an arc an event that was not chronicled changes nothing.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaOp",
+      "Uncode.L10.NaState",
+      "Uncode.L10.naKnown",
+      "Uncode.L10.naPut",
+      "Uncode.L10.naStep",
+      "Uncode.L10.na_known_iff"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naPeriod",
+     "full": "Uncode.L10.naPeriod",
+     "says": "The events of the period: those from `lo` to `hi`, both counted, in the order chronicled.",
+     "uses": [
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naOnArc",
+     "full": "Uncode.L10.naOnArc",
+     "says": "Whether the event is on an arc that is not abandoned.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naAligned",
+     "full": "Uncode.L10.naAligned",
+     "says": "The events that are on an arc, and those that are on none.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naOnArc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naUnaligned",
+     "full": "Uncode.L10.naUnaligned",
+     "says": "",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naOnArc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naCoherence",
+     "full": "Uncode.L10.naCoherence",
+     "says": "The coherence of the events, as a fraction: those on an arc over all.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "naValue",
+     "full": "Uncode.L10.naValue",
+     "says": "The value: 0 (unknown) with no event, 3 (high) from 7/10, 2 (moderate) from 4/10, else 1 (low).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "naWithin",
+     "full": "Uncode.L10.naWithin",
+     "says": "The chapters that are wholly inside the period.",
+     "uses": [
+      "Uncode.L10.NaEvent"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_period_exact",
+     "full": "Uncode.L10.narrative_period_exact",
+     "says": "The events of a period are exactly the events chronicled whose time is in it.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naPeriod"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_aligned_exact",
+     "full": "Uncode.L10.narrative_aligned_exact",
+     "says": "An event is aligned exactly when some arc that is not abandoned has it.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naAligned"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_aligned_or_not",
+     "full": "Uncode.L10.narrative_aligned_or_not",
+     "says": "Every event of the period is aligned or unaligned, and never both.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.naOnArc",
+      "Uncode.L10.naUnaligned"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_aligned_and_not_count",
+     "full": "Uncode.L10.narrative_aligned_and_not_count",
+     "says": "The aligned and the unaligned together are as many as the events.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.naOnArc",
+      "Uncode.L10.naUnaligned"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_coherence_bounded",
+     "full": "Uncode.L10.narrative_coherence_bounded",
+     "says": "A coherence is from 0 to 1.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naCoherence",
+      "Uncode.L10.naOnArc"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_fully_coherent_exact",
+     "full": "Uncode.L10.narrative_fully_coherent_exact",
+     "says": "The coherence is 1 exactly when no event is unaligned.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.naCoherence",
+      "Uncode.L10.naUnaligned",
+      "Uncode.L10.narrative_aligned_and_not_count"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_value_unknown_exact",
+     "full": "Uncode.L10.narrative_value_unknown_exact",
+     "says": "The value is unknown exactly when the period has no event.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.naCoherence",
+      "Uncode.L10.naValue"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_all_aligned_is_high",
+     "full": "Uncode.L10.narrative_all_aligned_is_high",
+     "says": "When the period has an event and none is unaligned, the value is high.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.naCoherence",
+      "Uncode.L10.naUnaligned",
+      "Uncode.L10.naValue",
+      "Uncode.L10.narrative_fully_coherent_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_none_aligned_is_low",
+     "full": "Uncode.L10.narrative_none_aligned_is_low",
+     "says": "When the period has an event and none is aligned, the value is low.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.naCoherence",
+      "Uncode.L10.naValue"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_abandoned_arcs_align_nothing",
+     "full": "Uncode.L10.narrative_abandoned_arcs_align_nothing",
+     "says": "An abandoned arc aligns nothing: with only abandoned arcs, no event is aligned.",
+     "uses": [
+      "Uncode.L10.NaArc",
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.NaStatus",
+      "Uncode.L10.NaStep",
+      "Uncode.L10.naAligned",
+      "Uncode.L10.narrative_aligned_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "narrative_chapter_within_exact",
+     "full": "Uncode.L10.narrative_chapter_within_exact",
+     "says": "A chapter is counted in a report exactly when every one of its events is in the period.",
+     "uses": [
+      "Uncode.L10.NaEvent",
+      "Uncode.L10.naWithin"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L9/transcender"
+   ],
    "used_by": []
   }
  ]

@@ -1,65 +1,97 @@
 # SCENARIOS: mirror
 # HOLDOUT
 
-## S1: Attach a system successfully
-- const m = createMirror({}); m.attach({ id: "sys1", name: "Router", decide: fn, context: {} }); no error thrown, system is monitored
+Rewritten on 7 Dec 2026 with the spec. `m` is a mirror attached to a system, with a clock that says 1, 2, 3 and so on. `trace(outcome, first, evidence, alternatives, confidence)` traces a decision of one step whose description is `first`; what is left out is "look", no evidence, no alternatives and 0.8.
 
-## S2: Attach null system throws
-- const m = createMirror({}); m.attach(null) throws error about null/undefined system
+## S1: Nothing works before attaching
+- A new mirror: traceDecision, detectBiases, findBlindSpots and writeJournal throw; status() says attached false, systemId ""
 
-## S3: Attach system missing decide function throws
-- const m = createMirror({}); m.attach({ id: "sys1", name: "Router" }) throws error about missing decide
+## S2: A system needs an id and a name
+- attach with id "", with name "", or with no system throws
 
-## S4: Attach duplicate system id throws
-- m.attach(sysA); m.attach({ id: sysA.id, name: "Other", decide: fn, context: {} }) throws error about duplicate id
+## S3: One mirror, one system
+- m.attach of a second system throws; status().systemId is still the first; `system:attached` was heard once
 
-## S5: Detach existing system returns true
-- m.attach(sysA); m.detach("sysA") === true
+## S4: A decision is kept as given and numbered
+- m.traceDecision("Pick framework", "chose React", [two steps], ["Vue", "Svelte"]) has id "dec-1", the system's id, timestamp 1, both steps and both alternatives; the next has id "dec-2"; another mirror starts again at "dec-1"
 
-## S6: Detach non-existent system returns false
-- m.detach("nonexistent") === false
+## S5: A traced decision is a copy
+- Trace with a chain list and an alternatives list, then add a step to the chain list, add evidence, add an alternative: m.decisions() shows the decision as it was traced
 
-## S7: Detach restores original decide function
-- const original = sysA.decide; m.attach(sysA); sysA.decide !== original (wrapped); m.detach("sysA"); sysA.decide === original
+## S6: What is traced is checked
+- An empty chain, a confidence of NaN, 1.5 or -0.1, an outcome that is no text, an alternative that is no text: each throws, nothing is kept, and the next good decision has the next number
 
-## S8: Detach during mid-decision throws
-- m.attach(sysA); trigger sysA.decide() but pause mid-execution; m.detach("sysA") throws error about mid-decision
+## S7: The key of an outcome
+- "Chose Option A now" has the key "chose option a"; "GO" has "go"; "a  b c" (two spaces) has "a  b"
 
-## S9: Decisions are traced after attach
-- m.attach(sysA); sysA.decide("optionA"); m.journal().length >= 1; m.journal()[0].type === 'decision'
+## S8: A confirmation bias needs the threshold
+- trace("ship it now"), trace("ship it now"), trace("wait"): detectBiases() is []
+- then trace("Ship it NOW please"): one bias, kind confirmation, pattern "ship it now", frequency 3, affectedDecisions dec-1, dec-2, dec-4
 
-## S10: Reflect with no decisions returns empty result
-- const m = createMirror({}); m.attach(sysA); const r = await m.reflect(); r.traces.length === 0; r.selfModelAccuracy === 0
+## S9: A bad threshold counts as three
+- biasThreshold 1, 0, -3, 2.5 or NaN: two decisions of one outcome give no bias, three give one
+- biasThreshold 2: two decisions of one outcome give a confirmation bias of frequency 2
 
-## S11: Reflect traces causal chains up to traceDepth
-- createMirror({ traceDepth: 3 }); attach system; make 5 decisions; const r = await m.reflect(); r.traces[0].deeperReasons.length <= 3
+## S10: Every pattern, most frequent first
+- biasThreshold 2, outcomes p, q, p, q, q with different first steps: confirmation q (3), then confirmation p (2)
 
-## S12: Reflect detects bias after 3+ similar decisions
-- Attach system that always prefers the fastest option over the most accurate. Make 5 such decisions. const r = await m.reflect(); r.biasesDetected.length >= 1; r.biasesDetected[0].name includes "speed" or "performance" preference
+## S11: An anchoring bias
+- First steps "same premise", "same premise", "other" with different outcomes: no bias; a fourth decision starting with "same premise": anchoring, pattern "same premise", frequency 3
 
-## S13: Biases below threshold are not reported
-- createMirror({ biasThreshold: 0.9 }); attach system with a mild preference; make 5 decisions. m.biases().length === 0 (too weak to report)
+## S12: A recency bias is evidence in two of the last three
+- Evidence of four decisions: [old], [x], [y, z, y], [z, y]: recency, pattern "y, z", frequency 3, affectedDecisions dec-2, dec-3, dec-4 (the evidence is shared by the last two only)
+- Two more decisions with no evidence: no recency bias
 
-## S14: Blind spots detected from systematic absence
-- Attach system that never considers security implications in any decision. Make 10 decisions. await m.reflect(); m.blindSpots().length >= 1; m.blindSpots()[0].description references security or safety
+## S13: The order among biases
+- Three decisions with outcome "same", first step "premise", evidence [e]: confirmation, recency, anchoring, in that order (all of frequency 3)
+- A fourth with no evidence: confirmation (4), anchoring (4), recency (3)
 
-## S15: Journal entries accumulate chronologically
-- m.attach(sysA); sysA.decide("a"); sysA.decide("b"); await m.reflect(); const j = m.journal(); j.length >= 3 (2 decisions + 1 reflection); j[0].timestamp <= j[1].timestamp
+## S14: Below the threshold there is nothing
+- biasThreshold 5, four decisions that all share evidence: detectBiases() is []
 
-## S16: Journal pruning preserves bias/blindspot entries
-- createMirror({ journalCapacity: 5 }); attach system; make 10 decisions triggering bias and blindspot detection. m.journal().length <= 5; m.journal().some(e => e.type === 'bias') === true
+## S15: A bias is listed once and told of once
+- Three decisions of outcome "same"; detectBiases() three times: biases() has one bias, and `bias:detected` was heard once
+- A fourth decision of "same" and detectBiases(): not heard again, and the bias's frequency is 4
+- Three decisions of "other thing" and detectBiases(): heard once more, for the new bias
 
-## S17: Events fire for decision tracing
-- let traced = false; m.on("decision:traced", () => { traced = true; }); m.attach(sysA); sysA.decide("x"); traced === true
+## S16: An untested assumption
+- Steps: confidence 0.1 with evidence; 0.3 with none; 0.29 with none: one blind spot, kind assumed, about the third, severity high
 
-## S18: bias:detected fires only for new biases
-- let count = 0; m.on("bias:detected", () => { count++; }); attach system with consistent bias; make 5 decisions; await m.reflect(); const firstCount = count; make 5 more similar decisions; await m.reflect(); count === firstCount (same bias strengthened, not re-detected)
+## S17: An unexplored area
+- trace("a", alternatives [b, c, b]); trace("c", alternatives [a, d]): unexplored b and d, in that order, each once, severity medium
 
-## S19: Unsubscribe prevents handler invocation
-- const unsub = m.on("decision:traced", handler); unsub(); m.attach(sysA); sysA.decide("x"); handler NOT called
+## S18: A blind spot can go
+- After S17's kind of run, a decision with outcome "b": findBlindSpots() no longer lists b
 
-## S20: Destroy clears all state
-- m.attach(sysA); sysA.decide("x"); m.destroy(); m.journal() throws (destroyed); sysA.decide is restored to original
+## S19: A neglected topic
+- First steps security, cost, speed: nothing neglected (three decisions)
+- A fourth with first step cost: neglected "security", severity low
+- First steps security, cost, security, speed, cost, speed: neglected "security" with lastConsidered 3 (the time of the third decision)
 
-## S21: Destroy on destroyed mirror throws
-- m.destroy(); m.destroy() throws error
+## S20: Most severe first
+- A run with a neglected topic, an alternative never chosen and a step of confidence 0 with no evidence: findBlindSpots() gives assumed, unexplored, neglected, with severities high, medium, low
+
+## S21: A blind spot is listed once and told of once
+- Two decisions with the same weak step and the same alternative never chosen; findBlindSpots() twice: two blind spots, `blindspot:found` heard twice in all
+
+## S22: A journal entry holds what was last found
+- writeJournal("") throws
+- With no decision: the entry has id "jrn-1", insightCount 0, and its reflection says that no decision was traced
+- With four decisions and nothing looked for: insightCount 0
+- After detectBiases() and findBlindSpots() found 3 biases and 8 blind spots: the entry has all of them and insightCount 11
+
+## S23: The journal keeps the last entries
+- maxJournalEntries 2, entries "Entry 1", "Entry 2", "Entry 3": journal() is "Entry 2", "Entry 3"; `journal:written` was heard three times
+- maxJournalEntries 0, -1, NaN or 1.5: counts as 100, two entries written are both kept
+
+## S24: What is handed out cannot change the mirror
+- Writing to a decision, bias, blind spot or journal entry that the mirror handed out either fails or changes only the caller's copy
+
+## S25: Destroy makes the mirror as new
+- After decisions, a detection, a search and an entry, m.destroy(): status() is all zero and not attached, journal() is empty, earlier listeners hear nothing more
+- Then attach another system and trace three decisions of one outcome: the first has id "dec-1" and the new system's id, and detectBiases() tells of the bias again
+
+## S26: Listeners
+- One function subscribed twice, one of the two unsubscribed twice: the other still hears
+- A listener that throws: the others hear and traceDecision returns as usual
+- A listener that unsubscribes itself: the next listener is not skipped
