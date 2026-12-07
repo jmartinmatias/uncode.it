@@ -312,6 +312,67 @@ async function run() {
       names('with') === 'cache,api-client' && names('caf') === '' && names('/') === '' && names('()') === ''
   })
 
+  // ---- The search, 7 Dec 2026: the start of a word, rare words, the name ----
+  const namesOf = (reg: Registry, q: string): string => reg.find(q).map((e) => e.primitive.name).join()
+
+  // row 529: "approve" found nothing in a registry whose gate is described with "approval"
+  await test('a query word matches a word with the same first five characters', async () => {
+    const reg = registry()
+    reg.publish(makePrimitive('gate', { description: 'Asks for approval before an action runs' }))
+    reg.publish(makePrimitive('validator', { description: 'Checks input against a schema' }))
+    reg.publish(makePrimitive('identity', { description: 'Returns its input' }))
+    const want: Array<[string, string]> = [['approve', 'gate'], ['approval', 'gate'], ['valid', 'validator'], ['validation', 'validator'],
+      ['vali', ''], ['id', ''], ['ident', 'identity'], ['schematic', 'validator'], ['scheme', 'validator'], ['school', ''],
+      ['appro', 'gate'], ['apply', '']]
+    return want.every(([q, names]) => namesOf(reg, q) === names)
+  })
+
+  // "𝒜" is one letter (two units in UTF-16, four bytes in UTF-8): "𝒜bcd" has four characters
+  await test('the five characters are counted as characters', async () => {
+    const reg = registry()
+    reg.publish(makePrimitive('one', { description: '\u{1d49c}bcdxyz' }))
+    reg.publish(makePrimitive('two', { description: 'naïveté' }))
+    return namesOf(reg, '\u{1d49c}bcd') === '' && namesOf(reg, '\u{1d49c}bcdx') === 'one' &&
+      namesOf(reg, 'naïve') === 'two' && namesOf(reg, 'NAÏVE') === 'two'
+  })
+
+  // README of examples/catalog-on-registry, point 3: "that" and "a" brought unrelated bricks in
+  await test('a rare word weighs more than a common one', async () => {
+    const reg = registry()
+    reg.publish(makePrimitive('compose', { description: 'a function that applies one function after another' }))
+    reg.publish(makePrimitive('constant', { description: 'a function that always gives one value' }))
+    reg.publish(makePrimitive('partial', { description: 'a function that has some arguments fixed' }))
+    reg.publish(makePrimitive('journal', { description: 'survives crash: every write is on disk first' }))
+    // 4 live entries: "that" and "a" are in 3 (weight 1 each), "survives" and "crash" in 1 (weight 4 each)
+    return namesOf(reg, 'log that survives a crash') === 'journal,compose,constant,partial' &&
+      namesOf(reg, 'that survives a crash') === 'journal,compose,constant,partial' &&  // "log" matches nothing
+      namesOf(reg, 'that that that a a a crash').startsWith('journal,')              // a word twice counts once
+  })
+
+  // point 4: "retry" listed fallback before retry, both holding the word once
+  await test('a search for a name lists that brick first', async () => {
+    const reg = registry()
+    reg.publish(makePrimitive('fallback', { description: 'what to do when a retry gives up' }))
+    reg.publish(makePrimitive('retry', { description: 'tries again after a failure' }))
+    reg.publish(makePrimitive('door', { description: 'the gateway of a house, with a retry' }))
+    reg.publish(makePrimitive('api-gateway', { description: 'one door for every request' }))
+    return namesOf(reg, 'retry') === 'retry,fallback,door' && namesOf(reg, 'gateway') === 'api-gateway,door' &&
+      namesOf(reg, 'api gateway').startsWith('api-gateway')
+  })
+
+  // the weights are worked out from all live entries, so any change of the catalog changes them
+  await test('a publish or a deprecate makes every cached search stale', async () => {
+    const reg = registry()
+    reg.publish(makePrimitive('a1', { description: 'red' }))
+    reg.publish(makePrimitive('b1', { description: 'blue' }))
+    const first = namesOf(reg, 'red blue')   // 2 and 2: the order of publishing
+    reg.publish(makePrimitive('c1', { description: 'red' }))
+    reg.publish(makePrimitive('d1', { description: 'red' }))
+    const second = namesOf(reg, 'red blue')  // 4 live: blue weighs 4, red 1
+    reg.deprecate('c1'); reg.deprecate('d1')
+    return first === 'a1,b1' && second === 'b1,a1,c1,d1' && namesOf(reg, 'red blue') === 'a1,b1'
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

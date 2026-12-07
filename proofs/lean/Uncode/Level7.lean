@@ -8,17 +8,26 @@ The rules of the bricks of level 7, proved on small models. Started 29 Nov 2026 
 
 namespace Uncode.L7
 
-/-! ## registry: only valid primitives get in, search skips the deprecated and ranks by matches,
-dependents are exactly who composes from a primitive, a breaking change is reported to each of them
+/-! ## registry: only valid primitives get in, search skips the deprecated and ranks by rare words
+and by the name, dependents are exactly who composes from a primitive, a breaking change is reported
+to each of them
 
 A catalog is a list of entries in the order they were first published; an entry is a name, a
-language, a level, what it composes from, its words (for search) and whether it is deprecated. A
-name, a language and a word are numbers here (the empty name is 0, and the names with ":" are
-the ones a test marks as such). Publishing a valid primitive puts it in, or replaces the entry of
-the same name and language, in its place, not deprecated; an invalid one changes nothing. A search
-scores each entry that is not deprecated by how many of the query's words are among its words,
-keeps those that score, best first (ties in catalog order), and at most `max` of them. The
-dependents of a name are the entries, not deprecated, that compose from it.
+language, a level, what it composes from, its words (for search), the words of its name, and whether
+it is deprecated. A name, a language and a word are numbers here (the empty name is 0, and the names
+with ":" are the ones a test marks as such). Publishing a valid primitive puts it in, or replaces the
+entry of the same name and language, in its place, not deprecated; an invalid one changes nothing.
+
+The search (7 Dec 2026). Whether a query word matches an entry word is a relation `m` given from
+outside, as `colon` is; the rules that need it reflexive say so. A query word hits an entry when it
+matches one of its words. Its weight is the number of live entries divided by the number of live
+entries it hits (whole division), so a rare word weighs more and a word that hits nothing weighs
+nothing. The score of an entry is the sum, over the distinct query words that hit it, of the weight,
+twice when the word matches a word of the entry's name. A search keeps the live entries that score,
+best first (ties in catalog order), and at most `max` of them. In the code a word is a text and `m`
+is `rgMatch` on its characters: equal, or the same first five characters.
+
+The dependents of a name are the entries, not deprecated, that compose from it.
 -/
 
 section registry
@@ -29,6 +38,7 @@ structure RgEntry where
   level : Nat
   deps : List Nat
   words : List Nat
+  nameWords : List Nat
   deprecated : Bool
 
 def rgValid (colon : Nat → Bool) (e : RgEntry) : Bool := e.name != 0 && !colon e.name && decide (e.level ≤ 10)
@@ -39,15 +49,50 @@ def rgPublish (colon : Nat → Bool) (cat : List RgEntry) (e : RgEntry) : List R
     cat.map fun x => if x.name == e.name && x.lang == e.lang then { e with deprecated := false } else x
   else cat ++ [{ e with deprecated := false }]
 
-def rgScore (q : List Nat) (e : RgEntry) : Nat := (q.filter (fun w => e.words.contains w)).length
+/-- How many characters two words have in common at the start (a word as its characters). -/
+def rgCommon : List Nat → List Nat → Nat
+  | a :: as, b :: bs => if a == b then 1 + rgCommon as bs else 0
+  | _, _ => 0
+
+/-- The match of the code: equal words, or the same first five characters. -/
+def rgMatch (a b : List Nat) : Bool := a == b || decide (5 ≤ rgCommon a b)
+
+/-- The query word `w` matches one of the words `ws`. -/
+def rgHits (m : Nat → Nat → Bool) (ws : List Nat) (w : Nat) : Bool := ws.any (m w)
+
+def rgLive (cat : List RgEntry) : List RgEntry := cat.filter (!·.deprecated)
+
+/-- How many live entries the word hits. -/
+def rgDf (m : Nat → Nat → Bool) (cat : List RgEntry) (w : Nat) : Nat :=
+  ((rgLive cat).filter (fun e => rgHits m e.words w)).length
+
+/-- A rare word weighs more; a word that hits nothing weighs nothing (a division by 0 is 0). -/
+def rgWeight (m : Nat → Nat → Bool) (cat : List RgEntry) (w : Nat) : Nat := (rgLive cat).length / rgDf m cat w
+
+/-- What one query word brings to an entry: its weight, twice when it matches the name. -/
+def rgTerm (m : Nat → Nat → Bool) (cat : List RgEntry) (w : Nat) (e : RgEntry) : Nat :=
+  if rgHits m e.words w then rgWeight m cat w * (if rgHits m e.nameWords w then 2 else 1) else 0
+
+/-- The sum over the distinct query words (a word that comes again later is counted there). -/
+def rgScore (m : Nat → Nat → Bool) (cat : List RgEntry) : List Nat → RgEntry → Nat
+  | [], _ => 0
+  | w :: ws, e => (if ws.contains w then 0 else rgTerm m cat w e) + rgScore m cat ws e
 
 /-- Insert keeping the scores going down, after the ones of the same score (so ties keep order). -/
-def rgInsert (q : List Nat) (e : RgEntry) : List RgEntry → List RgEntry
+def rgInsert (sc : RgEntry → Nat) (e : RgEntry) : List RgEntry → List RgEntry
   | [] => [e]
-  | x :: xs => if rgScore q e > rgScore q x then e :: x :: xs else x :: rgInsert q e xs
+  | x :: xs => if sc e > sc x then e :: x :: xs else x :: rgInsert sc e xs
 
-def rgFind (max : Nat) (q : List Nat) (cat : List RgEntry) : List RgEntry :=
-  ((cat.filter (fun e => !e.deprecated && rgScore q e > 0)).foldl (fun acc e => rgInsert q e acc) []).take max
+/-- The live entries that score, in catalog order. -/
+def rgHitsOf (m : Nat → Nat → Bool) (q : List Nat) (cat : List RgEntry) : List RgEntry :=
+  cat.filter (fun e => !e.deprecated && rgScore m cat q e > 0)
+
+def rgRanked (m : Nat → Nat → Bool) (q : List Nat) (cat : List RgEntry) : List RgEntry :=
+  (rgHitsOf m q cat).foldl (fun acc e => rgInsert (rgScore m cat q) e acc) []
+
+def rgFind (max : Nat) (m : Nat → Nat → Bool) (q : List Nat) (cat : List RgEntry) : List RgEntry :=
+  (rgRanked m q cat).take max
+
 
 def rgResolve (cat : List RgEntry) (n : Nat) (lang : Option Nat) : Option RgEntry :=
   cat.find? fun e => e.name == n && !e.deprecated && (lang.map (· == e.lang)).getD true
@@ -70,8 +115,8 @@ theorem registry_invalid_changes_nothing (colon : Nat → Bool) (cat : List RgEn
     (h : rgValid colon e = false) : rgPublish colon cat e = cat := by
   simp [rgPublish, h]
 
-theorem rg_insert_mem (q : List Nat) (e : RgEntry) : ∀ (xs : List RgEntry) (y : RgEntry),
-    y ∈ rgInsert q e xs ↔ y = e ∨ y ∈ xs := by
+theorem rg_insert_mem (sc : RgEntry → Nat) (e : RgEntry) : ∀ (xs : List RgEntry) (y : RgEntry),
+    y ∈ rgInsert sc e xs ↔ y = e ∨ y ∈ xs := by
   intro xs
   induction xs with
   | nil => intro y; simp [rgInsert]
@@ -84,8 +129,8 @@ theorem rg_insert_mem (q : List Nat) (e : RgEntry) : ∀ (xs : List RgEntry) (y 
       exact ⟨fun h => h.elim (fun h => Or.inr (Or.inl h)) (fun h => h.elim Or.inl (fun h => Or.inr (Or.inr h))),
              fun h => h.elim (fun h => Or.inr (Or.inl h)) (fun h => h.elim Or.inl (fun h => Or.inr (Or.inr h)))⟩
 
-theorem rg_fold_mem (q : List Nat) : ∀ (es acc : List RgEntry) (y : RgEntry),
-    y ∈ es.foldl (fun acc e => rgInsert q e acc) acc ↔ y ∈ acc ∨ y ∈ es := by
+theorem rg_fold_mem (sc : RgEntry → Nat) : ∀ (es acc : List RgEntry) (y : RgEntry),
+    y ∈ es.foldl (fun acc e => rgInsert sc e acc) acc ↔ y ∈ acc ∨ y ∈ es := by
   intro es
   induction es with
   | nil => intro acc y; simp
@@ -95,19 +140,20 @@ theorem rg_fold_mem (q : List Nat) : ∀ (es acc : List RgEntry) (y : RgEntry),
     exact ⟨fun h => h.elim (fun h => h.elim (fun h => Or.inr (Or.inl h)) Or.inl) (fun h => Or.inr (Or.inr h)),
            fun h => h.elim (fun h => Or.inl (Or.inr h)) (fun h => h.elim (fun h => Or.inl (Or.inl h)) Or.inr)⟩
 
-/-- A search gives no deprecated entry, only entries that match, and at most `max` of them. -/
-theorem registry_find_skips_deprecated (max : Nat) (q : List Nat) (cat : List RgEntry) :
-    (∀ e ∈ rgFind max q cat, e.deprecated = false ∧ rgScore q e > 0 ∧ e ∈ cat) ∧ (rgFind max q cat).length ≤ max := by
+/-- A search gives no deprecated entry, only entries that score, and at most `max` of them. -/
+theorem registry_find_skips_deprecated (max : Nat) (m : Nat → Nat → Bool) (q : List Nat) (cat : List RgEntry) :
+    (∀ e ∈ rgFind max m q cat, e.deprecated = false ∧ rgScore m cat q e > 0 ∧ e ∈ cat) ∧
+    (rgFind max m q cat).length ≤ max := by
   refine ⟨fun e he => ?_, List.length_take_le _ _⟩
   have := List.mem_of_mem_take he
-  rw [rg_fold_mem] at this
+  rw [rgRanked, rg_fold_mem] at this
   rcases this with h | h
   · simp at h
-  · simp only [List.mem_filter, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  · simp only [rgHitsOf, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
     exact ⟨h.2.1, h.2.2, h.1⟩
 
-theorem rg_insert_sorted (q : List Nat) (e : RgEntry) : ∀ (xs : List RgEntry),
-    xs.Pairwise (fun a b => rgScore q a ≥ rgScore q b) → (rgInsert q e xs).Pairwise (fun a b => rgScore q a ≥ rgScore q b) := by
+theorem rg_insert_sorted (sc : RgEntry → Nat) (e : RgEntry) : ∀ (xs : List RgEntry),
+    xs.Pairwise (fun a b => sc a ≥ sc b) → (rgInsert sc e xs).Pairwise (fun a b => sc a ≥ sc b) := by
   intro xs
   induction xs with
   | nil => intro _; simp [rgInsert]
@@ -123,22 +169,188 @@ theorem rg_insert_sorted (q : List Nat) (e : RgEntry) : ∀ (xs : List RgEntry),
       · have := h.1 b hb; omega
     · rename_i hle
       refine List.Pairwise.cons (fun b hb => ?_) (ih h.2)
-      rcases (rg_insert_mem q e xs b).mp hb with rfl | hb
+      rcases (rg_insert_mem sc e xs b).mp hb with rfl | hb
       · omega
       · exact h.1 b hb
 
-theorem rg_fold_sorted (q : List Nat) : ∀ (es acc : List RgEntry),
-    acc.Pairwise (fun a b => rgScore q a ≥ rgScore q b) →
-    (es.foldl (fun acc e => rgInsert q e acc) acc).Pairwise (fun a b => rgScore q a ≥ rgScore q b) := by
+theorem rg_fold_sorted (sc : RgEntry → Nat) : ∀ (es acc : List RgEntry),
+    acc.Pairwise (fun a b => sc a ≥ sc b) →
+    (es.foldl (fun acc e => rgInsert sc e acc) acc).Pairwise (fun a b => sc a ≥ sc b) := by
   intro es
   induction es with
   | nil => intro acc h; exact h
-  | cons e es ih => intro acc h; exact ih _ (rg_insert_sorted q e acc h)
+  | cons e es ih => intro acc h; exact ih _ (rg_insert_sorted sc e acc h)
 
 /-- A search is ranked: the scores go down. -/
-theorem registry_find_ranked (max : Nat) (q : List Nat) (cat : List RgEntry) :
-    (rgFind max q cat).Pairwise (fun a b => rgScore q a ≥ rgScore q b) :=
-  List.Pairwise.take (rg_fold_sorted q _ [] List.Pairwise.nil)
+theorem registry_find_ranked (max : Nat) (m : Nat → Nat → Bool) (q : List Nat) (cat : List RgEntry) :
+    (rgFind max m q cat).Pairwise (fun a b => rgScore m cat q a ≥ rgScore m cat q b) :=
+  List.Pairwise.take (rg_fold_sorted _ _ [] List.Pairwise.nil)
+
+theorem rg_insert_ties (sc : RgEntry → Nat) (e : RgEntry) (s : Nat) : ∀ (xs : List RgEntry),
+    xs.Pairwise (fun a b => sc a ≥ sc b) →
+    (rgInsert sc e xs).filter (fun x => sc x == s) = xs.filter (fun x => sc x == s) ++ [e].filter (fun x => sc x == s) := by
+  intro xs
+  induction xs with
+  | nil => intro _; simp [rgInsert]
+  | cons x xs ih =>
+    intro h
+    rw [List.pairwise_cons] at h
+    unfold rgInsert
+    split
+    · rename_i hgt
+      by_cases hs : sc e = s
+      · have hx : (sc x == s) = false := by simp; omega
+        have hxs : xs.filter (fun y => sc y == s) = [] := by
+          simp only [List.filter_eq_nil_iff, beq_iff_eq]
+          intro b hb; have := h.1 b hb; omega
+        simp [hs, hx, hxs]
+      · simp [List.filter_cons, hs]
+    · rw [List.filter_cons, List.filter_cons, ih h.2]
+      split <;> simp
+
+theorem rg_fold_ties (sc : RgEntry → Nat) (s : Nat) : ∀ (es acc : List RgEntry),
+    acc.Pairwise (fun a b => sc a ≥ sc b) →
+    (es.foldl (fun acc e => rgInsert sc e acc) acc).filter (fun x => sc x == s)
+      = acc.filter (fun x => sc x == s) ++ es.filter (fun x => sc x == s) := by
+  intro es
+  induction es with
+  | nil => intro acc _; simp
+  | cons e es ih =>
+    intro acc h
+    rw [List.foldl_cons, ih _ (rg_insert_sorted sc e acc h), rg_insert_ties sc e s acc h]
+    simp [List.filter_cons]
+    split <;> simp
+
+/-- Ties follow the order of publishing: the entries of one score come in the order the catalog
+has them, and a search cut at `max` gives the first of them. -/
+theorem registry_find_ties_in_publishing_order (max : Nat) (m : Nat → Nat → Bool) (q : List Nat)
+    (cat : List RgEntry) (s : Nat) :
+    (rgRanked m q cat).filter (fun e => rgScore m cat q e == s) = (rgHitsOf m q cat).filter (fun e => rgScore m cat q e == s) ∧
+    (rgFind max m q cat).filter (fun e => rgScore m cat q e == s) <+: (rgHitsOf m q cat).filter (fun e => rgScore m cat q e == s) := by
+  have h := rg_fold_ties (rgScore m cat q) s (rgHitsOf m q cat) [] List.Pairwise.nil
+  simp only [List.filter_nil, List.nil_append] at h
+  refine ⟨h, ?_⟩
+  rw [← h]
+  exact (List.take_prefix _ _).filter _
+
+/-- A word that hits no live entry changes no score, wherever it stands in the query. -/
+theorem registry_unmatched_word_changes_no_score (m : Nat → Nat → Bool) (cat : List RgEntry) (w : Nat)
+    (h : rgDf m cat w = 0) (e : RgEntry) : ∀ (q1 q2 : List Nat),
+    rgScore m cat (q1 ++ w :: q2) e = rgScore m cat (q1 ++ q2) e := by
+  have ht : rgTerm m cat w e = 0 := by simp [rgTerm, rgWeight, h]
+  intro q1
+  induction q1 with
+  | nil => intro q2; simp [rgScore, ht]
+  | cons x xs ih =>
+    intro q2
+    simp only [List.cons_append, rgScore, ih]
+    by_cases hx : x = w
+    · subst hx; simp [ht]
+    · simp [List.mem_append, List.mem_cons, hx]
+
+theorem rg_term_le_score (m : Nat → Nat → Bool) (cat : List RgEntry) (w : Nat) (e : RgEntry) :
+    ∀ (q : List Nat), w ∈ q → rgTerm m cat w e ≤ rgScore m cat q e := by
+  intro q
+  induction q with
+  | nil => intro h; simp at h
+  | cons x xs ih =>
+    intro h
+    simp only [rgScore]
+    by_cases hin : w ∈ xs
+    · have := ih hin; omega
+    · rcases List.mem_cons.mp h with rfl | h
+      · simp [hin]
+      · exact absurd h hin
+
+/-- Equal words match, so a query word finds the entries that hold it: when the match is reflexive,
+a live entry of the catalog that holds one of the query's words scores. -/
+theorem registry_own_word_scores (m : Nat → Nat → Bool) (hrefl : ∀ a, m a a = true) (cat : List RgEntry)
+    (q : List Nat) (e : RgEntry) (w : Nat) (he : e ∈ cat) (hl : e.deprecated = false) (hw : w ∈ e.words)
+    (hq : w ∈ q) : rgScore m cat q e > 0 := by
+  have hhit : rgHits m e.words w = true := List.any_eq_true.mpr ⟨w, hw, hrefl w⟩
+  have hmem : e ∈ (rgLive cat).filter (fun e => rgHits m e.words w) := by
+    simp [rgLive, List.mem_filter, he, hl, hhit]
+  have hpos : 0 < rgDf m cat w := List.length_pos_of_mem hmem
+  have hle : rgDf m cat w ≤ (rgLive cat).length := List.length_filter_le _ _
+  have hwt : 0 < rgWeight m cat w := Nat.div_pos hle hpos
+  have hterm : 0 < rgTerm m cat w e := by
+    simp only [rgTerm, hhit, if_true]
+    split
+    · omega
+    · omega
+  have := rg_term_le_score m cat w e q hq
+  omega
+
+/-- The name counts: of two entries with the same words, the one whose name is matched by every
+query word that matches the other's name scores at least as much. So an entry matched by its name
+scores at least what it would if the same word stood only in its description. -/
+theorem registry_name_match_scores_at_least (m : Nat → Nat → Bool) (cat : List RgEntry) (e e' : RgEntry)
+    (hw : e.words = e'.words) (hn : ∀ w, rgHits m e'.nameWords w = true → rgHits m e.nameWords w = true) :
+    ∀ (q : List Nat), rgScore m cat q e' ≤ rgScore m cat q e := by
+  have ht : ∀ w, rgTerm m cat w e' ≤ rgTerm m cat w e := by
+    intro w
+    simp only [rgTerm, hw]
+    split
+    · by_cases h1 : rgHits m e'.nameWords w = true
+      · rw [if_pos h1, if_pos (hn w h1)]; exact Nat.le_refl _
+      · rw [if_neg h1]; split <;> omega
+    · exact Nat.le_refl _
+  intro q
+  induction q with
+  | nil => simp [rgScore]
+  | cons x xs ih =>
+    simp only [rgScore]
+    have := ht x
+    split <;> omega
+
+theorem rg_common_comm : ∀ (a b : List Nat), rgCommon a b = rgCommon b a := by
+  intro a
+  induction a with
+  | nil => intro b; cases b <;> simp [rgCommon]
+  | cons x xs ih =>
+    intro b
+    cases b with
+    | nil => simp [rgCommon]
+    | cons y ys =>
+      simp only [rgCommon, ih ys]
+      by_cases h : x = y
+      · simp [h]
+      · have : ¬ y = x := fun h' => h h'.symm
+        simp [h, this]
+
+/-- Equal words match. -/
+theorem registry_equal_words_match (a : List Nat) : rgMatch a a = true := by
+  simp [rgMatch]
+
+/-- The match is symmetric: which word is the query's and which the entry's does not matter. -/
+theorem registry_match_symmetric (a b : List Nat) : rgMatch a b = rgMatch b a := by
+  simp only [rgMatch, rg_common_comm a b, BEq.comm (a := a) (b := b)]
+
+theorem rg_common_le : ∀ (a b : List Nat), rgCommon a b ≤ a.length := by
+  intro a
+  induction a with
+  | nil => intro b; simp [rgCommon]
+  | cons x xs ih =>
+    intro b
+    cases b with
+    | nil => simp [rgCommon]
+    | cons y ys =>
+      simp only [rgCommon, List.length_cons]
+      split
+      · have := ih ys; omega
+      · omega
+
+/-- A short word matches whole words only: with fewer than five characters, only an equal word. -/
+theorem registry_short_word_matches_whole_words (a b : List Nat) (h : a.length < 5) :
+    rgMatch a b = true ↔ a = b := by
+  have := rg_common_le a b
+  simp only [rgMatch, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
+  constructor
+  · rintro (h1 | h1)
+    · exact h1
+    · omega
+  · exact Or.inl
+
 
 /-- `resolve` gives an entry of that name, in that language when one is asked for, and never a
 deprecated one. -/

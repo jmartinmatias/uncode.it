@@ -1,7 +1,9 @@
 """Compare the registry with its Lean definition, on random cases.
 
 The registry's rules (proofs/lean/Uncode/Level7.lean: an invalid primitive changes nothing; a search
-gives no deprecated entry, only entries that match and at most `max`, ranked by how many words match;
+gives no deprecated entry, only entries that score and at most `max`, best first with ties in the
+order of publishing, where a word weighs by how rare it is and twice in a name, and matches a word
+that is equal or has the same first five characters;
 resolve gives a live entry of that name, in that language when asked; the dependents of a name are
 exactly the live entries that compose from it, whatever order they were published in; a breaking
 change is reported to each dependent, only when something is removed; deprecate is true exactly
@@ -10,7 +12,9 @@ when the name was there) are about `Uncode.L7`'s `rgPublish`, `rgFind`, `rgResol
 interpreter (proofs/lean/diff/RegistryDiff.lean), beside the registry in Python, TypeScript and Go,
 on random series of operations, and compares every answer. The Rust and lunna registries are models
 of the catalog (pure functions; names, languages and words are numbers, as in the Lean model): they
-answer every operation of every case. Not a proof that the code is right: a check that they agree.
+answer every operation of every case. A word is a number and its characters are its decimal digits:
+in Python, TypeScript and Go the name 1234561 is the text "1234561", so the code's own cutting and
+matching of words is what is compared. Not a proof that the code is right: a check that they agree.
 
     python3 scripts/registry_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
@@ -25,12 +29,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 
 
+# Names and tags are words, and a word's characters are its digits. 1234561, 1234562 and 1234571 have
+# the same first five characters and match each other; 1234611 has four in common with them and
+# matches none; 3 is the start of 31 and too short to match it. Among the tags: 7 is part of 70
+# (short words match whole words only), 12345 has five characters and matches the three names, 1234
+# has four and matches nothing else, 1234699 matches the name 1234611, 1234561 is a name (a word in
+# a name counts twice), 88888 and 888889 match each other and 8888 neither.
+NAMES = [1234561, 1234562, 1234571, 1234611, 31, 3]
+TAGS = [7, 70, 12345, 1234, 1234699, 1234561, 88888, 888889, 8888]
+
+
 def some_case(rng):
     ops = []
-    names = [1, 2, 3, 4, 5]
-    tags = [7, 8, 9, 70, 80]  # w7 is part of w70: a search must match whole words
+    names, tags, asks = NAMES, TAGS, NAMES + TAGS + [123456, 99]
     asked = []  # searches asked before, asked again so that a stale cached answer shows
-    for _ in range(rng.randint(2, 14)):
+
+    def fresh():
+        words = [rng.choice(asks) for _ in range(rng.randint(1, 4))]
+        if rng.random() < 0.25:  # a word asked twice counts once
+            words.insert(rng.randrange(len(words) + 1), rng.choice(words))
+        return ["f"] + words
+    for _ in range(rng.randint(2, 18)):
         r = rng.random()
         if r < 0.4:
             n = rng.choice(names + [0, 95]) if rng.random() < 0.1 else rng.choice(names)
@@ -40,7 +59,7 @@ def some_case(rng):
             if asked and rng.random() < 0.5:
                 ops.append(rng.choice(asked))
             else:
-                ops.append(["f"] + [rng.choice(["n%d" % rng.choice(names), "w%d" % rng.choice(tags)]) for _ in range(rng.randint(1, 3))])
+                ops.append(fresh())
                 asked.append(ops[-1])
         elif r < 0.68:
             ops.append(["r", rng.choice(names), rng.choice(["-", 0, 1])])
@@ -50,6 +69,9 @@ def some_case(rng):
             if rng.random() < 0.6:  # what a deprecate must change: a search asked before, and resolve
                 if asked:
                     ops.append(rng.choice(asked))
+                # the deprecated entry no longer counts among the live ones, so the weights change
+                ops.append(fresh())
+                asked.append(ops[-1])
                 ops.append(["r", gone, rng.choice(["-", 0, 1])])
         elif r < 0.84:
             ops.append(["k", rng.choice(names), rng.sample(names, rng.randint(0, 2))])
@@ -81,12 +103,12 @@ def run_lean(cases):
 
 
 def name_of(n):
-    """The name a test number stands for: 0 is empty, 90 and above have a ':'."""
-    return "" if n == 0 else ("c:%d" % n if n >= 90 else "n%d" % n)
+    """The name a test number stands for: 0 is empty, 90 to 99 have a ':'."""
+    return "" if n == 0 else ("c:%d" % n if 90 <= n < 100 else str(n))
 
 
 def num_of(name):
-    return int(name[1:])
+    return int(name)
 
 
 def run_python(cases, rm=None):
@@ -108,12 +130,12 @@ def run_python(cases, rm=None):
             if k == "p":
                 try:
                     reg.publish(rm.PrimitiveMetadata(name=name_of(op[1]), level=op[3], lang="L%d" % op[2],
-                                                     composes_from=[name_of(d) for d in op[4]], tags=["w%d" % t for t in op[5]]))
+                                                     composes_from=[name_of(d) for d in op[4]], tags=[str(t) for t in op[5]]))
                     said.append("ok")
                 except ValueError:
                     said.append("bad")
             elif k == "f":
-                said.append(show_all(reg.find(" ".join(op[1:]))))
+                said.append(show_all(reg.find(" ".join(map(str, op[1:])))))
             elif k == "r":
                 e = reg.resolve(name_of(op[1]), None if op[2] == "-" else "L%d" % op[2])
                 said.append(show(e) if e else "-")
@@ -138,7 +160,7 @@ def run_other(cmd, cwd, cases):
 
 def run_models(cases):
     """The Rust and lunna registries are models of the catalog: names, languages and words are
-    numbers (a tag k is k, a name k is 1000 + k, as the Lean driver has it), the catalog is a value."""
+    numbers (a tag k and a name k are the word k, as the Lean driver has it), the catalog is a value."""
     out = {}
     if shutil.which("cargo"):
         text = rust_example("uncode-level7", "registry_diff", "".join(lean_line(c) + "\n" for c in cases))
@@ -155,7 +177,6 @@ def run_models(cases):
     show = lambda e: "%d/%d" % (e["name"], e["lang"])
     show_all = lambda es: ",".join(show(e) for e in es) or "-"
     show_nums = lambda xs: ",".join(map(str, xs)) or "-"
-    word = lambda w: int(w[1:]) + (1000 if w[0] == "n" else 0)
     rows = []
     for c in cases:
         cat, said = (), []
@@ -163,11 +184,11 @@ def run_models(cases):
             k = op[0]
             if k == "p":
                 e = {"name": op[1], "lang": op[2], "level": op[3], "deps": tuple(op[4]),
-                     "words": tuple(op[5]) + (1000 + op[1],) + tuple(1000 + d for d in op[4]), "deprecated": False}
+                     "words": tuple(op[5]) + (op[1],) + tuple(op[4]), "name_words": (op[1],), "deprecated": False}
                 cat = fn("publish", cat, e)
                 said.append("ok" if fn("valid", e) is True else "bad")
             elif k == "f":
-                said.append(show_all(fn("find", c["max"], tuple(word(w) for w in op[1:]), cat)))
+                said.append(show_all(fn("find", c["max"], tuple(op[1:]), cat)))
             elif k == "r":
                 e = fn("resolve", cat, op[1], None if op[2] == "-" else op[2])
                 said.append(show(e) if e is not None else "-")

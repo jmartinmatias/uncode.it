@@ -89,11 +89,46 @@ function tokenize(text: string): string[] {
   return text.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(t => t.length > 0)
 }
 
-/** How many of the query's words are words of the primitive (until 29 Nov 2026 a query word
- * matched any part of a word: 'id' matched 'identity'). */
-function matchScore(tokens: string[], entry: PrimitiveMetadata): number {
-  const words = new Set(tokenize([entry.name, entry.description, ...entry.tags, ...entry.composesFrom].join(' ')))
-  return tokens.filter((t) => words.has(t)).length
+const PREFIX = 5
+
+/** The first five characters of a word of five or more (code points, not UTF-16 units); null for a shorter one. */
+function firstFive(word: string): string | null {
+  const chars = Array.from(word)
+  return chars.length >= PREFIX ? chars.slice(0, PREFIX).join('') : null
+}
+
+/** A query word matches an entry word when they are equal, or when their first five characters are
+ * the same (7 Dec 2026: "approve" finds "approval", "valid" finds "validator"). A word of fewer than
+ * five characters matches whole words only ("id" does not match "identity"). Until 7 Dec 2026:
+ * equal words only. */
+function matches(a: string, b: string): boolean {
+  if (a === b) return true
+  const start = firstFive(a)
+  return start !== null && start === firstFive(b)
+}
+
+function hits(words: string[], token: string): boolean {
+  return words.some((w) => matches(token, w))
+}
+
+/** The score of each live entry, in the order given: the sum, over the distinct query words that
+ * match one of its words, of the word's weight, twice when the word matches a word of its name. The
+ * weight of a word is the number of live entries divided by the number of live entries it matches
+ * (whole division), so a rare word weighs more and a word that matches nothing weighs nothing.
+ * (Until 7 Dec 2026 the score was the number of query words among the entry's words: "that" weighed
+ * as much as "crash", and a name as much as a word of a description.) */
+function scoresOf(tokens: string[], live: PrimitiveMetadata[]): number[] {
+  const words = live.map((e) => [...new Set(tokenize([e.name, e.description, ...e.tags, ...e.composesFrom].join(' ')))])
+  const nameWords = live.map((e) => tokenize(e.name))
+  const scores = live.map(() => 0)
+  for (const token of new Set(tokens)) {
+    const hit: number[] = []
+    for (let i = 0; i < live.length; i++) if (hits(words[i], token)) hit.push(i)
+    if (hit.length === 0) continue
+    const weight = Math.floor(live.length / hit.length)
+    for (const i of hit) scores[i] += weight * (hits(nameWords[i], token) ? 2 : 1)
+  }
+  return scores
 }
 
 // ---- Implementation -------------------------------------------------------
@@ -117,6 +152,8 @@ export function registry(config: RegistryConfig = {}): Registry {
     }
   }
 
+  // A publish or a deprecate changes the number of live entries and the entries a word matches, so
+  // the weight of every word: every cached search is stale, not only those that named the entry.
   function invalidateCache(): void {
     searchCache.clear()
   }
@@ -190,16 +227,9 @@ export function registry(config: RegistryConfig = {}): Registry {
         return cached.map(copyEntry)
       }
 
-      const tokens = tokenize(query)
-      const scored: Array<{ entry: RegistryEntry; score: number }> = []
-
-      for (const entry of catalog.values()) {
-        if (entry.deprecated) continue
-        const score = matchScore(tokens, entry.primitive)
-        if (score > 0) {
-          scored.push({ entry, score })
-        }
-      }
+      const live = [...catalog.values()].filter((entry) => !entry.deprecated)
+      const scores = scoresOf(tokenize(query), live.map((entry) => entry.primitive))
+      const scored = live.map((entry, i) => ({ entry, score: scores[i] })).filter((x) => x.score > 0)
 
       scored.sort((a, b) => b.score - a.score)
       const results = scored.slice(0, maxResults).map(s => s.entry)

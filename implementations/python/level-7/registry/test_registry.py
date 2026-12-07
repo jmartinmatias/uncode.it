@@ -280,3 +280,81 @@ def test_levels_0_to_10_are_taken_and_11_is_refused():
     for level in (11, 12, 99, -1):
         with pytest.raises(ValueError):
             reg.publish(_prim('x', level=level))
+
+
+# ─── The search, 7 Dec 2026: the start of a word, rare words, the name ───
+
+def _names(r, q):
+    return [e.primitive.name for e in r.find(q)]
+
+
+def test_a_query_word_matches_a_word_with_the_same_first_five_characters():
+    # row 529: "approve" found nothing in a registry whose gate is described with "approval"
+    r = Registry()
+    r.publish(_prim('gate', description='Asks for approval before an action runs'))
+    r.publish(_prim('validator', description='Checks input against a schema'))
+    r.publish(_prim('identity', description='Returns its input'))
+    assert _names(r, 'approve') == ['gate']
+    assert _names(r, 'approval') == ['gate']
+    assert _names(r, 'valid') == ['validator']
+    assert _names(r, 'validation') == ['validator']
+    assert _names(r, 'vali') == []            # four characters: whole words only
+    assert _names(r, 'id') == []              # "id" is not "identity"
+    assert _names(r, 'ident') == ['identity']
+    assert _names(r, 'schematic') == ['validator']   # "schema" and "schematic" share six
+    assert _names(r, 'scheme') == ['validator']      # five: "schem"
+    assert _names(r, 'school') == []                 # three
+    assert _names(r, 'appro') == ['gate']
+    assert _names(r, 'apply') == []           # shares "app" only
+
+
+def test_the_five_characters_are_counted_as_characters():
+    # "𝒜" is one letter (two units in UTF-16, four bytes in UTF-8): "𝒜bcd" has four characters
+    r = Registry()
+    r.publish(_prim('one', description='\U0001d49cbcdxyz'))
+    r.publish(_prim('two', description='naïveté'))
+    assert _names(r, '\U0001d49cbcd') == []
+    assert _names(r, '\U0001d49cbcdx') == ['one']
+    assert _names(r, 'naïve') == ['two']
+    assert _names(r, 'NAÏVE') == ['two']
+
+
+def test_a_rare_word_weighs_more_than_a_common_one():
+    # README of examples/catalog-on-registry, point 3: "that" and "a" brought unrelated bricks in
+    r = Registry()
+    r.publish(_prim('compose', description='a function that applies one function after another'))
+    r.publish(_prim('constant', description='a function that always gives one value'))
+    r.publish(_prim('partial', description='a function that has some arguments fixed'))
+    r.publish(_prim('journal', description='survives crash: every write is on disk first'))
+    # 4 live entries: "that" and "a" are in 3 (weight 1 each), "survives" and "crash" in 1 (weight 4 each)
+    assert _names(r, 'log that survives a crash') == ['journal', 'compose', 'constant', 'partial']
+    # a word that matches nothing ("log") changes nothing
+    assert _names(r, 'that survives a crash') == ['journal', 'compose', 'constant', 'partial']
+    # a word asked twice counts once: 2 for "that a" in three entries, 4 for "crash" in one
+    assert _names(r, 'that that that a a a crash')[0] == 'journal'
+
+
+def test_a_search_for_a_name_lists_that_brick_first():
+    # point 4: "retry" listed fallback before retry, both holding the word once
+    r = Registry()
+    r.publish(_prim('fallback', description='what to do when a retry gives up'))
+    r.publish(_prim('retry', description='tries again after a failure'))
+    r.publish(_prim('door', description='the gateway of a house, with a retry'))
+    r.publish(_prim('api-gateway', description='one door for every request'))
+    assert _names(r, 'retry') == ['retry', 'fallback', 'door']
+    assert _names(r, 'gateway') == ['api-gateway', 'door']      # one word of a name of two
+    assert _names(r, 'api gateway')[0] == 'api-gateway'
+
+
+def test_a_publish_or_a_deprecate_makes_every_cached_search_stale():
+    # the weights are worked out from all live entries, so any change of the catalog changes them
+    r = Registry()
+    r.publish(_prim('a1', description='red'))
+    r.publish(_prim('b1', description='blue'))
+    assert _names(r, 'red blue') == ['a1', 'b1']        # 2 and 2: the order of publishing
+    r.publish(_prim('c1', description='red'))
+    r.publish(_prim('d1', description='red'))
+    assert _names(r, 'red blue') == ['b1', 'a1', 'c1', 'd1']   # 4 live: blue weighs 4, red 1
+    r.deprecate('c1')
+    r.deprecate('d1')
+    assert _names(r, 'red blue') == ['a1', 'b1']

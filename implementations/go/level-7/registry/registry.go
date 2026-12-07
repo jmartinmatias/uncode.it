@@ -127,23 +127,91 @@ func tokenize(text string) []string {
 	})
 }
 
-// matchScore counts the query's words that are words of the primitive (until 29 Nov 2026 a query
-// word matched any part of a word: "id" matched "identity").
-func matchScore(tokens []string, meta PrimitiveMetadata) int {
-	parts := []string{meta.Name, meta.Description}
-	parts = append(parts, meta.Tags...)
-	parts = append(parts, meta.ComposesFrom...)
-	words := map[string]bool{}
-	for _, w := range tokenize(strings.Join(parts, " ")) {
-		words[w] = true
+const prefix = 5
+
+// firstFive gives the first five characters of a word of five or more (runes, not bytes).
+func firstFive(word string) (string, bool) {
+	n := 0
+	for i := range word {
+		if n == prefix {
+			return word[:i], true
+		}
+		n++
 	}
-	score := 0
-	for _, tok := range tokens {
-		if words[tok] {
-			score++
+	return word, n == prefix
+}
+
+// matches: a query word matches an entry word when they are equal, or when their first five
+// characters are the same (7 Dec 2026: "approve" finds "approval", "valid" finds "validator"). A
+// word of fewer than five characters matches whole words only ("id" does not match "identity").
+// Until 7 Dec 2026: equal words only.
+func matches(a, b string) bool {
+	if a == b {
+		return true
+	}
+	fa, oka := firstFive(a)
+	fb, okb := firstFive(b)
+	return oka && okb && fa == fb
+}
+
+func hits(words []string, token string) bool {
+	for _, w := range words {
+		if matches(token, w) {
+			return true
 		}
 	}
-	return score
+	return false
+}
+
+func distinct(words []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, w := range words {
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// scoresOf gives the score of each live entry, in the order given: the sum, over the distinct
+// query words that match one of its words, of the word's weight, twice when the word matches a
+// word of its name. The weight of a word is the number of live entries divided by the number of
+// live entries it matches (whole division), so a rare word weighs more and a word that matches
+// nothing weighs nothing. (Until 7 Dec 2026 the score was the number of query words among the
+// entry's words: "that" weighed as much as "crash", and a name as much as a word of a description.)
+func scoresOf(tokens []string, live []*Entry) []int {
+	words := make([][]string, len(live))
+	nameWords := make([][]string, len(live))
+	for i, e := range live {
+		parts := []string{e.Primitive.Name, e.Primitive.Description}
+		parts = append(parts, e.Primitive.Tags...)
+		parts = append(parts, e.Primitive.ComposesFrom...)
+		words[i] = distinct(tokenize(strings.Join(parts, " ")))
+		nameWords[i] = tokenize(e.Primitive.Name)
+	}
+	scores := make([]int, len(live))
+	for _, token := range distinct(tokens) {
+		hit := []int{}
+		for i := range live {
+			if hits(words[i], token) {
+				hit = append(hit, i)
+			}
+		}
+		if len(hit) == 0 {
+			continue
+		}
+		weight := len(live) / len(hit)
+		for _, i := range hit {
+			if hits(nameWords[i], token) {
+				scores[i] += 2 * weight
+			} else {
+				scores[i] += weight
+			}
+		}
+	}
+	return scores
 }
 
 // --- Registry ---
@@ -266,18 +334,20 @@ func (r *Registry) Find(query string) []*Entry {
 		return out
 	}
 
-	tokens := tokenize(query)
 	type scored struct {
 		entry *Entry
 		score int
 	}
-	var results []scored
+	live := []*Entry{}
 	for _, entry := range r.entries() {
-		if entry.Deprecated {
-			continue
+		if !entry.Deprecated {
+			live = append(live, entry)
 		}
-		if s := matchScore(tokens, entry.Primitive); s > 0 {
-			results = append(results, scored{entry, s})
+	}
+	var results []scored
+	for i, s := range scoresOf(tokenize(query), live) {
+		if s > 0 {
+			results = append(results, scored{live[i], s})
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool { return results[i].score > results[j].score })
