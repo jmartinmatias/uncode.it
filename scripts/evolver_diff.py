@@ -8,17 +8,20 @@ variant) are about `Uncode.L6.evWinner`, `evRegressions` and `evApply`. This run
 through Lean's interpreter (proofs/lean/diff/EvolverDiff.lean), beside the evolver in Python,
 TypeScript and Go, on random series of experiments whose build results are given (scores on the
 threshold's edge included), and compares every winner, the improvement (exactly), the regressions,
-the order of analyze and what apply gives. Not a proof that the code is right: a check that they
-agree.
+the order of analyze and what apply gives. The Rust and lunna evolvers are models of the decisions
+(pure functions over given results): they answer every winner, the improvement, the regressions and
+what apply gives, on the same cases. The order of analyze is not theirs to answer: it is no
+definition of the Lean model either (the Lean driver works it out itself). Not a proof that the
+code is right: a check that they agree.
 
-    python3 scripts/evolver_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/evolver_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import os
 import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -99,6 +102,43 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def without_order(row):
+    """A row of the Lean driver without its middle part, the order of analyze: what the models answer."""
+    rows, _, applied = row.split(" | ")
+    return "%s | %s" % (rows, applied)
+
+
+def run_models(cases):
+    """The Rust and lunna evolvers are models of the decisions: winner, gap, scale, regressions and
+    apply, on results given as values. They have no analyze (neither has the Lean model)."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level6", "evolver_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_evolver", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-6", "evolver.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    rows = []
+    for c in cases:
+        thr, parts, hist, names = c["threshold"], [], [], []
+        for e in c["experiments"]:
+            ctl, var = tuple(dict(r) for r in e["control"]), tuple(dict(r) for r in e["variant"])
+            w = fn("winner", thr, ctl, var)
+            parts.append("%s %d %d [%s]" % (w, fn("gap", ctl, var), fn("scale", ctl, var), ",".join(map(str, fn("regressions", thr, ctl, var)))))
+            hist.append({"name": e["name"], "winner": w})
+            if e["name"] not in names:
+                names.append(e["name"])
+        rows.append("%s | %s" % (" ".join(parts), " ".join(str(x) for x in names if fn("apply", tuple(hist), x) is True)))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
@@ -109,6 +149,7 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "evolver_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "evolver_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     wins = {}
     for r in lean:
@@ -116,9 +157,11 @@ def main():
             k = w.strip().split(" ")[0]
             wins[k] = wins.get(k, 0) + 1
     for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
+        model = lang.endswith("(model)")
+        diffs = [i for i in range(n) if got[i] != (without_order(lean[i]) if model else lean[i])]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%s)" % (lang, n - len(diffs), n, ", ".join("%s %d" % kv for kv in sorted(wins.items()))))
+        note = "; winners, improvement, regressions and apply, not the order of analyze" if model else ""
+        print("%-14s %d of %d cases agree with the Lean definition (%s%s)" % (lang, n - len(diffs), n, ", ".join("%s %d" % kv for kv in sorted(wins.items())), note))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
