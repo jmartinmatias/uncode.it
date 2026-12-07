@@ -94,12 +94,27 @@ def _steps(links) -> dict:
     return out
 
 
-def _older_file(real: str, number: int, stamp: Optional[str]) -> tuple:
+def _older_file(real: str, number: int, stamp: Optional[str], older: Optional[Dict[int, tuple]] = None) -> tuple:
     """The older file with this number. When the stamp it must end at is known (the file after it
     names it), it is checked. While a roll-over is under way (inside the keeper's update, or
     after a kill half way through one) the file before the new one still stands at the name of
     the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
-    the name of the log is the one."""
+    the name of the log is the one. `older` holds the older files one call has read already, by
+    number (7 Dec 2026, evening: a call that needed two steps of one older file read and checked
+    that file twice): one of them is given again when it ends at the stamp, and what is read is
+    put in. It lives as long as the one call."""
+    if older is not None and number in older and (stamp is None or _chain.head(older[number]) == stamp):
+        return older[number]
+    part = _read_older(real, number, stamp)
+    if older is not None:
+        older[number] = part
+    return part
+
+
+def _read_older(real: str, number: int, stamp: Optional[str]) -> tuple:
+    held = keeper._rolling(real, number)  # inside a roll-over: the full file the keeper has just read and checked
+    if held is not None and stamp is not None and _chain.head(held) == stamp:
+        return held
     name = f"{real}.{number}"
     for file in ((name, real) if stamp is not None else (name,)):
         if not os.path.lexists(file):
@@ -120,7 +135,7 @@ def _older_file(real: str, number: int, stamp: Optional[str]) -> tuple:
     raise keeper.KeeperError(f"keeper: {name} does not end at the stamp the file after it names: it was changed, cut or replaced")
 
 
-def _seen(path: str, log, rid: str, number: int) -> Optional[tuple]:
+def _seen(path: str, log, rid: str, number: int, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
     """The step a finished request is, ((who, machine), its record), or None when it is no step
     of a machine: read from the older file the carry record of `log` says it ended in. Read once
     for each process: a finished request does not change."""
@@ -128,7 +143,7 @@ def _seen(path: str, log, rid: str, number: int) -> Optional[tuple]:
         if rid in _SEEN:
             return copy.deepcopy(_SEEN[rid])
     before = _gate.carried(log)
-    part = _older_file(keeper._real(path), number, before["from"] if before["file"] == number else None)
+    part = _older_file(keeper._real(path), number, before["from"] if before["file"] == number else None, older)
     step = _steps(part)["done"].get(rid)
     with _SEEN_LOCK:
         _SEEN[rid] = step
@@ -177,7 +192,7 @@ class KeptMachine:
         before = _gate.carried(log)
         return before["machines"].get(self._who, {}).get(self._name) if before else None
 
-    def _last(self, log, steps: Optional[dict] = None) -> Optional[dict]:
+    def _last(self, log, steps: Optional[dict] = None, older: Optional[Dict[int, tuple]] = None) -> Optional[dict]:
         """The last recorded event of this machine, or None: the last step done in the newest
         file `log`, or else the one the carry record names, read from the one older file it is in."""
         _gate.requests(self._rules, log)  # the file must check out before anything is read from it
@@ -188,20 +203,20 @@ class KeptMachine:
         held = self._carried(log)
         if held is None:
             return None
-        step = _seen(self._path, log, held["last"], held["file"])
+        step = _seen(self._path, log, held["last"], held["file"], older)
         if step is None or step[0] != me:
             raise keeper.KeeperError(f"keeper: {keeper._real(self._path)}.{held['file']} does not hold the step {held['last'][:12]} "
                                      f"the carry record names as the last of a machine")
         return step[1]
 
-    def _under(self, log, steps: dict, key: str) -> Optional[tuple]:
+    def _under(self, log, steps: dict, key: str, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
         """The first event of this machine recorded under the key, (event, payload), or None: from
         the older files the carry record names under the key, one for each request it names, and
         then from the newest file."""
         me = (self._who, self._name)
         before = _gate.carried(log)
         for rid, number in (before["keys"].get(self._who, {}).get(key, ()) if before else ()):
-            step = _seen(self._path, log, rid, number)
+            step = _seen(self._path, log, rid, number, older)
             if step is not None and step[0] == me:
                 return (step[1]["event"], step[1]["payload"])
         return steps["keys"].get((me, key))
@@ -246,13 +261,14 @@ class KeptMachine:
         if key is not None and (not isinstance(key, str) or not key):
             raise KeptMachineError("kept-machine: a key is a text that is not empty")
         out: List[Any] = []
+        older: Dict[int, tuple] = {}  # the older files this one call has read: none is read twice
 
         def change(log):
             steps = _steps(log)
-            machine = self._machine(self._last(log, steps))
+            machine = self._machine(self._last(log, steps, older))
             me = (self._who, self._name)
             if key is not None:
-                was = self._under(log, steps, key)
+                was = self._under(log, steps, key, older)
                 if was is not None:
                     if was[0] != event or was[1] != payload:
                         raise KeptMachineError(f"kept-machine: the key {key!r} was already used for a different event")

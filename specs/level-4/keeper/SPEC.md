@@ -359,6 +359,110 @@ the newest file once in a call and not at each read, which changes how the keepe
 toolbox read and was not in this task; or a carry record that does not hold every finished
 request of the whole history, which is another format than the one asked for.
 
+### What one call reads (7 Dec 2026, evening; Python)
+The first of those two was then built, as far as the keeper, the toolbox and the kept machine
+reach. Nothing in a file changed: not one byte of the format.
+
+**The rule.** Within one call, a file of the log is read from disk and checked once for each
+locked operation of the call (one `update`: it reads the newest file once, under the lock),
+and once more only for a look the call makes with nothing in hand. Nothing is read a second
+time while the lock is held, and nothing is read a second time when the call itself wrote
+nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_reads.py`,
+`test_kept_machine_reads.py`), which fail when a read comes back:
+
+| The call | Reads of the newest file | Before |
+|---|---|---|
+| `request`, `answer`, `resolve`, `pending`, `find`, `set_limit` | 1 | 1 |
+| `act` | 2: the start, the outcome | 2 |
+| `check` | 2: the look that finds the request; then, after what it was handed has run outside the lock, the save | 2 |
+| `audit`, `requests`, `parts` | every file, each once | the same |
+| toolbox `call` with a new key (asks, starts, ends) | 3 | 6, and 7 for a repeatable tool |
+| toolbox `call` with a key whose call has ended | 1, and the older file it ended in once | 3, and the older file twice |
+| toolbox `call` that waits for a person | 1 | 3 |
+| toolbox `run_allowed` of n requests | 2n + 2 | 4n + 1 |
+| toolbox `story`, `stuck`, `retry` | 1, 1, 2 | 2, 1 and one for each call left started, 3 |
+| kept machine `send`, `state`, `context`, `can` | 1, and an older file at most once | 1; 2 where `send` met a full file; an older file twice when the last step and the step under the key lie in it |
+
+**How, and what was chosen.**
+- **No cache.** Nothing that was read is kept after the call. What one locked operation read
+  or wrote is handed on to the rest of the same call, by hand, as a value.
+- `act` hands its caller of level 5 the file as the save of the outcome left it (`_act`), and
+  hands the effect the request it found under the lock, as started. Before, it found the
+  request a second time in the log "start" had just been added to, which had the gate check
+  every stamp of that log once more. The effect gets what `find` gives at that moment (tested).
+- Inside a roll-over the change is handed the new file alone, and the full file before it
+  still stands at the name of the log. A reader of level 5 that needs it (for what a key was
+  asked with, for the last step of a machine) read it from disk a second time, under the same
+  lock. Now it asks the keeper (`_rolling`), which gives the file `update` has just read and
+  checked, to the thread that runs the change and for as long as the change runs; the reader
+  still compares its last stamp with the one the carry record names.
+- **A choice (the spec was silent): between its locked operations a call of the toolbox goes on
+  from the file as its own last locked operation saw or left it**, where it read the file
+  again. What another process wrote in between is seen at the next locked operation, which
+  reads under the lock, as before; the keeper's `act` still asks under the lock whether the
+  request is allowed. What a call has in hand is dropped when a locked operation fails, when a
+  run is refused, and before any code of the caller runs (a tool, an `only_if`): what comes
+  after reads again. One thing can differ: a tool's `only_if` may be asked for a request that
+  another process took a moment ago, where before it was asked unless the other process was a
+  few milliseconds faster. The answer of the call is the same: the run is refused under the
+  lock and the story is read afresh (tested).
+- **Not built: reusing a file read outside a lock when the file looks unchanged** (same device,
+  inode, size and time of change). The time of change is coarse on many systems, and a file
+  written twice within one tick with the same size would be taken for unchanged; under the lock
+  that would drop records. Nothing here rests on it.
+- **Not changed: `ingest` reads the newest file twice for each slip**, once before the lock
+  (to drop a slip that came round again, quietly, before `accept` judges it) and once under
+  it. Going on from the file of the slip before would widen the time in which `accept` can
+  refuse, with a note, a slip another keeper has just taken. And `check` reads twice, as the
+  table says: a command runs between the two.
+- **Not changed: a locked operation on a full file works out the carry record before it knows
+  whether anything will be written**, so a call that writes nothing (a key whose call has
+  ended) costs two checks of the full file more while the newest file is full.
+
+**What it costs now**, the same log, the same method, the three versions measured in turn in
+one sitting (7 Dec 2026, evening; four rounds for the log with a limit, three for the log without; each cell gives the smallest and the largest of the medians of the rounds and, in brackets, the smallest and the largest single run; three other jobs ran tests on the machine, so the ranges are wide; a
+second round gave medians within the ranges shown):
+
+| The first call of a new process (limit 1 000, 11 files) | Before the fields | With the fields | With the fields, one read for each locked operation |
+|---|---|---|---|
+| toolbox call, a key whose call finished in the first file | 111 to 146 ms (107 to 172); 15 reads | 158 to 218 ms (148 to 249); 5 reads | 79 to 111 ms (77 to 153); 2 reads |
+| toolbox call, a key whose call finished in the fifth file | 120 to 126 ms (109 to 179); 15 reads | 184 to 205 ms (168 to 284); 5 reads | 102 to 131 ms (90 to 162); 2 reads |
+| toolbox call, a new key (asks, starts, ends) | 192 to 244 ms (162 to 284); 17 reads | 420 to 484 ms (393 to 613); 6 reads | 317 to 389 ms (284 to 473); 3 reads |
+| plain keeper `request` | 18 to 25 ms (17 to 33); 1 read | 50 to 68 ms (48 to 84); 1 read | 54 to 68 ms (47 to 97); 1 read |
+| kept machine, one step (a log of 3 000 tool calls and 333 steps) | not measured | 180 to 190 ms (169 to 257); 2 reads | 179 to 223 ms (171 to 265); 2 reads |
+| kept machine, `state()` (the same log) | not measured | 49 to 54 ms (46 to 76); 2 reads | 49 to 65 ms (45 to 77); 2 reads |
+
+The same history in one file with no limit (10 002 records; the log of the last two rows has
+3 000 tool calls and 333 steps of one machine):
+
+| The first call of a new process (no limit, one file) | With the fields | One read for each locked operation |
+|---|---|---|
+| toolbox call, a key of the first tenth of the log | 1 145 to 1 389 ms (1 027 to 1 612); 3 reads | 463 to 635 ms (395 to 699); 1 read |
+| toolbox call, a key of the fifth tenth | 1 224 to 1 292 ms (1 055 to 1 531); 3 reads | 395 to 638 ms (363 to 784); 1 read |
+| toolbox call, a new key (asks, starts, ends) | 3 643 to 4 593 ms (3 448 to 5 742); 6 reads | 3 054 to 4 334 ms (2 827 to 5 493); 3 reads |
+| plain keeper `request` | 382 to 517 ms (347 to 581); 1 read | 382 to 524 ms (361 to 726); 1 read |
+| kept machine, one step | 1 692 to 2 365 ms (1 634 to 2 947); 1 read | 1 879 to 2 462 ms (1 776 to 2 994); 1 read |
+| kept machine, `state()` | 368 to 412 ms (314 to 509); 1 read | 380 to 551 ms (352 to 684); 1 read |
+
+**So a call with a key whose call has ended now costs less than before the fields, and a call
+with a new key costs about a fifth less than it did and still more than before the fields.**
+The reason, with a profile of the call with a new key: the three reads from disk, the three writes and everything else are an eighth of its time; seven eighths (1.87 s of 2.13 s under the profiler) are the gate checking the newest file, 9 times where it was 12: once for the requests of the file as found, once as `request` adds the record, once for where the new request stands, once to find it under the lock, twice in `start`, twice in `done`, once for the story. Each check hashes the whole carry record (0.49 MB as hashed; 0.22 MB before the fields, which is why 12 checks then cost less than 9 now).
+What would bring it under the time before the fields, and was not done because it is not in
+the keeper, the toolbox or the kept machine: (1) the gate's `start`, `done` and `fail` check
+the log they are handed twice, once to find who asked and once to add the record; once would
+leave 7 checks. (2) The gate checks every stamp of a log it has itself just checked, or just
+extended by one record; a gate that is handed the state of the log it checked, or keeps it for
+the very list in memory, would check each file once for each read from disk: 3 checks for
+this call. (3) A carry record that does not hold every finished request, which is another
+format. A plain request and a step of a kept machine were at one read already and cost what
+they did: their time is the gate's checks (one for a request, six for a step).
+
+Faults planted in this change and taken out again (the tests of the three bricks, and the
+three comparison scripts with 60, 40 and 60 cases):
+- keeper: the effect handed the request as it was before the start: caught by 1 test, a new one (no test from before reads the status the effect is handed); the new file offered as the full file of a roll-over: 4 of the counting tests; `_act` giving back the file as the start left it: 61 tests. The comparison scripts saw none of the three: they do not count reads and do not read stories.
+- toolbox: what a call has in hand not dropped when a run begins: 1 test (the story after another process took the run); an older file given again for any number: 6 tests; the requests worked out before a write kept for the file after it: 74 tests and `toolbox_diff.py`; the story reading the newest file from disk again: 8 counting tests. A fifth, a failed locked operation that leaves what the call had in hand, was caught by nothing, and cannot be: every failed locked operation ends the call, so nothing reads what was left. The drop is kept as a guard.
+- kept machine: an older file given again for any number: 2 tests; the full file of a roll-over read from disk again: 2 counting tests; the files a call has read not handed to the look under a key: 1 counting test; the full file of a roll-over taken for any file asked, its stamp not compared: 9 tests and `machine_diff.py`.
+
 **A request that is asked again.** What the code gives today for a call on a finished request
 is a refusal, not the recorded outcome: `act` raises "that request is done, not allowed" (or
 failed, or denied), `resolve` "that request is done; only a started one ...", an approval "no

@@ -28,6 +28,7 @@ import os
 import socket
 import stat
 import sys
+import threading
 import time
 import uuid
 from typing import Any, Callable, Optional, Tuple
@@ -636,6 +637,21 @@ def _carry_fault(rules, before, log) -> str:
     return "the carry record is not the one the file before it gives"
 
 
+# The full file a roll-over under way goes on from, for the thread that runs the change: see _rolling.
+_ROLLING = threading.local()
+
+
+def _rolling(path: str, number: int) -> Optional[tuple]:
+    """Inside a change that update has handed the file that goes on from a full one: that full
+    file, as update read and checked it under the lock it still holds, when it is file `number`
+    of the log at `path` (the real file); else None. The change is handed the new file alone,
+    and the name `<log>.<number>` is not there yet; a reader of level 5 that needs the file
+    before (for a key, for the last step of a machine) took it from disk a second time, at the
+    name of the log, and checked it a second time. Now it asks here. (7 Dec 2026, evening.)"""
+    held = getattr(_ROLLING, "held", {}).get(path)
+    return held[1] if held is not None and held[0] == number else None
+
+
 def _lock(path: str, lock: str, wait: float) -> str:
     """Take the lock of the log at path, waiting up to `wait` seconds. Returns this holder's token."""
     deadline = time.monotonic() + wait
@@ -681,7 +697,13 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0, rules
             # when it adds a record is anything rolled: first the old file gets its name and that
             # name is put on disk, then the new file takes the name of the log in one rename.
             fresh = _carry(rules, old)
-            log = tuple(change(fresh))
+            if not hasattr(_ROLLING, "held"):
+                _ROLLING.held = {}
+            _ROLLING.held[path] = (gate.carried(fresh)["file"], old)
+            try:
+                log = tuple(change(fresh))
+            finally:
+                _ROLLING.held.pop(path, None)
             if log[:1] != fresh:
                 raise KeeperError("keeper: a change may only add records to a log that goes on in a new file")
             if len(log) > 1:
@@ -1142,6 +1164,18 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     When the outcome cannot be saved because another writer holds the lock, act keeps trying for
     outcome_wait seconds. If it still cannot be saved, act raises a KeeperError that says the
     effect ran and its outcome is not recorded, and the request stays started: resolve it."""
+    return _act(path, rules, prefix, effect, at, attempts, wait_ms, outcome_wait)[0]
+
+
+def _act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optional[str] = None,
+         attempts: int = 1, wait_ms: float = 0, outcome_wait: float = 60.0) -> Tuple[dict, tuple]:
+    """act, and with what it gives the newest file of the log as the save of the outcome left it,
+    for a caller that goes on reading (the toolbox tells the story of the call from it): so that
+    the file is not read from disk and checked once more when nothing was written in between.
+    Within one act each of its two saves reads the file once, under the lock, and nothing else
+    reads it (7 Dec 2026: the request handed to the effect was found a second time in the log
+    "start" had just been added to, which checked every stamp of that log again. It is the request
+    found under the lock, now started: "start" changes nothing else of it)."""
     path = _real(path)
     # The marker says, while the effect runs, which process is carrying it out (see running). It is
     # made inside the update, before "start" is saved, so nobody can see the request started with no
@@ -1149,9 +1183,11 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     # that no live process was running, and stuck() called a person (found by a toolbox test that
     # failed once when the machine was busy).
     taken = {}
+    found: list = []
 
     def begin(log):
         q = _find_in(rules, log, prefix)
+        found[:] = [q]
         if q["status"] == "started":
             raise KeeperError("keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it")
         if q["status"] != "allowed":
@@ -1168,14 +1204,14 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
 
     try:
         try:
-            started = update(path, begin, rules=rules)
+            update(path, begin, rules=rules)
         except KeeperError as err:
             if getattr(err, "in_place", False):
                 # (8 Dec 2026) "start" is in the log and not known to be on disk: the effect must
                 # not run, or a power cut could let it run a second time.
                 raise _in_place(f"{err}. The effect was not run and the request stays started: resolve it") from None
             raise
-        q = _find_in(rules, started, prefix)
+        q = dict(found[0], status="started")
         return _act_started(path, rules, q, effect, at, attempts, wait_ms, outcome_wait)
     finally:
         for marker, token in taken.items():
@@ -1209,7 +1245,7 @@ def running(path: str, prefix: str, rules=None) -> Optional[bool]:
     return owner["alive"]
 
 
-def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> None:
+def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> tuple:
     """Save the outcome of an effect that has run. (6 Dec 2026: one wait of 5 seconds for the
     lock, and when another writer held it longer the request stayed started with this process
     alive, against "only a death leaves a request started". Now the save is tried again for
@@ -1217,8 +1253,7 @@ def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> None:
     deadline = time.monotonic() + max(outcome_wait, 0.0)
     while True:
         try:
-            update(path, change, wait=max(0.0, min(5.0, deadline - time.monotonic())), rules=rules)
-            return
+            return update(path, change, wait=max(0.0, min(5.0, deadline - time.monotonic())), rules=rules)
         except KeeperError as err:
             if getattr(err, "locked", False) and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -1232,7 +1267,7 @@ def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> None:
                               f"The request stays started: resolve it") from None
 
 
-def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outcome_wait: float = 60.0) -> dict:
+def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outcome_wait: float = 60.0) -> Tuple[dict, tuple]:
     tries, made = _whole_tries(attempts), 0
     while True:
         made += 1
@@ -1252,8 +1287,8 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outco
             reason = (str(err) or type(err).__name__)[:300]
             if made > 1:
                 reason = f"{reason[:270]} (after {made} attempts)"
-            _record_outcome(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)), outcome_wait, rules)
-            return {"ok": False, "reason": reason} if tries == 1 else {"ok": False, "reason": reason, "attempts": made}
+            log = _record_outcome(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)), outcome_wait, rules)
+            return ({"ok": False, "reason": reason} if tries == 1 else {"ok": False, "reason": reason, "attempts": made}), log
     # The effect ran. If what it gave cannot be written to the log, the log still says done,
     # with a note in place of the result: "started" is kept for a process that died.
     # (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see _unkept.)
@@ -1266,8 +1301,8 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outco
     else:
         if unkept:
             recorded = {"result_not_recorded": unkept}
-    _record_outcome(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)), outcome_wait, rules)
-    return {"ok": True, "result": result} if tries == 1 else {"ok": True, "result": result, "attempts": made}
+    log = _record_outcome(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)), outcome_wait, rules)
+    return ({"ok": True, "result": result} if tries == 1 else {"ok": True, "result": result, "attempts": made}), log
 
 
 def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed: Optional[str] = None, at: Optional[str] = None) -> dict:
