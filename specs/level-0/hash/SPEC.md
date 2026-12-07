@@ -54,8 +54,8 @@ Until this day there was no limit. Python stopped with a RecursionError about 49
 TypeScript with a stack overflow a few thousand down, both of which a caller can catch, but as
 errors that say nothing; Go ended the process with a stack overflow, which nothing can catch, on
 a value that holds itself. The count is kept in the walk hash already does, so it costs no second walk. `specs/level-0/valid-text/SPEC.md`
-holds the measurements behind 200. lunna's built-in `hash` lives in the lunna runner and has no
-limit of its own.
+holds the measurements behind 200. lunna's built-in `hash`, which lives in the lunna runner,
+follows the same rule. `scripts/hash_diff.py` runs the five languages on values 198 to 202 and 300 deep.
 
 ## Why It Exists
 - Tamper evidence: a record that stores the hash of the previous record cannot be changed unnoticed
