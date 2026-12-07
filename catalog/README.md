@@ -54,7 +54,7 @@ The generator uses the Python bricks, loaded from the checkout as [using.md](usi
 | Brick | What it does here | What that buys |
 |---|---|---|
 | [chain](bricks/091-chain.md), and [hash](bricks/090-hash.md) under it | `data/register.json` is a chain with one entry per brick: number, level, name, day. A brick is added at the end when it is first catalogued. | A number, once given, cannot change or be given again. Swap two entries, edit one, or delete the file, and the build stops and says which entry. A new brick with an early day gets the next number, not an old one. |
-| [validator](bricks/052-validator.md), with [result](bricks/049-result.md) | Checks the shape of the two tables kept by hand, and of every entry of the register. | A brick named in two families, or a day not written as a date, is reported by name. Before, the second family silently won. |
+| [validator](bricks/053-validator.md), with [result](bricks/049-result.md) | Checks the shape of the two tables kept by hand, and of every entry of the register. | A brick named in two families, or a day not written as a date, is reported by name. Before, the second family silently won. |
 
 The last seal of the register is printed at the top of [index.md](index.md). It guards against a
 renumbering by mistake. It does not guard against someone who rewrites the register and the index
