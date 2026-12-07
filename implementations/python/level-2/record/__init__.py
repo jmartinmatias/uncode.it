@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, List
 
-__all__ = ["FIELDS", "is_when", "is_record", "make", "add", "check", "by", "receipt"]
+__all__ = ["FIELDS", "MAX_DETAIL_DEPTH", "is_when", "is_record", "make", "add", "check", "by", "receipt"]
 
 
 def _load(name: str, *parts: str):
@@ -47,6 +47,18 @@ def is_when(x: Any) -> bool:
 # 7 Dec 2026: the check is the level 0 brick valid-text.)
 _valid_unicode = _valid_text.valid_value
 
+# How many lists and objects may lie one inside the other in the detail of a record. A record is
+# sealed as [the seal before it, the record], and the record holds its detail: two levels around
+# it, and level 0 hash takes MAX_DEPTH in all. (7 Dec 2026: there was no such rule. Go looked 1000
+# levels down and let text that is not valid through below that; Python stopped with a bare
+# RecursionError on detail about 490 levels deep; Go's process died on detail that holds itself.)
+MAX_DETAIL_DEPTH = _valid_text.MAX_DEPTH - 2
+TOO_DEEP = f"record: detail nested deeper than {MAX_DETAIL_DEPTH} lists and objects cannot be recorded"
+
+
+def _too_deep(r: dict) -> bool:
+    return _valid_text.too_deep(r["detail"], MAX_DETAIL_DEPTH)
+
 
 def _has_shape(x: Any) -> bool:
     return (isinstance(x, dict) and all(isinstance(k, str) for k in x) and tuple(sorted(x)) == FIELDS
@@ -54,13 +66,16 @@ def _has_shape(x: Any) -> bool:
 
 
 def is_record(x: Any) -> bool:
-    return _has_shape(x) and _valid_unicode(x)
+    # the record is one object around its detail, so the detail gets MAX_DETAIL_DEPTH
+    return _has_shape(x) and _valid_unicode(x, MAX_DETAIL_DEPTH + 1)
 
 
 def make(who: str, what: str, rule: str, when: str, detail: Any = None) -> dict:
     r = {"who": who, "what": what, "rule": rule, "when": when, "detail": detail}
     if not _has_shape(r):
         raise ValueError("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
+    if _too_deep(r):
+        raise ValueError(TOO_DEEP)
     if not _valid_unicode(r):
         raise ValueError("record: text that is not valid Unicode (a lone surrogate) cannot be recorded")
     return r

@@ -15,7 +15,20 @@ fn repaired_points(ps) = let s = fold(ps, {held: -1, out: []}, repair_step) in i
 fn valid(text) = valid_points(codepoints(text))
 fn repaired(text) = repaired_points(codepoints(text))
 # Every text in a value, in a list item, in a pair, in the key or the value of an object.
-fn valid_value(x) = let t = type(x) in if t == "string" then valid(x) else if t == "list" then all(x, valid_value) else if t == "pair" then valid_value(first(x)) && valid_value(second(x)) else if t == "object" then all(keys(x), k => valid_value(k) && valid_value(get(x, k, nothing))) else true
+fn texts_valid(x) = let t = type(x) in if t == "string" then valid(x) else if t == "list" then all(x, texts_valid) else if t == "pair" then texts_valid(first(x)) && texts_valid(second(x)) else if t == "object" then all(keys(x), k => texts_valid(k) && texts_valid(get(x, k, nothing))) else true
+# How many lists, pairs and objects may lie one inside the other in a value. A value nested deeper is
+# refused, in every language (7 Dec 2026: Go took what lay below 1000 levels as valid, and Python
+# stopped with a RecursionError near 490 levels).
+let max_depth = 200
+fn holds(x) = let t = type(x) in t == "list" || t == "pair" || t == "object"
+fn inside(x) = let t = type(x) in if t == "list" then x else if t == "pair" then [first(x), second(x)] else if t == "object" then map(keys(x), k => get(x, k, nothing)) else []
+fn depth(x) = if holds(x) then 1 + fold(inside(x), 0, (m, v) => let d = depth(v) in if d > m then d else m) else 0
+# The count the walk keeps: a list, pair or object met when no room is left is too deep.
+fn too_deep_within(x, limit) = holds(x) && (limit <= 0 || any(inside(x), v => too_deep_within(v, limit - 1)))
+fn too_deep(x) = too_deep_within(x, max_depth)
+# A value is valid when it is not too deep and every text in it is valid.
+fn valid_value_within(x, limit) = !too_deep_within(x, limit) && texts_valid(x)
+fn valid_value(x) = valid_value_within(x, max_depth)
 # For the laws: texts as code points, made from three numbers, heavy in surrogates and edges.
 let sample_points = [65, 0, 127, 128, 2047, 2048, 55295, 55296, 55357, 56319, 56320, 56832, 57343, 57344, 65533, 65535, 65536, 128512, 1114111]
 fn point_at(xs, i) = fold(xs, {i: 0, v: 0}, (s, x) => {i: s.i + 1, v: if s.i == i then x else s.v}).v
@@ -30,6 +43,13 @@ test "a pair is joined into its character" = repaired_points([55357, 56832]) == 
 test "valid text comes back as it is" = repaired("") == [] && repaired("pay 😀 �") == codepoints("pay 😀 �")
 test "repair is of the whole text, not of its pieces" = repaired_points([55357] + [56832]) != repaired_points([55357]) + repaired_points([56832])
 test "two different texts can repair alike" = [55296] != [56320] && repaired_points([55296]) == repaired_points([56320])
+fn nested(n, leaf) = fold(range(n), leaf, (v, i) => if i % 3 == 0 then [v] else if i % 3 == 1 then {k: v} else pair(nothing, v))
+fn sample_value(a, b) = let n = if a < 0 then 0 - a else a in let leaf = if b % 3 == 0 then "a" else if b % 3 == 1 then [] else 1.5 in [nested(n % 7, leaf), {k: nested(b % 5, "b")}]
+fn sample_limit(c) = (if c < 0 then 0 - c else c) % 9
+test "the depth of a value is how many lists, pairs and objects lie one inside the other" = depth("a") == 0 && depth(nothing) == 0 && depth([]) == 1 && depth({}) == 1 && depth(pair(1, 2)) == 1 && depth([1, [2, [3]], {k: [4]}]) == 3 && depth(nested(7, "a")) == 7 && depth(nested(7, [])) == 8
+test "a value up to 200 deep is looked into" = !too_deep(nested(199, "a")) && !too_deep(nested(200, "a")) && valid_value(nested(200, "a")) && valid_value(nested(200, 1)) && !too_deep(nested(199, []))
+test "a value deeper than 200 is refused" = too_deep(nested(201, "a")) && !valid_value(nested(201, "a")) && too_deep(nested(202, 1)) && !valid_value(nested(1001, "a")) && too_deep(nested(200, [])) && too_deep(["a", nested(201, "a")])
+test "the limit can be given" = !too_deep_within("a", 0) && too_deep_within([], 0) && !too_deep_within([[]], 2) && too_deep_within([[[]]], 2) && valid_value_within([["a"]], 2) && !valid_value_within([[["a"]]], 2)
 test "a value is valid when every text in it is" = valid_value(nothing) && valid_value(1.5) && valid_value(true) && valid_value([]) && valid_value({k: ["pay 😀 �", pair(1, "x")], n: 1}) && valid_value(x => x)
 law repaired_is_valid(a: Int, b: Int, c: Int) = valid_points(repaired_points(sample_text(a, b, c))) proved "valid_text_repaired_is_valid"
 law repair_changes_nothing_in_valid_text(a: Int, b: Int, c: Int) = let t = sample_text(a, b, c) in !valid_points(t) || repaired_points(t) == t proved "valid_text_repaired_of_valid"
@@ -39,3 +59,8 @@ law repaired_is_not_longer(a: Int, b: Int, c: Int) = len(repaired_points(sample_
 law side_by_side(a: Int, b: Int, c: Int) = valid_points(sample_text(a, b, c) + sample_text(c, a, b)) == (valid_points(sample_text(a, b, c)) && valid_points(sample_text(c, a, b))) proved "valid_text_valid_append"
 law valid_texts_never_collide(a: Int, b: Int, c: Int) = let t = sample_text(a, b, c) in let u = sample_text(b, c, a) in !(valid_points(t) && valid_points(u) && repaired_points(t) == repaired_points(u)) || t == u proved "valid_text_valid_never_collide"
 law every_text_of_the_language_is_valid(s: Str) = valid(s) && repaired(s) == codepoints(s) && valid_value([s, {k: s}])
+law the_count_is_the_depth(a: Int, b: Int, c: Int) = too_deep_within(sample_value(a, b), sample_limit(c)) == depth(sample_value(a, b)) > sample_limit(c) proved "valid_text_fits_iff_depth"
+law too_deep_is_refused(a: Int, b: Int, c: Int) = !too_deep_within(sample_value(a, b), sample_limit(c)) || !valid_value_within(sample_value(a, b), sample_limit(c)) proved "valid_text_value_too_deep_refused"
+law within_the_limit_the_check_is_exact(a: Int, b: Int, c: Int) = too_deep_within(sample_value(a, b), sample_limit(c)) || valid_value_within(sample_value(a, b), sample_limit(c)) == texts_valid(sample_value(a, b)) proved "valid_text_value_checked_exact_within"
+law what_fits_a_limit_fits_a_greater_one(a: Int, b: Int, c: Int) = too_deep_within(sample_value(a, b), sample_limit(c)) || !too_deep_within(sample_value(a, b), sample_limit(c) + sample_limit(a)) proved "valid_text_fits_greater_limit"
+law two_levels_around_a_value(a: Int, b: Int, c: Int) = too_deep_within(sample_value(a, b), sample_limit(c)) || !too_deep_within(["seal", {detail: sample_value(a, b)}], sample_limit(c) + 2) proved "valid_text_wrapped_twice_fits"

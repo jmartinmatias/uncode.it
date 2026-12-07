@@ -38,9 +38,20 @@ func validText(s string) string {
 	return validtext.Repaired(s)
 }
 
+// ErrTooDeep is returned for a value nested deeper than validtext.MaxDepth lists and objects.
+var ErrTooDeep = fmt.Errorf("hash: a value nested deeper than %d lists and objects has no canonical encoding", validtext.MaxDepth)
+
 // Canonical returns the canonical encoding of a value: equal values give equal bytes.
-// It accepts nil, booleans, every integer and float type, strings, []any and map[string]any.
+// It accepts nil, booleans, every integer and float type, strings, []any and map[string]any,
+// nested no deeper than validtext.MaxDepth.
 func Canonical(v any) ([]byte, error) {
+	return canonical(v, validtext.MaxDepth)
+}
+
+// room is how many more lists and objects may lie inside one another from here down. (7 Dec 2026:
+// there was no count, so a value that holds itself ended the process with a stack overflow, which
+// nothing can catch, and Python stopped with a RecursionError about 490 levels down.)
+func canonical(v any, room int) ([]byte, error) {
 	switch x := v.(type) {
 	case nil:
 		return []byte("n"), nil
@@ -77,9 +88,12 @@ func Canonical(v any) ([]byte, error) {
 		x = validText(x)
 		return append([]byte("s"+strconv.Itoa(len(x))+":"), x...), nil
 	case []any:
+		if room <= 0 {
+			return nil, ErrTooDeep
+		}
 		out := []byte("l" + strconv.Itoa(len(x)) + ":")
 		for _, item := range x {
-			b, err := Canonical(item)
+			b, err := canonical(item, room-1)
 			if err != nil {
 				return nil, err
 			}
@@ -87,6 +101,9 @@ func Canonical(v any) ([]byte, error) {
 		}
 		return out, nil
 	case map[string]any:
+		if room <= 0 {
+			return nil, ErrTooDeep
+		}
 		keys := make([]string, 0, len(x))
 		for k := range x {
 			keys = append(keys, k)
@@ -100,8 +117,8 @@ func Canonical(v any) ([]byte, error) {
 		}
 		out := []byte("o" + strconv.Itoa(len(x)) + ":")
 		for _, k := range keys {
-			kb, _ := Canonical(k)
-			vb, err := Canonical(x[k])
+			kb, _ := canonical(k, room)
+			vb, err := canonical(x[k], room-1)
 			if err != nil {
 				return nil, err
 			}

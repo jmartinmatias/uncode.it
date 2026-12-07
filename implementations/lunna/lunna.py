@@ -583,10 +583,17 @@ def b_get(r, key, default):
     return r[key] if key in r else default
 
 
-def canonical(v):
-    """The canonical encoding of a value (specs/level-0/hash/SPEC.md): equal values, equal bytes."""
+HASH_MAX_DEPTH = 200  # MAX_DEPTH of the level 0 brick valid-text: how deep a value hash takes may be nested
+
+
+def canonical(v, room=HASH_MAX_DEPTH):
+    """The canonical encoding of a value (specs/level-0/hash/SPEC.md): equal values, equal bytes.
+    room: how many more lists, pairs and objects may lie inside one another from here down
+    (7 Dec 2026: a value nested deeper than 200 is refused, as in every language)."""
     import struct
     t = type_name(v)
+    if room <= 0 and t in ("list", "pair", "object"):
+        raise LunnaError("hash: a value nested deeper than 200 lists and objects has no canonical encoding")
     if t == "nothing":
         return b"n"
     if t == "boolean":
@@ -607,15 +614,15 @@ def canonical(v):
             raw = v.encode("utf-16-be", "surrogatepass").decode("utf-16-be", "replace").encode("utf-8")
         return b"s" + str(len(raw)).encode() + b":" + raw
     if t == "list":
-        return b"l" + str(len(v)).encode() + b":" + b"".join(canonical(x) for x in v)
+        return b"l" + str(len(v)).encode() + b":" + b"".join(canonical(x, room - 1) for x in v)
     if t == "pair":
-        return b"p" + canonical(v.a) + canonical(v.b)
+        return b"p" + canonical(v.a, room - 1) + canonical(v.b, room - 1)
     if t == "object":
         enc = {k: canonical(k) for k in v}
         keys = sorted(v, key=lambda k: enc[k][enc[k].index(b":") + 1:])
         if any(enc[a] == enc[b] for a, b in zip(keys, keys[1:])):
             raise LunnaError("hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD")
-        return b"o" + str(len(v)).encode() + b":" + b"".join(enc[k] + canonical(v[k]) for k in keys)
+        return b"o" + str(len(v)).encode() + b":" + b"".join(enc[k] + canonical(v[k], room - 1) for k in keys)
     raise LunnaError("hash: a function has no fingerprint")
 
 

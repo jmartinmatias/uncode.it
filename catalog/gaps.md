@@ -26,8 +26,8 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
+- [keeper](bricks/095-keeper.md) (L4): 28 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 23 rows
-- [keeper](bricks/095-keeper.md) (L4): 23 rows
 - [narrative](bricks/088-narrative.md) (L10): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 20 rows
 - [empathy](bricks/086-empathy.md) (L10): 18 rows
@@ -44,8 +44,9 @@ Where review has found the most; a high number means much was looked at, not tha
 
 ## Still open, from the changelog
 
-- Storage (level −2, `specs/level-neg2/STORAGE.md`), found on 7 Dec 2026 and not changed, waiting for the owner: a failed folder sync is ignored by the keeper (three languages) and by nolo, so a save can return without the promise that it survives a crash; key generation (Python keeper, nolo) writes the key file in place with no sync; `nolo format` and `nolo edit` rewrite the source file in place; a first `submit` makes the inbox and does not sync the folder above it.
-- Record, found on 7 Dec 2026 when the three checks of invalid text were put on one brick, and not changed: Go's record looks 1000 levels down, so invalid text nested deeper is accepted (TypeScript refuses it); Python's record stops with a bare RecursionError on a valid value nested about 600 deep; a surrogate pair held as two code points in a Python string is one character to hash and invalid to record.
+- Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret; the Python command line of the keeper does not print the slips `ingest` skipped.
+- Depth of values, after rows 655 to 660: Python's hash still recurses, so a caller that is itself some 580 frames deep gets a RecursionError at the limit; Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
+- Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 - The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
 - Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.

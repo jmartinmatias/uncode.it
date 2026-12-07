@@ -22,7 +22,7 @@ Where:
   who, what, rule: text, not empty            (who acted, what they did, the id of the rule that allowed it)
   every text in a record, the keys and texts inside detail included, is valid Unicode
   when: UTC time as text, "2026-11-22T10:00:00Z"   (20 characters, this shape only)
-  detail: any value level 0 hash accepts; nothing when not given
+  detail: any value level 0 hash accepts, nested at most 198 lists and objects deep; nothing when not given
   log: a level 1 chain whose entries are records
 ```
 
@@ -59,7 +59,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-6 rows in `BUGS.md`: 3 failed the spec as it stood, 2 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 480 to 481, 522 to 524, 645.
+10 rows in `BUGS.md`: 5 failed the spec as it stood, 3 were choices where the spec was silent, 2 were missing parts, 0 were wrong statements in the spec. Rows 480 to 481, 522 to 524, 645, 655 to 658.
 
 ## Limits and open points
 
@@ -74,7 +74,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   an approval are the next bricks up.
 - **A cut tail** still checks out, as for any chain: keep the receipt elsewhere.
 
-- Still open: Record, found on 7 Dec 2026 when the three checks of invalid text were put on one brick, and not changed: Go's record looks 1000 levels down, so invalid text nested deeper is accepted (TypeScript refuses it); Python's record stops with a bare RecursionError on a valid value nested about 600 deep; a surrogate pair held as two code points in a Python string is one character to hash and invalid to record.
+- Still open: Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 
 ## Spec
 

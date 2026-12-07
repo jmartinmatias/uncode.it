@@ -104,3 +104,36 @@ def test_two_keys_that_become_the_same_text_are_refused():
         hash_value(dict([("\ud800", 1), ("\udfff", 2)]))  # built from pairs: a checker reads the two keys as one
     with pytest.raises(TypeError, match="two keys"):
         hash_value(dict([("a\ud800", 1), ("a\ufffd", 2)]))
+
+
+def nested(depth, leaf="a", obj=False):
+    v = leaf
+    for _ in range(depth):
+        v = {"k": v} if obj else [v]
+    return v
+
+
+def test_a_value_nested_up_to_the_limit_has_a_hash():
+    # shared vectors: the same in TypeScript and Go
+    assert hash_value(nested(200)) == "b2ed7a62a3d47f48570ff6dc5c5d731f1f9dbd31aa0956ba53b8da680e167e1b"
+    assert hash_value(nested(200, obj=True)) == "ee41e890d3f3595955b6183ae04b06d5c96dfb43a0174de07b6d7e3c086da22d"
+    assert hash_value(nested(199, [])) == "691dcd5da5ba0394ba9cd31027d61e7d1d78ff280457c6b10a87b1233ceae73e"
+
+
+@pytest.mark.parametrize("depth", [201, 202, 480, 600, 1001, 100_000])
+def test_a_value_nested_deeper_than_the_limit_is_refused(depth):
+    # 7 Dec 2026: there was no limit. About 490 levels down Python stopped with a RecursionError;
+    # Go's process died of a stack overflow on a value that holds itself
+    for v in (nested(depth), nested(depth, obj=True), nested(depth, None), nested(depth - 1, [])):
+        with pytest.raises(TypeError, match="hash: a value nested deeper than 200 lists and objects"):
+            hash_value(v)
+
+
+def test_a_value_that_holds_itself_is_refused():
+    loop = ["a"]
+    loop.append(loop)
+    d = {"a": 1}
+    d["self"] = d
+    for v in (loop, d):
+        with pytest.raises(TypeError, match="nested deeper than 200"):
+            hash_value(v)

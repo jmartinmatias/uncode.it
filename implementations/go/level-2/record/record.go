@@ -5,6 +5,7 @@ package record
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
@@ -39,7 +40,17 @@ type Receipt struct {
 	Records int
 }
 
+// MaxDetailDepth is how many lists and objects may lie one inside the other in the detail of a
+// record. A record is sealed as [the seal before it, the record], and the record holds its detail:
+// two levels around it, and level 0 hash takes validtext.MaxDepth in all. (7 Dec 2026: there was no
+// such rule. Text that is not valid got through when it lay more than 1000 levels down; Python
+// stopped with a bare RecursionError on detail about 490 levels deep; and detail that holds itself
+// passed Make and then ended the process in Add with a stack overflow.)
+const MaxDetailDepth = validtext.MaxDepth - 2
+
 var (
+	// ErrTooDeep is returned by Make for detail nested deeper than MaxDetailDepth.
+	ErrTooDeep = fmt.Errorf("record: detail nested deeper than %d lists and objects cannot be recorded", MaxDetailDepth)
 	// ErrNotARecord is returned for anything that is not a well-formed record.
 	ErrNotARecord = errors.New("record: not a record")
 	// ErrBackwards is returned for a record dated before the last one in the log.
@@ -58,9 +69,9 @@ func IsWhen(s string) bool { return whenShape.MatchString(s) }
 // byte that is not UTF-8 as U+FFFD, so two different texts sealed alike and one could be swapped
 // for the other unseen, and Go's JSON writer rewrites it, so one log got two verdicts. hash keeps
 // that rule to go on checking old logs; a new record may not hold such text. 7 Dec 2026: the check
-// is the level 0 brick valid-text, which looks 1000 levels down, as this did.)
+// is the level 0 brick valid-text. It is false as well for detail nested deeper than MaxDetailDepth.)
 func validUnicode(v any) bool {
-	return validtext.ValidValue(v)
+	return validtext.ValidValueWithin(v, MaxDetailDepth)
 }
 
 // hasShape reports whether the four texts are there and the time has its one shape.
@@ -69,7 +80,8 @@ func (r Record) hasShape() bool {
 }
 
 // Valid reports whether the record is well formed: the four texts are there, the time has its one
-// shape, and no text in it, Detail included, is anything but valid UTF-8.
+// shape, Detail is nested no deeper than MaxDetailDepth, and no text in it, Detail included, is
+// anything but valid UTF-8.
 func (r Record) Valid() bool {
 	return r.hasShape() && validtext.Valid(r.Who) && validtext.Valid(r.What) && validtext.Valid(r.Rule) &&
 		validUnicode(r.Detail)
@@ -85,6 +97,9 @@ func Make(who, what, rule, when string, detail any) (Record, error) {
 	r := Record{who, what, rule, when, detail}
 	if !r.hasShape() {
 		return Record{}, errMake
+	}
+	if validtext.TooDeep(detail, MaxDetailDepth) {
+		return Record{}, ErrTooDeep
 	}
 	if !r.Valid() {
 		return Record{}, ErrNotUnicode

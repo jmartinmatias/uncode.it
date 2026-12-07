@@ -4,7 +4,15 @@
 use std::collections::BTreeMap;
 use uncode_level0::hash::hash;
 use uncode_level0::is_type::Value;
+use uncode_level0::valid_text::{too_deep, MAX_DEPTH};
 use uncode_level1::chain::{self, Link};
+
+/// How many lists and objects may lie one inside the other in the detail of a record. A record is
+/// sealed as [the seal before it, the record], and the record holds its detail: two levels around
+/// it, and level 0 hash takes `MAX_DEPTH` in all (7 Dec 2026).
+pub const MAX_DETAIL_DEPTH: usize = MAX_DEPTH - 2;
+/// What `make` answers for detail nested deeper than that.
+pub const TOO_DEEP: &str = "record: detail nested deeper than 198 lists and objects cannot be recorded";
 
 /// Who did what, under which rule, and when. `detail` is any value hash accepts.
 #[derive(Debug, Clone)]
@@ -51,6 +59,10 @@ pub fn is_when(s: &str) -> bool {
 
 impl Record {
     pub fn valid(&self) -> bool {
+        self.has_shape() && !too_deep(&self.detail, MAX_DETAIL_DEPTH)
+    }
+
+    fn has_shape(&self) -> bool {
         !self.who.is_empty() && !self.what.is_empty() && !self.rule.is_empty() && is_when(&self.when)
     }
 
@@ -82,10 +94,12 @@ impl Record {
 
 pub fn make(who: &str, what: &str, rule: &str, when: &str, detail: Value) -> Result<Record, String> {
     let r = Record { who: who.into(), what: what.into(), rule: rule.into(), when: when.into(), detail };
-    if r.valid() {
-        Ok(r)
-    } else {
+    if !r.has_shape() {
         Err("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z".into())
+    } else if !r.valid() {
+        Err(TOO_DEEP.into())
+    } else {
+        Ok(r)
     }
 }
 
@@ -328,5 +342,43 @@ mod tests {
         let plain = clock(&|log| chain::append(log, r.value()).unwrap()).min(clock(&|log| chain::append(log, r.value()).unwrap()));
         let adds = clock(&|log| add(log, &r).unwrap());
         assert!(adds < plain * 3, "2,000 adds took {adds:?}, 2,000 plain appends {plain:?}");
+    }
+
+    fn nested(depth: usize, leaf: Value, objects: bool) -> Value {
+        (0..depth).fold(leaf, |v, _| if objects { Value::Object([("k".to_string(), v)].into()) } else { Value::List(vec![v]) })
+    }
+
+    #[test]
+    fn detail_up_to_the_limit_is_recorded_and_checks_out() {
+        // 7 Dec 2026
+        assert_eq!(MAX_DETAIL_DEPTH, 198);
+        for objects in [false, true] {
+            for depth in [MAX_DETAIL_DEPTH - 1, MAX_DETAIL_DEPTH] {
+                let r = make("a", "x", "r", T5, nested(depth, s("a"), objects)).unwrap();
+                let log = add(&demo().0, &r).unwrap();
+                assert!(r.valid() && check(&log).ok && by(&log, "detail", &nested(depth, s("a"), objects)).len() == 1);
+            }
+        }
+        // shared vector: the same in Python, TypeScript and Go
+        let log = add(&chain::empty(), &make("a", "x", "r", T0, nested(MAX_DETAIL_DEPTH, s("a"), false)).unwrap()).unwrap();
+        assert_eq!(chain::head(&log), "ec4769db9ef80c12d7b6f5a9cc9c9b8fe2db5c0dcf5e1a8eb683cf2cf58532d7");
+    }
+
+    #[test]
+    fn detail_deeper_than_the_limit_is_refused() {
+        for depth in [199, 200, 201, 480, 600, 1001] {
+            for objects in [false, true] {
+                assert_eq!(make("a", "x", "r", T5, nested(depth, s("a"), objects)).unwrap_err(), TOO_DEEP);
+                let x = Record { who: "a".into(), what: "x".into(), rule: "r".into(), when: T5.into(), detail: nested(depth, Value::Nothing, objects) };
+                let (log, _) = demo();
+                assert!(!x.valid() && add(&log, &x).is_err() && chain::append(&log, x.value()).is_err());
+                let mut slipped = log.clone();
+                slipped.push(Link { entry: x.value(), prev: chain::head(&log), seal: "0".repeat(64) });
+                let c = check(&slipped);
+                assert!(!c.ok && c.at == Some(3), "{c:?}");
+                assert!(receipt(&slipped).records == 3 && by(&slipped, "who", &s("a")).is_empty());
+            }
+        }
+        assert!(TOO_DEEP.contains(&MAX_DETAIL_DEPTH.to_string()));
     }
 }

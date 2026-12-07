@@ -27,6 +27,12 @@ fn st_from(now, ops, done) = if len(ops) == 0 then [now] else (if done then [] e
 fn st_moments(s, ops, done) = st_from(s, ops, done) + st_from(st_sync_dir(s), ops, done)
 fn st_found(a, ops, done) = map(st_moments(st_clean(a), ops, done), t => st_read(st_crash(t)))
 fn has_item(xs, x) = any(xs, y => y == x)
+# A folder made a moment ago (8 Dec 2026): {inner, linked}, the disk inside it and whether the
+# folder above holds its name on disk. After a crash an unlinked folder is gone with all in it.
+fn st_sync_above(n) = {inner: n.inner, linked: true}
+fn st_crash_new(n) = if n.linked then st_crash(n.inner) else nothing
+fn st_read_new(o) = if o == nothing then nothing else st_read(o)
+fn st_unsynced(b) = [{c: b, kind: "write"}, {kind: "sync_temp"}, {kind: "rename"}]
 fn other(a, b) = if a == b then b + 1 else b
 
 test "the save has 62 crash moments, and both contents are found among them" = let found = st_found(1, st_save(2), false) in len(found) == 62 && has_item(found, 1) && has_item(found, 2)
@@ -45,3 +51,7 @@ law old_or_new_does_not_need_the_sync_of_the_folder(a: Int, b: Int) = all(st_fou
 law without_the_sync_of_the_folder_the_old_content_can_come_back(a: Int, b: Int) = has_item(st_found(a, [{c: other(a, b), kind: "write"}, {kind: "sync_temp"}, {kind: "rename"}], true), a) proved "storage_needs_sync_dir"
 law leftovers_change_nothing_at_the_name(a: Int, b: Int) = all(st_moments(st_clean(a), st_save(b), false), t => st_read(st_sweep(st_crash(t))) == st_read(st_crash(t)) && st_read(st_sweep(t)) == st_read(t)) proved "storage_leftover_inert"
 law the_next_save_does_not_touch_a_leftover(a: Int, b: Int) = all(st_moments(st_clean(a), [{c: b, kind: "write"}], false), t => let r = st_crash(t) in all(r.dir.left, k => all(st_moments(r, st_save(a), false), u => at(u.files, k) == at(r.files, k)))) proved "storage_step_leaves_others"
+law a_save_whose_folder_sync_failed_is_in_place_and_not_known_to_survive(a: Int, b: Int) = all(st_moments(st_clean(a), st_unsynced(b), true), t => st_read(t) == b && (st_read(st_crash(t)) == a || st_read(st_crash(t)) == b)) proved "storage_failed_sync_dir_in_place"
+law a_later_sync_of_the_folder_completes_the_save(a: Int, b: Int) = all(st_moments(st_clean(a), st_unsynced(b), true), t => let u = st_sync_dir(t) in st_read(u) == b && st_read(st_crash(u)) == b && u.dir == u.disk && u.dir.temp == nothing) proved "storage_later_sync_dir_completes"
+law a_returned_save_into_a_new_folder_is_lost_without_the_sync_above(a: Int, b: Int) = all(st_moments(st_clean(a), st_save(b), true), t => st_read(t) == b && st_read_new(st_crash_new({inner: t, linked: false})) == nothing) proved "storage_new_folder_needs_sync_above"
+law a_returned_save_into_a_new_folder_survives_with_the_sync_above(a: Int, b: Int) = all(st_moments(st_clean(a), st_save(b), true), t => st_read_new(st_crash_new(st_sync_above({inner: t, linked: false}))) == b) proved "storage_new_folder_saved_survives"

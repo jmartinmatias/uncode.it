@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 853 definitions and 1388 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 863 definitions and 1406 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -145,7 +145,7 @@ Theorems:
 
 ## Level −2: storage and a crash
 
-`import Uncode.LevelNeg2`, namespace `Uncode.LNeg2`. 24 definitions, 24 theorems.
+`import Uncode.LevelNeg2`, namespace `Uncode.LNeg2`. 28 definitions, 31 theorems.
 
 
 ### opening definitions
@@ -223,6 +223,32 @@ Theorems:
 - `storage_needs_rename_before_sync_dir`: With the sync of the folder before the rename: the same loss.
 - `storage_old_or_new_without_sync_dir`: The sync of the folder is not needed for "old or new": without it, a crash at any moment still leaves the old content or the new content.
 
+### A sync of the folder that fails (8 Dec 2026)
+
+
+Theorems:
+
+- `storage_done_inv_prefix`: A program that has run the first steps of a save and stopped is in the phase of the steps still to run.
+- `storage_unsynced_renamed`: After the write, the sync of the temporary file and the rename, with the sync of the folder not done: the save is in its last phase.
+- `storage_failed_sync_dir_in_place`: A save whose sync of the folder failed is in place and not known to survive: a reader sees the new content, and a crash leaves the old content or the new.
+- `storage_later_sync_dir_completes`: A later sync of the same folder that succeeds completes the save: the new content then holds as after a save that returned.
+
+### A folder made a moment ago (8 Dec 2026)
+
+
+Definitions:
+
+- `StNew`: A folder made a moment ago: the disk inside it, and whether the folder above it holds its name on disk.
+- `stSyncAbove`: Sync the folder above: the disk now holds the name of the new folder.
+- `stCrashNew`: A crash and the restart after it.
+- `stReadNew`: What a program reads at the name inside the new folder after the restart: nothing when the folder is gone.
+
+Theorems:
+
+- `storage_new_folder_needs_sync_above`: Without the sync of the folder above: a save into the new folder returns, with all four of its steps, and a crash leaves nothing at the name, neither the old content nor the new.
+- `storage_new_folder_synced_above`: With the folder above synced, a crash leaves in the new folder what the model of one folder says: every theorem above holds inside it.
+- `storage_new_folder_saved_survives`: So a save into a new folder that has returned survives, once the folder above was synced.
+
 ### Leftover temporary files
 
 
@@ -234,7 +260,7 @@ Theorems:
 
 ## Level 0: the 20 smallest bricks
 
-`import Uncode.Level0`, namespace `Uncode.L0`. 62 definitions, 122 theorems.
+`import Uncode.Level0`, namespace `Uncode.L0`. 68 definitions, 133 theorems.
 
 
 ### identity
@@ -469,6 +495,12 @@ Definitions:
 - `vtAllTexts`
 - `vtValueValidTo`: The same check that stops looking below a given depth, as Go's does (1000 there): what lies deeper is taken as valid.
 - `vtAllValidTo`
+- `vtDepth`: How many lists and objects lie one inside the other in the value.
+- `vtAllDepth`
+- `vtFits`: The walk the code does, with the room that is left: a list or an object met when no room is left does not fit.
+- `vtAllFit`
+- `vtMaxDepth`: The limit of every language: 200 lists and objects one inside the other.
+- `vtValueChecked`: What `validValue` answers with a limit: the value fits, and every text in it is valid.
 
 Theorems:
 
@@ -490,7 +522,16 @@ Theorems:
 - `valid_text_value_valid_iff`: A value is valid exactly when every text in it, keys included, is valid.
 - `valid_text_value_limit_accepts_valid`: The check with a depth limit never refuses a value that is valid.
 - `valid_text_value_limit_can_miss`: A check with a depth limit can let text through that is not valid, when it lies deeper than the limit: here limit 1, and a lone surrogate two lists down.
-- Without a sentence (the name says it, or it is a helper step): `vtFix_not_sur`, `vtJoin_not_sur`, `vtHi_sur`, `vtUtf8_not_empty`, `vtFlatUtf8_one_to_one`, `vtAllValid_iff`, `vtAllValidTo_of_valid`
+- `valid_text_fits_iff_depth`: The count the code keeps is the depth: a value fits a limit exactly when it is no deeper.
+- `valid_text_value_checked_cannot_miss`: The check with the rule cannot miss: a value it accepts holds no text that is not valid, at any depth and with any limit.
+- `valid_text_value_checked_exact_within`: Within the limit the check is exact: the value is accepted exactly when every text in it is valid.
+- `valid_text_value_too_deep_refused`: Beyond the limit the value is refused, whatever its texts are.
+- `valid_text_value_accepted_fits_and_is_valid`: With the limit of every language: a value that is accepted is no deeper than 200 and holds no text that is not valid.
+- `valid_text_value_checked_closes_the_hole`: The value the old check let through (limit 1, a lone surrogate two lists down) is refused.
+- `valid_text_value_limit_exact_within`: Within its limit the old check was exact too: it missed only below it.
+- `valid_text_fits_greater_limit`: A value that fits a limit fits every greater one: what `record` takes with its smaller limit, `hash` takes with the whole one.
+- `valid_text_wrapped_twice_fits`: A value put into a list, or into an object, is one level deeper and no more.
+- Without a sentence (the name says it, or it is a helper step): `vtFix_not_sur`, `vtJoin_not_sur`, `vtHi_sur`, `vtUtf8_not_empty`, `vtFlatUtf8_one_to_one`, `vtAllValid_iff`, `vtAllValidTo_of_valid`, `vtAllFit_iff_depth`, `vtAllValidTo_exact_within`
 
 ## Level 1: 22 of 23 bricks
 

@@ -12,9 +12,9 @@ once, and written to a log that anyone can check again without trusting the mach
 ## Where it stands (7 Dec 2026)
 
 - **What you can use today:** 98 bricks from a checkout. The TypeScript package holds levels 0 and 1, the Python package levels 0 to 5; both are built locally. Nothing is on npm, PyPI or a Go proxy. [catalog/using.md](catalog/using.md) has the steps per language.
-- **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1388 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1406 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 43 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (45 scripts in the test suite). The other 55 bricks, most of them at levels 0 to 2, are held by tests written by hand.
-- **What the review found:** 648 faults listed in `BUGS.md`: 305 failed the spec as it stood, 272 were choices where the spec was silent, 31 were wrong statements in the specs, 40 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 660 faults listed in `BUGS.md`: 307 failed the spec as it stood, 276 were choices where the spec was silent, 32 were wrong statements in the specs, 45 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 - **Who has used it:** the gate runs in one of the author's own projects and under every tool call of a nolo agent. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
 
 ## What it is for

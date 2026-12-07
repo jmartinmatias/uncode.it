@@ -18,6 +18,7 @@ As a command:
 """
 
 import datetime
+import errno
 import hashlib
 import importlib.util
 import inspect
@@ -164,19 +165,49 @@ def _own(prefix: str) -> str:
     return f"{prefix}{os.getpid()}.{uuid.uuid4().hex[:8]}.{_tag()}"
 
 
+# What the sync of a folder answers on a system that cannot sync a folder at all.
+_NO_FOLDER_SYNC = {errno.EINVAL, errno.EBADF, errno.ENOTSUP, errno.EOPNOTSUPP}
+
+
 def _sync_dir(folder: str) -> None:
     """Ask the system to put a rename on disk. (6 Dec 2026: only the file was synced, so after a
-    power cut the new name could be missing.) Where a folder cannot be synced, nothing is done."""
+    power cut the new name could be missing.)
+    (8 Dec 2026: every failure was dropped, so a save whose folder could not be put on disk
+    returned as done. Now a failure is raised, as an OSError, and nothing is done only where
+    the system cannot sync a folder at all, which is exactly: on Windows, the folder cannot be
+    opened for reading (a permission error); on any system, the sync itself answers EINVAL,
+    EBADF, ENOTSUP or EOPNOTSUPP. See specs/level-neg2/STORAGE.md.)"""
     try:
         fd = os.open(folder or ".", os.O_RDONLY)
-    except OSError:
-        return
+    except PermissionError:
+        if os.name == "nt":
+            return
+        raise
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as err:
+        if err.errno not in _NO_FOLDER_SYNC:
+            raise
     finally:
         os.close(fd)
+
+
+def _in_place(message: str) -> Exception:
+    """A KeeperError that says the save was made and is not known to be on disk: the file is in
+    place, a reader sees it, and a power cut may still take it back."""
+    err = KeeperError(message)
+    err.in_place = True
+    return err
+
+
+def _settle(what: str, folder: str) -> None:
+    """Sync the folder after `what` was put into it; when that fails, say that `what` is in place
+    and not known to survive."""
+    try:
+        _sync_dir(folder)
+    except OSError as err:
+        raise _in_place(f"keeper: {what} is in place, but its folder could not be synced "
+                        f"({err.strerror or err}): it is not known to survive a power cut") from None
 
 
 def _write_to(file: str, log, mode: Optional[int] = None) -> None:
@@ -216,7 +247,9 @@ def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = No
         if isinstance(err, OSError):
             raise KeeperError(f"keeper: cannot save {path}: {err.strerror or err}")
         raise
-    _sync_dir(os.path.dirname(path))
+    # (8 Dec 2026) From here the new log is at the name. A folder sync that fails is an error:
+    # the caller is told the save is in place and not known to survive.
+    _settle(f"the save of {path}", os.path.dirname(path))
 
 
 def _create(path: str) -> bool:
@@ -236,14 +269,14 @@ def _create(path: str) -> bool:
         raise KeeperError(f"keeper: cannot create a log at {path}: {err.strerror or err}")
     try:
         os.link(mine, path)  # fails when path exists; never replaces it
-        _sync_dir(os.path.dirname(path))
-        return True
     except FileExistsError:
         return False
     except OSError as err:
         raise KeeperError(f"keeper: cannot create a log at {path}: {err.strerror or err}")
     finally:
         os.remove(mine)
+    _settle(f"the new log {path}", os.path.dirname(path))
+    return True
 
 
 def init(path: str) -> None:
@@ -710,7 +743,15 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
         return _gate(lambda: gate.start(rules, log, q["id"], now(log, at)))
 
     try:
-        q = _find_in(rules, update(path, begin), prefix)
+        try:
+            started = update(path, begin)
+        except KeeperError as err:
+            if getattr(err, "in_place", False):
+                # (8 Dec 2026) "start" is in the log and not known to be on disk: the effect must
+                # not run, or a power cut could let it run a second time.
+                raise _in_place(f"{err}. The effect was not run and the request stays started: resolve it") from None
+            raise
+        q = _find_in(rules, started, prefix)
         return _act_started(path, rules, q, effect, at, attempts, wait_ms, outcome_wait)
     finally:
         for marker, token in taken.items():
@@ -761,6 +802,8 @@ def _record_outcome(path: str, change, outcome_wait: float) -> None:
             reason = str(err)
             if reason.startswith("keeper: "):
                 reason = reason[len("keeper: "):]
+            if getattr(err, "in_place", False):  # (8 Dec 2026) the outcome is in the log
+                raise _in_place(f"keeper: the effect ran and its outcome is in the log; {reason}") from None
             raise KeeperError(f"keeper: the effect ran and its outcome is not recorded: {reason}. "
                               f"The request stays started: resolve it") from None
 
@@ -849,11 +892,28 @@ def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Opt
         raise KeeperError("keeper: " + TOO_LARGE)
     target = os.path.join(inbox, sid[:16] + ".json")
     try:
-        os.makedirs(inbox, exist_ok=True)
+        _make_dirs(inbox)
         _write_new(target, text)  # not through a link (29 Nov 2026)
     except OSError as err:
         raise KeeperError(f"keeper: cannot write a slip into {inbox}: {err.strerror or err}")
     return sid
+
+
+def _make_dirs(folder: str) -> None:
+    """Make folder, and the folders above it that are missing. (8 Dec 2026: a new inbox was not
+    put on disk: the folder above it was not synced, so a power cut could take a first slip
+    together with its inbox. Now the folder above each folder made here is synced, under the
+    rule of _sync_dir, before anything is written into the new one.)"""
+    made, at = [], folder
+    while at and not os.path.lexists(at):
+        made.append(at)
+        above = os.path.dirname(at)
+        if above == at:
+            break
+        at = above
+    os.makedirs(folder, exist_ok=True)
+    for new in reversed(made):
+        _settle(f"the new folder {new}", os.path.dirname(new))
 
 
 def _no_constant(name: str):
@@ -914,7 +974,7 @@ def _write_new(target: str, text: str) -> None:
         except OSError:
             pass
         raise
-    _sync_dir(os.path.dirname(target))
+    _settle(f"the file {target}", os.path.dirname(target))
 
 
 def _remove(file: str) -> None:
@@ -1022,6 +1082,14 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
                 f"the note {refused} could not be written ({err.strerror or err}), so the slip was left in place; "
                 f"it is refused because: {reason}")})
             continue
+        except KeeperError as err:
+            if not getattr(err, "in_place", False):
+                raise
+            # (8 Dec 2026) The note is written and not known to be on disk: the slip stays, so the
+            # next ingest writes the note again.
+            report.setdefault("skipped", []).append({"file": item["file"], "reason": (
+                f"{str(err)[len('keeper: '):]}, so the slip was left in place; it is refused because: {reason}")})
+            continue
         _remove(item["file"])
         report["refused"].append({"file": refused, "reason": reason})
     return report
@@ -1033,9 +1101,34 @@ def keygen(keyfile: str) -> str:
     if os.path.exists(keyfile):
         raise KeeperError(f"keeper: {keyfile} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()
-    fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(secret + "\n")
+    # (8 Dec 2026: the key was written straight into the key file and not synced, so a power cut
+    # could leave a key file that was empty or cut. Now the four steps of a save: a new file of
+    # this writer's own, readable by its owner only from the moment it is made, synced, then
+    # linked to the name, which fails when the name is taken and so never replaces a key, then
+    # the folder synced.)
+    mine = _own(keyfile + ".new.")
+    try:
+        fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(secret + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(mine, keyfile)
+    finally:
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
+    try:
+        _sync_dir(os.path.dirname(keyfile))
+    except OSError as err:
+        # Nobody has seen the public key yet: the key is taken back, so nothing is left half made.
+        try:
+            os.remove(keyfile)
+        except OSError:
+            pass
+        raise KeeperError(f"keeper: cannot make a key at {keyfile}: its folder could not be synced "
+                          f"({err.strerror or err}); the key file was removed") from None
     return _signature.public_key(secret)
 
 

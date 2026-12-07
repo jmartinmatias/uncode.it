@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -211,5 +212,259 @@ func TestAWriterKilledAtAMomentNobodyChoseLeavesTheOldLogOrTheNew(t *testing.T) 
 			t.Fatalf("the child was not killed: %v", err)
 		}
 		held = afterKill(t, log, held, append([]int{len(held)}, tried...), acked, "")
+	}
+}
+
+// ---- a folder sync that fails (8 Dec 2026) ----
+// The rule (specs/level-neg2/STORAGE.md): a failure of the sync of a folder is an error and the
+// save does not return as done; only a system that cannot sync a folder at all (the sync answers
+// EINVAL, EBADF, ENOTSUP or EOPNOTSUPP) is passed in silence.
+
+// folderSyncAnswers makes the sync of a folder answer code until the test ends (only the calls
+// whose number, from 0, is in only, when given). The sync of a file is the real one. The count of
+// folder syncs asked is behind the pointer it gives back; calling stop puts the real sync back.
+func folderSyncAnswers(t *testing.T, code syscall.Errno, only ...int) (calls *int, stop func()) {
+	t.Helper()
+	real, n := syncFile, 0
+	syncFile = func(f *os.File) error {
+		if st, err := f.Stat(); err == nil && st.IsDir() {
+			at := n
+			n++
+			hit := len(only) == 0
+			for _, o := range only {
+				hit = hit || o == at
+			}
+			if hit {
+				return &os.PathError{Op: "sync", Path: f.Name(), Err: code}
+			}
+		}
+		return real(f)
+	}
+	stop = func() { syncFile = real }
+	t.Cleanup(stop)
+	return &n, stop
+}
+
+func inPlaceSaid(err error) bool {
+	return err != nil && isInPlace(err) && strings.Contains(err.Error(), "is in place") && strings.Contains(err.Error(), "not known to survive")
+}
+
+func whats(t *testing.T, log string) string {
+	t.Helper()
+	reqs, err := Requests(log, storageRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, q := range reqs {
+		out = append(out, q.What)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestAFolderSyncThatFailsIsAnErrorAndTheSaveIsInPlace(t *testing.T) {
+	for _, code := range []syscall.Errno{syscall.EIO, syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS, syscall.EACCES} {
+		log := fresh(t)
+		inbox := filepath.Join(filepath.Dir(log), "inbox")
+		if err := os.Mkdir(inbox, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Request(log, storageRules, "agent:a", "save-0", "notes", nil); err != nil {
+			t.Fatal(err)
+		}
+		_, stop := folderSyncAnswers(t, code)
+		_, err := Request(log, storageRules, "agent:a", "save-1", "notes", nil)
+		if !inPlaceSaid(err) || !strings.Contains(err.Error(), code.Error()) {
+			t.Fatalf("%v: a save: %v", code, err)
+		}
+		// in place: a reader sees the new log, whole; the lock is given back; nothing is left over
+		if got := whats(t, log); got != "save-0,save-1" || !Audit(log, storageRules).Ok || beside(t, log) != "inbox,log.json" {
+			t.Fatalf("%v: the log holds %s, beside it %s", code, got, beside(t, log))
+		}
+		if err := Init(log + ".second"); !inPlaceSaid(err) {
+			t.Fatalf("%v: a new log: %v", code, err)
+		}
+		if links, err := Load(log + ".second"); err != nil || len(links) != 0 {
+			t.Fatalf("%v: the new log is not in place: %v", code, err)
+		}
+		if _, err := Submit(inbox, "agent:a", "note", "notes", nil); !inPlaceSaid(err) {
+			t.Fatalf("%v: a slip: %v", code, err)
+		}
+		if entries, _ := os.ReadDir(inbox); len(entries) != 1 || len(Slips(inbox)) != 1 {
+			t.Fatalf("%v: the slip is not in place, alone", code)
+		}
+		stop()
+		if _, err := Request(log, storageRules, "agent:a", "save-2", "notes", nil); err != nil || whats(t, log) != "save-0,save-1,save-2" {
+			t.Fatalf("%v: the log does not go on: %v", code, err) // and the log goes on
+		}
+	}
+}
+
+func TestASystemThatCannotSyncAFolderIsPassedInSilence(t *testing.T) {
+	for _, code := range []syscall.Errno{syscall.EINVAL, syscall.EBADF, syscall.ENOTSUP, syscall.EOPNOTSUPP} {
+		dir := t.TempDir()
+		log, inbox := filepath.Join(dir, "log.json"), filepath.Join(dir, "inbox")
+		if err := os.Mkdir(inbox, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		calls, stop := folderSyncAnswers(t, code)
+		if err := Init(log); err != nil {
+			t.Fatalf("%v: %v", code, err)
+		}
+		if _, err := Request(log, storageRules, "agent:a", "save-0", "notes", nil); err != nil {
+			t.Fatalf("%v: %v", code, err)
+		}
+		if _, err := Submit(inbox, "agent:a", "note", "notes", nil); err != nil {
+			t.Fatalf("%v: %v", code, err)
+		}
+		report, err := Ingest(log, storageRules, inbox, nil)
+		stop()
+		if err != nil || len(report.Taken) != 1 || whats(t, log) != "save-0,note" {
+			t.Fatalf("%v: %v %+v", code, err, report)
+		}
+		if *calls != 4 { // the sync was asked for each time, and its answer was passed
+			t.Fatalf("%v: %d folder syncs", code, *calls)
+		}
+	}
+}
+
+// The slip's file is what the asker is answered with: it goes only after the save returned.
+func TestASlipIsNotRemovedWhenTheSaveThatTookItIsNotKnownToSurvive(t *testing.T) {
+	log := fresh(t)
+	inbox := filepath.Join(filepath.Dir(log), "inbox")
+	id, err := Submit(inbox, "agent:a", "note", "notes", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := folderSyncAnswers(t, syscall.EIO)
+	_, err = Ingest(log, storageRules, inbox, nil)
+	if got := Slips(inbox); !inPlaceSaid(err) || len(got) != 1 || got[0].ID != id {
+		t.Fatalf("%v %+v", err, got)
+	}
+	stop()
+	report, err := Ingest(log, storageRules, inbox, nil) // it is in the log, once
+	if err != nil || report.Known != 1 || len(report.Taken)+len(report.Refused)+len(report.Skipped) != 0 || len(Slips(inbox)) != 0 || whats(t, log) != "note" {
+		t.Fatalf("%v %+v", err, report)
+	}
+}
+
+func TestARefusedSlipStaysWhenItsNoteIsNotKnownToSurvive(t *testing.T) {
+	log := fresh(t)
+	inbox := filepath.Join(filepath.Dir(log), "inbox")
+	if _, err := Submit(inbox, "agent:a", "note", "notes", nil); err != nil {
+		t.Fatal(err)
+	}
+	no := func(Slip) string { return "not today" }
+	_, stop := folderSyncAnswers(t, syscall.EIO)
+	report, err := Ingest(log, storageRules, inbox, no)
+	if err != nil || len(report.Refused) != 0 || len(report.Skipped) != 1 || len(Slips(inbox)) != 1 ||
+		!strings.Contains(report.Skipped[0].Reason, "is in place") || !strings.Contains(report.Skipped[0].Reason, "not today") {
+		t.Fatalf("%v %+v", err, report)
+	}
+	stop()
+	report, err = Ingest(log, storageRules, inbox, no)
+	if err != nil || len(report.Refused) != 1 || len(report.Skipped) != 0 || len(Slips(inbox)) != 0 {
+		t.Fatalf("%v %+v", err, report)
+	}
+}
+
+// At most once: with "start" not known to be on disk, a power cut could bring "allowed" back, and
+// the effect would run a second time.
+func TestAnEffectIsNotRunWhenItsStartIsNotKnownToSurvive(t *testing.T) {
+	log, ran := fresh(t), 0
+	effect := func(gate.RequestInfo) (any, error) { ran++; return "sent", nil }
+	rid, err := Request(log, storageRules, "agent:a", "write a note", "notes", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := folderSyncAnswers(t, syscall.EIO)
+	_, err = Act(log, storageRules, rid, effect)
+	stop()
+	if !inPlaceSaid(err) || !strings.Contains(err.Error(), "The effect was not run") || ran != 0 {
+		t.Fatalf("ran %d: %v", ran, err)
+	}
+	if q, err := Find(log, storageRules, rid); err != nil || q.Status != gate.Started || beside(t, log) != "log.json" { // the marker of the run is gone
+		t.Fatalf("%v %v %s", err, q.Status, beside(t, log))
+	}
+	if _, err := Act(log, storageRules, rid, effect); err == nil || !strings.Contains(err.Error(), "will not be run again") || ran != 0 {
+		t.Fatalf("ran %d: %v", ran, err)
+	}
+}
+
+func TestAnOutcomeThatIsNotKnownToSurviveIsSaidSo(t *testing.T) {
+	log, ran := fresh(t), 0
+	rid, err := Request(log, storageRules, "agent:a", "write a note", "notes", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := folderSyncAnswers(t, syscall.EIO, 1) // the save of "start" holds, the save of the outcome does not
+	_, err = Act(log, storageRules, rid, func(gate.RequestInfo) (any, error) { ran++; return "sent", nil })
+	stop()
+	if !inPlaceSaid(err) || !strings.Contains(err.Error(), "the effect ran and its outcome is in the log") || strings.Contains(err.Error(), "not recorded") || ran != 1 {
+		t.Fatalf("ran %d: %v", ran, err)
+	}
+	if q, err := Find(log, storageRules, rid); err != nil || q.Status != gate.Done || beside(t, log) != "log.json" {
+		t.Fatalf("%v %v", err, q.Status)
+	}
+}
+
+// ---- a new inbox (8 Dec 2026) ----
+// Until then Submit made a missing inbox and did not sync the folder above it: a power cut could
+// take a first slip together with its inbox.
+func TestSubmitSyncsTheFolderAboveEachFolderItMakesBeforeItWritesTheSlip(t *testing.T) {
+	dir := t.TempDir()
+	inbox := filepath.Join(dir, "a", "b", "inbox")
+	folders := []string{dir, filepath.Join(dir, "a"), filepath.Join(dir, "a", "b"), inbox}
+	var synced []string
+	real := syncFile
+	syncFile = func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if st.IsDir() {
+			for _, name := range folders {
+				if other, err := os.Stat(name); err == nil && os.SameFile(st, other) {
+					synced = append(synced, "."+strings.TrimPrefix(name, dir))
+				}
+			}
+		} else {
+			entries, _ := os.ReadDir(inbox)
+			synced = append(synced, fmt.Sprintf("file %d", len(entries))) // how many names the inbox holds when the slip is synced
+		}
+		return real(f)
+	}
+	defer func() { syncFile = real }()
+	if _, err := Submit(inbox, "agent:a", "note", "notes", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(synced, ","); got != ".,./a,./a/b,file 1,./a/b/inbox" {
+		t.Fatalf("a new inbox: synced %s", got)
+	}
+	synced = nil
+	if _, err := Submit(inbox, "agent:a", "another", "notes", nil); err != nil { // the inbox is there: nothing above it is synced
+		t.Fatal(err)
+	}
+	if got := strings.Join(synced, ","); got != "file 2,./a/b/inbox" || len(Slips(inbox)) != 2 {
+		t.Fatalf("an inbox that is there: synced %s", got)
+	}
+}
+
+func TestWhenTheFolderAboveANewInboxCannotBeSyncedSubmitSaysSoAndWritesNoSlip(t *testing.T) {
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	_, stop := folderSyncAnswers(t, syscall.EIO)
+	_, err := Submit(inbox, "agent:a", "note", "notes", nil)
+	stop()
+	if entries, _ := os.ReadDir(inbox); !inPlaceSaid(err) || !strings.Contains(err.Error(), "the new folder") || len(entries) != 0 {
+		t.Fatalf("%v, %d names in the inbox", err, len(entries))
+	}
+	if err := os.Remove(inbox); err != nil {
+		t.Fatal(err)
+	}
+	calls, stop := folderSyncAnswers(t, syscall.EINVAL) // a system that cannot sync a folder: silence
+	_, err = Submit(inbox, "agent:a", "note", "notes", nil)
+	stop()
+	if err != nil || *calls != 2 || len(Slips(inbox)) != 1 {
+		t.Fatalf("%v, %d folder syncs", err, *calls)
 	}
 }

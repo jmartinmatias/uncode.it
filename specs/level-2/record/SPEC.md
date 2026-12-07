@@ -20,7 +20,7 @@ Where:
   who, what, rule: text, not empty            (who acted, what they did, the id of the rule that allowed it)
   every text in a record, the keys and texts inside detail included, is valid Unicode
   when: UTC time as text, "2026-11-22T10:00:00Z"   (20 characters, this shape only)
-  detail: any value level 0 hash accepts; nothing when not given
+  detail: any value level 0 hash accepts, nested at most 198 lists and objects deep; nothing when not given
   log: a level 1 chain whose entries are records
 ```
 
@@ -64,6 +64,24 @@ Where:
   different texts seal alike, so one could be put in place of the other and `check` said ok; and
   Go's JSON reader rewrites such text, so one log got two verdicts.) A log written before this rule
   that holds such a record now fails `check` at that entry with "not a record".
+
+- **Detail nested deeper than 198 lists and objects is refused when a record is made**
+  (`MAX_DETAIL_DEPTH`; depth as the level 0 brick `valid-text` counts it: a text under 198 lists is
+  198 deep, an empty list under 198 lists is 199). `make` gives "record: detail nested deeper than
+  198 lists and objects cannot be recorded"; this is said before the text is looked at, so detail
+  that is both too deep and holds text that is not valid gets this error. `is_record` says false
+  for such a value, so `add` refuses it ("record: not a record"), `check` reports it, and `by` and
+  `receipt` do not count it. Detail that holds itself is too deep. 198 is the 200 of `valid-text`
+  and `hash` less two: a record is sealed as a list of the seal before it and the record, and the
+  record is an object that holds its detail (`valid_text_wrapped_twice_fits`). So a record that is
+  accepted can always be sealed, checked and searched, in every language. (Chosen 7 Dec 2026. Until
+  then Go looked 1000 levels down and accepted text that is not valid below that, where TypeScript
+  refused it; Python stopped with a bare RecursionError on valid detail about 490 lists deep; and
+  in Go detail that holds itself passed `Make`, and `Add` then ended the process with a stack
+  overflow. Within the limit the check of the text is complete: `valid_text_value_checked_exact_within`,
+  `valid_text_value_checked_cannot_miss`. `scripts/record_diff.py` runs the five languages on
+  records with detail 197 to 1001 deep.) The keeper (level 4) is stricter and was already: it takes
+  a caller's data up to 100 deep.
 
 ## What it does not do
 - **It does not read the clock.** The caller passes `when`, taken from the level −1 clock. This

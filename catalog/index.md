@@ -93,12 +93,12 @@ One line for each brick, in the order of its number. The number is the order of 
 | 087 | [mirror](bricks/087-mirror.md) | 10 | Reflection | 2026-03-19 | 35 | 6 | yes | 18 |
 | 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 21 |
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | no | 0 |
-| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 3 |
+| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 6 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 0 |
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 1 |
-| 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 6 |
+| 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 10 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 22 | 6 | yes | 2 |
-| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 29 | 6 | yes | 23 |
+| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 29 | 6 | yes | 28 |
 | 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 5 | 6 | yes | 1 |
 | 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 25 | 6 | yes | 3 |
-| 098 | [valid-text](bricks/098-valid-text.md) | 0 | Audit trail | 2026-12-07 | 25 | 6 | yes | 0 |
+| 098 | [valid-text](bricks/098-valid-text.md) | 0 | Audit trail | 2026-12-07 | 36 | 6 | yes | 3 |

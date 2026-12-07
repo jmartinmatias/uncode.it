@@ -137,6 +137,37 @@ pub fn moments<C: Clone>(s: Disk<C>, ops: &[Op<C>], done: bool) -> Vec<Disk<C>> 
     out
 }
 
+/// A folder made a moment ago (8 Dec 2026): the disk inside it, and whether the folder above it
+/// holds its name on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewFolder<C> {
+    pub inner: Disk<C>,
+    pub linked: bool,
+}
+
+/// Sync the folder above: the disk now holds the name of the new folder. The system may also do
+/// this on its own at any moment.
+pub fn sync_above<C>(mut n: NewFolder<C>) -> NewFolder<C> {
+    n.linked = true;
+    n
+}
+
+/// A crash and the restart after it. When the disk does not hold the name of the new folder, the
+/// folder is gone with all that was in it.
+pub fn crash_new<C: Clone>(n: &NewFolder<C>) -> Option<Disk<C>> {
+    if n.linked {
+        Some(crash(&n.inner))
+    } else {
+        None
+    }
+}
+
+/// What a program reads at the name inside the new folder after the restart: nothing when the
+/// folder is gone.
+pub fn read_new<C: Clone>(o: &Option<Disk<C>>) -> Option<Data<C>> {
+    o.as_ref().and_then(read)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +228,38 @@ mod tests {
         assert!(after_crash(&[Op::Write(B), Op::SyncTemp, Op::SyncDir, Op::Rename], true).contains(&old));
         // storage_old_or_new_without_sync_dir: that step is not needed for "old or new"
         assert!(after_crash(&no_sync, false).iter().all(|r| *r == old || *r == new));
+    }
+
+    #[test]
+    fn a_save_whose_folder_sync_failed_is_in_place_and_not_known_to_survive() {
+        let (old, new) = (Some(Data::Whole(A)), Some(Data::Whole(B)));
+        let unsynced = [Op::Write(B), Op::SyncTemp, Op::Rename];
+        let left = moments(clean(A), &unsynced, true);
+        assert_eq!(left.len(), 16); // the folder written by the system or not, before each step and after the last
+        for t in &left {
+            // storage_failed_sync_dir_in_place: a reader sees the new content; a crash leaves old or new
+            assert_eq!(read(t), new);
+            let after = read(&crash(t));
+            assert!(after == old || after == new);
+            // storage_later_sync_dir_completes: a later sync of the folder that succeeds completes the save
+            let u = sync_dir(t.clone());
+            assert!(read(&u) == new && read(&crash(&u)) == new && u.dir == u.disk && u.dir.temp.is_none());
+        }
+        assert!(left.iter().any(|t| read(&crash(t)) == old) && left.iter().any(|t| read(&crash(t)) == new));
+    }
+
+    #[test]
+    fn a_save_into_a_new_folder_needs_the_folder_above_synced() {
+        for t in moments(clean(A), &save(B), true) {
+            let made = NewFolder { inner: t, linked: false };
+            // storage_new_folder_needs_sync_above: the save returned, and a crash leaves nothing at all
+            assert_eq!(read(&made.inner), Some(Data::Whole(B)));
+            assert_eq!(read_new(&crash_new(&made)), None);
+            // storage_new_folder_synced_above, storage_new_folder_saved_survives
+            let synced = sync_above(made.clone());
+            assert_eq!(crash_new(&synced), Some(crash(&made.inner)));
+            assert_eq!(read_new(&crash_new(&synced)), Some(Data::Whole(B)));
+        }
     }
 
     #[test]

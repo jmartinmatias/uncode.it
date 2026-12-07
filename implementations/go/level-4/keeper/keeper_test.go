@@ -1316,7 +1316,8 @@ func TestTheFolderIsSyncedAfterARenameAndSlipsAndNotesAreSynced(t *testing.T) {
 	next()
 	Init(p + ".second")
 	next()
-	if got := strings.Join(seen, " | "); got != "file,folder | file,folder | file,folder,file,folder | file,folder" {
+	// (8 Dec 2026: the inbox is new, so the folder above it is synced first.)
+	if got := strings.Join(seen, " | "); got != "file,folder | folder,file,folder | file,folder,file,folder | file,folder" {
 		t.Fatalf("synced: %s", got)
 	}
 }
