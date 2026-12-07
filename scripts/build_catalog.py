@@ -131,7 +131,6 @@ def proved(library):
     for sec in library["bricks"]:
         if sec["id"].startswith("L-"):
             continue
-        level = sec["id"].split("/")[0][1:]
         names = [n.strip() for n in re.split(r",| and ", sec["title"]) if n.strip()]
         rules = [(d["name"], d["says"]) for d in sec["decls"] if d["kind"] == "theorem" and d["says"]]
         count = sum(1 for d in sec["decls"] if d["kind"] == "theorem")
