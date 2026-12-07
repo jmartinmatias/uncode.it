@@ -6,9 +6,9 @@ package record
 import (
 	"errors"
 	"regexp"
-	"unicode/utf8"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 )
 
@@ -57,28 +57,10 @@ func IsWhen(s string) bool { return whenShape.MatchString(s) }
 // value), text that is not valid UTF-8. (6 Dec 2026: such text was let in. Level 0 hash reads every
 // byte that is not UTF-8 as U+FFFD, so two different texts sealed alike and one could be swapped
 // for the other unseen, and Go's JSON writer rewrites it, so one log got two verdicts. hash keeps
-// that rule to go on checking old logs; a new record may not hold such text.)
-func validUnicode(v any, depth int) bool {
-	if depth > 1000 { // a value that holds itself: hash is the one to refuse it
-		return true
-	}
-	switch x := v.(type) {
-	case string:
-		return utf8.ValidString(x)
-	case []any:
-		for _, item := range x {
-			if !validUnicode(item, depth+1) {
-				return false
-			}
-		}
-	case map[string]any:
-		for k, item := range x {
-			if !utf8.ValidString(k) || !validUnicode(item, depth+1) {
-				return false
-			}
-		}
-	}
-	return true
+// that rule to go on checking old logs; a new record may not hold such text. 7 Dec 2026: the check
+// is the level 0 brick valid-text, which looks 1000 levels down, as this did.)
+func validUnicode(v any) bool {
+	return validtext.ValidValue(v)
 }
 
 // hasShape reports whether the four texts are there and the time has its one shape.
@@ -89,8 +71,8 @@ func (r Record) hasShape() bool {
 // Valid reports whether the record is well formed: the four texts are there, the time has its one
 // shape, and no text in it, Detail included, is anything but valid UTF-8.
 func (r Record) Valid() bool {
-	return r.hasShape() && utf8.ValidString(r.Who) && utf8.ValidString(r.What) && utf8.ValidString(r.Rule) &&
-		validUnicode(r.Detail, 0)
+	return r.hasShape() && validtext.Valid(r.Who) && validtext.Valid(r.What) && validtext.Valid(r.Rule) &&
+		validUnicode(r.Detail)
 }
 
 // Value is the record as plain data: the form that is hashed and stored in the chain.

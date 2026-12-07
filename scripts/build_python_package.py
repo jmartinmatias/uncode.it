@@ -94,8 +94,15 @@ def bricks():
     for level in LEVELS:
         specs = os.path.join(ROOT, "specs", f"level-{level}")
         for name in sorted(os.listdir(specs)):
-            if os.path.isdir(os.path.join(specs, name)) and os.path.isfile(os.path.join(SRC, f"level-{level}", name, "__init__.py")):
-                out.append((level, name))
+            if not os.path.isdir(os.path.join(specs, name)):
+                continue
+            # A Python folder cannot have a dash in its name: the spec `valid-text` is the folder
+            # `valid_text`. Until 7 Dec 2026 only folders named as the spec were packed, so `is-type`
+            # was left out of the package, and `valid-text`, which hash needs, would have been.
+            for folder in (name, name.replace("-", "_")):
+                if os.path.isfile(os.path.join(SRC, f"level-{level}", folder, "__init__.py")):
+                    out.append((level, folder))
+                    break
     names = [module_name(n) for _, n in out]
     clash = sorted({n for n in names if names.count(n) > 1})
     if clash:

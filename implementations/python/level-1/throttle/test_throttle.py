@@ -160,10 +160,14 @@ class TestProvedRules:
             t = throttle(lambda: stamps.append(time.monotonic()), interval_ms=30, **options)
             for i in range(40):
                 t()
-                if i % 7 == 0:
+                # Changed 7 Dec 2026: a cancel every 7 calls came about 28 ms apart, inside the 30 ms
+                # interval, so with leading off every waiting call could be cancelled before it fired
+                # and the test then saw one firing (it failed so on a busy machine). Every 13 calls
+                # leaves room for a firing between two cancels.
+                if i % 13 == 0:
                     t.cancel()
                 time.sleep(0.004)
-            time.sleep(0.05)
+            _eventually(lambda: len(stamps) >= 2)
             assert len(stamps) >= 2
             # No slack: the stamps are taken inside the function, and the interval is counted from
             # the moment the function comes back, so two stamps cannot be closer than the interval.

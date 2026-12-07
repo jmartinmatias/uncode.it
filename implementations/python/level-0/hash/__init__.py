@@ -6,11 +6,19 @@ language. It is SHA-256 over a canonical encoding of the value (specs/level-0/ha
 """
 
 import hashlib
+import importlib.util
 import math
+import os
 import struct
 from typing import Any
 
 __all__ = ["hash_value", "canonical"]
+
+_spec = importlib.util.spec_from_file_location(
+    "uncode_level0_valid_text_for_hash",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "valid_text", "__init__.py"))
+_valid_text = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_valid_text)
 
 
 def _number(x: Any) -> bytes:
@@ -29,11 +37,9 @@ def _utf8(text: str) -> bytes:
     """UTF-8 of the text, with each lone surrogate (a JSON escape such as "\\ud800" gives one) taken as
     U+FFFD. TypeScript and Go already did so (Go's JSON reader replaces it before any code sees it);
     until 29 Nov 2026 Python refused such text, so one log got two verdicts. A pair of surrogates
-    is the one character it stands for, as in TypeScript."""
-    try:
-        return text.encode("utf-8")
-    except UnicodeEncodeError:
-        return text.encode("utf-16-be", "surrogatepass").decode("utf-16-be", "replace").encode("utf-8")
+    is the one character it stands for, as in TypeScript. (7 Dec 2026: the repair is the level 0
+    brick valid-text, which hash, record and the keeper now share.)"""
+    return _valid_text.repaired(text).encode("utf-8")
 
 
 def canonical(value: Any) -> bytes:

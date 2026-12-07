@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-159 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+161 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -166,3 +166,5 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 639 | narrative | TypeScript | The progress of an arc rose with every call, by a step that depended on unrelated events. It is removed, with the scope drift built on it and the status `drifted`, which was never set. | Spec silent. |
 | 641 | narrative | TypeScript | Ids came from counters shared by all narratives. They are `arc-N` and `rpt-N` in each narrative, never used twice, also after `destroy`; an empty origin, destination or trajectory is refused. | Spec silent. |
 | 642 | narrative | Python | In the new code a whole-number time too large for a float raised OverflowError. It is taken as a time. | Spec silent. |
+| 646 | auth-system | Go | A failed read of the random source was not looked at when a session id was made, so the id was then sixteen zero bytes, the same for every session, and anyone could name it. The read is now checked and the system stops with an error when there is no randomness, as it already did for the secret. | Spec silent; the rule is now in the spec: a session id is at least 128 bits from the secure source. |
+| 647 | auth-system | Python | A session id was `uuid4`: 122 random bits, random in CPython today but not promised to come from the secure source. It is now `secrets.token_hex(16)`, 128 bits from the secure source. No fault could be shown on today's Python; the rule had no guarantee. | Spec silent; the rule is now in the spec. |

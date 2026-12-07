@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 813 definitions and 1339 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 853 definitions and 1388 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -143,9 +143,98 @@ Theorems:
 - `compare_is_total_order`: compare is a total order: it answers for every pair, is reflexive, consistent and transitive, and calls two things equal exactly when equals does.
 - Without a sentence (the name says it, or it is a helper step): `deepEquals_agrees_with_equals`, `cmpInt_answers`, `compare_reflexive`
 
-## Level 0: the 19 smallest bricks
+## Level −2: storage and a crash
 
-`import Uncode.Level0`, namespace `Uncode.L0`. 46 definitions, 97 theorems.
+`import Uncode.LevelNeg2`, namespace `Uncode.LNeg2`. 24 definitions, 24 theorems.
+
+
+### opening definitions
+
+
+Definitions:
+
+- `StData`: What a file holds: a whole content, or anything at all (cut, mixed, empty).
+- `StFile`: A file: what a running program reads, and what survives a crash.
+- `StDir`: A folder: which file stands at the name, which file is the temporary file of the save in progress, and the temporary files left by saves that died.
+- `StDisk`: The disk: every file made so far, the folder as programs see it, the folder as the disk holds it.
+- `StOp`: One step of a program.
+- `stWrite`: Write the new content to a new temporary file.
+- `stSyncFile`: Sync one file: what a program reads from it is now what survives.
+- `stSyncTemp`: Sync the temporary file.
+- `stRename`: Rename the temporary file over the named file: one change of the folder as programs see it.
+- `stSyncDir`: Sync the folder: the disk now holds the folder as programs see it.
+- `stWriteNamed`: Write over the named file in place.
+- `stStep`
+- `stSave`: The save, as the keeper does it.
+- `stCrash`: A crash and the restart after it: every file holds what was on disk, the folder is the one on disk, and a temporary file that was in it is now a leftover.
+- `stSweep`: Remove the leftovers.
+- `stRead`: What a program reads at the name.
+- `StMid`: `StMid s ops t`: while a program runs `ops` from `s`, `t` is a state a crash may find.
+- `StDone`: `StDone s ops t`: the program has run all of `ops` from `s` and returned; `t` is a state it may have left.
+- `StHolds`: The named file holds `x`, read and on disk, and no save is in progress.
+- `StKept`: The disk holds `x` at the name: what a crash now would leave there.
+- `stClean`: A disk with one file, holding `a` at the name, and nothing else.
+
+### What a crash leaves
+
+
+Theorems:
+
+- `storage_crash_restores`: What the disk holds at the name is what the restart finds there, with no save in progress.
+- `storage_holds_reads`: A program reads `x` at the name.
+- `storage_crash_keeps`: A crash when nothing is in progress changes nothing at the name.
+- Without a sentence (the name says it, or it is a helper step): `storage_holds_kept`
+
+### The save, phase by phase
+
+
+Definitions:
+
+- `StTemp`: After the write, before the rename: the old file stands at the name, read and on disk; the temporary file holds the new content for readers, and on disk too once it is synced.
+- `StRenamed`: After the rename, before the folder is known to be on disk: readers see the new file; the disk holds the old name or the new one, and both files are whole on disk.
+- `StInv`: Where the save is, by the steps still to run.
+
+Theorems:
+
+- `storage_inv_kept`: In every phase the disk holds the old content or the new content at the name.
+- Without a sentence (the name says it, or it is a helper step): `storage_inv_flush`, `storage_inv_step`, `storage_mid_inv`, `storage_done_inv`
+
+### The two properties the keeper relies on
+
+
+Theorems:
+
+- `storage_crash_settled`: Old or new, as states: after a crash at any moment of a save, the restart finds the named file holding the old content or the new content, whole, with no save in progress.
+- `storage_crash_old_or_new`: Old or new, as a reader sees it: after a crash at any moment of a save, the named file reads as the old content or as the new content.
+- `storage_saved_holds`: A save that has returned left the new content at the name, read and on disk.
+- `storage_saved_survives`: Once the save has returned, a crash leaves the new content.
+- `storage_mid_prefix`: A crash moment of a shorter program is a crash moment of any program that begins with it.
+
+### Each step is needed
+
+
+Theorems:
+
+- `storage_needs_temp`: Without the temporary file (the new content written over the named file itself): a crash after the write finds the named file holding anything.
+- `storage_needs_sync_temp`: Without the sync of the temporary file: the save returns, and a crash after it finds the named file holding anything.
+- `storage_needs_sync_before_rename`: With the rename before the sync of the temporary file: when the system writes the folder on its own between the two, a crash there finds the named file holding anything.
+- `storage_needs_rename`: Without the rename: the save returns and the named file still holds the old content, with or without a crash.
+- `storage_needs_sync_dir`: Without the sync of the folder: the save returns, a reader sees the new content, and a crash after it brings the old content back.
+- `storage_needs_rename_before_sync_dir`: With the sync of the folder before the rename: the same loss.
+- `storage_old_or_new_without_sync_dir`: The sync of the folder is not needed for "old or new": without it, a crash at any moment still leaves the old content or the new content.
+
+### Leftover temporary files
+
+
+Theorems:
+
+- `storage_crash_can_leave_temp`: A crash before the rename can leave the temporary file in the folder: here the system wrote the folder on its own after the write.
+- `storage_leftover_inert`: Leftovers change nothing at the name: with any leftovers in the folder, removed or not, the named file reads the same and the disk holds the same there.
+- `storage_step_leaves_others`: No step of a save touches a file that is not its own temporary file: a file at place `k` that is neither the named file nor the temporary file is the same after any step.
+
+## Level 0: the 20 smallest bricks
+
+`import Uncode.Level0`, namespace `Uncode.L0`. 62 definitions, 122 theorems.
 
 
 ### identity
@@ -358,6 +447,50 @@ Definitions:
 Theorems:
 
 - Without a sentence (the name says it, or it is a helper step): `compareBy_uses_key`, `reverse_reverse`, `reverse_swaps`
+
+### valid-text: text that is, or is not, valid Unicode
+
+
+Definitions:
+
+- `vtSur`: A surrogate: a code point from D800 to DFFF.
+- `vtHi`: A high surrogate, the first half of a pair.
+- `vtLo`: A low surrogate, the second half of a pair.
+- `vtJoin`: The character a pair stands for.
+- `vtFix`: A surrogate that is left alone is read as U+FFFD.
+- `vtValid`: Valid text holds no surrogate.
+- `vtRepaired`: The text with every high surrogate that is followed by a low one joined with it into the character the pair stands for, and every other surrogate read as U+FFFD.
+- `vtUtf8`: The UTF-8 bytes of one code point.
+- `vtEncoded`: The bytes a text is hashed and stored as: the UTF-8 of the repaired text.
+- `VtValue`: A JSON-like value, as far as text goes: a text, something that holds no text, a list, or an object given as its keys and its values.
+- `vtValueValid`: Every text of the value, keys included, is valid.
+- `vtAllValid`
+- `vtTexts`: Every text of the value, keys included.
+- `vtAllTexts`
+- `vtValueValidTo`: The same check that stops looking below a given depth, as Go's does (1000 there): what lies deeper is taken as valid.
+- `vtAllValidTo`
+
+Theorems:
+
+- `valid_text_repaired_is_valid`: Repaired text is valid.
+- `valid_text_repaired_of_valid`: Repairing valid text changes nothing.
+- `valid_text_repaired_twice`: Repairing twice is repairing once.
+- `valid_text_valid_iff_unchanged`: A text is valid exactly when repairing it changes nothing.
+- `valid_text_repaired_not_longer`: Repairing never makes a text longer (a joined pair makes it shorter).
+- `valid_text_valid_append`: Two valid texts side by side are valid, and a valid text cut in two gives two valid texts.
+- `valid_text_repair_is_not_piecewise`: Repair is of the whole text, not of its pieces: a pair cut in two is two U+FFFD, the pair in one piece is one character.
+- `valid_text_repair_collides`: Two different texts can repair to the same text, and then they have the same bytes.
+- `valid_text_encoded_of_repaired`: The bytes of a text are the bytes of its repair: hash cannot tell a text from its repair.
+- `valid_text_invalid_has_a_twin`: Every text that is not valid has a twin: another text, its repair, with the same bytes.
+- `valid_text_valid_never_collide`: Two valid texts that repair alike are the same text: valid keys never collide.
+- `valid_text_utf8_one_to_one`: The UTF-8 of a code point, with anything after it, gives back the code point and the rest: no code point's bytes are the start of another's.
+- `valid_text_same_bytes_same_text`: Two valid texts with the same bytes are the same text.
+- `valid_text_join_range`: A pair stands for a character outside the sixteen-bit range, never a surrogate.
+- `valid_text_join_one_to_one`: Two different pairs stand for two different characters.
+- `valid_text_value_valid_iff`: A value is valid exactly when every text in it, keys included, is valid.
+- `valid_text_value_limit_accepts_valid`: The check with a depth limit never refuses a value that is valid.
+- `valid_text_value_limit_can_miss`: A check with a depth limit can let text through that is not valid, when it lies deeper than the limit: here limit 1, and a lone surrogate two lists down.
+- Without a sentence (the name says it, or it is a helper step): `vtFix_not_sur`, `vtJoin_not_sur`, `vtHi_sur`, `vtUtf8_not_empty`, `vtFlatUtf8_one_to_one`, `vtAllValid_iff`, `vtAllValidTo_of_valid`
 
 ## Level 1: 22 of 23 bricks
 

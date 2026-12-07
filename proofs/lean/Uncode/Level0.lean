@@ -404,4 +404,263 @@ theorem compareBy_uses_key (cmp : β → β → Int) (key : α → β) (a b : α
 theorem reverse_reverse (cmp : α → α → Int) : reverseCompare (reverseCompare cmp) = cmp := rfl
 theorem reverse_swaps (cmp : α → α → Int) (a b : α) : reverseCompare cmp a b = cmp b a := rfl
 
+/-! ## valid-text: text that is, or is not, valid Unicode
+
+A text is a list of code points, given as numbers. A code point from D800 to DFFF is a surrogate:
+half of a pair, not a character. Python and lunna text is exactly such a list. TypeScript text is
+the same list with one difference of form: a high surrogate followed by a low one cannot be held
+apart from the character the pair stands for, so such a text is already joined there. Go and Rust
+text is bytes; their rule (one U+FFFD for each byte that is not part of valid UTF-8) is tested in
+those languages and is not modelled here. `scripts/valid_text_diff.py` runs these definitions next
+to the five languages. -/
+
+/-- A surrogate: a code point from D800 to DFFF. -/
+def vtSur (c : Nat) : Bool := 0xD800 ≤ c && c ≤ 0xDFFF
+/-- A high surrogate, the first half of a pair. -/
+def vtHi (c : Nat) : Bool := 0xD800 ≤ c && c ≤ 0xDBFF
+/-- A low surrogate, the second half of a pair. -/
+def vtLo (c : Nat) : Bool := 0xDC00 ≤ c && c ≤ 0xDFFF
+/-- The character a pair stands for. -/
+def vtJoin (h l : Nat) : Nat := 0x10000 + (h - 0xD800) * 0x400 + (l - 0xDC00)
+/-- A surrogate that is left alone is read as U+FFFD. -/
+def vtFix (c : Nat) : Nat := if vtSur c then 0xFFFD else c
+
+/-- Valid text holds no surrogate. -/
+def vtValid (t : List Nat) : Bool := t.all (fun c => !vtSur c)
+
+/-- The text with every high surrogate that is followed by a low one joined with it into the
+    character the pair stands for, and every other surrogate read as U+FFFD. -/
+def vtRepaired : List Nat → List Nat
+  | [] => []
+  | [c] => [vtFix c]
+  | h :: l :: rest => if vtHi h && vtLo l then vtJoin h l :: vtRepaired rest else vtFix h :: vtRepaired (l :: rest)
+
+/-- The UTF-8 bytes of one code point. -/
+def vtUtf8 (c : Nat) : List Nat :=
+  if c < 0x80 then [c]
+  else if c < 0x800 then [0xC0 + c / 64, 0x80 + c % 64]
+  else if c < 0x10000 then [0xE0 + c / 4096, 0x80 + c / 64 % 64, 0x80 + c % 64]
+  else [0xF0 + c / 262144, 0x80 + c / 4096 % 64, 0x80 + c / 64 % 64, 0x80 + c % 64]
+
+/-- The bytes a text is hashed and stored as: the UTF-8 of the repaired text. -/
+def vtEncoded (t : List Nat) : List Nat := (vtRepaired t).flatMap vtUtf8
+
+theorem vtFix_not_sur (c : Nat) : vtSur (vtFix c) = false := by
+  unfold vtFix; split <;> simp_all [vtSur]
+theorem vtJoin_not_sur (h l : Nat) : vtSur (vtJoin h l) = false := by
+  have : ¬ vtJoin h l ≤ 0xDFFF := by unfold vtJoin; omega
+  simp [vtSur, this]
+theorem vtHi_sur {c : Nat} (h : vtHi c = true) : vtSur c = true := by
+  simp [vtHi, vtSur] at *; omega
+
+/-- Repaired text is valid. -/
+theorem valid_text_repaired_is_valid (t : List Nat) : vtValid (vtRepaired t) = true := by
+  fun_induction vtRepaired t <;> simp_all [vtValid, vtFix_not_sur, vtJoin_not_sur]
+
+/-- Repairing valid text changes nothing. -/
+theorem valid_text_repaired_of_valid (t : List Nat) (h : vtValid t = true) : vtRepaired t = t := by
+  fun_induction vtRepaired t with
+  | case1 => rfl
+  | case2 c => simp_all [vtValid, vtFix]
+  | case3 c l rest hp ih =>
+    have := vtHi_sur (c := c) (by simp_all)
+    simp_all [vtValid]
+  | case4 c l rest hp ih =>
+    simp_all [vtValid, vtFix]
+
+/-- Repairing twice is repairing once. -/
+theorem valid_text_repaired_twice (t : List Nat) : vtRepaired (vtRepaired t) = vtRepaired t :=
+  valid_text_repaired_of_valid _ (valid_text_repaired_is_valid t)
+
+/-- A text is valid exactly when repairing it changes nothing. -/
+theorem valid_text_valid_iff_unchanged (t : List Nat) : vtValid t = true ↔ vtRepaired t = t :=
+  ⟨valid_text_repaired_of_valid t, fun h => h ▸ valid_text_repaired_is_valid t⟩
+
+/-- Repairing never makes a text longer (a joined pair makes it shorter). -/
+theorem valid_text_repaired_not_longer (t : List Nat) : (vtRepaired t).length ≤ t.length := by
+  fun_induction vtRepaired t <;> simp_all <;> omega
+
+/-- Two valid texts side by side are valid, and a valid text cut in two gives two valid texts. -/
+theorem valid_text_valid_append (a b : List Nat) : vtValid (a ++ b) = (vtValid a && vtValid b) := by
+  simp [vtValid]
+
+/-- Repair is of the whole text, not of its pieces: a pair cut in two is two U+FFFD, the pair in
+    one piece is one character. -/
+theorem valid_text_repair_is_not_piecewise :
+    vtRepaired ([0xD83D] ++ [0xDE00]) ≠ vtRepaired [0xD83D] ++ vtRepaired [0xDE00] := by decide
+
+/-- Two different texts can repair to the same text, and then they have the same bytes. That is
+    why hash refuses an object with two keys that repair alike, and why record refuses text that
+    is not valid. -/
+theorem valid_text_repair_collides :
+    ∃ a b : List Nat, a ≠ b ∧ vtRepaired a = vtRepaired b ∧ vtEncoded a = vtEncoded b :=
+  ⟨[0xD800], [0xDC00], by decide, by decide, by decide⟩
+
+/-- The bytes of a text are the bytes of its repair: hash cannot tell a text from its repair. -/
+theorem valid_text_encoded_of_repaired (t : List Nat) : vtEncoded (vtRepaired t) = vtEncoded t := by
+  simp [vtEncoded, valid_text_repaired_twice]
+
+/-- Every text that is not valid has a twin: another text, its repair, with the same bytes. -/
+theorem valid_text_invalid_has_a_twin (t : List Nat) (h : vtValid t = false) :
+    vtRepaired t ≠ t ∧ vtEncoded (vtRepaired t) = vtEncoded t := by
+  refine ⟨fun e => ?_, valid_text_encoded_of_repaired t⟩
+  have := (valid_text_valid_iff_unchanged t).mpr e
+  simp_all
+
+/-- Two valid texts that repair alike are the same text: valid keys never collide. -/
+theorem valid_text_valid_never_collide (a b : List Nat) (ha : vtValid a = true) (hb : vtValid b = true)
+    (h : vtRepaired a = vtRepaired b) : a = b := by
+  rw [valid_text_repaired_of_valid a ha, valid_text_repaired_of_valid b hb] at h; exact h
+
+/-- The UTF-8 of a code point, with anything after it, gives back the code point and the rest:
+    no code point's bytes are the start of another's. -/
+theorem valid_text_utf8_one_to_one (x y : Nat) (r s : List Nat) (h : vtUtf8 x ++ r = vtUtf8 y ++ s) :
+    x = y ∧ r = s := by
+  unfold vtUtf8 at h
+  split at h <;> split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+    simp only [List.cons_append, List.nil_append, List.cons.injEq] at h <;> refine ⟨by omega, ?_⟩ <;>
+    first
+      | omega
+      | exact h.2
+      | exact h.2.2
+      | exact h.2.2.2
+      | exact h.2.2.2.2
+
+theorem vtUtf8_not_empty (c : Nat) : vtUtf8 c ≠ [] := by
+  unfold vtUtf8; split <;> (try split) <;> (try split) <;> simp
+
+theorem vtFlatUtf8_one_to_one (a b : List Nat) (h : a.flatMap vtUtf8 = b.flatMap vtUtf8) : a = b := by
+  induction a generalizing b with
+  | nil =>
+    cases b with
+    | nil => rfl
+    | cons y ys => simp [List.flatMap_cons, vtUtf8_not_empty] at h
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [List.flatMap_cons, vtUtf8_not_empty] at h
+    | cons y ys =>
+      simp only [List.flatMap_cons] at h
+      have ⟨e, r⟩ := valid_text_utf8_one_to_one x y _ _ h
+      rw [e, ih ys r]
+
+/-- Two valid texts with the same bytes are the same text. This is what hash and record rely on:
+    among valid texts, the bytes name one text. -/
+theorem valid_text_same_bytes_same_text (a b : List Nat) (ha : vtValid a = true) (hb : vtValid b = true)
+    (h : vtEncoded a = vtEncoded b) : a = b :=
+  valid_text_valid_never_collide a b ha hb (vtFlatUtf8_one_to_one _ _ h)
+
+/-- A pair stands for a character outside the sixteen-bit range, never a surrogate. -/
+theorem valid_text_join_range (h l : Nat) (a : vtHi h = true) (b : vtLo l = true) :
+    0x10000 ≤ vtJoin h l ∧ vtJoin h l ≤ 0x10FFFF := by
+  simp only [vtHi, vtLo, Bool.and_eq_true, decide_eq_true_eq] at a b
+  unfold vtJoin; omega
+
+/-- Two different pairs stand for two different characters. -/
+theorem valid_text_join_one_to_one (h l h' l' : Nat) (a : vtHi h = true) (b : vtLo l = true)
+    (c : vtHi h' = true) (d : vtLo l' = true) (e : vtJoin h l = vtJoin h' l') : h = h' ∧ l = l' := by
+  simp only [vtHi, vtLo, Bool.and_eq_true, decide_eq_true_eq] at a b c d
+  unfold vtJoin at e; omega
+
+/-! ### valid-text over a value: every text in it, keys included -/
+
+/-- A JSON-like value, as far as text goes: a text, something that holds no text, a list, or an
+    object given as its keys and its values. -/
+inductive VtValue where
+  | text (t : List Nat)
+  | other
+  | list (items : List VtValue)
+  | object (keys : List (List Nat)) (items : List VtValue)
+
+mutual
+/-- Every text of the value, keys included, is valid. -/
+def vtValueValid : VtValue → Bool
+  | .text t => vtValid t
+  | .other => true
+  | .list items => vtAllValid items
+  | .object keys items => keys.all vtValid && vtAllValid items
+def vtAllValid : List VtValue → Bool
+  | [] => true
+  | v :: rest => vtValueValid v && vtAllValid rest
+end
+
+mutual
+/-- Every text of the value, keys included. -/
+def vtTexts : VtValue → List (List Nat)
+  | .text t => [t]
+  | .other => []
+  | .list items => vtAllTexts items
+  | .object keys items => keys ++ vtAllTexts items
+def vtAllTexts : List VtValue → List (List Nat)
+  | [] => []
+  | v :: rest => vtTexts v ++ vtAllTexts rest
+end
+
+mutual
+/-- The same check that stops looking below a given depth, as Go's does (1000 there): what lies
+    deeper is taken as valid. -/
+def vtValueValidTo : Nat → VtValue → Bool
+  | _, .text t => vtValid t
+  | _, .other => true
+  | 0, _ => true
+  | n + 1, .list items => vtAllValidTo n items
+  | n + 1, .object keys items => keys.all vtValid && vtAllValidTo n items
+def vtAllValidTo : Nat → List VtValue → Bool
+  | _, [] => true
+  | n, v :: rest => vtValueValidTo n v && vtAllValidTo n rest
+end
+
+mutual
+/-- A value is valid exactly when every text in it, keys included, is valid. -/
+theorem valid_text_value_valid_iff (v : VtValue) :
+    vtValueValid v = true ↔ ∀ t ∈ vtTexts v, vtValid t = true := by
+  cases v with
+  | text t => simp [vtValueValid, vtTexts]
+  | other => simp [vtValueValid, vtTexts]
+  | list items => simp [vtValueValid, vtTexts, vtAllValid_iff items]
+  | object keys items =>
+    simp only [vtValueValid, vtTexts, Bool.and_eq_true, List.all_eq_true, vtAllValid_iff items, List.mem_append]
+    exact ⟨fun h t m => m.elim (h.1 t) (h.2 t), fun h => ⟨fun t m => h t (.inl m), fun t m => h t (.inr m)⟩⟩
+theorem vtAllValid_iff (vs : List VtValue) :
+    vtAllValid vs = true ↔ ∀ t ∈ vtAllTexts vs, vtValid t = true := by
+  cases vs with
+  | nil => simp [vtAllValid, vtAllTexts]
+  | cons v rest =>
+    simp only [vtAllValid, vtAllTexts, Bool.and_eq_true, valid_text_value_valid_iff v, vtAllValid_iff rest, List.mem_append]
+    exact ⟨fun h t m => m.elim (h.1 t) (h.2 t), fun h => ⟨fun t m => h t (.inl m), fun t m => h t (.inr m)⟩⟩
+end
+
+mutual
+/-- The check with a depth limit never refuses a value that is valid. -/
+theorem valid_text_value_limit_accepts_valid (n : Nat) (v : VtValue) (h : vtValueValid v = true) :
+    vtValueValidTo n v = true := by
+  cases v with
+  | text t => simpa [vtValueValidTo, vtValueValid] using h
+  | other => simp [vtValueValidTo]
+  | list items =>
+    cases n with
+    | zero => simp [vtValueValidTo]
+    | succ n => simp only [vtValueValidTo]; exact vtAllValidTo_of_valid n items (by simpa [vtValueValid] using h)
+  | object keys items =>
+    cases n with
+    | zero => simp [vtValueValidTo]
+    | succ n =>
+      simp only [vtValueValid, Bool.and_eq_true] at h
+      simp only [vtValueValidTo, Bool.and_eq_true]; exact ⟨h.1, vtAllValidTo_of_valid n items h.2⟩
+theorem vtAllValidTo_of_valid (n : Nat) (vs : List VtValue) (h : vtAllValid vs = true) :
+    vtAllValidTo n vs = true := by
+  cases vs with
+  | nil => simp [vtAllValidTo]
+  | cons v rest =>
+    simp only [vtAllValid, Bool.and_eq_true] at h
+    simp only [vtAllValidTo, Bool.and_eq_true]
+    exact ⟨valid_text_value_limit_accepts_valid n v h.1, vtAllValidTo_of_valid n rest h.2⟩
+end
+
+/-- A check with a depth limit can let text through that is not valid, when it lies deeper than
+    the limit: here limit 1, and a lone surrogate two lists down. -/
+theorem valid_text_value_limit_can_miss :
+    vtValueValidTo 1 (.list [.list [.text [0xD800]]]) = true ∧
+    vtValueValid (.list [.list [.text [0xD800]]]) = false := by
+  simp [vtValueValidTo, vtAllValidTo, vtValueValid, vtAllValid, vtValid, vtSur]
+
 end Uncode.L0

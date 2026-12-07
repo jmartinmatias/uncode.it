@@ -3,6 +3,8 @@ package authsystem
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sync"
@@ -449,4 +451,41 @@ func TestATokenHasOneSpelling(t *testing.T) {
 			t.Fatalf("the token with its last character changed to %q was accepted", c)
 		}
 	}
+}
+
+// 7 Dec 2026: a session id is 128 bits from the secure source. Before, a failed read of the
+// source was not looked at and every id was the same sixteen zero bytes.
+type noRandomness struct{}
+
+func (noRandomness) Read([]byte) (int, error) { return 0, errors.New("no randomness") }
+
+func TestASessionIDIs128BitsAndNeverTwice(t *testing.T) {
+	auth := newTestAuth()
+	seen := map[string]bool{}
+	for i := 0; i < 2000; i++ {
+		s, err := auth.Authenticate(context.Background(), Credentials{Type: "api-key", Token: "key-abc-123"})
+		if err != nil {
+			t.Fatalf("Authenticate: %v", err)
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(s.ID)
+		if err != nil || len(raw) < 16 {
+			t.Fatalf("a session id of %d bytes (%v), want at least 16", len(raw), err)
+		}
+		if seen[s.ID] {
+			t.Fatalf("the session id %d was given before", i)
+		}
+		seen[s.ID] = true
+	}
+}
+
+func TestNoSessionIDWithoutRandomness(t *testing.T) {
+	old := rand.Reader
+	rand.Reader = noRandomness{}
+	defer func() {
+		rand.Reader = old
+		if recover() == nil {
+			t.Fatal("a session id was made with no randomness")
+		}
+	}()
+	generateID()
 }

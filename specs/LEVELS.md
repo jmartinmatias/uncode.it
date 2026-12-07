@@ -43,7 +43,7 @@ category theory     — composition, morphisms, functors (Mac Lane)
 ---
 
 ## Level -2: Hardware (the physical contract)
-The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists. Documentation only: nothing here is specified or tested, because the hardware facts that matter (number formats) reach uncode through Level -1, where they are tested.
+The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists. One line below is a contract since 7 Dec 2026: I/O, for storage only. specs/level-neg2/STORAGE.md states what the keeper's save relies on when the machine stops at any moment, proofs/lean/Uncode/LevelNeg2.lean proves it on a model, and the keeper is tested against it in Python, TypeScript and Go. The other five lines (registers, arithmetic, addressing, branching, clock) are named assumptions: nothing here specifies or tests them, because the hardware facts that matter there (number formats) reach uncode through Level -1, where they are tested. The rest of I/O is a named assumption too.
 
 ```
 registers    — store/retrieve bits
@@ -129,7 +129,7 @@ compare     — (a, b) → -1 | 0 | 1 (ordering)
 is-type     — value → type name (runtime type inspection)
 ```
 
-These 19 are the foundation (converge added 22 Nov 2026: with identity and constant it completes the I, K, S base; tap and memoize live in level 1, since level 0 allows no side effects and no hidden state). {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
+These 20 are the foundation (valid-text added 7 Dec 2026: hash, record and the keeper each had their own check of text that is not valid Unicode, and now share this one). The first 19 are the foundation (converge added 22 Nov 2026: with identity and constant it completes the I, K, S base; tap and memoize live in level 1, since level 0 allows no side effects and no hidden state). {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
 
 ## Level 1: Molecules (built from Level 0)
 
@@ -290,7 +290,7 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | -3 | Mathematics | 5 | Theoretical foundations: 5 law files checked in Lean (20 topics listed above) |
 | -2 | Hardware | 6 | Physical primitives (documentation only) |
 | -1 | Substrate | 16 | Runtime contract, probed in each language |
-| 0 | Axioms | 19 | Irreducible primitives |
+| 0 | Axioms | 20 | Irreducible primitives |
 | 1 | Molecules | 23 | Single-purpose compositions |
 | 2 | Proteins | 16 | Functional building blocks |
 | 3 | Cells | 11 | Standalone services |

@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 96,
-  "theorems": 1339,
-  "definitions": 813,
-  "links_between_bricks": 61
+  "bricks": 103,
+  "theorems": 1388,
+  "definitions": 853,
+  "links_between_bricks": 70
  },
  "bricks": [
   {
@@ -653,6 +653,753 @@
    ],
    "builds_on": [
     "L0/equals and compare"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L-2/storage",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "storage",
+   "plain": "",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "StData",
+     "full": "Uncode.LNeg2.StData",
+     "says": "What a file holds: a whole content, or anything at all (cut, mixed, empty).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "StFile",
+     "full": "Uncode.LNeg2.StFile",
+     "says": "A file: what a running program reads, and what survives a crash.",
+     "uses": [
+      "Uncode.LNeg2.StData"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StDir",
+     "full": "Uncode.LNeg2.StDir",
+     "says": "A folder: which file stands at the name, which file is the temporary file of the save in progress, and the temporary files left by saves that died.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "StDisk",
+     "full": "Uncode.LNeg2.StDisk",
+     "says": "The disk: every file made so far, the folder as programs see it, the folder as the disk holds it.",
+     "uses": [
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StOp",
+     "full": "Uncode.LNeg2.StOp",
+     "says": "One step of a program.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "stWrite",
+     "full": "Uncode.LNeg2.stWrite",
+     "says": "Write the new content to a new temporary file.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stSyncFile",
+     "full": "Uncode.LNeg2.stSyncFile",
+     "says": "Sync one file: what a program reads from it is now what survives.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stSyncTemp",
+     "full": "Uncode.LNeg2.stSyncTemp",
+     "says": "Sync the temporary file.",
+     "uses": [
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.stSyncFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stRename",
+     "full": "Uncode.LNeg2.stRename",
+     "says": "Rename the temporary file over the named file: one change of the folder as programs see it.",
+     "uses": [
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stSyncDir",
+     "full": "Uncode.LNeg2.stSyncDir",
+     "says": "Sync the folder: the disk now holds the folder as programs see it.",
+     "uses": [
+      "Uncode.LNeg2.StDisk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stWriteNamed",
+     "full": "Uncode.LNeg2.stWriteNamed",
+     "says": "Write over the named file in place.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stStep",
+     "full": "Uncode.LNeg2.stStep",
+     "says": "",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stRename",
+      "Uncode.LNeg2.stSyncDir",
+      "Uncode.LNeg2.stSyncTemp",
+      "Uncode.LNeg2.stWrite",
+      "Uncode.LNeg2.stWriteNamed"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stSave",
+     "full": "Uncode.LNeg2.stSave",
+     "says": "The save, as the keeper does it.",
+     "uses": [
+      "Uncode.LNeg2.StOp"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stCrash",
+     "full": "Uncode.LNeg2.stCrash",
+     "says": "A crash and the restart after it: every file holds what was on disk, the folder is the one on disk, and a temporary file that was in it is now a leftover.",
+     "uses": [
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stSweep",
+     "full": "Uncode.LNeg2.stSweep",
+     "says": "Remove the leftovers.",
+     "uses": [
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stRead",
+     "full": "Uncode.LNeg2.stRead",
+     "says": "What a program reads at the name.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StMid",
+     "full": "Uncode.LNeg2.StMid",
+     "says": "`StMid s ops t`: while a program runs `ops` from `s`, `t` is a state a crash may find.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StDone",
+     "full": "Uncode.LNeg2.StDone",
+     "says": "`StDone s ops t`: the program has run all of `ops` from `s` and returned; `t` is a state it may have left.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StHolds",
+     "full": "Uncode.LNeg2.StHolds",
+     "says": "The named file holds `x`, read and on disk, and no save is in progress.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StKept",
+     "full": "Uncode.LNeg2.StKept",
+     "says": "The disk holds `x` at the name: what a crash now would leave there.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stClean",
+     "full": "Uncode.LNeg2.stClean",
+     "says": "A disk with one file, holding `a` at the name, and nothing else.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": [
+    "L-2/What a crash leaves",
+    "L-2/The save, phase by phase",
+    "L-2/The two properties the keeper relies on",
+    "L-2/Each step is needed",
+    "L-2/Leftover temporary files"
+   ]
+  },
+  {
+   "id": "L-2/What a crash leaves",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "What a crash leaves",
+   "plain": "",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "storage_crash_restores",
+     "full": "Uncode.LNeg2.storage_crash_restores",
+     "says": "What the disk holds at the name is what the restart finds there, with no save in progress.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StKept",
+      "Uncode.LNeg2.stCrash"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_holds_kept",
+     "full": "Uncode.LNeg2.storage_holds_kept",
+     "says": "",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StKept"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_holds_reads",
+     "full": "Uncode.LNeg2.storage_holds_reads",
+     "says": "A program reads `x` at the name.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.stRead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_crash_keeps",
+     "full": "Uncode.LNeg2.storage_crash_keeps",
+     "says": "A crash when nothing is in progress changes nothing at the name.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.storage_crash_restores",
+      "Uncode.LNeg2.storage_holds_kept"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage"
+   ],
+   "used_by": [
+    "L-2/The save, phase by phase",
+    "L-2/The two properties the keeper relies on"
+   ]
+  },
+  {
+   "id": "L-2/The save, phase by phase",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "The save, phase by phase",
+   "plain": "",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "StTemp",
+     "full": "Uncode.LNeg2.StTemp",
+     "says": "After the write, before the rename: the old file stands at the name, read and on disk; the temporary file holds the new content for readers, and on disk too once it is synced.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StRenamed",
+     "full": "Uncode.LNeg2.StRenamed",
+     "says": "After the rename, before the folder is known to be on disk: readers see the new file; the disk holds the old name or the new one, and both files are whole on disk.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "StInv",
+     "full": "Uncode.LNeg2.StInv",
+     "says": "Where the save is, by the steps still to run.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stSave"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_inv_flush",
+     "full": "Uncode.LNeg2.storage_inv_flush",
+     "says": "",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_inv_step",
+     "full": "Uncode.LNeg2.storage_inv_step",
+     "says": "",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncFile"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_inv_kept",
+     "full": "Uncode.LNeg2.storage_inv_kept",
+     "says": "In every phase the disk holds the old content or the new content at the name.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StKept",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.storage_holds_kept"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_mid_inv",
+     "full": "Uncode.LNeg2.storage_mid_inv",
+     "says": "",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir",
+      "Uncode.LNeg2.storage_inv_flush",
+      "Uncode.LNeg2.storage_inv_step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_done_inv",
+     "full": "Uncode.LNeg2.storage_done_inv",
+     "says": "",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir",
+      "Uncode.LNeg2.storage_inv_flush",
+      "Uncode.LNeg2.storage_inv_step"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage",
+    "L-2/What a crash leaves"
+   ],
+   "used_by": [
+    "L-2/The two properties the keeper relies on"
+   ]
+  },
+  {
+   "id": "L-2/The two properties the keeper relies on",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "The two properties the keeper relies on",
+   "plain": "",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "storage_crash_settled",
+     "full": "Uncode.LNeg2.storage_crash_settled",
+     "says": "Old or new, as states: after a crash at any moment of a save, the restart finds the named file holding the old content or the new content, whole, with no save in progress.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StKept",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.storage_crash_restores",
+      "Uncode.LNeg2.storage_inv_kept",
+      "Uncode.LNeg2.storage_mid_inv"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_crash_old_or_new",
+     "full": "Uncode.LNeg2.storage_crash_old_or_new",
+     "says": "Old or new, as a reader sees it: after a crash at any moment of a save, the named file reads as the old content or as the new content.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.storage_crash_settled",
+      "Uncode.LNeg2.storage_holds_reads"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_saved_holds",
+     "full": "Uncode.LNeg2.storage_saved_holds",
+     "says": "A save that has returned left the new content at the name, read and on disk.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.storage_done_inv"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_saved_survives",
+     "full": "Uncode.LNeg2.storage_saved_survives",
+     "says": "Once the save has returned, a crash leaves the new content.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.storage_crash_keeps",
+      "Uncode.LNeg2.storage_holds_reads",
+      "Uncode.LNeg2.storage_saved_holds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_mid_prefix",
+     "full": "Uncode.LNeg2.storage_mid_prefix",
+     "says": "A crash moment of a shorter program is a crash moment of any program that begins with it.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage",
+    "L-2/What a crash leaves",
+    "L-2/The save, phase by phase"
+   ],
+   "used_by": [
+    "L-2/Each step is needed"
+   ]
+  },
+  {
+   "id": "L-2/Each step is needed",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "Each step is needed",
+   "plain": "",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "storage_needs_temp",
+     "full": "Uncode.LNeg2.storage_needs_temp",
+     "says": "Without the temporary file (the new content written over the named file itself): a crash after the write finds the named file holding anything.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_needs_sync_temp",
+     "full": "Uncode.LNeg2.storage_needs_sync_temp",
+     "says": "Without the sync of the temporary file: the save returns, and a crash after it finds the named file holding anything.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_needs_sync_before_rename",
+     "full": "Uncode.LNeg2.storage_needs_sync_before_rename",
+     "says": "With the rename before the sync of the temporary file: when the system writes the folder on its own between the two, a crash there finds the named file holding anything.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_needs_rename",
+     "full": "Uncode.LNeg2.storage_needs_rename",
+     "says": "Without the rename: the save returns and the named file still holds the old content, with or without a crash.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_needs_sync_dir",
+     "full": "Uncode.LNeg2.storage_needs_sync_dir",
+     "says": "Without the sync of the folder: the save returns, a reader sees the new content, and a crash after it brings the old content back.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_needs_rename_before_sync_dir",
+     "full": "Uncode.LNeg2.storage_needs_rename_before_sync_dir",
+     "says": "With the sync of the folder before the rename: the same loss.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_old_or_new_without_sync_dir",
+     "full": "Uncode.LNeg2.storage_old_or_new_without_sync_dir",
+     "says": "The sync of the folder is not needed for \"old or new\": without it, a crash at any moment still leaves the old content or the new content.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.storage_crash_old_or_new",
+      "Uncode.LNeg2.storage_mid_prefix"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage",
+    "L-2/The two properties the keeper relies on"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L-2/Leftover temporary files",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "Leftover temporary files",
+   "plain": "",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "storage_crash_can_leave_temp",
+     "full": "Uncode.LNeg2.storage_crash_can_leave_temp",
+     "says": "A crash before the rename can leave the temporary file in the folder: here the system wrote the folder on its own after the write.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StMid",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_leftover_inert",
+     "full": "Uncode.LNeg2.storage_leftover_inert",
+     "says": "Leftovers change nothing at the name: with any leftovers in the folder, removed or not, the named file reads the same and the disk holds the same there.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StKept",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stSweep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_step_leaves_others",
+     "full": "Uncode.LNeg2.storage_step_leaves_others",
+     "says": "No step of a save touches a file that is not its own temporary file: a file at place `k` that is neither the named file nor the temporary file is the same after any step.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncFile"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage"
    ],
    "used_by": []
   },
@@ -2199,6 +2946,456 @@
      "says": "",
      "uses": [
       "Uncode.L0.reverseCompare"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L0/valid-text",
+   "level": "0",
+   "file": "Uncode/Level0.lean",
+   "title": "valid-text",
+   "plain": "Text that is, or is not, valid Unicode",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "vtSur",
+     "full": "Uncode.L0.vtSur",
+     "says": "A surrogate: a code point from D800 to DFFF.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtHi",
+     "full": "Uncode.L0.vtHi",
+     "says": "A high surrogate, the first half of a pair.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtLo",
+     "full": "Uncode.L0.vtLo",
+     "says": "A low surrogate, the second half of a pair.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtJoin",
+     "full": "Uncode.L0.vtJoin",
+     "says": "The character a pair stands for.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtFix",
+     "full": "Uncode.L0.vtFix",
+     "says": "A surrogate that is left alone is read as U+FFFD.",
+     "uses": [
+      "Uncode.L0.vtSur"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtValid",
+     "full": "Uncode.L0.vtValid",
+     "says": "Valid text holds no surrogate.",
+     "uses": [
+      "Uncode.L0.vtSur"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtRepaired",
+     "full": "Uncode.L0.vtRepaired",
+     "says": "The text with every high surrogate that is followed by a low one joined with it into the character the pair stands for, and every other surrogate read as U+FFFD.",
+     "uses": [
+      "Uncode.L0.vtFix",
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtLo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtUtf8",
+     "full": "Uncode.L0.vtUtf8",
+     "says": "The UTF-8 bytes of one code point.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtEncoded",
+     "full": "Uncode.L0.vtEncoded",
+     "says": "The bytes a text is hashed and stored as: the UTF-8 of the repaired text.",
+     "uses": [
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtUtf8"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtFix_not_sur",
+     "full": "Uncode.L0.vtFix_not_sur",
+     "says": "",
+     "uses": [
+      "Uncode.L0.vtFix",
+      "Uncode.L0.vtSur"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtJoin_not_sur",
+     "full": "Uncode.L0.vtJoin_not_sur",
+     "says": "",
+     "uses": [
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtSur"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtHi_sur",
+     "full": "Uncode.L0.vtHi_sur",
+     "says": "",
+     "uses": [
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtSur"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_repaired_is_valid",
+     "full": "Uncode.L0.valid_text_repaired_is_valid",
+     "says": "Repaired text is valid.",
+     "uses": [
+      "Uncode.L0.vtFix",
+      "Uncode.L0.vtFix_not_sur",
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtJoin_not_sur",
+      "Uncode.L0.vtLo",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtSur",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_repaired_of_valid",
+     "full": "Uncode.L0.valid_text_repaired_of_valid",
+     "says": "Repairing valid text changes nothing.",
+     "uses": [
+      "Uncode.L0.vtFix",
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtHi_sur",
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtLo",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtSur",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_repaired_twice",
+     "full": "Uncode.L0.valid_text_repaired_twice",
+     "says": "Repairing twice is repairing once.",
+     "uses": [
+      "Uncode.L0.valid_text_repaired_is_valid",
+      "Uncode.L0.valid_text_repaired_of_valid",
+      "Uncode.L0.vtRepaired"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_valid_iff_unchanged",
+     "full": "Uncode.L0.valid_text_valid_iff_unchanged",
+     "says": "A text is valid exactly when repairing it changes nothing.",
+     "uses": [
+      "Uncode.L0.valid_text_repaired_is_valid",
+      "Uncode.L0.valid_text_repaired_of_valid",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_repaired_not_longer",
+     "full": "Uncode.L0.valid_text_repaired_not_longer",
+     "says": "Repairing never makes a text longer (a joined pair makes it shorter).",
+     "uses": [
+      "Uncode.L0.vtFix",
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtLo",
+      "Uncode.L0.vtRepaired"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_valid_append",
+     "full": "Uncode.L0.valid_text_valid_append",
+     "says": "Two valid texts side by side are valid, and a valid text cut in two gives two valid texts.",
+     "uses": [
+      "Uncode.L0.vtSur",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_repair_is_not_piecewise",
+     "full": "Uncode.L0.valid_text_repair_is_not_piecewise",
+     "says": "Repair is of the whole text, not of its pieces: a pair cut in two is two U+FFFD, the pair in one piece is one character.",
+     "uses": [
+      "Uncode.L0.vtRepaired"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_repair_collides",
+     "full": "Uncode.L0.valid_text_repair_collides",
+     "says": "Two different texts can repair to the same text, and then they have the same bytes.",
+     "uses": [
+      "Uncode.L0.vtEncoded",
+      "Uncode.L0.vtRepaired"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_encoded_of_repaired",
+     "full": "Uncode.L0.valid_text_encoded_of_repaired",
+     "says": "The bytes of a text are the bytes of its repair: hash cannot tell a text from its repair.",
+     "uses": [
+      "Uncode.L0.valid_text_repaired_twice",
+      "Uncode.L0.vtEncoded",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtUtf8"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_invalid_has_a_twin",
+     "full": "Uncode.L0.valid_text_invalid_has_a_twin",
+     "says": "Every text that is not valid has a twin: another text, its repair, with the same bytes.",
+     "uses": [
+      "Uncode.L0.valid_text_encoded_of_repaired",
+      "Uncode.L0.valid_text_valid_iff_unchanged",
+      "Uncode.L0.vtEncoded",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_valid_never_collide",
+     "full": "Uncode.L0.valid_text_valid_never_collide",
+     "says": "Two valid texts that repair alike are the same text: valid keys never collide.",
+     "uses": [
+      "Uncode.L0.valid_text_repaired_of_valid",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_utf8_one_to_one",
+     "full": "Uncode.L0.valid_text_utf8_one_to_one",
+     "says": "The UTF-8 of a code point, with anything after it, gives back the code point and the rest: no code point's bytes are the start of another's.",
+     "uses": [
+      "Uncode.L0.vtUtf8"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtUtf8_not_empty",
+     "full": "Uncode.L0.vtUtf8_not_empty",
+     "says": "",
+     "uses": [
+      "Uncode.L0.vtUtf8"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtFlatUtf8_one_to_one",
+     "full": "Uncode.L0.vtFlatUtf8_one_to_one",
+     "says": "",
+     "uses": [
+      "Uncode.L0.valid_text_utf8_one_to_one",
+      "Uncode.L0.vtUtf8",
+      "Uncode.L0.vtUtf8_not_empty"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_same_bytes_same_text",
+     "full": "Uncode.L0.valid_text_same_bytes_same_text",
+     "says": "Two valid texts with the same bytes are the same text.",
+     "uses": [
+      "Uncode.L0.valid_text_valid_never_collide",
+      "Uncode.L0.vtEncoded",
+      "Uncode.L0.vtFlatUtf8_one_to_one",
+      "Uncode.L0.vtRepaired",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_join_range",
+     "full": "Uncode.L0.valid_text_join_range",
+     "says": "A pair stands for a character outside the sixteen-bit range, never a surrogate.",
+     "uses": [
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtLo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_join_one_to_one",
+     "full": "Uncode.L0.valid_text_join_one_to_one",
+     "says": "Two different pairs stand for two different characters.",
+     "uses": [
+      "Uncode.L0.vtHi",
+      "Uncode.L0.vtJoin",
+      "Uncode.L0.vtLo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "VtValue",
+     "full": "Uncode.L0.VtValue",
+     "says": "A JSON-like value, as far as text goes: a text, something that holds no text, a list, or an object given as its keys and its values.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtValueValid",
+     "full": "Uncode.L0.vtValueValid",
+     "says": "Every text of the value, keys included, is valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtAllValid",
+     "full": "Uncode.L0.vtAllValid",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtTexts",
+     "full": "Uncode.L0.vtTexts",
+     "says": "Every text of the value, keys included.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllTexts"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtAllTexts",
+     "full": "Uncode.L0.vtAllTexts",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtTexts"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtValueValidTo",
+     "full": "Uncode.L0.vtValueValidTo",
+     "says": "The same check that stops looking below a given depth, as Go's does (1000 there): what lies deeper is taken as valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllValidTo",
+      "Uncode.L0.vtValid"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtAllValidTo",
+     "full": "Uncode.L0.vtAllValidTo",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_valid_iff",
+     "full": "Uncode.L0.valid_text_value_valid_iff",
+     "says": "A value is valid exactly when every text in it, keys included, is valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllTexts",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtTexts",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtAllValid_iff",
+     "full": "Uncode.L0.vtAllValid_iff",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllTexts",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtTexts",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_limit_accepts_valid",
+     "full": "Uncode.L0.valid_text_value_limit_accepts_valid",
+     "says": "The check with a depth limit never refuses a value that is valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtAllValidTo",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueValid",
+      "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtAllValidTo_of_valid",
+     "full": "Uncode.L0.vtAllValidTo_of_valid",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtAllValidTo",
+      "Uncode.L0.vtValueValid",
+      "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_limit_can_miss",
+     "full": "Uncode.L0.valid_text_value_limit_can_miss",
+     "says": "A check with a depth limit can let text through that is not valid, when it lies deeper than the limit: here limit 1, and a lone surrogate two lists down.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtSur",
+      "Uncode.L0.vtValueValid",
+      "Uncode.L0.vtValueValidTo"
      ]
     }
    ],

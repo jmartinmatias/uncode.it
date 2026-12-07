@@ -34,7 +34,7 @@ PASS_THRESHOLD = 4.5
 LEVELS = {
     0: ["identity", "constant", "compose", "apply", "partial", "flip", "tap",
         "memoize", "curry", "noop", "not", "and", "or", "equals", "compare",
-        "clone", "is-type", "pair", "nothing"],
+        "clone", "is-type", "pair", "nothing", "valid-text"],
     1: ["if-then", "pipe", "guard", "select", "loop", "retry", "timeout",
         "filter", "map", "reduce", "merge", "split", "tap", "fallback",
         "race", "join", "memo", "debounce", "throttle", "defer", "try-catch"],

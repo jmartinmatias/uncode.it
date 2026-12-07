@@ -364,3 +364,17 @@ async def test_expired_sessions_are_dropped():
     for _ in range(300):
         await auth.authenticate({'type': 'api-key', 'key': 'k'})
     assert len(auth._sessions) <= 300 + 256
+
+
+@pytest.mark.asyncio
+async def test_a_session_id_is_128_bits_from_the_secure_source_and_never_twice(monkeypatch):
+    """7 Dec 2026: the id was uuid4 (122 random bits, and not promised to come from the secure source)."""
+    import secrets as _secrets
+    asked = []
+    real = _secrets.token_hex
+    monkeypatch.setattr(_secrets, 'token_hex', lambda n=None: (asked.append(n), real(n))[1])
+    auth = auth_system(AuthConfig(password_iterations=1, api_keys={'k': {'user_id': 'bot', 'roles': ['user']}}))
+    ids = [(await auth.authenticate({'type': 'api-key', 'key': 'k'})).value.session_id for _ in range(2000)]
+    assert len(set(ids)) == 2000
+    assert all(len(bytes.fromhex(i)) == 16 for i in ids)
+    assert asked.count(16) >= 2000          # each id was asked of the secure source

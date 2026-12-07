@@ -34,6 +34,29 @@ const SK = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
 const RULES: Rules = JSON.parse(readFileSync(join(FIXTURE, 'fixture-rules.json'), 'utf8'));
 const T = [...Array(10).keys()].map((i) => `2026-11-22T10:00:0${i}Z`);
 const fresh = (): string => { const p = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'log.json'); init(p); return p; };
+// The child of the storage tests at the end of this file (7 Dec 2026): this file started again,
+// with what to do in KEEPER_STORAGE_CHILD. It runs none of the tests. It saves `count` requests
+// named save-<n> from `first` on, says TRY <n> before each and ACK <n> after each save has
+// returned. With a moment 0..3 it kills itself during save number `die`: 0 before the temporary
+// file is synced, 1 after it (before the rename), 2 after the rename (before the folder is
+// synced), 3 after the folder is synced (before the save returns).
+if (process.env.KEEPER_STORAGE_CHILD) {
+  const [log, first, count, die, moment] = JSON.parse(process.env.KEEPER_STORAGE_CHILD) as [string, number, number, number, number];
+  const fs = require('node:fs'), realSync = fs.fsyncSync;
+  let n = first;
+  fs.fsyncSync = (fd: number): void => {
+    const at = fs.fstatSync(fd).isDirectory() ? 2 : 0;
+    if (n === die && moment === at) process.kill(process.pid, 'SIGKILL');
+    realSync(fd);
+    if (n === die && moment === at + 1) process.kill(process.pid, 'SIGKILL');
+  };
+  for (; n < first + count; n++) {
+    fs.writeSync(1, `TRY ${n}\n`);
+    request(log, { notes: { approval: false } }, 'agent:a', `save-${n}`, 'notes', null);
+    fs.writeSync(1, `ACK ${n}\n`);
+  }
+  process.exit(0);
+}
 const story = (p: string): [string, string] => {
   const note = request(p, RULES, 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]);
   act(p, RULES, note, (q) => ({ written: (q.data as { text: string }).text }), T[1]);
@@ -815,7 +838,83 @@ async function asyncFaults(): Promise<void> {
   });
 }
 
-asyncEffects().then(asyncFaults).then(() => {
+// The keeper's save against the storage contract of level -2 (specs/level-neg2/STORAGE.md,
+// proofs/lean/Uncode/LevelNeg2.lean). Added 7 Dec 2026. A real child process saves to a log and is
+// killed while it saves: at each of the four moments between the steps of a save, and at moments
+// chosen from outside. After each kill the log must be readable, hold the old content or the new
+// content, and hold every save that had returned.
+// A killed process loses nothing the system already holds, so these runs try the rename (old or
+// new, never a mix) and the order of the steps, as storage_crash_old_or_new states them. They do
+// not try a power cut: that synced data is on the disk is the contract's assumption.
+// scripts/mixed_writers.py kills writers of three languages on one log and checks the acknowledged
+// requests at the end; it does not look at the file after each kill, and not between the steps.
+async function storageKills(): Promise<void> {
+  const rules: Rules = { notes: { approval: false } };
+  const numbers = (out: string, word: string): number[] => [...out.matchAll(new RegExp(`^${word} (\\d+)\\n`, 'gm'))].map((m) => Number(m[1]));
+  // Start the child; with killAfter, kill it that many milliseconds after it began its first save.
+  const child = (log: string, first: number, count: number, die: number, moment: number, killAfter?: number): Promise<{ out: string; signal: string | null }> =>
+    new Promise((done) => {
+      const c = spawn(process.execPath, [...process.execArgv, __filename], { env: { ...process.env, KEEPER_STORAGE_CHILD: JSON.stringify([log, first, count, die, moment]) }, stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '', armed = killAfter === undefined;
+      c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (!armed) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
+      c.on('close', (_code: number | null, signal: string | null) => done({ out, signal }));
+    });
+  // What the log holds after a kill, or an error. held is what it held before this child.
+  const afterKill = (log: string, held: number[], out: string, expect?: 'old' | 'new'): number[] => {
+    const tried = numbers(out, 'TRY'), acked = numbers(out, 'ACK');
+    if (tried.length - acked.length > 1 || tried.length < acked.length) throw new Error(`the child tried ${tried} and saved ${acked}`);
+    const before = readFileSync(log);
+    clearDeadLock(log); // removes the dead writer's lock, and its temporary file
+    if (!readFileSync(log).equals(before)) throw new Error('removing a leftover changed the log');
+    if (beside(log) !== 'log.json') throw new Error(`left beside the log: ${beside(log)}`);
+    if (!audit(log, rules).ok) throw new Error('the log does not check out'); // readable, every seal holds: no mix of two saves
+    const got = requests(log, rules).map((q) => Number(q.what.split('-')[1])).join();
+    const old = [...held, ...acked].join(), neu = [...held, ...tried].join();
+    if (got !== old && got !== neu) throw new Error(`neither the old content nor the new: the log holds ${got}, saved ${old}, tried ${neu}`);
+    if (expect !== undefined && got !== (expect === 'old' ? old : neu)) throw new Error(`expected the ${expect} content: the log holds ${got}`);
+    return got === '' ? [] : got.split(',').map(Number);
+  };
+  const report = async (name: string, fn: () => Promise<boolean>) => {
+    try { if (await fn()) { console.log(`✅ ${name}`); passed++; } else { console.log(`❌ ${name}`); failed++; } }
+    catch (e) { console.log(`❌ ${name} — ${(e as Error).message}`); failed++; }
+  };
+  let seed = 20261207;
+  const random = (below: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % below; };
+  // storage_crash_old_or_new, storage_saved_survives. Before the rename the log is the old one,
+  // after it the new one; every save that had returned is there; the next writer goes on.
+  await report('storage: a writer killed between the steps of a save leaves the old log or the new', async () => {
+    const later = [0, 1, 2, 3].map(() => 1 + random(4));
+    const runs = await Promise.all([0, 1, 2, 3].map(async (moment) => { // one log for each moment, side by side
+      const log = fresh();
+      let held: number[] = [];
+      for (const die of [0, later[moment]]) { // the first save of a writer, and a later one
+        const first = held.length;
+        const { out, signal } = await child(log, first, die + 1, first + die, moment);
+        if (signal !== 'SIGKILL' || numbers(out, 'TRY').length !== die + 1 || numbers(out, 'ACK').length !== die) throw new Error(`moment ${moment}: the child ended with ${signal} after ${out}`);
+        held = afterKill(log, held, out, moment < 2 ? 'old' : 'new');
+      }
+      request(log, rules, 'agent:a', `save-${held.length}`, 'notes', null); // and the log goes on
+      return audit(log, rules).ok && requests(log, rules).length === held.length + 1;
+    }));
+    return runs.every((ok) => ok);
+  });
+  await report('storage: a writer killed at a moment nobody chose leaves the old log or the new', async () => {
+    const waits = [0, 1, 2].map(() => [0, 1, 2, 3].map(() => random(30)));
+    const runs = await Promise.all(waits.map(async (each) => { // three logs side by side, four kills on each
+      const log = fresh();
+      let held: number[] = [];
+      for (const wait of each) {
+        const { out, signal } = await child(log, held.length, 400, -1, -1, wait);
+        if (signal !== 'SIGKILL') throw new Error(`the child ended with ${signal}`);
+        held = afterKill(log, held, out);
+      }
+      return true;
+    }));
+    return runs.every((ok) => ok);
+  });
+}
+
+asyncEffects().then(asyncFaults).then(storageKills).then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);
 });
