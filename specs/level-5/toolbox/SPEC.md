@@ -86,7 +86,7 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 - **The whole result goes into the log.** A tool that returns a large value makes every later
   write slower; return a summary or a fingerprint.
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
-- **On a log in several files, the first keyed call of a process reads every older file once** (Python; TypeScript and Go refuse such a log): see "A log in several files".
+- **On a log in several files, the first call of a process under a key reads one older file for each finished request of that key** (Python and Go; TypeScript refuses such a log): see "A log in several files". (Until 7 Dec 2026 this line said "reads every older file once": that was the morning's way of reading, replaced the same afternoon.)
 
 ## The Python names
 ```python
@@ -108,9 +108,9 @@ The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; 
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick (`uncode.toolbox`); it alone reads a log in several files (7 Dec 2026) |
+| Python | the brick (`uncode.toolbox`); it reads a log in several files (7 Dec 2026), and so does Go |
 | TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` and `onlyIf` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
-| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `StoryOf`, `Stuck`; `Tool{Repeatable: true, OnlyIf: func() string}` ("" is yes). An empty key means no key. The same steps give the same head as in Python and TypeScript |
+| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `StoryOf`, `Stuck`; `Tool{Repeatable: true, OnlyIf: func() string}` ("" is yes). An empty key means no key. The same steps give the same head as in Python and TypeScript. It reads a log in several files (7 Dec 2026): "In Go" below |
 | lunna | the model the rules are proved on |
 | Rust | the model the rules are proved on (`level-5/src/toolbox.rs`), as lunna; not the brick, which reads and writes a file |
 
@@ -168,14 +168,14 @@ is not repeatable (13 of 300 cases disagreed), `only_if` ignored at the run (42)
 left open when asking again (10), asking again when `only_if` says no (3, the weakest). Not part
 of it: several keys or tools at once, `run_allowed`, two processes at the same moment, signatures.
 
-## A log in several files (7 Dec 2026, Python)
+## A log in several files (7 Dec 2026, Python and Go)
 A keeper's log may go on in a new file once it holds a set number of records
 (`specs/level-4/keeper/SPEC.md`, "A log in several files"). Until 7 Dec 2026 the toolbox read the
 whole history from the one file and refused a rolled log, because the newest file alone would
 have misled it: its carry record holds of a finished request only the id, the rule and how it
 ended, not the key it was asked under, so a finished call of the same key would have been asked
-and run a second time. The Python toolbox now reads a log in several files. TypeScript and Go
-still refuse one ("cannot read a log from ...").
+and run a second time. The Python toolbox now reads a log in several files, and so does the Go
+toolbox ("In Go" below). TypeScript still refuses one ("cannot read a log from ...").
 
 ### What the toolbox reads from the history, and where it now comes from
 | What is read | Who reads it | Where it comes from on a rolled log |
@@ -279,8 +279,48 @@ one `tStep` gives and every log checking out. Six faults were planted one at a t
 
 (afternoon) At the end of each rolled case the comparison now also reads the carry record: under the asker and the key it must name exactly the calls of that key that ended before the newest file, each with a file that holds the record that ended it, and a toolbox loaded afresh must tell the same calls. Three faults were planted in the reading through the carry record and taken out again (the comparison run with 10 rolled cases): the keys of the carry record not read (the tests stopped at the first failure, a call run twice after a kill; 5 of 10 cases disagreed); a request carried open not found under its key (a test failed; the comparison stopped with an error); the story of a call read from the newest file when the carry record names an older one (3 tests failed; the comparison does not read stories and did not see it).
 
+### In Go (7 Dec 2026)
+The Go toolbox (`implementations/go/level-5/toolbox`, `rolled.go`) reads a log in several files as
+the Python one does, from the same carry record: `Ask`, `Retry` and asking again call the
+keeper's `UpdateWith` with the rules; the requests of a key, where a request stands, a story and
+the file at the name of the log during a roll-over are read as the table above says; `History`
+and `Timeline` read every file. Its tests are those of `test_toolbox_rollover.py` in Go
+(`rollover_test.go`), with these differences:
+- **No kill at a chosen moment of a roll-over.** The Python tests stop the writer at each of the
+  7 moments by replacing the keeper's calls to the system; the Go keeper keeps those out of
+  reach of another package (its own tests kill at each moment). Instead: the two tests where the
+  tool ends its own process, on a log that rolls at every write; 8 kills from outside at moments
+  nobody chose; and what a kill half way leaves, made by hand (the full file still at the name
+  of the log, with `<log>.<n>` as a second name of it, or as an earlier length of it).
+- **Which files a call reads is shown by moving the others away**, as well as counted: the count
+  sees this package's reads and not the keeper's own.
+- A test of both languages on one log: `scripts/rolled_cross_go` (a module of its own, since no
+  brick depends on both the toolbox and the kept machine). A log with a limit of 4, with 9 keyed
+  calls, 9 steps of a kept machine and 3 calls for money approved a round later, written in
+  three rounds by Python, Go, Python, and again by Go, Python, Go: both languages read the same
+  stories, steps, state, timeline and verdict from it, and each key called or sent once more by
+  either runs and writes nothing.
+
+`scripts/toolbox_diff.py` runs the rolled cases for Go too (`ROLLERS`): 100 cases in the test
+suite, 450 events, 726 roll-overs, every answer the one `tStep` gives, every log checking out
+and every carry record naming the calls of the key. Seven faults were planted one at a time in
+the Go toolbox and taken out again (the comparison run with 10 rolled cases); the tests caught
+all seven: the keys of the carry record not read (18 tests failed; 5 of 10 cases disagreed); a
+request carried open not found under its key (3 tests; 6 of 10 cases); how a request ended not
+read from the carry record (10 tests; the comparison did not see it); the file being rolled over
+not read while the roll-over is under way (5 tests; 2 of 10 cases); a story read from the newest
+file when the carry record names an older one (3 tests; the comparison does not read stories);
+the timeline read from the newest file alone (1 test; the comparison does not read it); a retry
+that does not look where the newest request stands (2 tests; 3 of 10 cases).
+
+Found on the way, on a log in one file too: **a key under which a kept machine of the same asker
+had recorded a step was taken for a new key by the Go toolbox**, and the call was asked and run;
+the Python toolbox refuses it ("was already used for a different call"), on one file and on
+several. This spec did not say which is right. Go now refuses it as Python does, and a test
+holds it. The TypeScript toolbox reads a key from tool calls only, as Go did.
+
 ### What the other languages need
-TypeScript and Go, once their keeper writes and reads the carry record with `keys`: `ask`,
+TypeScript, once its keeper writes and reads the carry record with `keys` (Go has this now): `ask`,
 `retry` and asking again call the keeper's update with the rules; the requests of a key are,
 in this order, the pairs of `keys[who][key]` of the carry record of the newest file, then the
 rows of its `open` whose data has that key, then the requests asked in the newest file with it;

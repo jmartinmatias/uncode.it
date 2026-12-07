@@ -30,8 +30,9 @@ definition answers a rolled log as it answers one file, so the answers wanted ar
 keys of the carry record are looked at too (7 Dec 2026): under the asker and the key it must name
 exactly the calls of that key that ended in the files before the newest, each with a file the
 call's last record is in, and a toolbox loaded afresh, which knows nothing but the files, must
-tell the same calls with the same endings. Only Python is compared here:
-the TypeScript and Go toolboxes refuse a rolled log. To switch one on, give it a runner of these
+tell the same calls with the same endings. Python and Go are compared here (Go since 7 Dec 2026,
+through scripts/toolbox_diff_go, which looks at the keys of its carry record itself):
+the TypeScript toolbox refuses a rolled log. To switch one on, give it a runner of these
 cases (a case then has a "limit") and add it to ROLLERS.
 """
 import json
@@ -210,6 +211,15 @@ def run_python_roll(cases, work):
 
 
 ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
+
+
+def run_go_roll(cases, work):
+    """The same cases for the Go toolbox (scripts/toolbox_diff_go: a case with a "limit")."""
+    return run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "toolbox_diff_go"), work)
+
+
+if shutil.which("go"):
+    ROLLERS["go"] = run_go_roll
 
 
 def run_other(cases, cmd, cwd, work):
