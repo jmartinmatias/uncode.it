@@ -6,10 +6,11 @@ workflow, a workflow that succeeds ran every step, a dependency on a missing ste
 refused) are about `Uncode.L4.tRunAll` and `Uncode.L4.tAccepted`. This runs those definitions,
 through Lean's interpreter (proofs/lean/diff/TaskEngineDiff.lean), beside the engine in Python,
 TypeScript and Go, one step at a time (concurrency 1), and compares: refused or not, the tries in
-order, how each step ended, and the result. Not a proof that the code is right: a check that they
-agree.
+order, how each step ended, and the result. The models of the rules in Rust and lunna answer the
+same cases (they run no step functions: they are told how often each step fails). Not a proof that
+the code is right: a check that they agree.
 
-    python3 scripts/task_engine_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/task_engine_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 Human steps, pausing, cancelling and the values passed between steps are outside the model.
 """
@@ -19,7 +20,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -93,6 +94,43 @@ def run_python(cases, tm=None):
     return [asyncio.run(bounded(c)) for c in cases]
 
 
+def lunna_model(level, name):
+    """The lunna interpreter and a way to call the functions of one lunna model by name."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
+
+    def fn(f):
+        def go(*args):
+            lunna.STEPS[0] = 0
+            return lunna.call(lunna.lookup(env, f, 0), list(args))
+        return go
+    return fn
+
+
+def run_models(cases):
+    """The Rust and lunna task engines are the model of the rules: told how often each step fails."""
+    out = {}
+    if shutil.which("cargo"):
+        out["rust (model)"] = rust_example("uncode-level4", "task_engine_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
+    fn = lunna_model("level-4", "task_engine")
+    accepted, run = fn("accepted"), fn("run")
+    ends = {"done": "d", "failed": "f", "pending": "-"}
+    rows = []
+    for c in cases:
+        steps = tuple({"deps": tuple(s["deps"]), "fails": s["fails"]} for s in c["steps"])
+        if not accepted(steps):
+            rows.append("refused")
+            continue
+        r = run(c["retries"], steps)
+        rows.append(",".join("t%d" % i for i in r["tries"]) + "|" + "".join(ends[e] for e in r["st"]) + "|" + r["result"])
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -107,13 +145,14 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "task_engine_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "task_engine_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     refused = sum(r == "refused" for r in lean)
     failed = sum(r.endswith("|failed") for r in lean)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d refused, %d failed)" % (lang, n - len(diffs), n, refused, failed))
+        print("%-14s %d of %d cases agree with the Lean definition (%d refused, %d failed)" % (lang, n - len(diffs), n, refused, failed))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
