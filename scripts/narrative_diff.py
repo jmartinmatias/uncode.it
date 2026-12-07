@@ -10,10 +10,13 @@ period that are on an arc not abandoned) are about `Uncode.L10.naRun`, `naChapte
 those definitions, through Lean's interpreter (proofs/lean/diff/NarrativeDiff.lean), beside the
 narrative in Python, TypeScript and Go, on random stories (events of the same time, ids given
 twice, events put on arcs that are closed or not there, events not chronicled, headings with
-capitals, repeated words and no word at all) and compares every answer. Not a proof that the code
-is right: a check that they agree.
+capitals, repeated words and no word at all) and compares every answer. The Rust and lunna
+narratives are models of these rules (pure functions; events, arcs and words are numbers, as in the
+Lean model): they answer every part of every case. Reading the words out of a text (capitals,
+separators) is left out for them: a model is given the words as numbers, as the Lean definitions
+are. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/narrative_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/narrative_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -22,7 +25,7 @@ import re
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
 THRESHOLDS = [(0, 1), (1, 10), (3, 10), (3, 10), (1, 3), (1, 2), (3, 5), (4, 5), (1, 1)]
@@ -159,6 +162,69 @@ def run_python(cases, nm=None):
     return out
 
 
+def run_models(cases):
+    """The Rust and lunna narratives are models: every answer is a function of the calls, which
+    they are given with numbers for words (as the Lean driver)."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level10", "narrative_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_narrative", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-10", "narrative.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+
+    def dots(xs):
+        return ".".join(map(str, xs)) or "-"
+
+    def millionths(n, d):
+        return (2 * n * 1000000 + d) // (2 * d) if d else 0   # as Lean divides by nothing
+
+    def call(o):
+        if o["op"] == "c":
+            return {"e": {"id": o["id"], "shift": o["kind"] == "shift", "time": o["time"]}, "k": 0}
+        if o["op"] == "t":
+            return {"destination": tuple(o["d"]), "k": 1, "origin": tuple(o["o"])}
+        if o["op"] == "a":
+            return {"arc": o["arc"], "event": o["event"], "k": 2, "words": tuple(o["w"])}
+        return {"arc": o["arc"], "k": 3 if o["op"] == "x" else 4}
+    rows = []
+    for c in cases:
+        tn, td, lo, hi = c["tn"], c["td"], c["lo"], c["hi"]
+        s = fn("run", tuple(call(o) for o in c["ops"]))
+        events, arcs = s["events"], s["arcs"]
+        chapters = fn("chapters", c["min"], events)
+        period = fn("period", lo, hi, events)
+        coherence = fn("coherence", arcs, period)
+        drifts = fn("drifts", tn, td, arcs)
+
+        def arc_row(a):
+            d = fn("dev", fn("mission", a), fn("heading", a))
+            return "%d:%s:%s:%d" % (a["id"], "acb"[a["status"]], dots(st["event"] for st in a["steps"]),
+                                    1000000 if d["d"] == 0 else millionths(d["d"] - d["n"], d["d"]))
+
+        def drift_row(a):
+            m, h = fn("mission", a), fn("heading", a)
+            d = fn("dev", m, h)
+            return "%d:%d:%d:%s:%s" % (a["id"], millionths(d["n"], d["d"]), fn("severity", d), dots(fn("stray", m, h)), dots(fn("causes", tn, td, a)))
+        rows.append(" ; ".join([
+            "E " + dots(e["id"] for e in events),
+            "C " + ("|".join(dots(e["id"] for e in ch) for ch in chapters) or "-"),
+            "A " + (",".join(arc_row(a) for a in arcs) or "-"),
+            "D " + (",".join(drift_row(a) for a in drifts) or "-"),
+            "R %d:%d:%d:%s:%d:%d:%d" % (len(period), 0 if coherence["d"] == 0 else millionths(coherence["n"], coherence["d"]),
+                                        fn("value", coherence), dots(e["id"] for e in fn("unaligned", arcs, period)),
+                                        len(fn("within", lo, hi, chapters)), sum(1 for a in arcs if a["status"] != 2), len(drifts)),
+        ]))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
@@ -170,6 +236,7 @@ def main():
         langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "narrative_diff_ts.ts")], ROOT, payload)
     if shutil.which("go"):
         langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "narrative_diff_go"), payload)
+    langs.update(run_models(cases))
     bad = 0
     field = lambda row, k: row.split(" ; ")[k][2:]   # noqa: E731
     events = sum(0 if field(row, 0) == "-" else field(row, 0).count(".") + 1 for row in lean)
@@ -179,8 +246,9 @@ def main():
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d events in %d chapters, %d arcs, %d of them drifting)"
-              % (lang, n - len(diffs), n, events, chapters, arcs, drifts))
+        print("%-14s %d of %d cases agree with the Lean definition (%d events in %d chapters, %d arcs, %d of them drifting%s)"
+              % (lang, n - len(diffs), n, events, chapters, arcs, drifts,
+                 "; the words given as numbers, not read from a text" if lang.endswith("(model)") else ""))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
