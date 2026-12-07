@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-112 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative): 55 faults fixed, 35 behaviours chosen where the spec was silent,
+113 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative): 56 faults fixed, 35 behaviours chosen where the spec was silent,
 14 parts added, 8 spec statements corrected.
 
 ### Not in this release
@@ -24,6 +24,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
+
+### Level 2
+
+**record**
+- fixed (lunna): `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. [645]
 
 ### Level 8
 

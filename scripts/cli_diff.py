@@ -30,7 +30,7 @@ LEAN = os.path.join(ROOT, "proofs", "lean")
 WORDS = ["q", "z", "boom", "-", "7", "a", "b", "c", "d"]
 GLOBAL = ["--v", "-v", "--o", "-o", "--o=k", "--o="]
 SCOPED = {"a": ["--x", "-x"], "b": ["--y", "-y", "--y=2", "--w=1"], "d": ["--r", "-r", "--r=3"]}
-ODD = ["--v=1", "--x=1", "--q", "-q", "-abc", "--", "--help", "-h", "--r", "--y", "-x"]
+ODD = ["--o=a=b", "--y=2=3", "--v=1", "--x=1", "--q", "-q", "-abc", "--", "--help", "-h", "--r", "--y", "-x"]
 
 
 def some_case(rng):
