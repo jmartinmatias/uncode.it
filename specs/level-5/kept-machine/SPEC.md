@@ -131,6 +131,18 @@ the last step; a look at a machine that never moved read the newest file alone; 
 again under a key of the first file read those two and the first file. Until the afternoon of
 7 Dec 2026 the first step read every older file.
 
+### What one call reads (7 Dec 2026, evening)
+`send` is one locked operation and reads the newest file once; `state`, `context` and `can`
+look once; an older file is read at most once in a call (`specs/level-4/keeper/SPEC.md`,
+"What one call reads"). Two reads too many were found by counting at every position in a
+file and taken out (`test_kept_machine_reads.py`): a `send` that met a full file read that
+file a second time, at the name of the log, for the last step of the machine (it now takes
+the file the keeper has just read and checked under the same lock, and still compares its
+last stamp); and a `send` under a key read one older file twice when the last step and the
+step under the key were two requests in it. The time of a step was not changed by this: it is
+the gate's, which checks the log six times for the three records of a step (measured in the
+keeper's spec).
+
 ### What stays the same
 - Every answer: on a rolled log each event is accepted or refused, and leaves the state, the
   context and the list of steps, as on the same history in one file. A refused event writes

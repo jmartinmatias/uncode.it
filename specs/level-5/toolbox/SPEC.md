@@ -199,6 +199,27 @@ file, in at most 8 reads of at most 7 records; a call with a new key read the ne
 A key with several finished requests (a repeatable tool asked again, a retry) costs one older
 file for each of them that ended in another file: the toolbox reads what each was asked with.
 
+### What one call reads (7 Dec 2026, evening)
+Within one call the newest file is read from disk and checked once for each locked operation
+of the call, and once more only when the call has nothing in hand; an older file is read at
+most once (`specs/level-4/keeper/SPEC.md`, "What one call reads", has the rule, the table and
+the measurements). So: a call with a new key that asks, starts and ends reads the newest file
+3 times (6 before); a call with a key whose call has ended reads it once, and the older file
+it ended in once (3 and 2 before); `run_allowed` of n requests reads it 2n + 2 times (4n + 1).
+The gate checks the newest file 9 times for a call that asks, starts and ends (12 before),
+once for each file read for a call that has ended. Counted in `test_toolbox_reads.py`, at every position in a
+file and across roll-overs.
+
+A call keeps what it has read in a value of its own (`_Seen`), handed down from step to step
+and gone when the call returns; nothing is cached between calls. **A choice: between its
+locked operations a call goes on from the file as its own last locked operation saw or left
+it.** It is dropped when a locked operation fails, when a run is refused, and before a tool or
+an `only_if` runs. `run_allowed` looks once for what is allowed and runs each request as that
+look found it; whether it is still allowed is asked under the lock by the keeper's `act`, as
+before, and the stories are told from one read after everything has run. An `only_if` may so be
+asked for a request another process has just taken; the run is then refused under the lock, as
+before, and the story is read afresh.
+
 ### What stays the same
 - Every answer. A call, an approval, a denial, a resolve, a retry and asking again give on a
   rolled log what they give on the same history in one file: the same statuses, the same
@@ -230,12 +251,15 @@ is handed the new file alone, and reads the file at the name of the log when tha
 the stamp the carry record names).
 
 ### What it does not do yet
-- **It is not faster, measured.** The files and records a first call reads are bounded, but the
-  carry record is checked whole at every read of the newest file, and with the keys it is more
-  than twice as large. On a log of 10 000 records with a limit of 1 000 and a key for each call,
-  the first call of a new process took 163 ms for a key of the first file where it took 120 ms
-  before, and 430 ms for a new key where it took 231 ms (the keeper's spec, "The keys and the
-  machines", has the table, the reason and what would help).
+- **A call with a new key is not faster than before the carry record held the keys, measured.**
+  The carry record is checked whole by the gate at every step of a call, and with the keys it
+  is more than twice as large. On a log of 10 000 records with a limit of 1 000 and a key for
+  each call, the first call of a new process took 163 ms for a key of the first file where it
+  took 120 ms before, and 430 ms for a new key where it took 231 ms. Since the evening of
+  7 Dec 2026 a call reads each file once for each locked operation ("What one call reads"):
+  measured again in one sitting, a key whose call has ended costs 79 to 131 ms (111 to 146 before the fields, 158 to 218 with them), and a new key 317 to 389 ms (192 to 244 before the fields, 420 to 484 with them)
+  (the keeper's spec, "What one call reads", has the table, the reason and what would help:
+  the nine checks left are the gate's own).
 - **A key with n finished requests in n files reads n older files** at the first call of a
   process (above).
 - **The order of the requests of a key is the order they ended in**, file by file. It is the
