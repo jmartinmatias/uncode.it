@@ -109,10 +109,8 @@ bricks", with the imports to show it, or "stands alone".
 
 Small, and a good first change:
 
-- `docs/index.html`, `docs/taxonomy.html` and `docs/compose.html` do not list valid-text.
 - `council-scores/scores.json` has no entry for converge, hash, valid-text, chain, signature,
   record, gate, keeper, or for any Rust or lunna version.
-- The Python command line of the keeper does not print the slips it skipped on `ingest`.
 - The repository has no `LICENSE` file. The README says MIT and `package.json` says ISC. Which one
   holds is the owner's to say.
 

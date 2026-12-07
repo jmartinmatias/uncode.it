@@ -98,7 +98,7 @@ One line for each brick, in the order of its number. A number is given when a br
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 1 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 10 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 22 | 6 | yes | 2 |
-| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 29 | 6 | yes | 28 |
+| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 29 | 6 | yes | 29 |
 | 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 5 | 6 | yes | 1 |
 | 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 25 | 6 | yes | 3 |
 | 098 | [valid-text](bricks/098-valid-text.md) | 0 | Audit trail | 2026-12-07 | 36 | 6 | yes | 3 |

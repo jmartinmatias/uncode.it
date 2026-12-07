@@ -14,6 +14,7 @@ say something the repository does not.
 | know exactly what "proved" covers | [what-proved-means.md](what-proved-means.md) |
 | find something worth improving | [improving.md](improving.md), then [gaps.md](gaps.md) |
 | change or add a brick | [contributing.md](contributing.md) |
+| read where the same arrangement could work outside software, and what it gives a build with nobody watching | [../reports/analysis/checking-by-rule.pdf](../reports/analysis/checking-by-rule.pdf) |
 | see which ideas moved between bricks, and which could | [cross-pollination.md](cross-pollination.md) |
 
 ## The indexes

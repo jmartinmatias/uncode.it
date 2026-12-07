@@ -8,17 +8,17 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-130 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
-20 parts added, 10 spec statements corrected.
+131 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
+21 parts added, 10 spec statements corrected.
 
 ### Not in this release
 
-- Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret; the Python command line of the keeper does not print the slips `ingest` skipped.
+- Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret.
 - Depth of values, after rows 655 to 660: Python's hash still recurses, so a caller that is itself some 580 frames deep gets a RecursionError at the limit; Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
 - Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 - The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
-- Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.
+- Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644).
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
@@ -74,6 +74,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **keeper**
 - added (Python, TypeScript, Go): `submit` made a missing inbox and did not sync the folder above it, so a power cut could take a first slip together with its inbox after `submit` had returned. [652]
+- added (Python): The `ingest` command printed the slips taken and refused and not the ones skipped, so a slip left in the inbox because its note could not be written was not mentioned at all, though `ingest` reports it. [663]
 
 **keeper, nolo**
 - chosen (Python, TypeScript, Go, nolo): Every failure of the folder sync after a rename was dropped, so a save could return as done without the promise that it survives a power cut. [649]

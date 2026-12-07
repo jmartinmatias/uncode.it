@@ -25,7 +25,7 @@ RELEASES = [
 ]
 # What is known and not done in the newest release. Edit here.
 STILL_OPEN = [
-    "Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret; the Python command line of the keeper does not print the slips `ingest` skipped.",
+    "Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret.",
     "Depth of values, after rows 655 to 660: Python's hash still recurses, so a caller that is itself some 580 frames deep gets a RecursionError at the limit; Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).",
     "Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.",
     "The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.",

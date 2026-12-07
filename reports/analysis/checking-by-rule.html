@@ -1,0 +1,223 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Checking by rule outside software, and the factory with no one watching</title>
+<style>
+@page{size:A4;margin:18mm 17mm 18mm 17mm}
+*{box-sizing:border-box}
+body{font:10pt/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#16181c;margin:0}
+h1{font-size:21pt;line-height:1.15;margin:0 0 4pt;font-weight:650;letter-spacing:-.01em}
+h2{font-size:14pt;margin:20pt 0 6pt;font-weight:650;break-after:avoid;border-top:1px solid #c9ccd1;padding-top:10pt}
+h3{font-size:10.5pt;margin:12pt 0 3pt;font-weight:650;break-after:avoid}
+p{margin:0 0 6pt}
+.sub{color:#4a4f57;font-size:10.5pt;margin-bottom:10pt}
+.meta{color:#4a4f57;font-size:8.5pt;margin-bottom:14pt}
+table{border-collapse:collapse;width:100%;margin:6pt 0 10pt;font-size:8.8pt;break-inside:auto}
+th,td{border-bottom:1px solid #d5d8dc;padding:4pt 6pt 4pt 0;text-align:left;vertical-align:top}
+th{font-weight:650;border-bottom:1px solid #6b7078}
+tr{break-inside:avoid}
+ul,ol{margin:0 0 6pt;padding-left:15pt}li{margin-bottom:2pt}
+.k{font-weight:650}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.toc{columns:2;font-size:9pt;margin:4pt 0 0;padding-left:15pt}
+figure{margin:8pt 0 10pt;break-inside:avoid}figcaption{font-size:8.3pt;color:#4a4f57;margin-top:3pt}
+svg text{font:8.5pt -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#16181c}
+code{font:8.6pt ui-monospace,Menlo,Consolas,monospace}
+.src{font-size:8.3pt;color:#4a4f57}
+</style></head><body>
+
+<h1>Checking by rule outside software, and the factory with no one watching</h1>
+<p class="sub">An analysis of two side questions: what else could work the way Lean does (cooking, construction, others), and what uncode.it gives a "dark factory".</p>
+<p class="meta">Written 7 December 2026 for later review. Figures about the repository are from <code>main</code> of uncode.it at the end of that day. The source of this document is <code>reports/analysis/checking-by-rule.html</code>.</p>
+
+<h3>Summary</h3>
+<ol>
+<li><span class="k">The idea that carries over is an arrangement, not a tool.</span> Anyone may propose by any means; a small checker that trusts nobody decides; the decision is kept in a record that shows tampering.</li>
+<li><span class="k">It fits a field to the degree that four conditions hold:</span> the rule can fail a check, checking is far cheaper than making, the record of what happened can be trusted, and someone owns the rules.</li>
+<li><span class="k">Cooking fits in part.</span> Safety, ratios, order of steps and allergens can be checked. Whether the dish is good cannot. The useful product is a recipe checker and a kitchen log, not a judge of food.</li>
+<li><span class="k">Construction fits better,</span> and the industry already works this way in pieces: code checks on building models, and inspection hold points, which are the gate of this project under another name. The costly part is comparing the building with its drawing.</li>
+<li><span class="k">The closest fits are fields where the reality is already data:</span> medication orders, payments, changes to production systems, regulated batch records, rules of tax and benefits.</li>
+<li><span class="k">For a dark factory the project supplies four working parts</span> (a verdict the builder cannot argue with, enforced approval points, survival of a kill, a check afterwards) <span class="k">and one lesson:</span> a reviewer of the same kind as the builder is not a check. The bricks an AI panel scored 5.0 out of 5.0 later yielded 663 recorded faults.</li>
+<li><span class="k">What it does not supply:</span> a check of the rules themselves, a factory that has built anything outside this repository, and any measurement of cost.</li>
+</ol>
+
+<h3>How far each statement can be trusted</h3>
+<table><tr><th style="width:22%">Kind</th><th>What it means here</th><th style="width:30%">Where it appears</th></tr>
+<tr><td>From the repository</td><td>Counted or read from the files on 7 Dec 2026. Can be checked again with the scripts named.</td><td>Sections 1, 6, 7 and every figure about uncode.it</td></tr>
+<tr><td>General knowledge</td><td>Known practice in the field, stated from memory and not looked up for this document. Check before relying on it.</td><td>Sections 3, 4, 5, marked "from memory"</td></tr>
+<tr><td>Judgement</td><td>An assessment made for this document. Another reader may score differently.</td><td>The fit scores, the orderings, section 8</td></tr></table>
+
+<h3>Contents</h3>
+<ol class="toc"><li>The arrangement</li><li>The test for a field</li><li>Cooking</li><li>Construction</li><li>Other fields, ranked</li><li>What the software side has already learned</li><li>The dark factory</li><li>What each side teaches the other</li><li>Questions left open</li><li>Steps, in order</li></ol>
+
+<h2>1. The arrangement</h2>
+<p>Lean is a proof checker. Its value does not come from being clever. It comes from a division of work: a proof may be found by a person, a search program or an AI, by any means, and a small program decides whether it holds. Only that small program has to be trusted, and it is small enough to read.</p>
+<figure><svg viewBox="0 0 700 150" width="100%" role="img" aria-label="Diagram: a proposer of any kind hands a proposal to a small checker that holds the rules; the verdict and what was done go to a record; a second checker re-checks the record later.">
+<g fill="none" stroke="#16181c" stroke-width="1">
+<rect x="6" y="40" width="130" height="56" rx="6"/><rect x="196" y="40" width="130" height="56" rx="6"/><rect x="386" y="40" width="130" height="56" rx="6"/><rect x="566" y="40" width="128" height="56" rx="6"/>
+<path d="M136 68H190M326 68H380M516 68H560"/><path d="M185 64l6 4-6 4M375 64l6 4-6 4M555 64l6 4-6 4"/>
+<path d="M261 18V40"/><path d="M257 34l4 6 4-6"/></g>
+<text x="71" y="64" text-anchor="middle" font-weight="650">Proposer</text><text x="71" y="80" text-anchor="middle">anyone, any means</text>
+<text x="261" y="64" text-anchor="middle" font-weight="650">Small checker</text><text x="261" y="80" text-anchor="middle">trusts nobody</text>
+<text x="451" y="64" text-anchor="middle" font-weight="650">Record</text><text x="451" y="80" text-anchor="middle">shows any later edit</text>
+<text x="630" y="64" text-anchor="middle" font-weight="650">Second check</text><text x="630" y="80" text-anchor="middle">later, by someone else</text>
+<text x="261" y="13" text-anchor="middle">Rules, owned by a named person</text>
+<text x="71" y="118" text-anchor="middle">agent, cook, contractor</text><text x="261" y="118" text-anchor="middle">gate, code check, inspector</text><text x="451" y="118" text-anchor="middle">keeper log, HACCP log, site file</text><text x="630" y="118" text-anchor="middle">verify, auditor, surveyor</text>
+</svg><figcaption>The four parts, with the name each has in software (this project), in a kitchen and on a building site.</figcaption></figure>
+<p>In uncode.it the parts are: the <span class="k">gate</span> (a request is allowed only by its rule, an approval is real, an action completes once), the <span class="k">keeper</span> (the log on disk, safe across kills and several writers), and <span class="k">verify</span> (three separate programs in Python, TypeScript and Go that re-check a log from two files and must agree). The rules of the gate are proved in Lean on a model; the code is tested against them and compared with the Lean definition on random cases.</p>
+<p>Two gaps remain in any use of this arrangement, and every section below comes back to them:</p>
+<ul><li><span class="k">Model and reality.</span> The check is made on a description: a model of the code, a recipe, a drawing. The thing itself can differ.</li>
+<li><span class="k">Rule and intent.</span> The checker enforces what the rule says. Nothing in the arrangement checks that the rule says what was meant.</li></ul>
+<p class="src">Lineage, from memory: the "small trusted kernel" is known as the de Bruijn criterion; proof-carrying code and certificates checked after a solver's run are the same arrangement in other corners of computing.</p>
+
+<h2>2. The test for a field</h2>
+<table><tr><th style="width:4%">#</th><th style="width:27%">Condition</th><th>Holds when</th><th style="width:30%">Fails when</th></tr>
+<tr><td>1</td><td>The rule can fail a check</td><td>It names a quantity, an order, a presence or a signature: "held at or above a temperature for a time", "inspected before the pour", "signed by someone other than the asker".</td><td>It names a quality: balanced, elegant, good enough.</td></tr>
+<tr><td>2</td><td>Checking is far cheaper than making</td><td>The check is a calculation on data that already exists.</td><td>The check needs the work done again, or a costly measurement.</td></tr>
+<tr><td>3</td><td>The record can be trusted</td><td>What happened is captured by an instrument or a signature, and a later edit shows.</td><td>The record is typed in afterwards by the person being checked.</td></tr>
+<tr><td>4</td><td>Someone owns the rules</td><td>A named person or body writes them, and a change to a rule is itself recorded.</td><td>Rules are custom, differ by person, or change without notice.</td></tr></table>
+<p>A fifth question decides whether it is worth doing at all: <span class="k">what does an unchecked mistake cost?</span> Where the cost is a ruined sauce, nobody will keep a log. Where it is an illness, a collapse or a wrong payment, people already keep one, and the arrangement only has to be better than the paper.</p>
+
+<h2>3. Cooking</h2>
+<h3>What can be checked</h3>
+<table><tr><th style="width:20%">Area</th><th>The rule, as a check</th><th style="width:26%">Needs as input</th><th style="width:12%">Fit</th></tr>
+<tr><td>Safety by temperature and time</td><td>A food reaches or holds a temperature for a time; cooked food cools within set limits. Food codes give these as tables and limits.</td><td>A probe reading with a time stamp</td><td>Strong</td></tr>
+<tr><td>Allergens</td><td>The allergens of a dish are the union of those of its ingredients, sub-recipes included. A dish sold as free of one must contain none, at any depth.</td><td>Recipes as data, down to the supplier's label</td><td>Strong</td></tr>
+<tr><td>Ratios and scaling</td><td>Hydration, salt and curing salt as a share of weight stay within a stated range when a recipe is scaled or an ingredient is swapped.</td><td>Weights</td><td>Strong</td></tr>
+<tr><td>Order of steps</td><td>A step starts only when the steps it needs are done, and within their time window (a dough rested, a stock cooled before storage).</td><td>Steps with their needs and times</td><td>Good</td></tr>
+<tr><td>Shelf life and stock</td><td>Nothing is used past its date; what was opened first is used first.</td><td>Labels with dates</td><td>Good</td></tr>
+<tr><td>Cost and yield</td><td>The cost of a plate follows from the recipe and current prices; a yield far from the expected one is flagged.</td><td>Prices, weights before and after</td><td>Good</td></tr>
+<tr><td>Technique</td><td>An emulsion's ratio, a gel's concentration, a sugar stage by temperature: each has a range inside which it works.</td><td>Weights, temperatures</td><td>Partial: the ranges are known, the result still depends on the hand</td></tr>
+<tr><td>Whether it is good</td><td>None.</td><td></td><td>None</td></tr></table>
+<p class="src">From memory, to be checked before use: the hazard analysis method used in food businesses (HACCP) already has this shape. It names critical control points, a limit for each, monitoring, a corrective action when a limit is crossed, verification, and record keeping. Cooling limits in the United States food code are of the form "from 57 °C to 21 °C within 2 hours, and to 5 °C within 4 more". Limits differ by country.</p>
+
+<h3>How it maps onto the bricks</h3>
+<table><tr><th style="width:24%">In the kitchen</th><th style="width:24%">Brick</th><th>What it would do</th></tr>
+<tr><td>A recipe with sub-recipes</td><td>record, valid-text, hash</td><td>A recipe is a value with a seal. A change to a sub-recipe changes the seal of every dish that uses it, so "which dishes are affected" is a lookup.</td></tr>
+<tr><td>A critical limit</td><td>gate rule with a check</td><td>"Leaves the pass" is a request. The rule needs a probe reading above the limit, recorded before the request.</td></tr>
+<tr><td>The chef's sign-off</td><td>gate approval, signature</td><td>A new dish, or a change of supplier for an allergen-free dish, needs an approval by someone other than the one who proposed it.</td></tr>
+<tr><td>The safety log</td><td>keeper</td><td>Readings, approvals and corrective actions in one log that shows a later edit.</td></tr>
+<tr><td>The inspector's visit</td><td>verify</td><td>The log is checked from the file and the rules alone, without access to the kitchen's system.</td></tr>
+<tr><td>Service with several stations</td><td>kept-machine, queue, worker</td><td>A ticket's state survives a restart of the screen; a step is not fired twice.</td></tr></table>
+
+<h3>Where it stops</h3>
+<ul><li><span class="k">Model and reality.</span> The recipe is the model and the pan is the reality. The only bridge is measurement: a probe, a scale, a timer. A reading typed in by hand after the fact fails condition 3. Probes that write to the log themselves pass it.</li>
+<li><span class="k">The catalogue of techniques is knowledge, not proof.</span> A sheet per technique (what it does, its ranges, what it is built from, where it fails) can be written in the same form as the brick sheets of this project. That is documentation with checkable ranges, and worth having; it is not a guarantee of a result.</li>
+<li><span class="k">Effort against benefit.</span> A home cook will not log. A central kitchen that supplies many outlets, or any kitchen that sells "free of" dishes, already must.</li></ul>
+<h3>The smallest useful experiment</h3>
+<p>One kitchen, twenty recipes written as data with their sub-recipes, and one rule: the allergen list of every dish is computed, and a dish marked free of an allergen fails the check if any ingredient at any depth carries it. <span class="k">Measure:</span> the number of dishes whose printed allergen list differs from the computed one on the first run. If that number is zero the kitchen did not need the tool. If it is not, the case is made with one figure.</p>
+
+<h2>4. Construction</h2>
+<h3>What can be checked</h3>
+<table><tr><th style="width:21%">Area</th><th>The rule, as a check</th><th style="width:25%">Needs as input</th><th style="width:12%">Fit</th></tr>
+<tr><td>Geometry rules of the building code</td><td>Escape distance, door and corridor width, stair dimensions, ceiling height, accessible routes, fire compartment size.</td><td>A building model with typed elements</td><td>Strong</td></tr>
+<tr><td>Clashes</td><td>No pipe through a beam; clearances around plant.</td><td>The models of each trade, combined</td><td>Strong, and routine today</td></tr>
+<tr><td>Structure</td><td>Each member's capacity exceeds its load under the code's combinations.</td><td>An analysis model</td><td>Good: the calculation can be re-run by an independent program; the modelling choices cannot be checked by rule</td></tr>
+<tr><td>Sequence</td><td>No pour before the reinforcement is inspected; no load before the concrete has reached strength; no closing of a wall before the services in it are tested.</td><td>The programme and the inspection plan</td><td>Strong</td></tr>
+<tr><td>Materials</td><td>Every delivered batch has a certificate that matches the specification, and is traced to where it was placed.</td><td>Certificates, delivery notes</td><td>Good</td></tr>
+<tr><td>Quantities and cost</td><td>Quantities follow from the model; a claim for payment matches work recorded as inspected.</td><td>Model, inspection log</td><td>Good</td></tr>
+<tr><td>Workmanship</td><td>Partly: tolerances can be measured. Whether a weld is sound needs a test, not a rule.</td><td>Surveys, tests</td><td>Partial</td></tr>
+<tr><td>Design quality</td><td>None.</td><td></td><td>None</td></tr></table>
+<p class="src">From memory, to be checked before use: building models are exchanged in an open format (IFC), commercial tools check models against rule sets, and at least one national authority has run automated plan checking for years. Inspection and test plans name "hold points", where work may not go on until a named party has inspected and signed, and "witness points", where that party must be given the chance.</p>
+
+<h3>How it maps onto the bricks</h3>
+<table><tr><th style="width:24%">On site</th><th style="width:24%">Brick</th><th>What it would do</th></tr>
+<tr><td>A hold point</td><td>gate rule with approval</td><td>"Pour slab 3" is a request. The rule needs an approval of the reinforcement inspection, signed by the engineer and not by the contractor. The pour is recorded once.</td></tr>
+<tr><td>The site file</td><td>keeper</td><td>Requests, inspections, test results and approvals in one log. Its last stamp is kept by the client, so the contractor cannot rewrite it.</td></tr>
+<tr><td>An audit, a dispute, a handover</td><td>verify</td><td>A third party re-checks the whole history from the file and the rules.</td></tr>
+<tr><td>A revision of a drawing</td><td>record, chain</td><td>Each revision is sealed and linked to the one before. An inspection names the seal of the drawing it was made against, so "inspected against a superseded drawing" is a failed check.</td></tr>
+<tr><td>A payment claim</td><td>gate rule with a check</td><td>A claim passes only if every item in it points to an approved inspection in the log.</td></tr></table>
+
+<h3>Where it stops</h3>
+<ul><li><span class="k">Model and reality.</span> The building is not the drawing. Comparing them means a survey, and a survey is costly, so condition 2 holds for the design and only partly for the work.</li>
+<li><span class="k">Rules in prose.</span> Building codes are written for people and contain judgement ("adequate", "reasonable"). The share that can be turned into checks is real and bounded; this document does not put a figure on it.</li>
+<li><span class="k">Many parties, each with a reason to shade the record.</span> This is the case the log was designed for. It is also why adoption is hard: the party that would be held by the record often chooses the tools.</li></ul>
+<h3>The smallest useful experiment</h3>
+<p>One project, one trade (concrete), and its hold points only. Every pour is a request in a log; the rule needs the signed inspection. <span class="k">Measure:</span> the number of pours in the existing paper record that have no inspection dated before them. As with the kitchen, the first run on existing records gives the figure that makes or ends the case.</p>
+
+<h2>5. Other fields, ranked</h2>
+<p>Scored against the four conditions of section 2. The scores are judgement. "Reality is data" means the gap between model and reality is small, because the thing checked is itself a record.</p>
+<table><tr><th style="width:21%">Field</th><th style="width:8%">Rule can fail</th><th style="width:8%">Cheap to check</th><th style="width:8%">Record trusted</th><th style="width:8%">Rules owned</th><th>What the gate would hold</th><th style="width:19%">Main obstacle</th></tr>
+<tr><td>Changes to production systems</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>A deploy or a change of setting, approved by a second person, done once</td><td>None of substance; this is the release-bot example</td></tr>
+<tr><td>Payments and accounting</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>A payment run above a limit; separation of the one who enters from the one who approves</td><td>Existing systems already do most of it</td></tr>
+<tr><td>Rules of tax and benefits</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>A decision on a case, with the version of the rule it was made under</td><td>Turning statute into rules is slow work</td></tr>
+<tr><td>Medication orders</td><td>yes</td><td>yes</td><td>partly</td><td>yes</td><td>A dose outside the range, an interaction, a high-risk drug needing a second signature</td><td>Regulation, and the bedside is not data</td></tr>
+<tr><td>Regulated batch records (drugs, food plants)</td><td>yes</td><td>yes</td><td>partly</td><td>yes</td><td>Release of a batch only when every step is recorded within its limits</td><td>Validation of any new system is costly</td></tr>
+<tr><td>Laboratory protocols</td><td>yes</td><td>yes</td><td>partly</td><td>partly</td><td>A step done out of order, a reagent past its date</td><td>Protocols change often</td></tr>
+<tr><td>Construction</td><td>mostly</td><td>design yes, work partly</td><td>partly</td><td>yes</td><td>Hold points, payment claims</td><td>Many parties; surveys</td></tr>
+<tr><td>Aircraft maintenance</td><td>yes</td><td>yes</td><td>partly</td><td>yes</td><td>Release to service only with every task signed by a licensed person</td><td>Already tightly run; little to add</td></tr>
+<tr><td>Cooking</td><td>partly</td><td>yes</td><td>partly</td><td>partly</td><td>Critical limits, allergen claims</td><td>Benefit is small except at scale or for "free of" claims</td></tr>
+<tr><td>Contracts</td><td>partly</td><td>yes</td><td>yes</td><td>partly</td><td>Clauses with dates and amounts</td><td>Most of a contract is not such a clause</td></tr></table>
+<p><span class="k">Reading of the table.</span> The fields at the top need the least new work and gain the least, because they are half done. The fields in the middle (medication, batch records, construction) carry the largest unchecked costs and the hardest adoption. Cooking is a good place to learn the method cheaply, not a place where it pays most.</p>
+
+<h2>6. What the software side has already learned</h2>
+<p>These are findings from the repository, and each transfers to any field in section 5.</p>
+<table><tr><th style="width:30%">Finding</th><th>Evidence in the repository</th><th style="width:30%">What it means elsewhere</th></tr>
+<tr><td>A reviewer like the builder is not a check.</td><td>An AI panel scored the bricks 5.0 out of 5.0 on five dimensions. The later review, done while writing the Lean rules, has <span class="num">663</span> faults in <code>BUGS.md</code>: <span class="num">307</span> failed the spec as it stood, <span class="num">277</span> were choices where the spec was silent, <span class="num">33</span> were wrong statements in the specs, <span class="num">46</span> were missing parts.</td><td>A second cook tasting, or a contractor's own inspector, is the same kind of check as the first.</td></tr>
+<tr><td>Writing the rule down finds the fault.</td><td>Most faults were found while stating a rule exactly enough to prove it, not by the proof.</td><td>Writing a recipe or an inspection plan as data is itself the review.</td></tr>
+<tr><td>The rules are wrong too.</td><td><span class="num">33</span> recorded faults are wrong statements in the specs. One of them: the registry refused levels 8 to 10 because its limit was written when level 7 was the top.</td><td>Expect errors in the rule set, and record changes to rules like anything else.</td></tr>
+<tr><td>A check must be shown to catch something.</td><td>After the last fix, 21 faults were planted; 20 were caught. The one missed showed a hole in a comparison, which was then closed; 30 of 30 were caught after.</td><td>Test the checker with a known-bad recipe or drawing before trusting a pass.</td></tr>
+<tr><td>Where the spec is silent, each builder decides differently.</td><td><span class="num">277</span> choices. At levels 8 to 10 three languages had three designs for the same brick.</td><td>Two kitchens, or two contractors, given the same loose instruction.</td></tr>
+<tr><td>Copies of one rule drift apart.</td><td>Three bricks each checked invalid text in their own way and disagreed. One shared brick replaced them.</td><td>One source for a limit, referred to, never retyped.</td></tr>
+<tr><td>Proof is about the model.</td><td><span class="num">1406</span> theorems on models written by hand. For 43 of 98 bricks the model is also run beside the code; for 55 it is not.</td><td>A checked drawing says nothing about the wall until someone measures the wall.</td></tr></table>
+
+<h2>7. The dark factory</h2>
+<p>The term comes from manufacturing: a plant that runs with the lights off because nobody is inside. For software it means code specified by people and then built, tested and shipped by agents, with no person reading each change. The old README of this project used the term for its build scripts.</p>
+<h3>What such a factory needs, and what the project has</h3>
+<table><tr><th style="width:26%">Need</th><th>What the project has</th><th style="width:27%">State</th></tr>
+<tr><td>A verdict the builder cannot argue with</td><td>Rules proved in Lean on a model; the code compared with the Lean definition on random cases in five languages; static checks and tests per language.</td><td>Works. 43 of 98 bricks have the comparison.</td></tr>
+<tr><td>The few steps a person must sign, enforced</td><td>gate and toolbox. Publishing needs a signed approval from someone other than the asker, and runs once.</td><td>Works. <code>examples/release-bot/</code> is this case.</td></tr>
+<tr><td>Survival of a kill</td><td>keeper and kept-machine: the workflow's state is in the same log as its effects, so a restart repeats nothing.</td><td>Works. Under random kills, releases that ended failed went from 15 of 40 to 2, both kills inside the publish itself.</td></tr>
+<tr><td>A check afterwards by someone who trusts nothing</td><td><code>verify/</code>: three programs, two files.</td><td>Works.</td></tr>
+<tr><td>A record of every fault and how it was found</td><td><code>BUGS.md</code>, with a class for each row; a changelog generated from it; a list of what waits.</td><td>Works, kept by hand.</td></tr>
+<tr><td>A check of the rules themselves</td><td>Nothing, beyond one rule contradicting another in Lean.</td><td>Missing.</td></tr>
+<tr><td>A factory that builds</td><td>factory, council and evolver at level 6: specified, proved on models, compared.</td><td>A study. They did not build this repository and have no user. The registry (level 7) got its first user on 7 Dec 2026: the catalog.</td></tr>
+<tr><td>Known cost per step</td><td>Nothing measured.</td><td>Missing.</td></tr></table>
+
+<h3>A layout that follows from this</h3>
+<table><tr><th style="width:5%">#</th><th style="width:22%">Stage</th><th style="width:20%">Who</th><th>What decides it passes</th></tr>
+<tr><td>1</td><td>Write the rule</td><td>A person</td><td>The rule is stated so that a test can fail it. Nothing checks that it is the right rule.</td></tr>
+<tr><td>2</td><td>Model and prove</td><td>An agent proposes, Lean decides</td><td>No skipped proof, no added axiom.</td></tr>
+<tr><td>3</td><td>Build in each language</td><td>Agents, apart from each other</td><td>Tests per rule; static checks.</td></tr>
+<tr><td>4</td><td>Compare</td><td>A script</td><td>The code and the Lean definition agree on random cases.</td></tr>
+<tr><td>5</td><td>Plant faults</td><td>An agent that did not build it</td><td>Every planted fault is caught. A miss is a hole in stage 3 or 4.</td></tr>
+<tr><td>6</td><td>Record</td><td>The builder</td><td>Every fault found has a row with its class; every changed test is listed.</td></tr>
+<tr><td>7</td><td>Merge and publish</td><td>A person signs</td><td>A gate rule: the suite passed on this exact commit, and the approver is not the builder.</td></tr>
+<tr><td>8</td><td>Check afterwards</td><td>Anyone</td><td>The log of stages 2 to 7 verifies from the file and the rules.</td></tr></table>
+<p>Stages 2 to 6 can run with nobody watching. Stages 1 and 7 cannot, and the layout does not pretend otherwise: the factory is dark between two lit rooms. In this repository stages 2 to 6 were run this way during December 2026, with stage 7 held by the owner's word. Stage 8 is not wired to the build yet: the build's own steps are not written to a keeper log.</p>
+
+<h3>Figures such a factory should watch</h3>
+<table><tr><th style="width:34%">Figure</th><th style="width:26%">Value on 7 Dec 2026</th><th>Why it matters</th></tr>
+<tr><td>Bricks with a comparison against their Lean definition</td><td class="num">43 of 98</td><td>The rest are held by tests the builder wrote.</td></tr>
+<tr><td>Planted faults caught, last round</td><td class="num">30 of 30, after 20 of 21</td><td>The only direct measure of the checks themselves.</td></tr>
+<tr><td>Faults that were choices where the spec was silent</td><td class="num">277 of 663</td><td>Measures how much the specs leave to the builder.</td></tr>
+<tr><td>Faults that were wrong rules</td><td class="num">33 of 663</td><td>The part no downstream check can catch.</td></tr>
+<tr><td>Faults found after a release, per release</td><td>Not tracked as a figure</td><td>The escape rate; the number a factory is judged by.</td></tr>
+<tr><td>Cost of a gate request and a keeper save</td><td>Not measured</td><td>Decides whether the gate can sit under every step.</td></tr></table>
+
+<h2>8. What each side teaches the other</h2>
+<table><tr><th style="width:30%">From</th><th>Idea</th><th style="width:36%">Use on the other side</th></tr>
+<tr><td>Construction to software</td><td>Hold point and witness point: two strengths of approval, named in a plan before work starts.</td><td>The gate has "needs approval". A "witness" rule (notify, wait a set time, go on if nobody objects) is not there and fits unattended runs.</td></tr>
+<tr><td>Food safety to software</td><td>Every limit has a corrective action written beside it in advance.</td><td>A gate rule says what is refused. It does not say what must happen next. A refused step in a dark factory needs that written down.</td></tr>
+<tr><td>Kitchens to software</td><td>A dish is sheets of sub-recipes; a change to a base shows in every dish built on it.</td><td>The catalog does this through the registry brick: each sheet says what a change to it reaches. 55 bricks import nothing, so for them it cannot.</td></tr>
+<tr><td>Software to kitchens and sites</td><td>Plant a fault and see that the check catches it.</td><td>A recipe with a hidden allergen, a pour with a missing inspection, run through the checker on purpose.</td></tr>
+<tr><td>Software to kitchens and sites</td><td>Class every fault: failed the rule, rule was silent, rule was wrong, part was missing.</td><td>Tells a kitchen or a site whether to train people, write more rules or fix rules.</td></tr>
+<tr><td>Software to all</td><td>Keep the last stamp of the log with someone the writer cannot reach.</td><td>The client holds the site log's stamp; the inspector holds the kitchen's.</td></tr></table>
+
+<h2>9. Questions left open</h2>
+<ol>
+<li>Who checks the rules? In every field the arrangement moves trust from the worker to the rule writer. This project's answer so far is "a person, and contradictions found by Lean". Is there a better one?</li>
+<li>Is a "witness" rule (go on unless someone objects in time) safe enough to add to the gate, or does it bring back the unchecked step it was meant to remove?</li>
+<li>How much of a building code or a food code can be written as checks? This document gives no figure, and one could be had by taking a single chapter and counting.</li>
+<li>Would a kitchen or a site accept a log whose stamp is held by someone else? The technical part is done; this is a question about people.</li>
+<li>Does the catalogue form (a numbered sheet per item, with what it is built from and what is built on it) help in a field with no proofs at all? A catalogue of techniques would test it at little cost.</li>
+<li>At what volume does the gate become the slow part of a factory? Unknown until measured.</li>
+</ol>
+
+<h2>10. Steps, in order</h2>
+<table><tr><th style="width:5%">#</th><th>Step</th><th style="width:24%">Cost</th><th style="width:30%">What it settles</th></tr>
+<tr><td>1</td><td>Measure the gate, the keeper save and a toolbox call at three log lengths.</td><td>A script; hours</td><td>Question 6, and whether any use below is practical</td></tr>
+<tr><td>2</td><td>Write the build's own stages 2 to 7 into a keeper log, and verify it.</td><td>Days</td><td>Makes the layout of section 7 real in the one place it can be tried today</td></tr>
+<tr><td>3</td><td>Add "a build pipeline with no person in the loop" as a use case in the catalog, with the same parts as the others.</td><td>Hours</td><td>States the claim where contributors look</td></tr>
+<tr><td>4</td><td>The allergen experiment of section 3, on twenty real recipes.</td><td>Days, and a kitchen</td><td>Whether the method earns its place outside software</td></tr>
+<tr><td>5</td><td>One chapter of one code turned into checks, counted.</td><td>Days</td><td>Question 3</td></tr>
+<tr><td>6</td><td>The hold-point experiment of section 4, on existing paper records.</td><td>Weeks, and a project</td><td>The case for construction, with one figure</td></tr></table>
+<p>Steps 1 to 3 are inside the repository and wait on nothing but a decision to do them. Steps 4 to 6 need a partner outside it.</p>
+</body></html>
