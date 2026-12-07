@@ -203,6 +203,259 @@ theorem observer_no_outlier_when_equal (n : Nat) (v x : Int) : obOutlier (List.r
 
 end observer
 
+/-! ## discoverer: a gap is a pattern nothing is dedicated to; one proposal for each gap; a decided
+proposal stays decided
+
+The discoverer looks at the primitives of its registries. A gap is a pattern of the observer (two
+different primitives that at least the threshold of primitives compose from) for which no primitive
+composes from exactly those two, and whose joined name is free. The gaps come most frequent first.
+Each gap gets one proposal, a draft; a council's verdict makes a draft accepted or rejected, and
+that is final. Names are numbers here, and the joined name of a pair is any function of the two. -/
+
+section discoverer
+
+/-- A primitive as the discoverer sees it: its name, its level and what it composes from. -/
+structure DsPrim where
+  name : Nat
+  level : Nat
+  deps : List Nat
+
+/-- The same primitives as the observer's contexts. -/
+def dsOb (pool : List DsPrim) : List ObPrim := pool.map fun p => ⟨0, p.name, p.deps, [], none, false⟩
+
+/-- How many primitives compose from both `a` and `b`. -/
+def dsFreq (pool : List DsPrim) (a b : Nat) : Nat :=
+  (pool.filter fun p => p.deps.contains a && p.deps.contains b).length
+
+/-- Whether some primitive composes from `a` and `b` and from nothing else. -/
+def dsCovered (pool : List DsPrim) (a b : Nat) : Bool :=
+  pool.any fun p => p.deps.contains a && p.deps.contains b && p.deps.all fun d => d == a || d == b
+
+/-- Whether a primitive of that name is there. -/
+def dsTaken (pool : List DsPrim) (n : Nat) : Bool := pool.any (·.name == n)
+
+/-- The gaps: the patterns nothing is dedicated to and whose joined name is free. -/
+def dsGaps (th : Nat) (join : Nat → Nat → Nat) (pool : List DsPrim) : List (Nat × Nat) :=
+  (obPatterns th (dsOb pool)).filter fun x => !dsCovered pool x.1 x.2 && !dsTaken pool (join x.1 x.2)
+
+/-- The level suggested for a gap: one above the highest primitive named `a` or `b`, 1 when none is. -/
+def dsLevel (pool : List DsPrim) (a b : Nat) : Nat :=
+  ((pool.filter fun p => p.name == a || p.name == b).map (·.level)).foldl max 0 + 1
+
+theorem ds_freq (pool : List DsPrim) (a b : Nat) : obFreq (dsOb pool) a b = dsFreq pool a b := by
+  simp [obFreq, dsFreq, dsOb, List.filter_map, Function.comp_def]
+
+/-- A gap is exactly a pair of two different names, the smaller first, that at least `th` primitives
+compose from, that no primitive composes from alone, and whose joined name no primitive has. -/
+theorem discoverer_gap_exact (th : Nat) (join : Nat → Nat → Nat) (pool : List DsPrim) (a b : Nat) :
+    (a, b) ∈ dsGaps th join pool ↔
+      a < b ∧ (∃ p ∈ pool, a ∈ p.deps) ∧ (∃ p ∈ pool, b ∈ p.deps) ∧ th ≤ dsFreq pool a b ∧
+        dsCovered pool a b = false ∧ dsTaken pool (join a b) = false := by
+  simp only [dsGaps, List.mem_filter, observer_pattern_exact, ds_freq, Bool.and_eq_true,
+    Bool.not_eq_true']
+  simp only [dsOb, List.mem_map]
+  constructor
+  · rintro ⟨⟨h1, ⟨_, ⟨p, hp, rfl⟩, ha⟩, ⟨_, ⟨q, hq, rfl⟩, hb⟩, h4⟩, h5, h6⟩
+    exact ⟨h1, ⟨p, hp, ha⟩, ⟨q, hq, hb⟩, h4, h5, h6⟩
+  · rintro ⟨h1, ⟨p, hp, ha⟩, ⟨q, hq, hb⟩, h4, h5, h6⟩
+    exact ⟨⟨h1, ⟨_, ⟨p, hp, rfl⟩, ha⟩, ⟨_, ⟨q, hq, rfl⟩, hb⟩, h4⟩, h5, h6⟩
+
+/-- The gaps come most frequent first. -/
+theorem discoverer_gaps_ranked (th : Nat) (join : Nat → Nat → Nat) (pool : List DsPrim) :
+    (dsGaps th join pool).Pairwise (fun x y => dsFreq pool x.1 x.2 ≥ dsFreq pool y.1 y.2) := by
+  have h := observer_patterns_ranked th (dsOb pool)
+  simp only [ds_freq] at h
+  exact h.sublist List.filter_sublist
+
+/-- A pair that some primitive composes from, and from nothing else, is not a gap, however often
+the pair is seen. -/
+theorem discoverer_covered_is_no_gap (th : Nat) (join : Nat → Nat → Nat) (pool : List DsPrim) (a b : Nat)
+    (p : DsPrim) (hp : p ∈ pool) (ha : a ∈ p.deps) (hb : b ∈ p.deps) (hall : ∀ d ∈ p.deps, d = a ∨ d = b) :
+    (a, b) ∉ dsGaps th join pool := by
+  intro h
+  have hc := ((discoverer_gap_exact th join pool a b).1 h).2.2.2.2.1
+  have : dsCovered pool a b = true := by
+    simp only [dsCovered, List.any_eq_true]
+    exact ⟨p, hp, by simpa [ha, hb] using hall⟩
+  simp [this] at hc
+
+/-- A pair whose joined name a primitive already has is not a gap. -/
+theorem discoverer_taken_name_is_no_gap (th : Nat) (join : Nat → Nat → Nat) (pool : List DsPrim) (a b : Nat)
+    (p : DsPrim) (hp : p ∈ pool) (hn : p.name = join a b) : (a, b) ∉ dsGaps th join pool := by
+  intro h
+  have ht := ((discoverer_gap_exact th join pool a b).1 h).2.2.2.2.2
+  have : dsTaken pool (join a b) = true := by
+    simp only [dsTaken, List.any_eq_true]
+    exact ⟨p, hp, by simp [hn]⟩
+  simp [this] at ht
+
+theorem ds_foldl_max_ge : ∀ (xs : List Nat) (m : Nat), m ≤ xs.foldl max m ∧ ∀ x ∈ xs, x ≤ xs.foldl max m
+  | [], m => by simp
+  | y :: ys, m => by
+    have h := ds_foldl_max_ge ys (max m y)
+    simp only [List.foldl_cons, List.mem_cons]
+    refine ⟨Nat.le_trans (Nat.le_max_left m y) h.1, ?_⟩
+    rintro x (rfl | hx)
+    · exact Nat.le_trans (Nat.le_max_right m x) h.1
+    · exact h.2 x hx
+
+/-- The suggested level is above every primitive that has one of the two names. -/
+theorem discoverer_level_is_above (pool : List DsPrim) (a b : Nat) (p : DsPrim) (hp : p ∈ pool)
+    (hn : p.name = a ∨ p.name = b) : p.level < dsLevel pool a b := by
+  have h := (ds_foldl_max_ge ((pool.filter fun p => p.name == a || p.name == b).map (·.level)) 0).2 p.level
+    (by simp only [List.mem_map, List.mem_filter]; exact ⟨p, ⟨hp, by simpa using hn⟩, rfl⟩)
+  simp only [dsLevel]; omega
+
+/-- With no primitive of either name the suggested level is 1. -/
+theorem discoverer_level_of_unknown (pool : List DsPrim) (a b : Nat)
+    (h : ∀ p ∈ pool, p.name ≠ a ∧ p.name ≠ b) : dsLevel pool a b = 1 := by
+  have : (pool.filter fun p => p.name == a || p.name == b) = [] := by
+    simp only [List.filter_eq_nil_iff]
+    intro p hp; have := h p hp; simp [this.1, this.2]
+  simp [dsLevel, this]
+
+/-- Where a proposal is: a draft, or decided by a council. -/
+inductive DsStatus where
+  | draft | accepted | rejected
+  deriving DecidableEq, Repr
+
+/-- A proposal: the gap it is for, and where it is. -/
+structure DsProp where
+  pair : Nat × Nat
+  status : DsStatus
+
+/-- Propose: a draft for each gap that has no proposal yet, after the proposals there are. -/
+def dsPropose (gaps : List (Nat × Nat)) (ps : List DsProp) : List DsProp :=
+  gaps.foldl (fun acc g => if acc.any (·.pair == g) then acc else acc ++ [⟨g, .draft⟩]) ps
+
+/-- Submit the proposal at place `i` with a council's verdict: a draft becomes accepted or rejected;
+anything else, or no such proposal, changes nothing (the code refuses). -/
+def dsSubmit (i : Nat) (ok : Bool) (ps : List DsProp) : List DsProp :=
+  match ps[i]? with
+  | some p => if p.status = .draft then ps.set i { p with status := if ok then .accepted else .rejected } else ps
+  | none => ps
+
+theorem ds_propose_spec : ∀ (gaps : List (Nat × Nat)) (ps : List DsProp),
+    (∃ extra, dsPropose gaps ps = ps ++ extra ∧ (∀ q ∈ extra, q.status = .draft ∧ q.pair ∈ gaps)) ∧
+    (∀ g ∈ gaps, ∃ q ∈ dsPropose gaps ps, q.pair = g) ∧
+    ((ps.map (·.pair)).Nodup → ((dsPropose gaps ps).map (·.pair)).Nodup)
+  | [], ps => by simp [dsPropose]
+  | g :: gs, ps => by
+    simp only [dsPropose, List.foldl_cons]
+    by_cases hg : ps.any (·.pair == g) = true
+    · have ih := ds_propose_spec gs ps
+      simp only [dsPropose] at ih
+      rw [if_pos hg]
+      obtain ⟨⟨extra, he, hd⟩, hall, hnd⟩ := ih
+      refine ⟨⟨extra, he, fun q hq => ⟨(hd q hq).1, List.mem_cons_of_mem _ (hd q hq).2⟩⟩, ?_, hnd⟩
+      intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · obtain ⟨q, hq, hqe⟩ := List.any_eq_true.1 hg
+        exact ⟨q, by rw [he]; exact List.mem_append_left _ hq, by simpa using hqe⟩
+      · exact hall x hx
+    · have ih := ds_propose_spec gs (ps ++ [⟨g, .draft⟩])
+      simp only [dsPropose] at ih
+      rw [if_neg hg]
+      obtain ⟨⟨extra, he, hd⟩, hall, hnd⟩ := ih
+      refine ⟨⟨⟨g, .draft⟩ :: extra, by rw [he]; simp, ?_⟩, ?_, ?_⟩
+      · intro q hq
+        rcases List.mem_cons.1 hq with rfl | hq
+        · exact ⟨rfl, List.mem_cons_self⟩
+        · exact ⟨(hd q hq).1, List.mem_cons_of_mem _ (hd q hq).2⟩
+      · intro x hx
+        rcases List.mem_cons.1 hx with rfl | hx
+        · exact ⟨⟨x, .draft⟩, by rw [he]; simp, rfl⟩
+        · exact hall x hx
+      · intro h
+        apply hnd
+        simp only [List.map_append, List.map_cons, List.map_nil]
+        refine List.nodup_append.2 ⟨h, by simp, ?_⟩
+        intro x hx y hy
+        simp only [List.mem_singleton] at hy
+        subst hy
+        rintro rfl
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hx
+        exact hg (List.any_eq_true.2 ⟨q, hq, by simp⟩)
+
+/-- Proposing leaves every proposal there is as it was, and adds only drafts, for gaps. -/
+theorem discoverer_propose_adds_drafts (gaps : List (Nat × Nat)) (ps : List DsProp) :
+    ∃ extra, dsPropose gaps ps = ps ++ extra ∧ ∀ q ∈ extra, q.status = .draft ∧ q.pair ∈ gaps :=
+  (ds_propose_spec gaps ps).1
+
+/-- After proposing, every gap has a proposal. -/
+theorem discoverer_every_gap_proposed (gaps : List (Nat × Nat)) (ps : List DsProp) (g : Nat × Nat)
+    (hg : g ∈ gaps) : ∃ q ∈ dsPropose gaps ps, q.pair = g :=
+  (ds_propose_spec gaps ps).2.1 g hg
+
+/-- No gap gets two proposals, however often the discoverer proposes. -/
+theorem discoverer_one_proposal_per_gap (gaps : List (Nat × Nat)) (ps : List DsProp)
+    (h : (ps.map (·.pair)).Nodup) : ((dsPropose gaps ps).map (·.pair)).Nodup :=
+  (ds_propose_spec gaps ps).2.2 h
+
+/-- Submitting never adds, removes or renames a proposal. -/
+theorem discoverer_submit_keeps_pairs (i : Nat) (ok : Bool) (ps : List DsProp) :
+    (dsSubmit i ok ps).map (·.pair) = ps.map (·.pair) := by
+  unfold dsSubmit
+  cases h : ps[i]? with
+  | none => rfl
+  | some p =>
+    by_cases hd : p.status = .draft
+    · simp only [hd, if_true]
+      apply List.ext_getElem? ; intro j
+      by_cases hj : i = j
+      · subst hj; simp [List.getElem?_set', h]
+      · simp [hj]
+    · simp [hd]
+
+/-- A draft that is submitted is accepted when the verdict is yes and rejected when it is no. -/
+theorem discoverer_submit_decides (i : Nat) (ok : Bool) (ps : List DsProp) (p : DsProp)
+    (h : ps[i]? = some p) (hd : p.status = .draft) :
+    (dsSubmit i ok ps)[i]? = some { p with status := if ok then .accepted else .rejected } := by
+  have hi : i < ps.length := by
+    cases Nat.lt_or_ge i ps.length with
+    | inl h' => exact h'
+    | inr h' => simp [List.getElem?_eq_none h'] at h
+  simp only [dsSubmit, h]
+  rw [if_pos hd]
+  simp [hi]
+
+/-- A proposal that is not a draft is never changed by a submit: accepted and rejected are final,
+and a second submit of the same proposal does nothing. -/
+theorem discoverer_decided_is_final (i j : Nat) (ok : Bool) (ps : List DsProp) (p : DsProp)
+    (h : ps[j]? = some p) (hd : p.status ≠ .draft) : (dsSubmit i ok ps)[j]? = some p := by
+  unfold dsSubmit
+  cases hi : ps[i]? with
+  | none => simpa using h
+  | some q =>
+    by_cases hq : q.status = .draft
+    · simp only [hq, if_true]
+      by_cases hj : i = j
+      · subst hj; rw [h] at hi; cases hi; exact absurd hq hd
+      · simp [hj, h]
+    · simpa [hq] using h
+
+/-- A submit changes no proposal but the one it names. -/
+theorem discoverer_submit_touches_one (i j : Nat) (ok : Bool) (ps : List DsProp) (hij : i ≠ j) :
+    (dsSubmit i ok ps)[j]? = ps[j]? := by
+  unfold dsSubmit
+  cases hi : ps[i]? with
+  | none => rfl
+  | some q =>
+    by_cases hq : q.status = .draft
+    · simp [hq, hij]
+    · simp [hq]
+
+/-- The status adds up: every proposal is a draft, accepted or rejected, exactly one of them. -/
+theorem discoverer_status_adds_up (ps : List DsProp) :
+    (ps.filter (·.status = .draft)).length + (ps.filter (·.status = .accepted)).length +
+      (ps.filter (·.status = .rejected)).length = ps.length := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    cases hs : p.status <;> simp [hs] <;> omega
+
+end discoverer
+
 /-! ## governor: a change reaches exactly what a path of dependents reaches within the depth, at its
 shortest distance, and never the changed primitive itself
 
