@@ -77,6 +77,18 @@ def some_case(rng):
             "hi": lo + rng.randrange(1, 11), "ops": ops}
 
 
+def line_case(k, rng):
+    """Ten events in the period, k of them on an arc: a coherence of exactly k tenths. Random stories
+    did not land on 7 tenths, the line between a moderate and a high value, so a wrong sign there
+    went unseen in every language (found by planting it, 7 Dec 2026)."""
+    ops = [{"op": "c", "id": i, "time": i, "kind": rng.choice(KINDS)} for i in range(1, 11)]
+    ops.append({"op": "t", "o": [1], "d": [2], "ot": text(rng, [1]), "dt": text(rng, [2])})
+    on = list(range(1, 11))
+    rng.shuffle(on)
+    ops += [{"op": "a", "arc": 1, "event": e, "w": [1], "wt": text(rng, [1])} for e in on[:k]]
+    return {"min": rng.choice([1, 3, 10]), "tn": 1, "td": 2, "lo": 0, "hi": 11, "ops": ops}
+
+
 def lean_line(c):
     def dots(xs):
         return ".".join(map(str, xs)) or "-"
@@ -229,6 +241,9 @@ def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
     cases = [some_case(rng) for _ in range(n)]
+    side = random.Random(n)
+    for i in range(24, n, 25):                       # every 25th case sits on a line between two values
+        cases[i] = line_case(side.choice([7, 7, 4, 3, 8]), side)
     lean = lean_rows("NarrativeDiff", [lean_line(c) for c in cases])
     langs = {"python": run_python(cases)}
     payload = [for_json(c) for c in cases]
