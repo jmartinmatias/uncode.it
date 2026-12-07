@@ -11,6 +11,7 @@ require (
 
 require (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash v0.0.0 // indirect
+	github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext v0.0.0 // indirect
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain v0.0.0 // indirect
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature v0.0.0 // indirect
 	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record v0.0.0 // indirect
@@ -33,3 +34,5 @@ replace github.com/jmartinmatias/uncode.it/implementations/go/level-3/state-mach
 replace github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper => ../../implementations/go/level-4/keeper
 
 replace github.com/jmartinmatias/uncode.it/implementations/go/level-5/kept-machine => ../../implementations/go/level-5/kept-machine
+
+replace github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext => ../../implementations/go/level-0/valid-text
