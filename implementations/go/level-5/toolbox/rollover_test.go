@@ -1,0 +1,1106 @@
+package toolbox
+
+// Tests for the toolbox on a keeper log that goes on in new files (SPEC.md, "A log in several
+// files"). Until 7 Dec 2026 the Go toolbox read the whole history from one file and refused a
+// rolled log. The rules these follow are proved in Lean on a model (`toolbox_roll_*` in
+// proofs/lean/Uncode/Level5.lean); the code is tested against them here. They mirror
+// implementations/python/level-5/toolbox/test_toolbox_rollover.py.
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
+)
+
+var rollRules = gate.Rules{"free": {}, "money": {Approval: true, Approvers: []string{"person:ana"}}}
+var freeRules = gate.Rules{"free": {}}
+
+func when(n int) string {
+	return fmt.Sprintf("2026-12-07T%02d:%02d:%02dZ", 10+n/3600, n/60%60, n%60)
+}
+
+// forget makes this process as a new one: nothing remembered of any file.
+func forget() {
+	askedMu.Lock()
+	askedData = map[string]any{}
+	askedMu.Unlock()
+}
+
+// ranList is what a tool was run with, in order.
+type ranList struct {
+	mu   sync.Mutex
+	args []any
+}
+
+func (r *ranList) add(args any) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.args = append(r.args, args)
+	return r.countLocked(args)
+}
+
+func (r *ranList) countLocked(args any) int {
+	n := 0
+	for _, a := range r.args {
+		if reflect.DeepEqual(a, args) {
+			n++
+		}
+	}
+	return n
+}
+
+// count says how often the tool was run with these args, as the log holds them (a number is a float64).
+func (r *ranList) count(args any) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.countLocked(args)
+}
+
+func (r *ranList) len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.args)
+}
+
+// rollBox gives a toolbox for agent:a whose tools note what they were run with and fail the first
+// failTimes times for each args.
+func rollBox(t *testing.T, path string, ran *ranList, failTimes int, repeatable bool) *Toolbox {
+	t.Helper()
+	note := func(args any) (any, error) {
+		if ran.add(args) <= failTimes {
+			return nil, errors.New("not yet")
+		}
+		return map[string]any{"did": args}, nil
+	}
+	box, err := New(path, rollRules, "agent:a", map[string]Tool{"note": {Fn: note, Rule: "free", Repeatable: repeatable}, "pay": {Fn: note, Rule: "money"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
+func rollLog(t *testing.T, limit int) string {
+	t.Helper()
+	return rollLogAt(t, filepath.Join(t.TempDir(), "log.json"), limit)
+}
+
+func rollLogAt(t *testing.T, path string, limit int) string {
+	t.Helper()
+	var err error
+	if limit > 0 {
+		err = keeper.Init(path, limit)
+	} else {
+		err = keeper.Init(path)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func call(t *testing.T, box *Toolbox, tool string, args any, key string, n int) Story {
+	t.Helper()
+	s, err := box.Call(tool, args, key, when(n))
+	if err != nil {
+		t.Fatalf("call %s %v %q: %v", tool, args, key, err)
+	}
+	return s
+}
+
+// fill makes count finished calls under keys of their own: three records each.
+func fill(t *testing.T, box *Toolbox, count, start int) {
+	t.Helper()
+	for n := start; n < start+count; n++ {
+		if s := call(t, box, "note", map[string]any{"n": n}, fmt.Sprintf("fill-%d", n), n); s.Status != gate.Done {
+			t.Fatalf("fill %d: %s", n, s.Status)
+		}
+	}
+}
+
+func parts(t *testing.T, path string) [][]chain.Link {
+	t.Helper()
+	files, err := keeper.Parts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func files(t *testing.T, path string) int { return len(parts(t, path)) }
+
+func size(t *testing.T, path string) int {
+	n := 0
+	for _, part := range parts(t, path) {
+		n += len(part)
+	}
+	return n
+}
+
+func audited(t *testing.T, path string, rules gate.Rules) {
+	t.Helper()
+	if v := keeper.Audit(path, rules); !v.Ok || v.At != -1 || v.Reason != "" {
+		t.Fatalf("audit: %+v", v)
+	}
+}
+
+func refused(t *testing.T, err error, words string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), words) {
+		t.Fatalf("want a refusal with %q, got %v", words, err)
+	}
+}
+
+func same(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s:\n got  %+v\n want %+v", what, got, want)
+	}
+}
+
+// dying runs f in a goroutine of its own, which a tool may end with runtime.Goexit: what it wrote
+// stays and nothing after it is written, as when a process dies while the tool runs.
+func dying(f func()) {
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	<-done
+}
+
+func diesBox(t *testing.T, path string, ran *ranList, tool string, repeatable bool) *Toolbox {
+	t.Helper()
+	box, err := New(path, rollRules, "agent:a", map[string]Tool{tool: {Fn: func(args any) (any, error) {
+		ran.add(args)
+		runtime.Goexit()
+		return nil, nil
+	}, Rule: "free", Repeatable: repeatable}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
+func carryKeys(t *testing.T, path, who, key string) []keyedCall {
+	t.Helper()
+	log, err := keeper.LoadRolled(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return endedIn(log, who, key)
+}
+
+// ---- a keyed call finished before a roll-over is not run again (toolbox_roll_finished_call_is_not_run_again) ----
+func TestAKeyedCallFinishedInTheFirstFileAndCalledAgainInTheThirdRunsNothing(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	first := call(t, box, "note", map[string]any{"n": "once"}, "k", 0)
+	if first.Status != gate.Done || !reflect.DeepEqual(first.Result, map[string]any{"did": map[string]any{"n": "once"}}) || files(t, path) != 1 {
+		t.Fatalf("the first call: %+v, %d files", first, files(t, path))
+	}
+	fill(t, box, 3, 1)
+	if files(t, path) < 3 || ran.len() != 4 {
+		t.Fatalf("%d files, %d runs", files(t, path), ran.len())
+	}
+	before := size(t, path)
+	again := call(t, rollBox(t, path, ran, 0, false), "note", map[string]any{"n": "once"}, "k", 50) // the restart
+	same(t, "the call again", again, first)
+	if ran.len() != 4 || size(t, path) != before {
+		t.Fatalf("it ran %d times, and the log went from %d to %d records", ran.len(), before, size(t, path))
+	}
+	story, err := box.StoryOf("k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, "the story by key", story, first)
+	if id, err := box.Ask("note", map[string]any{"n": "once"}, "k"); err != nil || id != first.ID {
+		t.Fatalf("asking again: %v %v", id, err)
+	}
+	audited(t, path, rollRules)
+}
+
+func TestAProcessThatHasReadNothingYetFindsTheOldCallToo(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	first := call(t, box, "note", 1, "k", 0)
+	fill(t, box, 5, 1)
+	if files(t, path) < 4 {
+		t.Fatalf("%d files", files(t, path))
+	}
+	forget()
+	same(t, "the call again", call(t, rollBox(t, path, ran, 0, false), "note", 1, "k", 60), first)
+	if ran.count(1.0) != 1 {
+		t.Fatalf("the tool ran %d times", ran.count(1.0))
+	}
+}
+
+func TestAKeyUsedInAnOldFileForADifferentCallIsRefused(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	call(t, box, "note", 1, "k", 0)
+	fill(t, box, 3, 1)
+	_, err := box.Call("note", 2, "k")
+	refused(t, err, "already used for a different call")
+	if ran.count(2.0) != 0 {
+		t.Fatal("the other call ran")
+	}
+}
+
+// ---- the same answers as on one file (toolbox_roll_call_answers_as_on_the_whole_history) ----
+func plainStories(all []Story) []Story {
+	out := make([]Story, len(all))
+	for i, s := range all {
+		s.ID = "" // the ids differ between a log in one file and the same log in several
+		out[i] = s
+	}
+	return out
+}
+
+func noIDs(items []map[string]any) []map[string]any {
+	for _, item := range items {
+		delete(item, "id")
+	}
+	return items
+}
+
+// aLife is a run of calls of every kind: every story a caller saw, the final history, what ran.
+func aLife(t *testing.T, path string) ([]Story, []Story, []any) {
+	t.Helper()
+	ran := &ranList{}
+	box := rollBox(t, path, ran, 1, true)
+	seen := []Story{}
+	answer := func(kind, id string, n int) {
+		t.Helper()
+		if _, err := keeper.Answer(path, rollRules, kind, id, "person:ana", "", when(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen = append(seen, call(t, box, "note", "a", "a", 1)) // fails once: failed
+	seen = append(seen, call(t, box, "pay", 5, "p", 2))    // waits for ana
+	seen = append(seen, call(t, box, "note", "b", "b", 3)) // fails once: failed
+	asked, err := box.Retry("a", when(4))                  // asked once more
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen = append(seen, asked)
+	seen = append(seen, call(t, box, "note", "a", "a", 5)) // done at the second request
+	answer("approve", seen[1].ID, 6)
+	seen = append(seen, call(t, box, "pay", 5, "p", 7)) // allowed now: runs, fails once
+	seen = append(seen, call(t, box, "note", "c", "", 8))
+	seen = append(seen, call(t, box, "pay", 6, "q", 9))
+	answer("deny", seen[len(seen)-1].ID, 10)
+	seen = append(seen, call(t, box, "pay", 6, "q", 11))    // denied: not run
+	seen = append(seen, call(t, box, "note", "a", "a", 12)) // done long ago
+	seen = append(seen, call(t, box, "note", "b", "b", 13)) // failed stays failed
+	history, err := box.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plainStories(seen), plainStories(history), ran.args
+}
+
+func TestEveryCallIsAnsweredOnARolledLogAsOnALogInOneFile(t *testing.T) {
+	for _, limit := range []int{2, 3, 4, 5, 7} {
+		dir := t.TempDir()
+		one := rollLogAt(t, filepath.Join(dir, "one.json"), 0)
+		rolled := rollLogAt(t, filepath.Join(dir, "rolled.json"), limit)
+		wantSeen, wantHistory, wantRan := aLife(t, one)
+		gotSeen, gotHistory, gotRan := aLife(t, rolled)
+		same(t, fmt.Sprintf("limit %d: the stories the caller saw", limit), gotSeen, wantSeen)
+		same(t, fmt.Sprintf("limit %d: the history", limit), gotHistory, wantHistory)
+		same(t, fmt.Sprintf("limit %d: what ran", limit), gotRan, wantRan)
+		if files(t, rolled) < 3 || files(t, one) != 1 {
+			t.Fatalf("limit %d: %d files and %d", limit, files(t, rolled), files(t, one))
+		}
+		audited(t, rolled, rollRules)
+		a, err := History(rolled, rollRules, "")
+		b, err2 := History(one, rollRules, "")
+		if err != nil || err2 != nil {
+			t.Fatal(err, err2)
+		}
+		same(t, "the history of every asker", plainStories(a), plainStories(b))
+		x, err := Timeline(rolled, rollRules)
+		y, err2 := Timeline(one, rollRules)
+		if err != nil || err2 != nil {
+			t.Fatal(err, err2)
+		}
+		same(t, "the timeline", noIDs(x), noIDs(y))
+	}
+}
+
+// ---- a retry after a failure, across a roll-over ----
+func TestARetryAfterAFailureInAnOlderFile(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	box := rollBox(t, path, ran, 1, true)
+	failed := call(t, box, "note", "x", "k", 0)
+	if failed.Status != gate.Failed || ran.len() != 1 {
+		t.Fatalf("%+v", failed)
+	}
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 3, 1)
+	if files(t, path) < 3 {
+		t.Fatal("the log did not roll")
+	}
+	same(t, "a failure is final until retry", call(t, box, "note", "x", "k", 40), failed)
+	asked, err := box.Retry("k", when(41))
+	if err != nil || asked.Status != gate.Allowed || asked.ID == failed.ID || asked.Key != "k" || ran.len() != 1 {
+		t.Fatalf("retry: %+v %v", asked, err)
+	}
+	done := call(t, box, "note", "x", "k", 42)
+	if done.Status != gate.Done || done.ID != asked.ID || ran.len() != 2 {
+		t.Fatalf("after the retry: %+v, %d runs", done, ran.len())
+	}
+	_, err = box.Retry("k")
+	refused(t, err, "is done, not failed")
+	history, _ := box.History()
+	var statuses []string
+	for _, s := range history {
+		if s.Key == "k" {
+			statuses = append(statuses, s.Status)
+		}
+	}
+	same(t, "the calls of the key", statuses, []string{"failed", "done"})
+	audited(t, path, rollRules)
+}
+
+func TestARetryIsRefusedAcrossFilesAsInOne(t *testing.T) {
+	path := rollLog(t, 4)
+	box := rollBox(t, path, &ranList{}, 1, false) // not repeatable
+	call(t, box, "note", "x", "k", 0)
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 3, 1)
+	_, err := box.Retry("k")
+	refused(t, err, "is not repeatable")
+	_, err = box.Retry("nope")
+	refused(t, err, `no call of this toolbox has the key "nope"`)
+}
+
+// ---- a call left started in an older file ----
+func TestACallLeftStartedBeforeARollOverIsNotRunAgainAndIsReported(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	dying(func() { diesBox(t, path, ran, "pay", false).Call("pay", 7, "p", when(0)) })
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 3, 1)
+	if files(t, path) < 3 {
+		t.Fatal("the log did not roll")
+	}
+	after := diesBox(t, path, ran, "pay", false)
+	story := call(t, after, "pay", 7, "p", 40)
+	if story.Status != gate.Started || story.StartedAt != when(0) || ran.len() != 1 {
+		t.Fatalf("%+v, %d runs", story, ran.len())
+	}
+	stuck, err := after.Stuck()
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, "stuck", stuck, []Story{story})
+	if _, err := keeper.Resolve(path, rollRules, story.ID, "person:ana", "the money left", "", when(41)); err != nil {
+		t.Fatal(err)
+	}
+	resolved := call(t, after, "pay", 7, "p", 42)
+	if resolved.Status != gate.Done || resolved.ResolvedBy != "person:ana" || resolved.StartedAt != when(0) || ran.len() != 1 {
+		t.Fatalf("%+v, %d runs", resolved, ran.len())
+	}
+	if stuck, _ := after.Stuck(); len(stuck) != 0 {
+		t.Fatalf("still stuck: %+v", stuck)
+	}
+}
+
+func TestARepeatableCallLeftStartedBeforeARollOverIsAskedAgainOnce(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	dying(func() { diesBox(t, path, ran, "note", true).Call("note", 7, "p", when(0)) })
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 3, 1)
+	box := rollBox(t, path, ran, 0, true)
+	done := call(t, box, "note", 7, "p", 40)
+	if done.Status != gate.Done || ran.len() != 2 {
+		t.Fatalf("%+v, %d runs", done, ran.len())
+	}
+	history, _ := box.History()
+	var statuses []string
+	for _, s := range history {
+		if s.Key == "p" {
+			statuses = append(statuses, s.Status)
+		}
+	}
+	same(t, "the calls of the key", statuses, []string{"failed", "done"})
+	same(t, "the call again", call(t, box, "note", 7, "p", 41), done)
+	if ran.len() != 2 {
+		t.Fatal("it ran again")
+	}
+}
+
+func TestAnApprovalGivenAfterARollOverLetsTheCallRunOnce(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	waiting := call(t, box, "pay", 9, "p", 0)
+	if waiting.Status != gate.Waiting {
+		t.Fatalf("%+v", waiting)
+	}
+	fill(t, box, 3, 1)
+	if files(t, path) < 3 {
+		t.Fatal("the log did not roll")
+	}
+	same(t, "still waiting", call(t, box, "pay", 9, "p", 40), waiting)
+	if _, err := keeper.Answer(path, rollRules, "approve", waiting.ID, "person:ana", "", when(41)); err != nil {
+		t.Fatal(err)
+	}
+	stories, err := box.RunAllowed(2, when(42))
+	if err != nil || len(stories) != 1 || stories[0].Status != gate.Done || !reflect.DeepEqual(stories[0].ApprovedBy, []string{"person:ana"}) ||
+		stories[0].AskedAt != when(0) || ran.count(9.0) != 1 {
+		t.Fatalf("run allowed: %+v %v", stories, err)
+	}
+	same(t, "the call again", call(t, box, "pay", 9, "p", 43), stories[0])
+	if ran.count(9.0) != 1 {
+		t.Fatal("it ran again")
+	}
+}
+
+// ---- what a call reads ----
+type readFile struct {
+	name    string
+	records int
+}
+
+// counting notes every file this package reads until the function it gives is called.
+func counting(t *testing.T) (*[]readFile, func()) {
+	t.Helper()
+	read, real := &[]readFile{}, loadFile
+	var mu sync.Mutex
+	loadFile = func(path string) ([]chain.Link, error) {
+		links, err := real(path)
+		mu.Lock()
+		*read = append(*read, readFile{filepath.Base(path), len(links)})
+		mu.Unlock()
+		return links, err
+	}
+	return read, func() { loadFile = real }
+}
+
+func namesRead(read []readFile) string {
+	seen := map[string]bool{}
+	for _, r := range read {
+		seen[r.name] = true
+	}
+	names := []string{}
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, " ")
+}
+
+func largest(read []readFile) int {
+	n := 0
+	for _, r := range read {
+		if r.records > n {
+			n = r.records
+		}
+	}
+	return n
+}
+
+// hideOlder moves every older file of the log away but those named, and gives the way back. What
+// a call does with the others out of reach, it does without reading them: this also holds for the
+// keeper's own reads, which the counting does not see.
+func hideOlder(t *testing.T, path string, keep ...int) func() {
+	t.Helper()
+	away := filepath.Join(filepath.Dir(path), "away")
+	if err := os.MkdirAll(away, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]bool{}
+	for _, n := range keep {
+		kept[fmt.Sprintf("%s.%d", filepath.Base(path), n)] = true
+	}
+	moved := []string{}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	for _, e := range entries {
+		rest := strings.TrimPrefix(e.Name(), filepath.Base(path)+".")
+		if rest == e.Name() || rest == "" || strings.Trim(rest, "0123456789") != "" || kept[e.Name()] {
+			continue
+		}
+		if err := os.Rename(filepath.Join(filepath.Dir(path), e.Name()), filepath.Join(away, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+		moved = append(moved, e.Name())
+	}
+	return func() {
+		for _, name := range moved {
+			if err := os.Rename(filepath.Join(away, name), filepath.Join(filepath.Dir(path), name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// Counted, not timed: once this process has read the older files, a call with a new key and a
+// call with an old one read the newest file a fixed number of times and no older file but the one
+// the old call's story is in.
+func TestACallReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
+	type counts struct{ fresh, old int }
+	seen := map[string]counts{}
+	dir := t.TempDir()
+	for _, c := range []struct {
+		name  string
+		calls int
+	}{{"short", 5}, {"long", 41}} {
+		path, ran := rollLogAt(t, filepath.Join(dir, c.name+".json"), 6), &ranList{}
+		box := rollBox(t, path, ran, 0, false)
+		call(t, box, "note", "first", "first", 0)
+		fill(t, box, c.calls, 1)
+		read, stop := counting(t)
+		back := hideOlder(t, path)
+		call(t, box, "note", "new", "new-key", 200)
+		back()
+		fresh := append([]readFile{}, *read...)
+		*read = nil
+		back = hideOlder(t, path, 1)
+		call(t, box, "note", "first", "first", 201)
+		back()
+		old := append([]readFile{}, *read...)
+		stop()
+		if namesRead(fresh) != c.name+".json" || largest(fresh) > 7 {
+			t.Fatalf("%s: a call with a new key read %+v", c.name, fresh)
+		}
+		// the old call's story is read from the one file that holds it, the first
+		if names := namesRead(old); (names != c.name+".json" && names != c.name+".json "+c.name+".json.1") || largest(old) > 7 {
+			t.Fatalf("%s: a call with an old key read %+v", c.name, old)
+		}
+		seen[c.name] = counts{len(fresh), len(old)}
+	}
+	if a, b := files(t, filepath.Join(dir, "short.json")), files(t, filepath.Join(dir, "long.json")); a != 4 || b != 26 {
+		t.Fatalf("%d files and %d", a, b)
+	}
+	// the same handful of reads of one small file, after 4 files or after 26
+	for name, c := range seen {
+		if c.fresh > 8 || c.old > 6 {
+			t.Fatalf("%s: %d reads for a new key and %d for an old one", name, c.fresh, c.old)
+		}
+	}
+}
+
+// Counted from a cold start, at 20 files. The carry record names every finished call under its
+// key with the file it ended in, so a new process reads the newest file, and for a key whose call
+// ended in an older file that one file. The other older files are moved away while it calls.
+func TestTheFirstCallOfANewProcessReadsTheNewestFileAndAtMostOneOlderFile(t *testing.T) {
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	first := call(t, box, "note", "first", "first", 0)
+	n := 1
+	for files(t, path) < 9 {
+		fill(t, box, 1, n)
+		n++
+	}
+	middle := call(t, box, "note", "middle", "middle", n)
+	for files(t, path) < 20 {
+		n++
+		fill(t, box, 1, n)
+	}
+	whole := size(t, path)
+	atFirst, atMiddle := carryKeys(t, path, "agent:a", "first"), carryKeys(t, path, "agent:a", "middle")
+	if files(t, path) != 20 || whole <= 110 {
+		t.Fatalf("%d files, %d records", files(t, path), whole)
+	}
+	if len(atFirst) != 1 || atFirst[0].id != first.ID || atFirst[0].file != 1 || len(atMiddle) != 1 || atMiddle[0].id != middle.ID || atMiddle[0].file < 8 || atMiddle[0].file > 10 {
+		t.Fatalf("the carry record names %+v and %+v", atFirst, atMiddle)
+	}
+	for _, c := range []struct {
+		key  string
+		told Story
+		file int
+	}{{"first", first, 1}, {"middle", middle, atMiddle[0].file}} {
+		forget()
+		ran2 := &ranList{}
+		read, stop := counting(t)
+		back := hideOlder(t, path, c.file)
+		again := call(t, rollBox(t, path, ran2, 0, false), "note", c.key, c.key, 900)
+		back()
+		stop()
+		same(t, "the call again", again, c.told)
+		if ran2.len() != 0 {
+			t.Fatal("it ran again")
+		}
+		if want := fmt.Sprintf("log.json log.json.%d", c.file); namesRead(*read) != want || len(*read) > 8 || largest(*read) > 7 {
+			t.Fatalf("the key %q: read %+v, want %s", c.key, *read, want)
+		}
+	}
+	forget()
+	ran2 := &ranList{}
+	read, stop := counting(t)
+	back := hideOlder(t, path)
+	fresh := call(t, rollBox(t, path, ran2, 0, false), "note", "new", "never-used", 901)
+	stop()
+	back()
+	if fresh.Status != gate.Done || ran2.len() != 1 {
+		t.Fatalf("a new key: %+v", fresh)
+	}
+	// no older file, but for the one this very call filled and left behind it
+	if names := namesRead(*read); (names != "log.json" && names != "log.json log.json.20") || len(*read) > 8 || largest(*read) > 7 {
+		t.Fatalf("a new key read %+v", *read)
+	}
+	audited(t, path, rollRules)
+}
+
+func TestACallStartedInOneFileAndEndedInALaterOneIsToldWholeToANewProcess(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	dying(func() { diesBox(t, path, ran, "pay", false).Call("pay", 7, "p", when(0)) })
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 3, 1)
+	started := files(t, path)
+	left, err := diesBox(t, path, ran, "pay", false).StoryOf("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keeper.Resolve(path, rollRules, left.ID, "person:ana", "the money left", "", when(41)); err != nil {
+		t.Fatal(err)
+	}
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 6, 50)
+	named := carryKeys(t, path, "agent:a", "p")
+	if len(named) != 1 || !(1 < started && started <= named[0].file && named[0].file < files(t, path)-2) {
+		t.Fatalf("started in file %d, the carry record names %+v, %d files", started, named, files(t, path))
+	}
+	ended := named[0].file
+	forget()
+	keep := []int{}
+	want := []string{"log.json"}
+	for n := 1; n <= ended; n++ {
+		keep, want = append(keep, n), append(want, fmt.Sprintf("log.json.%d", n))
+	}
+	sort.Strings(want)
+	read, stop := counting(t)
+	back := hideOlder(t, path, keep...)
+	story := call(t, diesBox(t, path, ran, "pay", false), "pay", 7, "p", 90)
+	back()
+	stop()
+	if story.Status != gate.Done || story.ResolvedBy != "person:ana" || story.StartedAt != when(0) || story.AskedAt != when(0) || story.EndedAt != when(41) || ran.len() != 1 {
+		t.Fatalf("%+v, %d runs", story, ran.len())
+	}
+	// the file it ended in, and back from there to the file that holds its start: the first
+	if namesRead(*read) != strings.Join(want, " ") {
+		t.Fatalf("read %s, want %s", namesRead(*read), strings.Join(want, " "))
+	}
+}
+
+func TestAKeyAMachineStepWasRecordedUnderIsRefusedForACallOnARolledLogAsOnOneFile(t *testing.T) {
+	dir := t.TempDir()
+	for name, limit := range map[string]int{"one.json": 0, "rolled.json": 4} {
+		path := rollLogAt(t, filepath.Join(dir, name), limit)
+		id, err := keeper.Request(path, rollRules, "agent:a", "event", "free", map[string]any{"machine": "run", "n": 0, "event": "GO", "payload": nil, "key": "k"}, when(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := keeper.Act(path, rollRules, id, func(gate.RequestInfo) (any, error) {
+			return map[string]any{"state": "s", "context": map[string]any{}}, nil
+		}, when(0)); err != nil || !out.Ok {
+			t.Fatal(out, err)
+		}
+		ran := &ranList{}
+		box := rollBox(t, path, ran, 0, false)
+		fill(t, box, 3, 1)
+		forget()
+		_, err = rollBox(t, path, ran, 0, false).Call("note", 1, "k", when(50))
+		refused(t, err, `the key "k" was already used for a different call`)
+		if ran.count(1.0) != 0 {
+			t.Fatalf("%s: the call ran", name)
+		}
+	}
+	if files(t, filepath.Join(dir, "one.json")) != 1 || files(t, filepath.Join(dir, "rolled.json")) < 3 {
+		t.Fatal("the logs are not one in one file and one in several")
+	}
+}
+
+// forge rewrites the carry record of the newest file and seals the file again.
+func forge(t *testing.T, path string, change func(d map[string]any)) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	rolled := stored["rolled"].([]any)
+	change(rolled[0].(map[string]any)["entry"].(map[string]any)["detail"].(map[string]any))
+	links, now := chain.Empty(), map[string]string{}
+	for _, item := range rolled { // a request of this file has a new id once the carry record has changed
+		link := item.(map[string]any)
+		entry := link["entry"].(map[string]any)
+		if detail, isMap := entry["detail"].(map[string]any); isMap {
+			if ref, _ := detail["ref"].(string); now[ref] != "" {
+				detail["ref"] = now[ref]
+			}
+		}
+		if links, err = chain.Append(links, entry); err != nil {
+			t.Fatal(err)
+		}
+		now[link["seal"].(string)] = links[len(links)-1].Seal
+	}
+	list := []any{}
+	for _, l := range links {
+		list = append(list, map[string]any{"entry": l.Entry, "prev": l.Prev, "seal": l.Seal})
+	}
+	out, err := json.Marshal(map[string]any{"rolled": list, "head": chain.Head(links), "limit": stored["limit"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The toolbox believes the carry record, as every writer does; Audit does not. A carry record
+// that names a file which does not hold the request is found at the first call.
+func TestACarryRecordThatNamesTheWrongFileForAKeyStopsTheCall(t *testing.T) {
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	call(t, box, "note", 1, "k", 0)
+	fill(t, box, 5, 1)
+	if files(t, path) < 3 {
+		t.Fatal("the log did not roll")
+	}
+	forge(t, path, func(d map[string]any) {
+		d["keys"].(map[string]any)["agent:a"].(map[string]any)["k"].([]any)[0].([]any)[1] = 2.0
+	})
+	forget()
+	_, err := rollBox(t, path, ran, 0, false).Call("note", 1, "k", when(60))
+	refused(t, err, "does not hold the request ")
+	refused(t, err, " the carry record names under a key")
+	if ran.count(1.0) != 1 {
+		t.Fatal("the call ran again")
+	}
+	if v := keeper.Audit(path, rollRules); v.Ok || !strings.Contains(v.Reason, "names another file than the one a request ended in") {
+		t.Fatalf("audit: %+v", v)
+	}
+}
+
+func TestALogRolledOverInTheFirstFormOfTheCarryRecordIsRefused(t *testing.T) {
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	fill(t, box, 4, 0)
+	forge(t, path, func(d map[string]any) { delete(d, "keys"); delete(d, "machines") })
+	uses := map[string]func() error{
+		"call":    func() error { _, err := box.Call("note", 9, "new", when(60)); return err },
+		"story":   func() error { _, err := box.StoryOf("fill-0"); return err },
+		"stuck":   func() error { _, err := box.Stuck(); return err },
+		"history": func() error { _, err := box.History(); return err },
+	}
+	for name, use := range uses {
+		if err := use(); err == nil || !strings.Contains(err.Error(), "carry record of the first form") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if ran.count(9.0) != 0 {
+		t.Fatal("the call ran")
+	}
+}
+
+// ---- kills ----
+// The child: this test binary, run again with TOOLBOX_ROLL_CHILD set.
+//
+//	program,<work>,<repeatable>   calls the tool `append` under the keys step-1, step-2, step-3 on a
+//	                              log that rolls at every write. The tool ends the process (exit 3)
+//	                              the first time it is run for step 2. A step found started: exit 4.
+//	calls,<work>,<first>,<count>  calls the tool `mark` under the keys call-<n>, printing TRY n before
+//	                              each and END n <status> after it; killed from outside.
+func TestToolboxRollChild(t *testing.T) {
+	spec := strings.Split(os.Getenv("TOOLBOX_ROLL_CHILD"), ",")
+	if len(spec) < 3 {
+		return
+	}
+	work := spec[1]
+	log := filepath.Join(work, "log.json")
+	note := func(args any) {
+		f, err := os.OpenFile(filepath.Join(work, "out.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(9)
+		}
+		fmt.Fprintf(f, "%v\n", args)
+		f.Close()
+	}
+	switch spec[0] {
+	case "program":
+		if _, err := os.Stat(log); err != nil {
+			if err := keeper.Init(log, 2); err != nil {
+				os.Exit(9)
+			}
+		}
+		box, err := New(log, freeRules, "agent:a", map[string]Tool{"append": {Fn: func(args any) (any, error) {
+			note(args)
+			if _, err := os.Stat(filepath.Join(work, "died")); args == 2.0 && err != nil {
+				os.WriteFile(filepath.Join(work, "died"), nil, 0o644)
+				os.Exit(3)
+			}
+			return args, nil
+		}, Rule: "free", Repeatable: spec[2] == "1"}})
+		if err != nil {
+			os.Exit(9)
+		}
+		for n := 1; n <= 3; n++ {
+			s, err := box.Call("append", n, fmt.Sprintf("step-%d", n))
+			if err != nil {
+				fmt.Println(err)
+				os.Exit(9)
+			}
+			if s.Status == gate.Started {
+				os.Exit(4)
+			}
+		}
+		os.Exit(0)
+	case "calls":
+		first, _ := strconv.Atoi(spec[2])
+		count, _ := strconv.Atoi(spec[3])
+		box, err := New(log, freeRules, "agent:a", map[string]Tool{"mark": {Fn: func(args any) (any, error) { note(args); return args, nil }, Rule: "free"}})
+		if err != nil {
+			os.Exit(9)
+		}
+		out := bufio.NewWriter(os.Stdout)
+		for n := first; n < first+count; n++ {
+			fmt.Fprintln(out, "TRY", n)
+			out.Flush()
+			s, err := box.Call("mark", n, fmt.Sprintf("call-%d", n))
+			if err != nil {
+				fmt.Fprintln(out, "ERR", err)
+				out.Flush()
+				os.Exit(9)
+			}
+			fmt.Fprintln(out, "END", n, s.Status)
+			out.Flush()
+		}
+		os.Exit(0)
+	}
+}
+
+func child(spec string) *exec.Cmd {
+	c := exec.Command(os.Args[0], "-test.run=^TestToolboxRollChild$")
+	c.Env = append(os.Environ(), "TOOLBOX_ROLL_CHILD="+spec)
+	return c
+}
+
+func exitOf(c *exec.Cmd) int {
+	c.Run()
+	return c.ProcessState.ExitCode()
+}
+
+func ranOut(t *testing.T, work string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(work, "out.txt"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(data))
+}
+
+func TestARestartInAnotherProcessRepeatsNothingOnALogThatRollsAtEveryWrite(t *testing.T) {
+	work := t.TempDir()
+	run := func() int { return exitOf(child("program," + work + ",0")) }
+	if got := []int{run(), run(), run()}; !reflect.DeepEqual(got, []int{3, 4, 4}) {
+		// killed in the middle of step 2; the restart: step 1 is not repeated, step 2 is left started
+		t.Fatalf("the three processes ended with %v", got)
+	}
+	same(t, "what ran", ranOut(t, work), []string{"1", "2"})
+	log := filepath.Join(work, "log.json")
+	keeper.ClearDeadLock(log)
+	if files(t, log) < 3 {
+		t.Fatal("the log did not roll")
+	}
+	audited(t, log, freeRules)
+}
+
+func TestARepeatableStepKilledOnALogThatRollsIsAskedAgainAndTheJobEnds(t *testing.T) {
+	work := t.TempDir()
+	run := func() int { return exitOf(child("program," + work + ",1")) }
+	if got := []int{run(), run(), run()}; !reflect.DeepEqual(got, []int{3, 0, 0}) {
+		// step 2 asked again and run; step 3 run; and nothing more
+		t.Fatalf("the three processes ended with %v", got)
+	}
+	same(t, "what ran", ranOut(t, work), []string{"1", "2", "2", "3"})
+	audited(t, filepath.Join(work, "log.json"), freeRules)
+}
+
+func TestCallsKilledFromOutsideWhileTheLogRollsOverAgainAndAgain(t *testing.T) {
+	work := t.TempDir()
+	log := filepath.Join(work, "log.json")
+	if err := keeper.Init(log, 2); err != nil {
+		t.Fatal(err)
+	}
+	rng, at := rand.New(rand.NewSource(20261207)), 0
+	for round := 0; round < 8; round++ {
+		c := child(fmt.Sprintf("calls,%s,%d,400", work, at))
+		pipe, err := c.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		r := bufio.NewReader(pipe)
+		firstLine, _ := r.ReadString('\n')
+		time.Sleep(time.Duration(rng.Float64() * 0.08 * float64(time.Second)))
+		c.Process.Kill()
+		lines := []string{firstLine}
+		for {
+			line, err := r.ReadString('\n')
+			if line != "" {
+				lines = append(lines, line)
+			}
+			if err != nil {
+				break
+			}
+		}
+		if err := c.Wait(); err == nil || c.ProcessState.ExitCode() != -1 {
+			t.Fatalf("round %d: the child was not killed: %v\n%s", round, err, strings.Join(lines, ""))
+		}
+		tried := -1
+		for _, line := range lines {
+			if f := strings.Fields(line); len(f) == 2 && f[0] == "TRY" {
+				tried, _ = strconv.Atoi(f[1])
+			}
+		}
+		if tried < 0 {
+			t.Fatalf("round %d: the child tried nothing: %q", round, lines)
+		}
+		keeper.ClearDeadLock(log)
+		audited(t, log, freeRules)
+		at = tried // the next process begins with the call the kill cut short
+	}
+	ran := ranOut(t, work)
+	seen := map[string]bool{}
+	for _, n := range ran {
+		if seen[n] {
+			t.Fatalf("a tool ran twice: %s", n)
+		}
+		seen[n] = true
+	}
+	box, err := New(log, freeRules, "agent:a", map[string]Tool{"mark": {Fn: func(a any) (any, error) { return a, nil }, Rule: "free"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := box.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	for _, s := range history {
+		if keys[s.Key] {
+			t.Fatalf("the key %s has two requests", s.Key)
+		}
+		keys[s.Key] = true
+		if s.Status == gate.Done && !seen[strings.TrimPrefix(s.Key, "call-")] { // done means the tool ran
+			t.Fatalf("%s is done and its tool did not run", s.Key)
+		}
+	}
+	if files(t, log) <= 3 {
+		t.Fatal("the log did not roll")
+	}
+}
+
+// What a kill half way through a roll-over leaves (specs/level-neg2/STORAGE.md, "A log that goes on
+// in a new file"), made by hand, since the moments inside the keeper cannot be reached from this
+// package (the keeper's own tests kill at each of them): the full file still at the name of the
+// log, and beside it `<log>.<n>` as a second name of that very file, or as an earlier length of it
+// when a keeper that does not roll has written since. The toolbox reads the key from the file at
+// the name of the log all the same.
+func TestACallOnALogLeftHalfRolledOverByAKillFindsItsKeyAndRunsNothing(t *testing.T) {
+	for _, left := range []string{"nothing", "the second name", "an earlier length"} {
+		path, ran := rollLog(t, 3), &ranList{}
+		box := rollBox(t, path, ran, 0, false)
+		first := call(t, box, "note", 1, "k", 0) // three records: the file is full
+		switch left {
+		case "the second name":
+			if err := os.Link(path, path+".1"); err != nil {
+				t.Fatal(err)
+			}
+		case "an earlier length":
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path+".1", data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := keeper.Update(path, func(log []chain.Link) ([]chain.Link, error) { // a keeper that does not roll
+				return gate.Request(rollRules, log, "agent:b", "note", "free", when(1), nil)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		forget()
+		same(t, left+": the call again", call(t, rollBox(t, path, ran, 0, false), "note", 1, "k", 10), first)
+		if files(t, path) != 1 || ran.len() != 1 {
+			t.Fatalf("%s: %d files, %d runs", left, files(t, path), ran.len())
+		}
+		_, err := box.Call("note", 2, "k", when(11))
+		refused(t, err, "already used for a different call")
+		if s := call(t, box, "note", 3, "other", 12); s.Status != gate.Done || files(t, path) < 2 {
+			t.Fatalf("%s: the next call: %+v, %d files", left, s, files(t, path))
+		}
+		same(t, left+": the call after the roll-over", call(t, rollBox(t, path, ran, 0, false), "note", 1, "k", 13), first)
+		if ran.count(1.0) != 1 {
+			t.Fatalf("%s: the call ran again", left)
+		}
+		audited(t, path, rollRules)
+	}
+}
+
+// ---- the limits of what was changed ----
+func TestALogInOneFileIsReadAndWrittenAsBefore(t *testing.T) {
+	dir := t.TempDir()
+	path := rollLogAt(t, filepath.Join(dir, "log.json"), 0)
+	fill(t, rollBox(t, path, &ranList{}, 0, false), 6, 0)
+	entries, _ := os.ReadDir(dir)
+	data, _ := os.ReadFile(path)
+	if files(t, path) != 1 || len(entries) != 1 || strings.Contains(string(data), `"limit"`) {
+		t.Fatalf("%d files, %d names in the folder", files(t, path), len(entries))
+	}
+}
+
+func TestStoryByKeyAndByIDAcrossFiles(t *testing.T) {
+	path := rollLog(t, 4)
+	box := rollBox(t, path, &ranList{}, 0, false)
+	first := call(t, box, "note", 1, "k", 0)
+	fill(t, box, 3, 1)
+	byKey, err := box.StoryOf("k")
+	byID, err2 := box.StoryOf(first.ID[:10])
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	same(t, "by key", byKey, first)
+	same(t, "by id", byID, first)
+	_, err = box.StoryOf("zz")
+	refused(t, err, `no call of this toolbox has the key or id "zz"`)
+	other, err := New(path, rollRules, "agent:b", map[string]Tool{"note": {Fn: func(a any) (any, error) { return a, nil }, Rule: "free"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history, _ := other.History(); len(history) != 0 {
+		t.Fatalf("another asker's history: %+v", history)
+	}
+	if s, err := other.Call("note", 1, "k", when(90)); err != nil || s.ID == first.ID { // a key is an asker's own
+		t.Fatalf("another asker's call: %+v %v", s, err)
+	}
+}
+
+// What another process may leave between this one's look and its write: the call it saw started
+// has ended, and the log has rolled over since.
+func TestAskingAgainACallThatEndedInAnOlderFileWritesNothing(t *testing.T) {
+	path, ran := rollLog(t, 4), &ranList{}
+	box := rollBox(t, path, ran, 0, true)
+	done := call(t, box, "note", 1, "k", 0)
+	fill(t, box, 3, 1)
+	before := size(t, path)
+	id, err := box.askAgain(done.ID, "note", 1, "k", when(50))
+	if err != nil || id != done.ID || size(t, path) != before || ran.count(1.0) != 1 {
+		t.Fatalf("asking again: %v %v, %d records then %d, %d runs", id, err, before, size(t, path), ran.count(1.0))
+	}
+}

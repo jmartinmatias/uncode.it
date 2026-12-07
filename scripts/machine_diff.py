@@ -23,7 +23,8 @@ have rolled. At the end of each case the carry record is looked at too (7 Dec 20
 it counts for the machine, with the steps done in the newest file, must be the steps the
 definition accepted; its last step must be a step done in the file it names; and a kept machine
 loaded afresh, which knows nothing but the files, must stand in the same state with the same
-context. Only Python is compared here: the TypeScript and Go kept machines refuse a rolled
+context. Python and Go are compared here (Go since 7 Dec 2026, through scripts/machine_diff_go,
+which checks its carry record itself): the TypeScript kept machine refuses a rolled
 log. To switch one on, give it a runner of these cases and add it to ROLLERS.
 
 Go runs the entry step of the starting state when a machine is made; TypeScript and Python do not
@@ -154,6 +155,20 @@ def run_python_roll(cases, limits, work):
 ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
 
 
+def run_go_roll(cases, limits, work):
+    """The same cases for the Go kept machine (scripts/machine_diff_go, with "limits")."""
+    out = subprocess.run(["go", "run", "."], cwd=os.path.join(ROOT, "scripts", "machine_diff_go"),
+                         input=json.dumps({"work": work, "cases": cases, "limits": limits}), capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        sys.exit("go run . (rolled) failed:\n%s" % (out.stdout + out.stderr)[-2000:])
+    return json.loads(out.stdout)
+
+
+if shutil.which("go"):
+    ROLLERS["go"] = run_go_roll
+ROLL_START = {"go": 3}  # Go runs the entry step of the starting state when a machine is made (see the top of this file)
+
+
 LUNNA_TABLE = """{arrows: [
   arrow("idle", "START", "busy", n => n % 3 != 0, n => (n + 3) % 1000),
   arrow("idle", "PING", "idle", n => true, n => (n + 1) % 1000),
@@ -245,12 +260,13 @@ def main():
     m = max(n // 3, 1)
     rolls = [[rng.choice(EVENTS) for _ in range(rng.randint(1, 12))] for _ in range(m)]
     limits = [rng.randint(2, 6) for _ in range(m)]
-    rows = run_lean(rolls, 1)
-    want = [[a + ":%d" % sum(x.startswith("y") for x in row[:j + 1]) for j, a in enumerate(row)] for row in rows]
+    wants = {}
+    for start in sorted({ROLL_START.get(lang, 1) for lang in ROLLERS}):
+        wants[start] = [[a + ":%d" % sum(x.startswith("y") for x in row[:j + 1]) for j, a in enumerate(row)] for row in run_lean(rolls, start)]
     work = tempfile.mkdtemp(prefix="machine-diff-roll-")
     try:
         for lang, runner in ROLLERS.items():
-            got = runner(rolls, limits, work)
+            got, want = runner(rolls, limits, work), wants[ROLL_START.get(lang, 1)]
             tails = [row[-1] for row in got]
             diffs = [i for i in range(m) if got[i][:-1] != want[i] or not tails[i].startswith("|ok/")]
             bad += len(diffs)

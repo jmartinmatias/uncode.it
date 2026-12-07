@@ -121,9 +121,18 @@ func callData(q gate.RequestInfo) (tool string, args any, key string, ok bool) {
 	return tool, d["args"], key, ok
 }
 
+func (b *Toolbox) mine(q gate.RequestInfo) bool {
+	name, _, _, isCall := callData(q)
+	_, has := b.tools[name]
+	return q.Who == b.who && isCall && has
+}
+
 // Ask records a request to use a tool and returns its id. With a key, asking again with the
 // same key gives the request that is already there and writes nothing. A key used for a
-// different tool or different args is refused. An empty key means no key: a new request each time.
+// different tool or different args is refused, and so is a key the asker used for anything that
+// is not a tool call (a step of a kept machine, say). An empty key means no key: a new request
+// each time. (7 Dec 2026: a key a kept machine of the same asker had recorded a step under was
+// taken for a new key here, where the Python toolbox refuses it.)
 func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, error) {
 	t, ok := b.tools[tool]
 	if !ok {
@@ -138,20 +147,21 @@ func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, 
 		keyValue = key
 	}
 	id := ""
-	_, err = keeper.Update(b.path, func(log []chain.Link) ([]chain.Link, error) {
+	_, err = keeper.UpdateWith(b.path, b.rules, func(log []chain.Link) ([]chain.Link, error) {
 		if key != "" { // asked again inside the lock: another process may have asked meanwhile
-			requests, err := gate.Requests(b.rules, log)
+			if _, err := gate.Requests(b.rules, log); err != nil { // the file must check out before anything is read from it
+				return nil, err
+			}
+			calls, err := withKey(b.path, log, b.who, key)
 			if err != nil {
 				return nil, err
 			}
-			for _, q := range requests {
-				qTool, qArgs, qKey, isCall := callData(q)
-				if q.Who == b.who && isCall && qKey == key {
-					if seen, _ := hash.Hash(qArgs); qTool != tool || seen != fingerprint {
-						return nil, fmt.Errorf("toolbox: the key %q was already used for a different call", key)
-					}
-					id = q.ID // the newest request with this key: a repeatable call may have been asked again
+			for _, c := range calls {
+				was, isTool := c.data["tool"].(string)
+				if seen, _ := hash.Hash(c.data["args"]); !isTool || was != tool || seen != fingerprint {
+					return nil, fmt.Errorf("toolbox: the key %q was already used for a different call", key)
 				}
+				id = c.id // the newest request with this key: a repeatable call may have been asked again
 			}
 			if id != "" {
 				return log, nil
@@ -174,11 +184,11 @@ func (b *Toolbox) Run(id string, at ...string) (keeper.Outcome, error) {
 	if err != nil {
 		return keeper.Outcome{}, err
 	}
-	name, _, _, isCall := callData(q)
-	tool, mine := b.tools[name]
-	if q.Who != b.who || !isCall || !mine {
+	if !b.mine(q) {
 		return keeper.Outcome{}, errors.New("toolbox: that request is not one of this toolbox's")
 	}
+	name, _, _, _ := callData(q)
+	tool := b.tools[name]
 	if q.Status == gate.Allowed { // before it starts: the request stays allowed, an approval is not used up
 		if err := b.refuseUnlessNow(name); err != nil {
 			return keeper.Outcome{}, err
@@ -216,7 +226,7 @@ func (b *Toolbox) refuseUnlessNow(tool string) error {
 // askAgain closes a call of a repeatable tool that was left started, as failed, and asks once
 // more under the same key, in one write. If someone else got there first, nothing is written.
 func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) (string, error) {
-	_, err := keeper.Update(b.path, func(log []chain.Link) ([]chain.Link, error) {
+	_, err := keeper.UpdateWith(b.path, b.rules, func(log []chain.Link) ([]chain.Link, error) {
 		requests, err := gate.Requests(b.rules, log)
 		if err != nil {
 			return nil, err
@@ -239,7 +249,7 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 			}
 			return gate.Request(b.rules, closed, b.who, tool, b.tools[tool].Rule, when, q.Data)
 		}
-		return log, nil
+		return log, nil // it is not in the newest file: it has ended, and an older file holds it
 	})
 	if err != nil {
 		return "", err
@@ -247,14 +257,79 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 	return b.Ask(tool, args, key, at...)
 }
 
-func (b *Toolbox) story(id string) (Story, error) {
-	stories, err := b.History()
-	for _, s := range stories {
+// story is the story of one request of this toolbox, read from the files that hold it (filesOf).
+// With its key, the file a finished call ended in is known from the carry record.
+func (b *Toolbox) story(id, key string) (Story, error) {
+	files, err := filesOf(b.path, b.rules, b.who, id, key)
+	if err != nil {
+		return Story{}, err
+	}
+	all, err := stories(b.rules, files, b.who)
+	if err != nil {
+		return Story{}, err
+	}
+	for _, s := range all {
 		if s.ID == id {
-			return s, err
+			return s, nil
 		}
 	}
-	return Story{}, err
+	return Story{}, fmt.Errorf("toolbox: no request %s of this toolbox in %s", short(id), b.path)
+}
+
+// status says where a request stands, from the newest file of the log alone.
+func (b *Toolbox) status(id string) (string, error) {
+	log, err := loadFile(b.path)
+	if err != nil {
+		return "", err
+	}
+	status, err := standing(b.rules, log, id)
+	if err == nil && status == "" {
+		err = fmt.Errorf("toolbox: no request %s in %s", short(id), b.path)
+	}
+	return status, err
+}
+
+// open gives this toolbox's requests that are waiting, allowed or started, oldest first: every
+// one of them is in the newest file.
+func (b *Toolbox) open() ([]gate.RequestInfo, error) {
+	pending, err := keeper.Pending(b.path, b.rules)
+	if err != nil {
+		return nil, err
+	}
+	out := []gate.RequestInfo{}
+	for _, q := range pending {
+		if b.mine(q) {
+			out = append(out, q)
+		}
+	}
+	return out, nil
+}
+
+// keyedCalls gives this toolbox's calls with the key in the whole log, oldest first.
+func (b *Toolbox) keyedCalls(key string) ([]keyedCall, error) {
+	if key == "" {
+		return nil, nil
+	}
+	log, err := loadFile(b.path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := gate.Requests(b.rules, log); err != nil {
+		return nil, err
+	}
+	all, err := withKey(b.path, log, b.who, key)
+	if err != nil {
+		return nil, err
+	}
+	out := []keyedCall{}
+	for _, c := range all {
+		if tool, isTool := c.data["tool"].(string); isTool {
+			if _, has := b.tools[tool]; has {
+				out = append(out, c)
+			}
+		}
+	}
+	return out, nil
 }
 
 // Call asks, then runs the tool if the gate allows it now, and gives the call's story. It is
@@ -264,37 +339,37 @@ func (b *Toolbox) Call(tool string, args any, key string, at ...string) (Story, 
 	if err != nil {
 		return Story{}, err
 	}
-	s, err := b.story(id)
+	status, err := b.status(id)
 	if err != nil {
 		return Story{}, err
 	}
-	if key != "" && b.tools[tool].Repeatable && s.Status == gate.Started {
+	if key != "" && b.tools[tool].Repeatable && status == gate.Started {
 		if id, err = b.askAgain(id, tool, args, key, at...); err != nil {
 			return Story{}, err
 		}
-		if s, err = b.story(id); err != nil {
+		if status, err = b.status(id); err != nil {
 			return Story{}, err
 		}
 	}
-	if s.Status == gate.Allowed {
+	if status == gate.Allowed {
 		if err := b.runIfStillAllowed(id, at...); err != nil {
 			return Story{}, err
 		}
 	}
-	return b.story(id)
+	return b.story(id, key)
 }
 
 // RunAllowed runs every allowed request of this toolbox, in the order they were asked, at most
 // limit at a time (a limit below one is one), and gives their stories.
 func (b *Toolbox) RunAllowed(limit int, at ...string) ([]Story, error) {
-	before, err := b.History()
+	before, err := b.open()
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
-	for _, s := range before {
-		if s.Status == gate.Allowed {
-			ids = append(ids, s.ID)
+	for _, q := range before {
+		if q.Status == gate.Allowed {
+			ids = append(ids, q.ID)
 		}
 	}
 	if limit < 1 {
@@ -324,22 +399,19 @@ func (b *Toolbox) RunAllowed(limit int, at ...string) ([]Story, error) {
 	if first != nil {
 		return nil, first
 	}
-	after, err := b.History()
-	if err != nil {
-		return nil, err
-	}
-	byID := map[string]Story{}
-	for _, s := range after {
-		byID[s.ID] = s
-	}
 	out := make([]Story, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, byID[id])
+		s, err := b.story(id, "")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
 	}
 	return out, nil
 }
 
-// History gives every call of this toolbox, oldest first.
+// History gives every call of this toolbox, oldest first. On a log in several files every file
+// is read: this is the whole history.
 func (b *Toolbox) History() ([]Story, error) {
 	all, err := History(b.path, b.rules, b.who)
 	out := make([]Story, 0, len(all))
@@ -351,46 +423,40 @@ func (b *Toolbox) History() ([]Story, error) {
 	return out, err
 }
 
-// Stuck gives the calls left started with no outcome: the process died while the tool ran. They
-// are not run again; a person finds out what happened and calls the keeper's Resolve.
 // Retry asks once more after a real failure: when the newest call with key failed and its tool is
 // repeatable, it files one new request under the same key, with the same tool and args, and gives
 // its story; the next Call with the key runs it. Refused when there is no such call, the tool is not
 // repeatable (a failure is final), or the newest call did not fail. Added 29 Nov 2026.
 func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
-	all, err := b.History()
+	mine, err := b.keyedCalls(key)
 	if err != nil {
 		return Story{}, err
 	}
-	var last *Story
-	for i := range all {
-		if key != "" && all[i].Key == key {
-			last = &all[i]
-		}
-	}
-	if last == nil {
+	if len(mine) == 0 {
 		return Story{}, fmt.Errorf("toolbox: no call of this toolbox has the key %q", key)
 	}
-	tool := last.Tool
+	tool, _ := mine[len(mine)-1].data["tool"].(string)
 	if !b.tools[tool].Repeatable {
 		return Story{}, fmt.Errorf("toolbox: tool %q is not repeatable: its failure is final", tool)
 	}
 	id := ""
-	_, err = keeper.Update(b.path, func(log []chain.Link) ([]chain.Link, error) {
-		requests, err := gate.Requests(b.rules, log)
+	_, err = keeper.UpdateWith(b.path, b.rules, func(log []chain.Link) ([]chain.Link, error) {
+		calls, err := withKey(b.path, log, b.who, key)
 		if err != nil {
 			return nil, err
 		}
-		var newest *gate.RequestInfo
-		for i, q := range requests {
-			if _, _, qKey, isCall := callData(q); isCall && q.Who == b.who && qKey == key {
-				newest = &requests[i]
-			}
+		if len(calls) == 0 {
+			return nil, fmt.Errorf("toolbox: no call of this toolbox has the key %q", key)
 		}
-		if newest.Status != gate.Failed {
-			return nil, fmt.Errorf("toolbox: the newest call with the key %q is %s, not failed", key, newest.Status)
+		newest := calls[len(calls)-1]
+		status, err := standing(b.rules, log, newest.id)
+		if err != nil {
+			return nil, err
 		}
-		next, err := gate.Request(b.rules, log, b.who, tool, b.tools[tool].Rule, keeper.Now(log, at...), newest.Data)
+		if status != gate.Failed {
+			return nil, fmt.Errorf("toolbox: the newest call with the key %q is %s, not failed", key, status)
+		}
+		next, err := gate.Request(b.rules, log, b.who, tool, b.tools[tool].Rule, keeper.Now(log, at...), newest.data)
 		if err != nil {
 			return nil, err
 		}
@@ -400,27 +466,27 @@ func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
 	if err != nil {
 		return Story{}, err
 	}
-	return b.story(id)
+	return b.story(id, "")
 }
 
 // StoryOf gives one call's story, without asking or running anything: by its key (the newest
 // request with that key), else by its request id or the start of one. Refused when there is none.
 func (b *Toolbox) StoryOf(keyOrID string) (Story, error) {
+	keyed, err := b.keyedCalls(keyOrID)
+	if err != nil {
+		return Story{}, err
+	}
+	if len(keyed) > 0 {
+		return b.story(keyed[len(keyed)-1].id, keyOrID)
+	}
 	all, err := b.History()
 	if err != nil {
 		return Story{}, err
 	}
 	var found []Story
 	for _, s := range all {
-		if keyOrID != "" && s.Key == keyOrID {
-			found = []Story{s}
-		}
-	}
-	if len(found) == 0 {
-		for _, s := range all {
-			if keyOrID != "" && strings.HasPrefix(s.ID, keyOrID) {
-				found = append(found, s)
-			}
+		if keyOrID != "" && strings.HasPrefix(s.ID, keyOrID) {
+			found = append(found, s)
 		}
 	}
 	if len(found) != 1 {
@@ -433,39 +499,40 @@ func (b *Toolbox) StoryOf(keyOrID string) (Story, error) {
 	return found[0], nil
 }
 
+// Stuck gives the calls left started with no outcome: the process died while the tool ran. They
+// are not run again; a person finds out what happened and calls the keeper's Resolve.
 func (b *Toolbox) Stuck() ([]Story, error) {
-	all, err := b.History()
+	open, err := b.open()
+	if err != nil {
+		return nil, err
+	}
 	var out []Story
-	for _, s := range all {
+	for _, q := range open {
 		// A call a live process on this machine is running right now is busy, not stuck (keeper.Running).
-		if live := keeper.Running(b.path, s.ID); s.Status == gate.Started && (live == nil || !*live) {
+		if live := keeper.Running(b.path, q.ID); q.Status == gate.Started && (live == nil || !*live) {
+			s, err := b.story(q.ID, "")
+			if err != nil {
+				return nil, err
+			}
 			out = append(out, s)
 		}
 	}
-	return out, err
+	return out, nil
 }
 
 // History gives the story of every tool call in the log, oldest first, or of one asker's calls
-// when who is not empty. For whoever reads the log without holding the tools.
+// when who is not empty. For whoever reads the log without holding the tools. On a log in
+// several files every file is read.
 func History(path string, rules gate.Rules, who string) ([]Story, error) {
-	log, err := keeper.Load(path)
+	files, err := keeper.Parts(path)
 	if err != nil {
 		return nil, err
 	}
-	requests, err := gate.Requests(rules, log)
-	if err != nil {
-		return nil, err
-	}
-	index := map[string]int{}
-	var out []Story
-	for _, q := range requests {
-		tool, args, key, isCall := callData(q)
-		if isCall && (who == "" || q.Who == who) {
-			index[q.ID] = len(out)
-			out = append(out, Story{ID: q.ID, Who: q.Who, Key: key, Tool: tool, Rule: q.Rule, Args: args, Status: q.Status, AskedAt: q.When,
-				ApprovedBy: append([]string{}, q.Approvals...)})
-		}
-	}
+	return stories(rules, files, who)
+}
+
+// tell adds to the stories what the records of one file say of them.
+func tell(out []Story, index map[string]int, log []chain.Link) {
 	for _, link := range log {
 		entry, _ := link.Entry.(map[string]any)
 		detail, _ := entry["detail"].(map[string]any)
@@ -500,7 +567,6 @@ func History(path string, rules gate.Rules, who string) ([]Story, error) {
 			}
 		}
 	}
-	return out, nil
 }
 
 // Timeline gives everything that happened, in the order it was written: tool calls and the moves of
@@ -509,9 +575,13 @@ func History(path string, rules gate.Rules, who string) ([]Story, error) {
 // rule), approved, denied, checked (passed), started, done (result), failed (reason), resolved (done
 // or failed), moved (machine, event, state), request (what, rule). Added 29 Nov 2026.
 func Timeline(path string, rules gate.Rules) ([]map[string]any, error) {
-	log, err := keeper.Load(path)
+	files, err := keeper.Parts(path) // every file; a carry record tells nothing
 	if err != nil {
 		return nil, err
+	}
+	var log []chain.Link
+	for _, part := range files {
+		log = append(log, part...)
 	}
 	type call struct{ tool, key any }
 	type move struct{ machine, event any }
