@@ -158,7 +158,7 @@ def main():
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations, %d mapped pairs listed, %d exact, %d domains refused)"
+        print("%-10s %d of %d cases agree with the Lean definition (%d operations, %d pairs listed, %d exact, %d domains refused)"
               % (lang, n - len(diffs), n, ops, pairs, exact, refused))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
