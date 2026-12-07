@@ -189,7 +189,7 @@ def StInv (a b : α) (ops : List (StOp α)) (s : StDisk α) : Prop :=
   (ops = [.syncDir] ∧ StRenamed a b s) ∨
   (ops = [] ∧ StHolds b s)
 
-theorem stInv_flush {a b : α} {ops : List (StOp α)} {s : StDisk α} (h : StInv a b ops s) :
+theorem storage_inv_flush {a b : α} {ops : List (StOp α)} {s : StDisk α} (h : StInv a b ops s) :
     StInv a b ops (stSyncDir s) := by
   rcases h with ⟨e, i, hn, _, hf, ht⟩ | ⟨e, i, j, d, hij, hn, _, hi, ht, hj, hd⟩ |
       ⟨e, i, j, d, hij, hn, _, hi, ht, hj, hd⟩ | ⟨e, i, j, hn, ht, hj, hi, _⟩ | ⟨e, i, hn, _, hf, ht⟩
@@ -199,7 +199,7 @@ theorem stInv_flush {a b : α} {ops : List (StOp α)} {s : StDisk α} (h : StInv
   · exact .inr (.inr (.inr (.inl ⟨e, i, j, hn, ht, hj, hi, .inr hn⟩)))
   · exact .inr (.inr (.inr (.inr ⟨e, i, hn, hn, hf, ht⟩)))
 
-theorem stInv_step {a b : α} {op : StOp α} {rest : List (StOp α)} {s : StDisk α}
+theorem storage_inv_step {a b : α} {op : StOp α} {rest : List (StOp α)} {s : StDisk α}
     (h : StInv a b (op :: rest) s) : StInv a b rest (stStep s op) := by
   rcases h with ⟨e, i, hn, hd, hf, ht⟩ | ⟨e, i, j, d, hij, hn, hd, hi, ht, hj, hs⟩ |
       ⟨e, i, j, d, hij, hn, hd, hi, ht, hj, hs⟩ | ⟨e, i, j, hn, ht, hj, hi, hd⟩ | ⟨e, _⟩
@@ -230,7 +230,7 @@ theorem stInv_step {a b : α} {op : StOp α} {rest : List (StOp α)} {s : StDisk
   · cases e
 
 /-- In every phase the disk holds the old content or the new content at the name. -/
-theorem stInv_kept {a b : α} {ops : List (StOp α)} {s : StDisk α} (h : StInv a b ops s) :
+theorem storage_inv_kept {a b : α} {ops : List (StOp α)} {s : StDisk α} (h : StInv a b ops s) :
     StKept a s ∨ StKept b s := by
   rcases h with ⟨_, h⟩ | ⟨_, i, j, d, _, _, hd, hi, _⟩ | ⟨_, i, j, d, _, _, hd, hi, _⟩ |
       ⟨_, i, j, _, _, hj, hi, hd | hd⟩ | ⟨_, h⟩
@@ -241,19 +241,19 @@ theorem stInv_kept {a b : α} {ops : List (StOp α)} {s : StDisk α} (h : StInv 
   · exact .inr ⟨j, _, hd, hj, rfl⟩
   · exact .inr (storage_holds_kept h)
 
-theorem stMid_inv {a b : α} {s t : StDisk α} {ops : List (StOp α)} (h : StMid s ops t) :
+theorem storage_mid_inv {a b : α} {s t : StDisk α} {ops : List (StOp α)} (h : StMid s ops t) :
     StInv a b ops s → ∃ ops', StInv a b ops' t := by
   induction h with
   | here s ops => exact fun hi => ⟨ops, hi⟩
-  | flush _ ih => exact fun hi => ih (stInv_flush hi)
-  | step _ ih => exact fun hi => ih (stInv_step hi)
+  | flush _ ih => exact fun hi => ih (storage_inv_flush hi)
+  | step _ ih => exact fun hi => ih (storage_inv_step hi)
 
-theorem stDone_inv {a b : α} {s t : StDisk α} {ops : List (StOp α)} (h : StDone s ops t) :
+theorem storage_done_inv {a b : α} {s t : StDisk α} {ops : List (StOp α)} (h : StDone s ops t) :
     StInv a b ops s → StInv a b [] t := by
   induction h with
   | done s => exact id
-  | flush _ ih => exact fun hi => ih (stInv_flush hi)
-  | step _ ih => exact fun hi => ih (stInv_step hi)
+  | flush _ ih => exact fun hi => ih (storage_inv_flush hi)
+  | step _ ih => exact fun hi => ih (storage_inv_step hi)
 
 /-! ## The two properties the keeper relies on -/
 
@@ -262,8 +262,8 @@ holding the old content or the new content, whole, with no save in progress. So 
 for the next save, and the one after. -/
 theorem storage_crash_settled {a b : α} {s t : StDisk α} (h0 : StHolds a s)
     (h : StMid s (stSave b) t) : StHolds a (stCrash t) ∨ StHolds b (stCrash t) := by
-  obtain ⟨_, hi⟩ := stMid_inv h (.inl ⟨rfl, h0⟩)
-  exact (stInv_kept hi).imp storage_crash_restores storage_crash_restores
+  obtain ⟨_, hi⟩ := storage_mid_inv h (.inl ⟨rfl, h0⟩)
+  exact (storage_inv_kept hi).imp storage_crash_restores storage_crash_restores
 
 /-- Old or new, as a reader sees it: after a crash at any moment of a save, the named file reads
 as the old content or as the new content. Never anything else, never nothing. -/
@@ -275,7 +275,7 @@ theorem storage_crash_old_or_new {a b : α} {s t : StDisk α} (h0 : StHolds a s)
 /-- A save that has returned left the new content at the name, read and on disk. -/
 theorem storage_saved_holds {a b : α} {s t : StDisk α} (h0 : StHolds a s)
     (h : StDone s (stSave b) t) : StHolds b t := by
-  rcases stDone_inv h (.inl ⟨rfl, h0⟩) with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, hb⟩
+  rcases storage_done_inv h (.inl ⟨rfl, h0⟩) with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, hb⟩
   · cases e
   · cases e
   · cases e
@@ -288,7 +288,7 @@ theorem storage_saved_survives {a b : α} {s t : StDisk α} (h0 : StHolds a s)
   storage_holds_reads (storage_crash_keeps (storage_saved_holds h0 h))
 
 /-- A crash moment of a shorter program is a crash moment of any program that begins with it. -/
-theorem stMid_prefix {s t : StDisk α} {ops : List (StOp α)} (more : List (StOp α))
+theorem storage_mid_prefix {s t : StDisk α} {ops : List (StOp α)} (more : List (StOp α))
     (h : StMid s ops t) : StMid s (ops ++ more) t := by
   induction h with
   | here s ops => exact .here s _
@@ -345,7 +345,7 @@ returned survives (`storage_needs_sync_dir`). -/
 theorem storage_old_or_new_without_sync_dir {a b : α} {s t : StDisk α} (h0 : StHolds a s)
     (h : StMid s [.write b, .syncTemp, .rename] t) :
     stRead (stCrash t) = some (.whole a) ∨ stRead (stCrash t) = some (.whole b) :=
-  storage_crash_old_or_new h0 (stMid_prefix [.syncDir] h)
+  storage_crash_old_or_new h0 (storage_mid_prefix [.syncDir] h)
 
 /-! ## Leftover temporary files -/
 
