@@ -288,6 +288,15 @@ async function run() {
     return n === 1
   })
 
+  // 7 Dec 2026 (row 662): the limit was 7, from the time level 7 was the top, so the registry
+  // refused the bricks of levels 8 to 10 of its own library.
+  await test('levels 0 to 10 are taken, 11 and below 0 are refused', async () => {
+    const reg = registry()
+    for (const level of [0, 7, 8, 9, 10]) reg.publish(makePrimitive('brick' + level, { level }))
+    const refused = [11, 12, 99, -1].every((level) => { try { reg.publish(makePrimitive('x', { level })); return false } catch { return true } })
+    return reg.list().length === 5 && refused
+  })
+
   // 6 Dec 2026: the cut was at white space and - _ , . : ; only, so "email" was not a word of
   // "(email, url)" nor "key" of "Key/value"; Go cut at the space alone, so a description with a
   // newline or a tab was read differently there.

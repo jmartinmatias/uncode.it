@@ -67,7 +67,7 @@ Events:
 ```
 
 ## Behavior
-- publish() validates: name must be non-empty and not contain ":", level must be 0-7
+- publish() validates: name must be non-empty and not contain ":", level must be 0-10 (the levels of the library; until 7 Dec 2026 the limit was 7, from the time level 7 was the top)
 - publish() stores the primitive and updates the dependency graph: for each composesFrom, adds this primitive as a dependent of that dependency
 - publish() sets lockedAt timestamp
 - find() tokenizes the query and matches tokens against name, description, tags, and composesFrom
@@ -91,7 +91,7 @@ entry has a name, a language, a level, what it composes from, its words (name, d
 what it composes from) and whether it is deprecated, in the order it was first published. A search
 scores an entry by how many of the query's words are its words. Events, the cache and the copies
 are outside the model. The code is tested against these rules.
-- **A primitive with an empty name, a ":" in its name or a level past 7 changes nothing;** a valid one is in the catalog afterwards, live, in place of the entry of the same name and language.
+- **A primitive with an empty name, a ":" in its name or a level past 10 changes nothing;** a valid one is in the catalog afterwards, live, in place of the entry of the same name and language.
 - **A search gives only live entries that score,** at most `maxResults`, best first.
 - **`resolve` never gives a deprecated entry,** and gives one in the language asked for, when one is asked for.
 - **The dependents of a name are exactly the live entries that compose from it,** whatever the order they were published in.

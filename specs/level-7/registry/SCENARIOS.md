@@ -17,7 +17,7 @@
 - reg.publish({ name: "foo:bar", ... }) throws about ":"
 
 ## S6: Publish validates level -- out of range throws
-- reg.publish({ name: "x", level: 99, ... }) throws "between 0 and 7"
+- reg.publish({ name: "x", level: 99, ... }) throws "between 0 and 10"
 
 ## S7: Dependency graph -- dependents tracked
 - Publish "store" (composesFrom: []). Publish "cache" (composesFrom: ["store"]). reg.dependents("store") includes "cache"

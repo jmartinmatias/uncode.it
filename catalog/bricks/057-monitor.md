@@ -35,6 +35,8 @@ Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](0
 
 [api-gateway](064-api-gateway.md) (level 4), [bug-detector](066-bug-detector.md) (level 4).
 
+A change here reaches 3 bricks in all. Beyond the ones above, through them: [web-service](073-web-service.md) (level 5).
+
 ## Rules proved
 
 9 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

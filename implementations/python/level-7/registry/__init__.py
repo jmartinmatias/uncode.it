@@ -172,8 +172,8 @@ class Registry:
             raise ValueError('Primitive name must not be empty')
         if ':' in primitive.name:
             raise ValueError('Primitive name must not contain ":"')
-        if not (0 <= primitive.level <= 7):
-            raise ValueError(f'Level must be 0-7, got {primitive.level}')
+        if not (0 <= primitive.level <= 10):
+            raise ValueError(f'Level must be 0-10, got {primitive.level}')
 
         stored = copy.deepcopy(primitive)
         if stored.locked_at is None:

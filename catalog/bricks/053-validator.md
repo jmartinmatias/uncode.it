@@ -14,6 +14,8 @@ Imports no other brick.
 
 [pipeline](058-pipeline.md) (level 3).
 
+A change here reaches 3 bricks in all. Beyond the ones above, through them: [data-pipeline](067-data-pipeline.md) (level 4), [web-service](073-web-service.md) (level 5).
+
 ## Rules proved
 
 21 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

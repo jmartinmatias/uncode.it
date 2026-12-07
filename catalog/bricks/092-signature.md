@@ -27,6 +27,8 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 
 [gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4).
 
+A change here reaches 4 bricks in all. Beyond the ones above, through them: [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
+
 ## Rules proved
 
 5 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

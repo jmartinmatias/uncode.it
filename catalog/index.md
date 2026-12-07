@@ -82,7 +82,7 @@ One line for each brick, in the order of its number. A number is given when a br
 | 076 | [factory](bricks/076-factory.md) | 6 | Self-building | 2026-03-19 | 10 | 6 | yes | 13 |
 | 077 | [federation](bricks/077-federation.md) | 7 | Self-building | 2026-03-19 | 14 | 6 | yes | 13 |
 | 078 | [genesis](bricks/078-genesis.md) | 7 | Self-building | 2026-03-19 | 8 | 6 | yes | 12 |
-| 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 13 | 6 | yes | 16 |
+| 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 13 | 6 | yes | 17 |
 | 080 | [discoverer](bricks/080-discoverer.md) | 8 | Reflection | 2026-03-19 | 17 | 6 | yes | 10 |
 | 081 | [governor](bricks/081-governor.md) | 8 | Reflection | 2026-03-19 | 37 | 6 | yes | 15 |
 | 082 | [observer](bricks/082-observer.md) | 8 | Reflection | 2026-03-19 | 15 | 6 | yes | 13 |

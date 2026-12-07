@@ -29,6 +29,8 @@ Imports no other brick.
 
 [fetcher](042-fetcher.md) (level 2), [api-client](054-api-client.md) (level 3), [pipeline](058-pipeline.md) (level 3), [worker](063-worker.md) (level 3).
 
+A change here reaches 6 bricks in all. Beyond the ones above, through them: [data-pipeline](067-data-pipeline.md) (level 4), [web-service](073-web-service.md) (level 5).
+
 ## Rules proved
 
 18 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

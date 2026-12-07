@@ -31,7 +31,7 @@ structure RgEntry where
   words : List Nat
   deprecated : Bool
 
-def rgValid (colon : Nat → Bool) (e : RgEntry) : Bool := e.name != 0 && !colon e.name && decide (e.level ≤ 7)
+def rgValid (colon : Nat → Bool) (e : RgEntry) : Bool := e.name != 0 && !colon e.name && decide (e.level ≤ 10)
 
 def rgPublish (colon : Nat → Bool) (cat : List RgEntry) (e : RgEntry) : List RgEntry :=
   if !rgValid colon e then cat

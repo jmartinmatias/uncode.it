@@ -268,3 +268,15 @@ def test_words_are_cut_at_every_character_that_is_not_a_letter_or_a_digit():
         assert names(q) == ['api-client'], q
     assert names('with') == ['cache', 'api-client']
     assert names('caf') == [] and names('/') == [] and names('()') == []
+
+
+def test_levels_0_to_10_are_taken_and_11_is_refused():
+    # 7 Dec 2026 (row 662): the limit was 7, from the time level 7 was the top, so the registry
+    # refused the bricks of levels 8 to 10 of its own library.
+    reg = Registry()
+    for level in (0, 7, 8, 9, 10):
+        reg.publish(_prim('brick%d' % level, level=level))
+    assert len(reg.list()) == 5
+    for level in (11, 12, 99, -1):
+        with pytest.raises(ValueError):
+            reg.publish(_prim('x', level=level))

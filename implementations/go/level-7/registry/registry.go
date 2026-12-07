@@ -172,7 +172,7 @@ func New(cfg Config) *Registry {
 }
 
 // The rules proved in Lean (Level7.lean, `registry_*`). Until 29 Nov 2026: a name with ":" or a
-// level outside 0 to 7 got in; a primitive was a dependent only of the entries already published,
+// level outside the allowed range got in; a primitive was a dependent only of the entries already published,
 // and republishing an entry lost its dependents; Resolve with a language gave deprecated entries;
 // the catalog was a map, so ties in a search and the entry Resolve found were in no set order; and
 // the registry handed out its own entries, so a caller could change the catalog.
@@ -222,8 +222,8 @@ func (r *Registry) Publish(meta PrimitiveMetadata) (*Entry, error) {
 	if strings.Contains(meta.Name, ":") {
 		return nil, fmt.Errorf("primitive name must not contain \":\"")
 	}
-	if meta.Level < 0 || meta.Level > 7 {
-		return nil, fmt.Errorf("primitive level must be 0-7, got %d", meta.Level)
+	if meta.Level < 0 || meta.Level > 10 {
+		return nil, fmt.Errorf("primitive level must be 0-10, got %d", meta.Level)
 	}
 	if meta.Lang == "" {
 		return nil, fmt.Errorf("primitive lang must not be empty")

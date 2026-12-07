@@ -14,6 +14,8 @@ Imports no other brick.
 
 [cache](055-cache.md) (level 3).
 
+A change here reaches 12 bricks in all. Beyond the ones above, through them: [api-gateway](064-api-gateway.md) (level 4), [auth-system](065-auth-system.md) (level 4), [data-pipeline](067-data-pipeline.md) (level 4), [notification-system](069-notification-system.md) (level 4), [agent](071-agent.md) (level 5), [web-service](073-web-service.md) (level 5), [council](074-council.md) (level 6), [evolver](075-evolver.md) (level 6), [factory](076-factory.md) (level 6), [federation](077-federation.md) (level 7), [genesis](078-genesis.md) (level 7).
+
 ## Rules proved
 
 23 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

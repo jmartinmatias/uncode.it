@@ -90,7 +90,8 @@ in each language. The reasoning patterns of level 10 describe the earlier design
 
 The first such trial was made on 7 Dec 2026: the catalog's own data was put into the registry
 (`examples/catalog-on-registry/`). Its lineage answers were right for every brick it held, and it
-refused the 9 bricks above level 7. The README there lists eight points.
+refused the 9 bricks above level 7; that limit is lifted (row 662) and the catalog generator now
+takes "Used by" from the registry. The README there lists seven points still open.
 
 **Done when.** One program that someone needs is written on them, as the errand runner was for the
 keeper, and its author's list of what was missing is turned into changes. Until then these bricks

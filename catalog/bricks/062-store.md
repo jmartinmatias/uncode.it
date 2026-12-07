@@ -33,6 +33,8 @@ Imports, in the TypeScript code: [lens](044-lens.md) (level 2).
 
 [auth-system](065-auth-system.md) (level 4), [event-bus](068-event-bus.md) (level 4), [notification-system](069-notification-system.md) (level 4), [task-engine](070-task-engine.md) (level 4), [agent](071-agent.md) (level 5), [cli-tool](072-cli-tool.md) (level 5).
 
+A change here reaches 12 bricks in all. Beyond the ones above, through them: [web-service](073-web-service.md) (level 5), [council](074-council.md) (level 6), [evolver](075-evolver.md) (level 6), [factory](076-factory.md) (level 6), [federation](077-federation.md) (level 7), [genesis](078-genesis.md) (level 7).
+
 ## Rules proved
 
 7 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:

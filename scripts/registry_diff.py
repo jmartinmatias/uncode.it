@@ -34,7 +34,7 @@ def some_case(rng):
         r = rng.random()
         if r < 0.4:
             n = rng.choice(names + [0, 95]) if rng.random() < 0.1 else rng.choice(names)
-            ops.append(["p", n, rng.randrange(2), rng.choice([0, 3, 7, 8, 9]) if rng.random() < 0.1 else rng.randrange(8),
+            ops.append(["p", n, rng.randrange(2), rng.choice([0, 7, 8, 10, 11, 12]) if rng.random() < 0.15 else rng.randrange(11),
                         rng.choices(names, k=rng.randint(0, 3)), rng.sample(tags, rng.randint(0, 2))])
         elif r < 0.58:
             if asked and rng.random() < 0.5:
