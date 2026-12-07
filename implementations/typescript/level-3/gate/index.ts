@@ -7,7 +7,7 @@
  */
 import { Chain } from '../../level-1/chain/index';
 import { verify } from '../../level-1/signature/index';
-import { Check, DecisionRecord, add, check, make } from '../../level-2/record/index';
+import { Check, DecisionRecord, add, check, isWhen, make } from '../../level-2/record/index';
 
 /** approvers: who may approve; empty or absent means anyone other than the requester.
  *  keys: who -> public key; when given, every approval or denial must be signed by a listed approver. */
@@ -24,7 +24,9 @@ export const approvalMessage = (kind: 'approval' | 'denial', id: string, who: st
 /** What a checker signs: the request, who they are, when, whether it passed, and what they saw. */
 export const checkMessage = (id: string, who: string, when: string, passed: boolean, evidence: unknown): unknown[] => ['uncode-gate', 'check', id, who, when, passed, evidence];
 
-interface Req { who: string; rule: string; status: Status; approved: string[]; checked: boolean | null }
+/** who is null for a request that finished in an older file of the log: a carry record holds its
+ *  rule and how it ended, not who asked. */
+interface Req { who: string | null; rule: string; status: Status; approved: string[]; checked: boolean | null }
 type State = Map<string, Req>;
 
 const has = (rules: Rules, rule: string): boolean => Object.prototype.hasOwnProperty.call(rules, rule);
@@ -98,9 +100,94 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string): stri
   return '';
 }
 
+// ---- a log in several files (7 Dec 2026; specs/level-4/keeper/SPEC.md, "A log in several files") ----
+// A keeper may go on in a new file once its log is long. The first record of the new file is then
+// a carry record: what the gate had read from all the files before it. The gate takes its state
+// from that record and replays the rest of the file as before. A carry record anywhere else in a
+// log is refused like any record that is not the gate's.
+const HEX64 = /^[0-9a-f]{64}$/;
+const OPEN = ['waiting', 'allowed', 'started'];
+const ENDED = ['denied', 'done', 'failed'];
+const ROW = 'approvals,checked,data,id,rule,status,what,when,who';
+const BAD_CARRY = 'carry record is not well formed';
+
+export const isId = (x: unknown): x is string => typeof x === 'string' && HEX64.test(x);
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isName = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
+
+/** What a carry record holds of the gate's state. The keeper adds fields of its own. */
+export interface CarryState { open: RequestInfo[]; finished: Record<string, Record<string, string[]>> }
+export type Carried = CarryState & Record<string, unknown>;
+
+/** The detail of the carry record a log starts with, or null when it starts with none. */
+export function carried(log: Chain): Carried | null {
+  if (!Array.isArray(log) || log.length === 0 || !isObject(log[0])) return null;
+  const entry = (log[0] as { entry?: unknown }).entry;
+  const detail = isObject(entry) ? entry.detail : null;
+  return isObject(detail) && detail.kind === 'carry' ? (detail as Carried) : null;
+}
+
+/** Take the state from a carry record. Returns the reason it is refused, or ''.
+ *  `open` holds every request that is waiting, allowed or started, in full, oldest first.
+ *  `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
+ *  finished request the gate reads only its rule and that it is finished. */
+function seed(state: State, r: DecisionRecord): string {
+  const d = r.detail as { open?: unknown; finished?: unknown };
+  const rows = d.open, ended = d.finished;
+  if (r.who !== 'keeper' || r.what !== 'carry' || r.rule !== 'carry' || !Array.isArray(rows) || !isObject(ended)) return BAD_CARRY;
+  for (const row of rows) {
+    if (!isObject(row) || Object.keys(row).sort().join() !== ROW || !isId(row.id) || state.has(row.id)) return BAD_CARRY;
+    if (!isName(row.who) || !isName(row.what) || !isName(row.rule) || !isWhen(row.when)) return BAD_CARRY;
+    const names = row.approvals;
+    if (typeof row.status !== 'string' || !OPEN.includes(row.status) || !Array.isArray(names) || !names.every(isName)
+      || new Set(names).size !== names.length || !(row.checked === null || typeof row.checked === 'boolean')) return BAD_CARRY;
+    state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked });
+  }
+  for (const [rule, by] of Object.entries(ended)) {
+    if (!rule || !isObject(by) || Object.keys(by).length === 0) return BAD_CARRY;
+    for (const [how, ids] of Object.entries(by)) {
+      if (!ENDED.includes(how) || !Array.isArray(ids) || ids.length === 0) return BAD_CARRY;
+      let last = '';
+      for (const id of ids) {
+        if (!isId(id) || id <= last || state.has(id)) return BAD_CARRY;
+        state.set(id, { who: null, rule, status: how as Status, approved: [], checked: null });
+        last = id;
+      }
+    }
+  }
+  return '';
+}
+
+/** What a carry record written after this log holds of the gate's state: { open, finished }.
+ *  It is a function of the rules and the log alone, so whoever checks a log in several files
+ *  computes it again from the file before and compares. The log may itself start with a carry. */
+export function carryState(rules: Rules, log: Chain): CarryState {
+  const rows = requests(rules, log);
+  const before = carried(log);
+  // Kept in the order the names first came, as the Python gate keeps them: the files are the same.
+  const ended = new Map<string, Map<string, string[]>>();
+  for (const [rule, by] of Object.entries(before ? before.finished : {})) {
+    ended.set(rule, new Map(Object.entries(by).map(([how, ids]) => [how, [...ids]])));
+  }
+  for (const row of rows) {
+    if (!ENDED.includes(row.status)) continue;
+    if (!ended.has(row.rule)) ended.set(row.rule, new Map());
+    const by = ended.get(row.rule)!;
+    if (!by.has(row.status)) by.set(row.status, []);
+    by.get(row.status)!.push(row.id);
+  }
+  const finished = Object.fromEntries([...ended].map(([rule, by]) => [rule, Object.fromEntries([...by].map(([how, ids]) => [how, ids.sort()]))]));
+  return { open: rows.filter((row) => OPEN.includes(row.status)), finished };
+}
+
 function replay(rules: Rules, log: Chain): { state: State; at: number; reason: string } {
   const state: State = new Map();
   for (let at = 0; at < log.length; at++) {
+    if (at === 0 && carried(log) !== null) {
+      const refused = seed(state, log[0].entry as DecisionRecord);
+      if (refused) return { state, at: 0, reason: refused };
+      continue;
+    }
     const reason = step(rules, state, log[at].entry as DecisionRecord, log[at].seal);
     if (reason) return { state, at, reason };
   }
@@ -152,6 +239,9 @@ export const deny = (rules: Rules, log: Chain, who: string, id: string, when: st
 function own(rules: Rules, log: Chain, id: string, when: string, what: string, detail: Record<string, unknown>): Chain {
   const q = stateOf(rules, log).get(id);
   if (!q) throw new Error('gate: no such request');
+  // A request that finished in an older file: the carry record holds its rule and how it ended,
+  // not who asked. It is refused as it would be with the whole history in one file.
+  if (q.who === null) throw new Error('gate: ' + (detail.kind === 'failure' ? 'not started' : 'not allowed'));
   return put(rules, log, make(q.who, what, q.rule, when, detail));
 }
 
@@ -175,10 +265,16 @@ export const approvals = (rules: Rules, log: Chain, id: string): string[] => [..
 
 export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[]; checked: boolean | null }
 
-/** Every request in the log, oldest first, with where it stands and who has approved it. */
+/** Every request in the log, oldest first, with where it stands and who has approved it.
+ *  A log that starts with a carry record gives the open requests it carries first; the requests
+ *  that finished in older files are not in it (the keeper's `requests` reads those files). */
 export function requests(rules: Rules, log: Chain): RequestInfo[] {
   const state = stateOf(rules, log);
   const out: RequestInfo[] = [];
+  for (const row of carried(log)?.open ?? []) {
+    const q = state.get(row.id)!;
+    out.push({ id: row.id, who: row.who, what: row.what, rule: row.rule, when: row.when, data: row.data, status: q.status, approvals: [...q.approved], checked: q.checked });
+  }
   for (const link of log) {
     const e = link.entry as DecisionRecord;
     const d = e.detail as { kind?: unknown; data?: unknown } | null;
@@ -190,4 +286,4 @@ export function requests(rules: Rules, log: Chain): RequestInfo[] {
   return out;
 }
 
-export default { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage };
+export default { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, carried, carryState };
