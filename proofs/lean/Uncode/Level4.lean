@@ -1678,6 +1678,14 @@ rule that stops triggering recovers. Health is `critical` while a critical rule 
 (info rules do not change it). `threshold` failed probes in a row open the circuit: the health is
 `dead`, no probe is made until `reset` has passed, and then one probe decides: a reading closes the
 circuit, a failure waits again.
+
+A check is two moments: it asks to probe (`bAsk`), and later the result of its probe lands
+(`bLand`); other checks, from the loop or made by hand, may ask in between. On an open circuit the
+first check to ask once the reset has passed is the trial, and until its result lands every other
+check is refused, whoever makes it. A result that lands on an open circuit and is not the trial's
+(its probe was started before the circuit opened) changes nothing. `bStep` is a check with nothing
+in between. (7 Dec 2026: `bStep` was the whole definition, so it could not say what a second check
+does while the trial's probe is still out, and the code let it probe too.)
 -/
 
 section bugdetector
@@ -1724,6 +1732,8 @@ structure BSt where
   reopenAt : Nat
   clean : Nat
   health : BHealth
+  /-- The trial's probe is out: it was let through on the open circuit and has not landed yet. -/
+  trying : Bool
 
 def bStreak (s : BRuleSt) (a : Bool) : Nat := if a then s.streak + 1 else 0
 
@@ -1785,13 +1795,22 @@ def bEval (c : BCfg) (st : BSt) (bits : List Bool) (t : Nat) : BSt × BOut :=
                health := bHealth c c.rules sts (bClean c.rules sts st.clean) st.health },
      ⟨true, al, rc⟩)
 
-/-- One probe at `t`, or none while the circuit is open and the reset has not passed. -/
-def bStep (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool)) : BSt × BOut :=
+/-- A check asks to probe at `t`: the new state, and whether it may. On a closed circuit it may.
+On an open one it may only when the reset has passed and no trial is out, and then it is the trial. -/
+def bAsk (st : BSt) (t : Nat) : BSt × Bool :=
   if st.isOpen then
-    if t < st.reopenAt then (st, ⟨false, [], []⟩)
-    else match rd with
-      | none => ({ st with reopenAt := t + c.reset }, ⟨true, [], []⟩)
-      | some bits => bEval c { st with isOpen := false, errs := 0, health := .healthy, clean := 0 } bits t
+    if st.trying || decide (t < st.reopenAt) then (st, false) else ({ st with trying := true }, true)
+  else (st, true)
+
+/-- The result of a probe lands. `trial`: the check was the trial. `t`: the time at which it asked. -/
+def bLand (c : BCfg) (st : BSt) (trial : Bool) (t : Nat) (rd : Option (List Bool)) : BSt × BOut :=
+  if st.isOpen then
+    if trial then
+      match rd with
+      | none => ({ st with reopenAt := t + c.reset, trying := false }, ⟨true, [], []⟩)
+      | some bits =>
+        bEval c { st with isOpen := false, trying := false, errs := 0, health := .healthy, clean := 0 } bits t
+    else (st, ⟨true, [], []⟩)
   else match rd with
     | none =>
       if c.threshold ≤ st.errs + 1 then
@@ -1799,7 +1818,16 @@ def bStep (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool)) : BSt × BOu
       else bEval c { st with errs := st.errs + 1 } [] t
     | some bits => bEval c { st with errs := 0 } bits t
 
-def bStart (c : BCfg) : BSt := ⟨c.rules.map (fun _ => ⟨0, [], false, none⟩), 0, false, 0, 0, .healthy⟩
+/-- The trial ended with no result (its check was cancelled): the next check may be the trial. -/
+def bDrop (st : BSt) : BSt := { st with trying := false }
+
+/-- One whole check at `t` with nothing in between: it asks, and its result lands at once. -/
+def bStep (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool)) : BSt × BOut :=
+  match bAsk st t with
+  | (st', true) => bLand c st' st.isOpen t rd
+  | (st', false) => (st', ⟨false, [], []⟩)
+
+def bStart (c : BCfg) : BSt := ⟨c.rules.map (fun _ => ⟨0, [], false, none⟩), 0, false, 0, 0, .healthy, false⟩
 
 /-- An alert goes only from a rule whose condition is met: a plain rule on an anomaly, a
 consecutive one on `n` anomalies in a row, a windowed one on `thr` anomalies in its window. -/
@@ -1862,7 +1890,7 @@ theorem bd_health_follows_rules (c : BCfg) (rules : List BRule) (sts : List BRul
 /-- While the circuit is open and the reset has not passed, nothing is probed and nothing changes. -/
 theorem bd_open_circuit_waits (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool))
     (ho : st.isOpen = true) (ht : t < st.reopenAt) : bStep c st t rd = (st, ⟨false, [], []⟩) := by
-  simp [bStep, ho, ht]
+  simp [bStep, bAsk, ho, ht]
 
 /-- `threshold` failed probes in a row open the circuit: the health is dead, no alert goes, and
 the next probe waits for the reset. -/
@@ -1870,14 +1898,15 @@ theorem bd_failures_open_the_circuit (c : BCfg) (st : BSt) (t : Nat) (ho : st.is
     (hn : c.threshold ≤ st.errs + 1) :
     (bStep c st t none).1.isOpen = true ∧ (bStep c st t none).1.health = .dead ∧
     (bStep c st t none).2.alerts = [] ∧ (bStep c st t none).1.reopenAt = t + c.reset := by
-  simp [bStep, ho, hn]
+  simp [bStep, bAsk, bLand, ho, hn]
 
 /-- A dead detector stays dead until a probe succeeds: a failed probe after the reset keeps the
 circuit open and only moves the next try. -/
 theorem bd_failed_retry_stays_dead (c : BCfg) (st : BSt) (t : Nat) (ho : st.isOpen = true)
-    (ht : st.reopenAt ≤ t) :
+    (hy : st.trying = false) (ht : st.reopenAt ≤ t) :
     bStep c st t none = ({ st with reopenAt := t + c.reset }, ⟨true, [], []⟩) := by
-  simp [bStep, ho, Nat.not_lt.mpr ht]
+  cases st
+  simp_all [bStep, bAsk, bLand, Nat.not_lt.mpr ht]
 
 theorem bd_eval_not_dead (c : BCfg) (st : BSt) (bits : List Bool) (t : Nat) (hh : st.health ≠ .dead) :
     (bEval c st bits t).1.health ≠ .dead := by
@@ -1897,13 +1926,116 @@ it leaves a detector that was not dead not dead. -/
 theorem bd_dead_only_by_the_circuit (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool))
     (ho : st.isOpen = false) (hh : st.health ≠ .dead) (hs : (bStep c st t rd).1.isOpen = false) :
     (bStep c st t rd).1.health ≠ .dead := by
-  unfold bStep at hs ⊢
+  unfold bStep bAsk bLand at hs ⊢
   simp only [ho, Bool.false_eq_true, if_false] at hs ⊢
   split
   · split
     · rename_i hn; simp [hn] at hs
     · exact bd_eval_not_dead c _ _ t hh
   · exact bd_eval_not_dead c _ _ t hh
+
+theorem bd_eval_keeps_the_circuit (c : BCfg) (st : BSt) (bits : List Bool) (t : Nat) :
+    (bEval c st bits t).1.isOpen = st.isOpen ∧ (bEval c st bits t).1.trying = st.trying := by
+  unfold bEval
+  split
+  simp
+
+/-- A check let through on an open circuit is the trial: the reset has passed and no trial was
+out. -/
+theorem bd_trial_needs_the_reset (st : BSt) (t : Nat) (ho : st.isOpen = true) (hg : (bAsk st t).2 = true) :
+    st.reopenAt ≤ t ∧ st.trying = false ∧ (bAsk st t).1 = { st with trying := true } := by
+  unfold bAsk at hg ⊢
+  simp only [ho, if_true] at hg ⊢
+  split at hg
+  · simp at hg
+  · rename_i h
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Bool.not_eq_true, Nat.not_lt] at h
+    simp [h.1, h.2, Nat.not_lt.mpr h.2]
+
+/-- While the trial is out no other check probes, at whatever time it asks and whoever makes it,
+and asking changes nothing: one trial, not two. -/
+theorem bd_no_second_trial (st : BSt) (t : Nat) (ho : st.isOpen = true) (hy : st.trying = true) :
+    bAsk st t = (st, false) := by
+  simp [bAsk, ho, hy]
+
+/-- The same for any number of checks that ask while the trial is out. -/
+theorem bd_no_second_trial_however_many (st : BSt) (ts : List Nat) (ho : st.isOpen = true)
+    (hy : st.trying = true) :
+    ts.foldl (fun s t => (bAsk s t).1) st = st ∧ ∀ t ∈ ts, (bAsk st t).2 = false := by
+  induction ts with
+  | nil => simp
+  | cons t ts ih =>
+    simp only [List.foldl_cons, bd_no_second_trial st t ho hy, List.mem_cons, forall_eq_or_imp, true_and]
+    exact ih
+
+/-- The trial decides, and then it is over: a failure keeps the circuit open and the next try
+waits for the reset again; a reading closes the circuit. Either way no trial is out any more. -/
+theorem bd_trial_decides (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool)) (ho : st.isOpen = true) :
+    (bLand c st true t rd).1.trying = false ∧
+    (rd = none → bLand c st true t rd = ({ st with reopenAt := t + c.reset, trying := false }, ⟨true, [], []⟩)) ∧
+    (rd ≠ none → (bLand c st true t rd).1.isOpen = false) := by
+  cases rd with
+  | none => simp [bLand, ho]
+  | some bits => simp [bLand, ho, bd_eval_keeps_the_circuit]
+
+/-- A result that lands on an open circuit and is not the trial's changes nothing: its probe was
+started before the circuit opened, and the circuit is decided by the trial alone. -/
+theorem bd_late_result_changes_nothing (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool))
+    (ho : st.isOpen = true) : bLand c st false t rd = (st, ⟨true, [], []⟩) := by
+  simp [bLand, ho]
+
+/-- A trial is out only while the circuit is open: asking and landing keep it so. -/
+theorem bd_trial_only_while_open (c : BCfg) (st : BSt) (trial : Bool) (t : Nat) (rd : Option (List Bool))
+    (hi : st.trying = true → st.isOpen = true) :
+    ((bAsk st t).1.trying = true → (bAsk st t).1.isOpen = true) ∧
+    ((bLand c st trial t rd).1.trying = true → (bLand c st trial t rd).1.isOpen = true) := by
+  refine ⟨?_, ?_⟩
+  · unfold bAsk
+    split
+    · rename_i ho
+      split <;> simp [ho]
+    · exact hi
+  · unfold bLand
+    split
+    · rename_i ho
+      split
+      · split
+        · simp
+        · simp [bd_eval_keeps_the_circuit]
+      · exact fun _ => ho
+    · rename_i ho
+      have hy : st.trying = false := by
+        cases h : st.trying with
+        | false => rfl
+        | true => exact absurd (hi h) ho
+      split
+      · split
+        · simp
+        · simp [bd_eval_keeps_the_circuit, hy]
+      · simp [bd_eval_keeps_the_circuit, hy]
+
+/-- A trial that ended with no result does not hold the circuit: the next check after the reset is
+the trial. -/
+theorem bd_dropped_trial_frees_the_next (st : BSt) (t : Nat) (ho : st.isOpen = true) (ht : st.reopenAt ≤ t) :
+    bAsk (bDrop st) t = ({ st with trying := true }, true) := by
+  simp [bAsk, bDrop, ho, Nat.not_lt.mpr ht]
+
+/-- A check with nothing in between never leaves a trial out. -/
+theorem bd_whole_check_leaves_no_trial (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool))
+    (hy : st.trying = false) : (bStep c st t rd).1.trying = false := by
+  unfold bStep bAsk
+  by_cases ho : st.isOpen = true
+  · by_cases ht : t < st.reopenAt
+    · simp [ho, hy, ht]
+    · simp only [ho, hy, ht, if_true, Bool.false_or, decide_false, Bool.false_eq_true, if_false]
+      exact (bd_trial_decides c _ t rd rfl).1
+  · have ho' : st.isOpen = false := by simpa using ho
+    simp only [ho', Bool.false_eq_true, if_false, bLand]
+    split
+    · split
+      · simp [hy]
+      · simp [bd_eval_keeps_the_circuit, hy]
+    · simp [bd_eval_keeps_the_circuit, hy]
 
 end bugdetector
 

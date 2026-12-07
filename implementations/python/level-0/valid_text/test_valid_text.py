@@ -211,3 +211,28 @@ def test_a_value_that_is_wide_or_shared_does_not_take_long():
     shared = nested(MAX_DEPTH - 3)
     assert not too_deep([shared, [[shared]]]) and too_deep([shared, [[[[shared]]]]]) and too_deep([[[[[shared]]]], shared])
     assert valid_value(list(range(200_000))) and not valid_value(["a"] * 200_000 + ["\udc00"])
+
+
+def from_deep(call, frames=None):
+    """call() made from a call stack `frames` deep in all (default: 100 short of the interpreter's limit)."""
+    import sys
+    want = sys.getrecursionlimit() - 100 if frames is None else frames
+    depth, f = 0, sys._getframe()
+    while f is not None:
+        depth, f = depth + 1, f.f_back
+
+    def down(n):
+        return call() if n <= 0 else down(n - 1)
+    return down(want - depth - 1)
+
+
+def test_the_answer_does_not_depend_on_how_deep_the_caller_is():
+    # 7 Dec 2026: checked after the same fault was found in Python hash. These walks keep their own
+    # list, so a caller close to the interpreter's limit gets the same answers as one at the top
+    for obj in (False, True):
+        ok, deep, bad = nested(MAX_DEPTH, obj=obj), nested(MAX_DEPTH + 1, obj=obj), nested(MAX_DEPTH, "\ud800", obj)
+        assert from_deep(lambda: (too_deep(ok), valid_value(ok))) == (False, True)
+        assert from_deep(lambda: (too_deep(deep), valid_value(deep))) == (True, False)
+        assert from_deep(lambda: (too_deep(bad), valid_value(bad))) == (False, False)
+        huge = nested(100_000, obj=obj)
+        assert from_deep(lambda: (too_deep(huge), valid_value(huge))) == (True, False)

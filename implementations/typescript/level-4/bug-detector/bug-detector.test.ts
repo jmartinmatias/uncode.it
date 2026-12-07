@@ -641,6 +641,97 @@ async function run() {
     return first && held && recovered && waiting && healthy && d.state() === 'healthy' && seen.filter((x) => x === 'error').length === 3
   })
 
+  // ---- one trial on an open circuit, whoever asks (7 Dec 2026) ----
+  // bd_no_second_trial, bd_trial_decides, bd_late_result_changes_nothing
+  const slow = (threshold = 1, reset = 10) => {
+    const out: { ok: (v: unknown) => void; fail: (e: Error) => void }[] = []
+    const seen = { alerts: [] as string[], opened: 0, changes: [] as string[] }
+    let clock = 0
+    const d = bugDetector(
+      { type: 'function', fn: () => new Promise((ok, fail) => { out.push({ ok, fail }) }) },
+      [{ name: 'bad', severity: 'warn', check: (r: any) => r.value === 'bad' }],
+      (a) => { seen.alerts.push(a.rule) },
+      { cooldownMs: 0, circuitBreaker: { threshold, resetMs: reset }, recoveryReadings: 1, now: () => clock,
+        onStateChange: (a: string, b: string) => { seen.changes.push(a + '>' + b) } } as any)
+    d.on('circuitOpen', () => { seen.opened++ })
+    const turn = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+    // a check whose probe stays out: `done` is set once the check has answered
+    const ask = async () => {
+      const c: { done?: any; p: Promise<any> } = { p: Promise.resolve() }
+      c.p = d.check().then((r) => { c.done = r; return r })
+      await turn()
+      return c
+    }
+    return { d, out, seen, ask, at: (t: number) => { clock = t } }
+  }
+
+  // The loop's trial and a check made by hand both passed the open circuit once the reset was
+  // over, so a dead target got two probes, and each outcome moved the circuit.
+  await test('a second check while the trial is out probes nothing', async () => {
+    const { d, out, seen, ask, at } = slow()
+    const first = await ask(); out.pop()!.fail(new Error('down')); await first.p
+    if (d.state() !== 'dead') return false
+    at(10)
+    const trial = await ask()
+    let ok = out.length === 1
+    for (const t of [10, 11, 500]) {
+      at(t)
+      const second = await ask()
+      ok = ok && second.done?.error?.message === 'circuit open' && out.length === 1 && d.state() === 'dead'
+    }
+    at(12)
+    out.pop()!.fail(new Error('still down'))
+    ok = ok && (await trial.p).error.message === 'still down' && d.state() === 'dead' && seen.opened === 1
+    at(19)
+    ok = ok && (await d.check()).error?.message === 'circuit open' && out.length === 0
+    at(20)
+    const next = await ask()
+    const beside = await ask()
+    ok = ok && out.length === 1 && beside.done?.error?.message === 'circuit open'
+    out.pop()!.ok('bad')
+    const r = await next.p
+    return ok && r.value === 'bad' && d.state() === 'degraded' && seen.alerts.join() === 'bad' && d.history().length === 3
+  })
+
+  // Such a result was handled as if the circuit were closed: a failure opened it a second time
+  // and moved the wait, a clean reading made the health healthy with the circuit still open.
+  await test('a result that lands after the circuit opened changes nothing', async () => {
+    let ok = true
+    for (const late of ['ok', 'bad', new Error('down')]) {
+      const { d, out, seen, ask, at } = slow()
+      const first = await ask()
+      const second = await ask()
+      ok = ok && out.length === 2
+      out.shift()!.fail(new Error('down')); await first.p
+      ok = ok && d.state() === 'dead' && seen.opened === 1
+      at(5)
+      if (late instanceof Error) out.pop()!.fail(late); else out.pop()!.ok(late)
+      const r = await second.p
+      ok = ok && (late instanceof Error ? r.error === late : r.value === late)
+      ok = ok && d.state() === 'dead' && seen.opened === 1 && seen.alerts.length === 0 && seen.changes.join() === 'healthy>dead'
+      ok = ok && d.history().length === 2
+      at(9)
+      ok = ok && (await d.check()).error?.message === 'circuit open'
+      at(10)
+      const trial = await ask()
+      ok = ok && out.length === 1
+      out.pop()!.ok('ok'); await trial.p
+      ok = ok && d.state() === 'healthy'
+    }
+    return ok
+  })
+
+  await test('checks that overlap on a closed circuit all count', async () => {
+    const { d, out, seen, ask } = slow(3)
+    const a = await ask()
+    const b = await ask()
+    if (out.length !== 2) return false
+    out.pop()!.ok('bad'); await b.p
+    const degraded = d.state() === 'degraded' && seen.alerts.join() === 'bad'
+    out.pop()!.ok('ok'); await a.p
+    return degraded && d.state() === 'healthy'
+  })
+
   // -- Summary --
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)

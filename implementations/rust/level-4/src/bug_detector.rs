@@ -2,6 +2,13 @@
 //! active rules, the circuit opens after the failures and waits
 //! (specs/level-4/bug-detector/SPEC.md). Proofs: the `bugdetector` section of
 //! `proofs/lean/Uncode/Level4.lean`. This is the model they are about.
+//!
+//! A check is two moments: it asks to probe (`ask`) and later the result of its probe lands
+//! (`land`); other checks may ask in between. On an open circuit the first check to ask once the
+//! reset has passed is the trial, and until its result lands every other check is refused. A
+//! result that lands on an open circuit and is not the trial's changes nothing. `step` is a check
+//! with nothing in between. (7 Dec 2026: `step` was all there was, so the model could not say
+//! what a second check does while the trial's probe is out.)
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sev {
@@ -55,6 +62,8 @@ pub struct State {
     pub reopen_at: u64,
     pub clean: usize,
     pub health: Health,
+    /// The trial's probe is out: it was let through the open circuit and has not landed yet.
+    pub trying: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,7 +74,7 @@ pub struct Out {
 }
 
 pub fn start(c: &Cfg) -> State {
-    State { rs: vec![RuleSt::default(); c.rules.len()], errs: 0, open: false, reopen_at: 0, clean: 0, health: Health::Healthy }
+    State { rs: vec![RuleSt::default(); c.rules.len()], errs: 0, open: false, reopen_at: 0, clean: 0, health: Health::Healthy, trying: false }
 }
 
 /// One rule on one anomaly: the new state, whether it alerts, whether it recovers.
@@ -118,12 +127,27 @@ fn eval(c: &Cfg, st: &mut State, bits: &[bool], t: u64) -> Out {
     out
 }
 
-/// One probe at `t`: `None` when the probe failed, else the anomaly each rule sees.
-pub fn step(c: &Cfg, st: &mut State, t: u64, rd: Option<&[bool]>) -> Out {
+/// A check asks to probe at `t`: whether it may. On a closed circuit it may. On an open one it
+/// may only when the reset has passed and no trial is out, and then it is the trial.
+pub fn ask(st: &mut State, t: u64) -> bool {
+    if !st.open {
+        return true;
+    }
+    if st.trying || t < st.reopen_at {
+        return false;
+    }
+    st.trying = true;
+    true
+}
+
+/// The result of a probe lands: `None` when the probe failed, else the anomaly each rule sees.
+/// `trial`: the check was the trial. `t`: the time at which it asked.
+pub fn land(c: &Cfg, st: &mut State, trial: bool, t: u64, rd: Option<&[bool]>) -> Out {
     if st.open {
-        if t < st.reopen_at {
-            return Out::default();
+        if !trial {
+            return Out { probed: true, ..Default::default() };
         }
+        st.trying = false;
         return match rd {
             None => {
                 st.reopen_at = t + c.reset;
@@ -155,6 +179,20 @@ pub fn step(c: &Cfg, st: &mut State, t: u64, rd: Option<&[bool]>) -> Out {
             eval(c, st, bits, t)
         }
     }
+}
+
+/// The trial ended with no result (its check was cancelled): the next check may be the trial.
+pub fn drop_trial(st: &mut State) {
+    st.trying = false;
+}
+
+/// One whole check at `t` with nothing in between: it asks, and its result lands at once.
+pub fn step(c: &Cfg, st: &mut State, t: u64, rd: Option<&[bool]>) -> Out {
+    let open = st.open;
+    if !ask(st, t) {
+        return Out::default();
+    }
+    land(c, st, open, t, rd)
 }
 
 #[cfg(test)]
@@ -247,6 +285,102 @@ mod tests {
                 if !before.open && before.health != Health::Dead && !st.open {
                     assert_ne!(st.health, Health::Dead);
                 }
+            }
+        }
+    
+    }
+
+    // 7 Dec 2026: one trial on an open circuit, whoever asks
+    #[test]
+    fn a_second_check_while_the_trial_is_out_probes_nothing() {
+        let c = Cfg { rules: vec![Rule { sev: Sev::Warn, mode: Mode::Plain }], cooldown: 0, threshold: 1, reset: 10, recover: 1 };
+        let mut st = start(&c);
+        assert!(step(&c, &mut st, 0, None).probed && st.open && st.health == Health::Dead);
+        assert!(!ask(&mut st, 9) && !st.trying);
+        // bd_trial_needs_the_reset, bd_no_second_trial
+        assert!(ask(&mut st, 10) && st.trying);
+        let out = st.clone();
+        for t in [10, 11, 500] {
+            assert!(!ask(&mut st, t));
+            assert_eq!(step(&c, &mut st, t, Some(&[true])), Out::default());
+            assert_eq!(st, out);
+        }
+        // bd_trial_decides: a failure keeps the circuit open and the wait starts from the time it asked
+        assert_eq!(land(&c, &mut st, true, 10, None), Out { probed: true, ..Default::default() });
+        assert!(st.open && !st.trying && st.reopen_at == 20 && st.health == Health::Dead);
+        assert!(!ask(&mut st, 19) && ask(&mut st, 20) && !ask(&mut st, 20));
+        let o = land(&c, &mut st, true, 20, Some(&[true]));
+        assert_eq!((o.alerts, st.open, st.trying, st.health), (vec![0], false, false, Health::Degraded));
+    }
+
+    #[test]
+    fn a_result_that_lands_after_the_circuit_opened_changes_nothing() {
+        let c = Cfg { rules: vec![Rule { sev: Sev::Warn, mode: Mode::Plain }], cooldown: 0, threshold: 1, reset: 10, recover: 1 };
+        for late in [None, Some(&[false][..]), Some(&[true][..])] {
+            let mut st = start(&c);
+            assert!(ask(&mut st, 0) && ask(&mut st, 0));
+            land(&c, &mut st, false, 0, None);
+            let dead = st.clone();
+            assert!(dead.open && dead.health == Health::Dead && dead.reopen_at == 10);
+            // bd_late_result_changes_nothing
+            assert_eq!(land(&c, &mut st, false, 0, late), Out { probed: true, ..Default::default() });
+            assert_eq!(st, dead);
+        }
+    }
+
+    #[test]
+    fn a_dropped_trial_frees_the_next() {
+        let c = Cfg { rules: vec![], cooldown: 0, threshold: 1, reset: 10, recover: 1 };
+        let mut st = start(&c);
+        step(&c, &mut st, 0, None);
+        assert!(ask(&mut st, 10) && !ask(&mut st, 30));
+        drop_trial(&mut st);
+        assert!(st.reopen_at == 10 && ask(&mut st, 30) && st.trying);
+    }
+
+    #[test]
+    fn checks_that_overlap_keep_the_circuit_rules() {
+        for seed in 0..3000u64 {
+            let c = cfg(seed);
+            let mut st = start(&c);
+            let mut out: Vec<(u64, bool)> = vec![];
+            let mut x = seed * 2654435761 + 12345;
+            let mut next = || {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) as usize
+            };
+            for i in 0..40u64 {
+                let t = i * 4;
+                let before = st.clone();
+                if out.is_empty() || next() % 3 != 0 {
+                    let may = ask(&mut st, t);
+                    if before.open {
+                        assert_eq!(may, !before.trying && before.reopen_at <= t);
+                        assert_eq!(st.trying, before.trying || may);
+                    } else {
+                        assert!(may && st == before);
+                    }
+                    if may {
+                        out.push((t, before.open));
+                    }
+                } else {
+                    let (t0, trial) = out.remove(next() % out.len());
+                    let bits = [next() % 2 == 0, next() % 2 == 0, next() % 2 == 0];
+                    let rd = if next() % 3 == 0 { None } else { Some(&bits[..]) };
+                    let o = land(&c, &mut st, trial, t0, rd);
+                    assert!(o.probed);
+                    if before.open && !trial {
+                        assert_eq!(st, before);
+                    }
+                    if trial {
+                        assert!(before.open && before.trying && !st.trying);
+                        assert_eq!(st.open, rd.is_none());
+                    }
+                }
+                // bd_trial_only_while_open; at most one trial is out; dead exactly while open
+                assert!(!st.trying || st.open);
+                assert_eq!(out.iter().filter(|p| p.1).count(), usize::from(st.trying));
+                assert_eq!(st.open, st.health == Health::Dead);
             }
         }
     }

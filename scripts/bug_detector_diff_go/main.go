@@ -43,12 +43,28 @@ func main() {
 		clock := time.UnixMilli(0)
 		cur := ""
 		var alerts, recov []int
-		probe := func(ctx context.Context) bd.ProbeResult {
-			if cur == "e" {
+		// the probes still out: each is landed by the driver ("!k:r"); a whole check lands its own at once
+		hold := false
+		started := make(chan chan string, 1)
+		answer := func(r string) bd.ProbeResult {
+			if r == "e" {
 				return bd.ProbeResult{Err: errors.New("down")}
 			}
-			return bd.ProbeResult{Value: cur}
+			return bd.ProbeResult{Value: r}
 		}
+		probe := func(ctx context.Context) bd.ProbeResult {
+			if !hold {
+				return answer(cur)
+			}
+			reply := make(chan string, 1)
+			started <- reply
+			return answer(<-reply)
+		}
+		type flight struct {
+			reply chan string
+			done  chan bd.ProbeResult
+		}
+		var flights []flight
 		rules := make([]bd.DetectionRule, len(c.Rules))
 		for i, r := range c.Rules {
 			i := i
@@ -80,9 +96,38 @@ func main() {
 		said := []string{}
 		for _, p := range c.Probes {
 			parts := strings.SplitN(p, ":", 2)
+			alerts, recov = nil, nil
+			if parts[1] == "?" {
+				t, _ := strconv.Atoi(parts[0])
+				clock, hold = time.UnixMilli(int64(t)), true
+				done := make(chan bd.ProbeResult, 1)
+				go func() { done <- d.Check(ctx) }()
+				select {
+				case reply := <-started:
+					flights = append(flights, flight{reply, done})
+					said = append(said, "+")
+				case <-done:
+					said = append(said, "-")
+				}
+				hold = false
+				continue
+			}
+			if strings.HasPrefix(parts[0], "!") {
+				if len(flights) == 0 {
+					said = append(said, ".")
+					continue
+				}
+				k, _ := strconv.Atoi(parts[0][1:])
+				k %= len(flights)
+				f := flights[k]
+				flights = append(flights[:k], flights[k+1:]...)
+				f.reply <- parts[1]
+				<-f.done
+				said = append(said, join(alerts)+"/"+join(recov)+"/"+string(d.State()))
+				continue
+			}
 			t, _ := strconv.Atoi(parts[0])
 			clock, cur = time.UnixMilli(int64(t)), parts[1]
-			alerts, recov = nil, nil
 			r := d.Check(ctx)
 			if errors.Is(r.Err, bd.ErrCircuitOpen) {
 				said = append(said, "-")

@@ -563,3 +563,188 @@ func TestACheckThatStartsPanickingLeavesItsRuleAsItWas(t *testing.T) {
 	step("ok", StateHealthy, "error,recovery hot,recovery other,error,recovery other", "hot,other,other")
 	step("broken", StateHealthy, "error,recovery hot,recovery other,error,recovery other,error", "hot,other,other,other")
 }
+
+// ---- one trial on an open circuit, whoever asks (7 Dec 2026) ----
+// bd_no_second_trial, bd_trial_decides, bd_late_result_changes_nothing
+
+// slow is a detector whose probes stay out until the test lands them.
+type slow struct {
+	d       *BugDetector
+	clock   atomic.Int64
+	started chan chan ProbeResult
+	opened  atomic.Int64
+	mu      sync.Mutex
+	alerts  []string
+	changes []string
+}
+
+func newSlow(threshold, reset int) *slow {
+	s := &slow{started: make(chan chan ProbeResult, 8)}
+	probe := func(ctx context.Context) ProbeResult {
+		reply := make(chan ProbeResult, 1)
+		s.started <- reply
+		return <-reply
+	}
+	rules := []DetectionRule{{Name: "bad", Severity: SeverityWarn, Check: func(r ProbeResult) bool { return r.Value == "bad" }}}
+	s.d = New("slow", probe, rules, func(a Alert) {
+		s.mu.Lock()
+		s.alerts = append(s.alerts, a.Rule)
+		s.mu.Unlock()
+	}, WithCooldown(0), WithCircuitBreaker(threshold, reset), WithRecoveryReadings(1),
+		WithClock(func() time.Time { return time.UnixMilli(s.clock.Load()) }),
+		WithOnStateChange(func(from, to HealthState) {
+			s.mu.Lock()
+			s.changes = append(s.changes, string(from)+">"+string(to))
+			s.mu.Unlock()
+		}))
+	s.d.On("circuitOpen", func(any) { s.opened.Add(1) })
+	return s
+}
+
+// ask starts a check. reply is the probe that is out, nil when the check was refused; done gives
+// what the check answered.
+func (s *slow) ask(t *testing.T) (reply chan ProbeResult, done chan ProbeResult) {
+	t.Helper()
+	done = make(chan ProbeResult, 1)
+	go func() { done <- s.d.Check(context.Background()) }()
+	select {
+	case reply = <-s.started:
+		return reply, done
+	case r := <-done:
+		done <- r
+		return nil, done
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check neither probed nor answered")
+		return nil, nil
+	}
+}
+
+func (s *slow) seen() (alerts, changes string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.alerts, ","), strings.Join(s.changes, ",")
+}
+
+// The loop's trial and a check made by hand both passed the open circuit once the reset was over,
+// so a dead target got two probes, and each outcome moved the circuit.
+func TestASecondCheckWhileTheTrialIsOutProbesNothing(t *testing.T) {
+	s := newSlow(1, 10)
+	down := ProbeResult{Err: fmt.Errorf("down")}
+	reply, done := s.ask(t)
+	reply <- down
+	<-done
+	if s.d.State() != StateDead {
+		t.Fatalf("state %s, want dead", s.d.State())
+	}
+	s.clock.Store(10)
+	trial, trialDone := s.ask(t)
+	if trial == nil {
+		t.Fatal("the first check after the reset did not probe")
+	}
+	for _, at := range []int64{10, 11, 500} {
+		s.clock.Store(at)
+		second, secondDone := s.ask(t)
+		if second != nil {
+			t.Fatalf("at %d a second check probed while the trial was out", at)
+		}
+		if r := <-secondDone; r.Err != ErrCircuitOpen || s.d.State() != StateDead {
+			t.Fatalf("at %d: error %v, state %s", at, r.Err, s.d.State())
+		}
+	}
+	// the trial fails: dead, and the wait starts again from the time the trial asked
+	s.clock.Store(12)
+	trial <- down
+	if r := <-trialDone; r.Err == nil || s.d.State() != StateDead || s.opened.Load() != 1 {
+		t.Fatalf("after the failed trial: %v, %s, opened %d", r.Err, s.d.State(), s.opened.Load())
+	}
+	s.clock.Store(19)
+	if p, d := s.ask(t); p != nil || (<-d).Err != ErrCircuitOpen {
+		t.Fatal("a check before the new reset probed")
+	}
+	// the next trial succeeds: one probe, and the detector is back
+	s.clock.Store(20)
+	trial, trialDone = s.ask(t)
+	if second, _ := s.ask(t); trial == nil || second != nil {
+		t.Fatal("after the reset: want one probe, the trial's")
+	}
+	trial <- ProbeResult{Value: "bad"}
+	<-trialDone
+	if alerts, _ := s.seen(); s.d.State() != StateDegraded || alerts != "bad" || len(s.d.History(0)) != 3 {
+		t.Fatalf("after the trial: %s, alerts %q, history %d", s.d.State(), alerts, len(s.d.History(0)))
+	}
+}
+
+// Such a result was handled as if the circuit were closed: a failure opened it a second time and
+// moved the wait, a clean reading made the health healthy with the circuit still open.
+func TestAResultThatLandsAfterTheCircuitOpenedChangesNothing(t *testing.T) {
+	for _, late := range []ProbeResult{{Value: "ok"}, {Value: "bad"}, {Err: fmt.Errorf("down")}} {
+		s := newSlow(1, 10)
+		first, firstDone := s.ask(t)
+		second, secondDone := s.ask(t)
+		if first == nil || second == nil {
+			t.Fatal("two checks on a closed circuit both probe")
+		}
+		first <- ProbeResult{Err: fmt.Errorf("down")}
+		<-firstDone
+		s.clock.Store(5)
+		second <- late
+		<-secondDone
+		alerts, changes := s.seen()
+		if s.d.State() != StateDead || s.opened.Load() != 1 || alerts != "" || changes != "healthy>dead" || len(s.d.History(0)) != 2 {
+			t.Fatalf("late %v: state %s, opened %d, alerts %q, changes %q, history %d", late, s.d.State(), s.opened.Load(), alerts, changes, len(s.d.History(0)))
+		}
+		s.clock.Store(9)
+		if p, d := s.ask(t); p != nil || (<-d).Err != ErrCircuitOpen {
+			t.Fatalf("late %v: the wait was moved", late)
+		}
+		s.clock.Store(10)
+		trial, trialDone := s.ask(t)
+		if trial == nil {
+			t.Fatalf("late %v: no trial after the reset", late)
+		}
+		trial <- ProbeResult{Value: "ok"}
+		<-trialDone
+		if s.d.State() != StateHealthy {
+			t.Fatalf("late %v: state %s after a good trial", late, s.d.State())
+		}
+	}
+}
+
+// Many checks at once on an open circuit whose reset has passed: one probes.
+func TestManyChecksAtOnceGiveOneTrial(t *testing.T) {
+	s := newSlow(1, 10)
+	reply, done := s.ask(t)
+	reply <- ProbeResult{Err: fmt.Errorf("down")}
+	<-done
+	s.clock.Store(10)
+	const n = 50
+	answers := make(chan ProbeResult, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers <- s.d.Check(context.Background())
+		}()
+	}
+	trial := <-s.started
+	refused := 0
+	for refused < n-1 {
+		select {
+		case r := <-answers:
+			if r.Err != ErrCircuitOpen {
+				t.Fatalf("a check beside the trial answered %v", r)
+			}
+			refused++
+		case <-s.started:
+			t.Fatal("a second check probed while the trial was out")
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d checks were refused", refused, n-1)
+		}
+	}
+	trial <- ProbeResult{Value: "ok"}
+	wg.Wait()
+	if s.d.State() != StateHealthy {
+		t.Fatalf("state %s after a good trial", s.d.State())
+	}
+}

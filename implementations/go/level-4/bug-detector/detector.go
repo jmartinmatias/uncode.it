@@ -166,7 +166,8 @@ type BugDetector struct {
 	cbFailures     int             // consecutive probe failures for circuit breaker
 	cbOpen         bool
 	cbReopenAt     time.Time
-	clean          int // readings in a row with no warning or critical rule active
+	cbTrying       bool // the trial's probe is out: let through the open circuit and not landed yet
+	clean          int  // readings in a row with no warning or critical rule active
 
 	now              func() time.Time
 	recoveryReadings int
@@ -392,52 +393,78 @@ func (b *BugDetector) tick() {
 // step is one probe by the rules of the circuit. Until 29 Nov 2026 a dead detector probed on
 // every tick (the reset was never waited for), a check made by hand ignored the circuit, and the
 // time was the real clock only.
+//
+// On an open circuit the first check to come once the reset has passed is the trial, and there is
+// one: while its probe is out, every other check, from the loop or made by hand, probes nothing
+// and gets ErrCircuitOpen. (7 Dec 2026: the circuit was read, the lock let go and then the probe
+// made, so every check that came while the trial was out probed too: a dead target got two probes
+// or more and each outcome moved the circuit.) A result that lands on an open circuit and is not
+// the trial's (its probe was started before the circuit opened) is kept in the history and
+// changes nothing else. (It was handled as on a closed circuit: a failure opened the circuit again
+// and moved the wait, a clean reading made the health healthy with the circuit still open.)
+// Lean: bAsk, bLand, bd_no_second_trial, bd_late_result_changes_nothing.
 func (b *BugDetector) step(ctx context.Context) ProbeResult {
 	t := b.now()
-	b.mu.RLock()
-	open, reopenAt := b.cbOpen, b.cbReopenAt
-	b.mu.RUnlock()
 	reset := time.Duration(b.cbResetMs) * time.Millisecond
 
-	if open {
-		if t.Before(reopenAt) {
+	// the check asks to probe
+	b.mu.Lock()
+	trial := false
+	if b.cbOpen {
+		if b.cbTrying || t.Before(b.cbReopenAt) {
+			b.mu.Unlock()
 			return ProbeResult{Err: ErrCircuitOpen, Timestamp: t}
 		}
-		result := b.safeProbe(ctx)
-		b.keep(result)
-		if result.Err != nil {
-			b.mu.Lock()
-			b.cbReopenAt = t.Add(reset)
-			b.mu.Unlock()
-			return result
-		}
-		b.mu.Lock()
-		b.cbOpen, b.cbFailures, b.clean = false, 0, 0
-		b.mu.Unlock()
-		b.setState(StateHealthy)
-		b.evaluate(result, t)
-		return result
+		b.cbTrying, trial = true, true
 	}
+	b.mu.Unlock()
 
 	result := b.safeProbe(ctx)
 	b.keep(result)
+
+	// its result lands: what it means is decided in one go
+	const (
+		late = iota
+		retry
+		revived
+		opened
+		reading
+	)
 	b.mu.Lock()
-	if result.Err != nil {
-		b.cbFailures++
-	} else {
-		b.cbFailures = 0
-	}
-	opened := b.cbFailures >= b.cbThreshold
-	if opened {
-		b.cbOpen, b.cbReopenAt = true, t.Add(reset)
+	var what int
+	switch {
+	case b.cbOpen && !trial:
+		what = late
+	case b.cbOpen && result.Err != nil:
+		b.cbTrying, b.cbReopenAt = false, t.Add(reset)
+		what = retry
+	case b.cbOpen:
+		b.cbTrying, b.cbOpen, b.cbFailures, b.clean = false, false, 0, 0
+		what = revived
+	default:
+		if result.Err != nil {
+			b.cbFailures++
+		} else {
+			b.cbFailures = 0
+		}
+		what = reading
+		if b.cbFailures >= b.cbThreshold {
+			b.cbOpen, b.cbReopenAt = true, t.Add(reset)
+			what = opened
+		}
 	}
 	b.mu.Unlock()
-	if opened {
+
+	switch what {
+	case revived:
+		b.setState(StateHealthy)
+		b.evaluate(result, t)
+	case opened:
 		b.emit("circuitOpen", nil)
 		b.setState(StateDead)
-		return result
+	case reading:
+		b.evaluate(result, t)
 	}
-	b.evaluate(result, t)
 	return result
 }
 

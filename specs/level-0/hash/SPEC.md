@@ -56,6 +56,7 @@ errors that say nothing; Go ended the process with a stack overflow, which nothi
 a value that holds itself. The count is kept in the walk hash already does, so it costs no second walk. `specs/level-0/valid-text/SPEC.md`
 holds the measurements behind 200. lunna's built-in `hash`, which lives in the lunna runner,
 follows the same rule. `scripts/hash_diff.py` runs the five languages on values 198 to 202 and 300 deep.
+The answer does not depend on how deep the caller already is: Python's walk keeps its own list and does not call itself (until 7 Dec 2026 it did, so a caller about 580 calls deep got a bare RecursionError for a value 200 deep).
 
 ## Why It Exists
 - Tamper evidence: a record that stores the hash of the previous record cannot be changed unnoticed
