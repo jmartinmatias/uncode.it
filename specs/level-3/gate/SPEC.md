@@ -139,6 +139,19 @@ cannot make an object whose keys come from data, so it cannot build `finished` i
 `{ how, id, rule }` in the order of rule, how, id) and `carry_holds(rules, log, detail)`, which
 says whether a carry record is the one the log gives. That is the question a checker asks.
 
+The second form of the carry record, in Rust and lunna (7 Dec 2026, the same day). The keeper's
+carry record gained `keys` and `machines` (`specs/level-4/keeper/SPEC.md`, "The keys and the
+machines"). Rust and lunna have no file keeper, so their gates do what the Python keeper does
+when it reads a file. A carry record with neither field is refused by name: the reason is
+"starts with a carry record of the first form, without "keys" and "machines": no released keeper
+wrote that form, and this keeper does not read it" (`FIRST_FORM` in Rust, `first_form` in lunna),
+and it is given before anything else is asked of the record. A carry record whose `file`, `keys`
+or `machines` do not have the shape the keeper's spec gives, or that has one of the two fields
+and not the other, is "carry record is not well formed". The gate reads nothing from the two
+fields: every answer is the one it gave before. The Python and Go gates do not look at them;
+their keepers do. The story above is now told with a carry record of the second form, both
+fields empty, and its hashes were made again by the Python keeper.
+
 ## What it does not do
 - **It does not run the action.** `start`, `done` and `fail` record what the requester says. The
   caller must call the gate before acting; nolo does that for every tool and effect.

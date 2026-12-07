@@ -4,9 +4,11 @@
 //! Prints, per case, "<status>/<attempts made by the event>" for each event.
 //! A line that starts with `roll` is a case of a log in several files, for the model of the
 //! keeper that rolls (`r_write`): "roll <limit> ; <records>", in the Lean driver's form and
-//! answered in its form (proofs/lean/diff/KeeperDiff.lean).
+//! answered in its form (proofs/lean/diff/KeeperDiff.lean): the answers, where each request
+//! stands, then what the last carry record names (`r_facts` with `r_key_step` over the files
+//! before the newest), then the requests done by each asker in those files.
 use std::io::{self, BufRead, Write};
-use uncode_level4::keeper::{r_answer, r_rolled, r_write, step_try, RKeeper, RRec, State, Try};
+use uncode_level4::keeper::{r_answer, r_facts, r_key_step, r_rolled, r_write, step_try, RKeeper, RRec, State, Try};
 
 fn name(s: State) -> &'static str {
     match s {
@@ -34,26 +36,61 @@ fn record(w: &str) -> RRec {
 }
 
 /// One rolled case: for each record "<answer>/<older files>/<records in the newest file>", then `|`
-/// and where each request stands at the end.
+/// and where each request stands at the end; then `|` and `<id>:<file>` for each request the
+/// facts of the files before the newest name, by id (`r_facts` with `r_key_step`, the model's own
+/// definition, as Lean's `rFacts rKeyStep`); then `|` and, for each asker 1, 2, 3 with a request
+/// done in those files, `<who>:<file of the last one done>:<how many are done>`. That last part
+/// is not a definition of the model, here or in Lean: the model has no machines. The Lean driver
+/// counts it from the records its `rWrite` accepted, file by file, and so does this one from the
+/// records this `r_write` accepted, so what is compared there is which records each model
+/// accepted and which file each fell in.
 fn roll(line: &str) -> String {
     let (limit, words) = line[5..].split_once(';').expect("a rolled case");
     let limit: u64 = limit.trim().parse().expect("a limit");
     let mut k = RKeeper::default();
     let mut out = Vec::new();
     let mut asked = 0;
+    // the records of each file, as the keeper wrote them: a record that is refused is in none
+    let mut files: Vec<Vec<RRec>> = vec![Vec::new()];
     for w in words.split_whitespace() {
         let r = record(w);
         asked += w.starts_with('a') as u64;
         // The names of the reasons and of the statuses are Lean's: notAllowed, started.
-        let answer = r_answer(&r_rolled(limit, &k).state, &r).map_or("ok".to_string(), |e| {
+        let refused = r_answer(&r_rolled(limit, &k).state, &r);
+        let answer = refused.map_or("ok".to_string(), |e| {
             let name = format!("{e:?}");
             name[..1].to_lowercase() + &name[1..]
         });
-        k = r_write(limit, &k, &r);
+        let next = r_write(limit, &k, &r);
+        if refused.is_none() {
+            if next.older > k.older {
+                files.push(Vec::new());
+            }
+            files.last_mut().expect("a file").push(r);
+        }
+        k = next;
         out.push(format!("{answer}/{}/{}", k.older, k.count));
     }
     out.push("|".to_string());
     out.extend((0..asked).map(|id| k.state.get(&id).map_or("none".to_string(), |q| format!("{:?}", q.status).to_lowercase())));
+    out.push("|".to_string());
+    let before = &files[..files.len() - 1];
+    let facts = r_facts(&r_key_step, Vec::new(), 1, before);
+    out.extend((0..asked).filter_map(|id| facts.iter().find(|f| f.0 == id).map(|f| format!("{id}:{}", f.1))));
+    out.push("|".to_string());
+    // who asked a request: read from the records, because the state forgets it once the request is finished
+    let asker = |id: u64| {
+        files.iter().flatten().find_map(|r| match r {
+            RRec::Ask { id: j, who, .. } if *j == id => Some(*who),
+            _ => None,
+        })
+    };
+    for who in 1..=3u64 {
+        let done: Vec<usize> = before.iter().enumerate().flat_map(|(i, f)| f.iter().filter(|r| matches!(r, RRec::Done { id, .. } if asker(*id) == Some(who))).map(move |_| i + 1)).collect();
+        if let Some(last) = done.last() {
+            out.push(format!("{who}:{last}:{}", done.len()));
+        }
+    }
     out.join(" ")
 }
 
