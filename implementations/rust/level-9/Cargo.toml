@@ -1,0 +1,8 @@
+[package]
+name = "uncode-level9"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level 9 in Rust: the models the rules of level 9 are proved on"
+license = "MIT"
+
+[dependencies]
