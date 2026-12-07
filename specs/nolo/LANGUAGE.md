@@ -4,8 +4,9 @@ A language where the model is part of the language, and nothing it writes is tru
 Version 0.1, 22 Nov 2026. Interpreter: `implementations/nolo/nolo.py` (one Python
 file, no dependencies, on top of lunna's interpreter).
 
-nolo runs every lunna file as it is: the 18 level 0 bricks and the level −1 probe in
-`implementations/lunna` pass under `nolo test`, and CI checks that.
+nolo runs every lunna file as it is: the lunna files of levels 0 to 10 and of levels −1 and −2 in
+`implementations/lunna` pass under `nolo test`, and CI checks that. (Until 7 Dec 2026 this said
+"the 18 level 0 bricks and the level −1 probe", which was the state on 22 Nov 2026.)
 
 ## The idea
 
@@ -95,7 +96,15 @@ key "person:ana" = "20900c0f...f4a196"
 ```
 
 `nolo keygen <keyfile> --as person:ana` makes a key pair: the secret goes into the file (readable
-by its owner only) and nolo prints the `key` line to add. `nolo approve <file> <id> --as person:ana
+by its owner only) and nolo prints the `key` line to add. A key file that exists is never
+overwritten. Before anything else, `keygen` removes what a killed `keygen` left in the key file's
+folder: files named `<key file>.new.<pid>.<8 hex>.<tag>`, each holding a secret key or part of
+one. A file goes only when its tag says it was made on this host and in this pid namespace and
+that process is gone; the file of a `keygen` still running, one made on another machine, one
+named without a tag and anything that is not a regular file are left alone, and no such file is
+opened or read. This also happens when the `keygen` is then refused because the key file exists.
+The keeper (level 4) names and removes its own leftovers by the same rule, so either removes what
+the other left. `nolo approve <file> <id> --as person:ana
 --key <keyfile>` signs the decision, the request id, the name and the time (Ed25519, uncode's level
 1 `signature`). Refused: no key file, a key that is not the one declared for that name, a person
 not on the rule's list. `nolo audit` checks every signature again. nolo never prints a secret key.
