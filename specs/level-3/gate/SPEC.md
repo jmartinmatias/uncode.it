@@ -126,7 +126,18 @@ because the gate alone replays a log and so the gate alone can start from a stat
 The rules are proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`):
 with who asked and who approved forgotten for every finished request, every record is answered as
 before, with the same reason. The model has no checks, no signatures and no lists of approvers.
-TypeScript, Go, Rust and lunna do not know a carry record yet: to them it is "not a gate record".
+TypeScript and Go do not know a carry record yet: to them it is "not a gate record".
+
+Rust and lunna (7 Dec 2026): both gates take their state from a carry record that stands first,
+refuse one that is not well formed or not first, give the carried open requests first in
+`requests`, and refuse a start, a done or a failure on a request that finished in an older file
+with the reason the whole history gives. Tested against the rules above on one story whose
+hashes were made by the Python gate: the head of the carry record, the list `requests` gives
+and `{ open, finished }` are the same to the byte. Rust has `carried` and `carry_state`. lunna
+cannot make an object whose keys come from data, so it cannot build `finished` itself: it has
+`carry_open` (the `open` list, to the byte), `carry_finished` (the same content as a list of
+`{ how, id, rule }` in the order of rule, how, id) and `carry_holds(rules, log, detail)`, which
+says whether a carry record is the one the log gives. That is the question a checker asks.
 
 ## What it does not do
 - **It does not run the action.** `start`, `done` and `fail` record what the requester says. The

@@ -27,7 +27,27 @@ fn ready(k, st) = if k == "start" then st == "allowed" else if k == "done" then 
 fn finish(state, r, k) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !ready(k, q.status) then bad(state, if k == "failure" then "not started" else "not allowed") else if r.who != q.who then bad(state, "wrong actor") else good(set_status(state, q.id, if k == "start" then "started" else if k == "done" then "done" else "failed"))
 fn check_step(rules, state, r) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !checks(rules, q.rule) then bad(state, "no check needed") else if q.status != "waiting" then bad(state, "already decided") else if r.who == q.who then bad(state, "self check") else if len(checkers(rules, q.rule)) > 0 && !any(checkers(rules, q.rule), a => a == r.who) then bad(state, "not a checker") else if type(get(r.detail, "passed", nothing)) != "boolean" then bad(state, "not a gate record") else if len(keys(keys_of(rules, q.rule))) > 0 && !has(keys_of(rules, q.rule), r.who) then bad(state, "no key for checker") else if len(keys(keys_of(rules, q.rule))) > 0 && !verify_signature(check_message(q.id, r.who, r.when, r.detail.passed, get(r.detail, "evidence", nothing)), get(r.detail, "sig", ""), get(keys_of(rules, q.rule), r.who, "")) then bad(state, "bad signature") else good(set_checked(rules, state, q, r.detail.passed))
 fn step(rules, state, r, seal) = let k = kind_of(r) in if k == "request" then open_request(rules, state, r, seal) else if k == "check" then check_step(rules, state, r) else if k == "approval" || k == "denial" then decide(rules, state, r, k) else if k == "start" || k == "done" || k == "failure" then finish(state, r, k) else bad(state, "not a gate record")
-fn replay(rules, log) = fold(log, {at: 0, reason: "", state: []}, (s, link) => if s.reason != "" then s else let n = step(rules, s.state, link.entry, link.seal) in if n.reason != "" then {at: s.at, reason: n.reason, state: s.state} else {at: s.at + 1, reason: "", state: n.state})
+# A log in several files (7 Dec 2026; specs/level-4/keeper/SPEC.md, "A log in several files").
+# A keeper may go on in a new file once its log is long. The first record of the new file is then
+# a carry record: what the gate had read from all the files before it. The gate takes its state
+# from that record and replays the rest of the file as before. A carry record anywhere else in a
+# log is refused like any record that is not the gate's. Of a request that finished in an older
+# file the state keeps its id, its rule and how it ended; who asked is nothing.
+let bad_carry = "carry record is not well formed"
+let row_fields = ["approvals", "checked", "data", "id", "rule", "status", "what", "when", "who"]
+fn is_hex(c) = c >= 48 && c <= 57 || c >= 97 && c <= 102
+fn is_id(x) = type(x) == "string" && len(x) == 64 && all(codepoints(x), is_hex)
+fn is_open(st) = st == "waiting" || st == "allowed" || st == "started"
+fn is_ended(st) = st == "denied" || st == "done" || st == "failed"
+fn distinct_texts(xs) = type(xs) == "list" && all(xs, is_text) && fold(xs, {ok: true, seen: []}, (s, x) => {ok: s.ok && !any(s.seen, y => y == x), seen: s.seen + [x]}).ok
+fn first_link(log) = fold(log, nothing, (acc, link) => if acc == nothing then link else acc)
+fn carried(log) = let l = first_link(log) in if l != nothing && type(l.entry) == "object" && type(get(l.entry, "detail", nothing)) == "object" && get(l.entry.detail, "kind", "") == "carry" then l.entry.detail else nothing
+fn row_ok(row) = type(row) == "object" && keys(row) == row_fields && is_id(row.id) && is_text(row.who) && is_text(row.what) && is_text(row.rule) && is_when(row.when) && is_open(row.status) && distinct_texts(row.approvals) && (row.checked == nothing || type(row.checked) == "boolean")
+fn seed_open(rows) = fold(rows, good([]), (s, row) => if s.reason != "" then s else if !row_ok(row) || find(s.state, row.id) != nothing then bad(s.state, bad_carry) else good(s.state + [{approved: row.approvals, checked: row.checked, id: row.id, rule: row.rule, status: row.status, who: row.who}]))
+fn seed_ids(state, rule, how, ids) = if type(ids) != "list" || len(ids) == 0 || !is_ended(how) then {last: "", reason: bad_carry, state: state} else fold(ids, {last: "", reason: "", state: state}, (acc, id) => if acc.reason != "" then acc else if !is_id(id) || id <= acc.last || find(acc.state, id) != nothing then {last: acc.last, reason: bad_carry, state: acc.state} else {last: id, reason: "", state: acc.state + [{approved: [], checked: nothing, id: id, rule: rule, status: how, who: nothing}]})
+fn seed_rule(s, rule, by) = if s.reason != "" then s else if rule == "" || type(by) != "object" || len(keys(by)) == 0 then bad(s.state, bad_carry) else fold(keys(by), s, (acc, how) => if acc.reason != "" then acc else let n = seed_ids(acc.state, rule, how, get(by, how, nothing)) in {reason: n.reason, state: n.state})
+fn seed(r) = let d = r.detail in if r.who != "keeper" || r.what != "carry" || r.rule != "carry" || type(get(d, "open", nothing)) != "list" || type(get(d, "finished", nothing)) != "object" then bad([], bad_carry) else fold(keys(d.finished), seed_open(d.open), (acc, rule) => seed_rule(acc, rule, get(d.finished, rule, nothing)))
+fn replay(rules, log) = let c = carried(log) in fold(log, {at: 0, reason: "", state: []}, (s, link) => if s.reason != "" then s else let n = if s.at == 0 && c != nothing then seed(link.entry) else step(rules, s.state, link.entry, link.seal) in if n.reason != "" then {at: s.at, reason: n.reason, state: s.state} else {at: s.at + 1, reason: "", state: n.state})
 fn audit(rules, log) = let c = check(log) in if !c.ok then c else let s = replay(rules, log) in if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
 fn state_of(rules, log) = if !audit(rules, log).ok then fail("gate: the log does not check out") else replay(rules, log).state
 fn put(rules, log, r) = let n = step(rules, state_of(rules, log), r, "") in if n.reason != "" then fail("gate: " + n.reason) else add(log, r)
@@ -40,13 +60,26 @@ fn answer_signed(rules, log, who, id, when, k, sig) = let q = find(state_of(rule
 fn approve_signed(rules, log, who, id, when, sig) = answer_signed(rules, log, who, id, when, "approval", sig)
 fn deny_signed(rules, log, who, id, when, sig) = answer_signed(rules, log, who, id, when, "denial", sig)
 fn deny(rules, log, who, id, when) = answer(rules, log, who, id, when, "denial")
-fn own(rules, log, id, when, what, detail) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(q.who, what, q.rule, when, detail))
+fn own(rules, log, id, when, what, detail) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else if q.who == nothing then fail("gate: " + (if detail.kind == "failure" then "not started" else "not allowed")) else put(rules, log, make(q.who, what, q.rule, when, detail))
 fn start(rules, log, id, when) = own(rules, log, id, when, "start", {kind: "start", ref: id})
 fn done(rules, log, id, when) = own(rules, log, id, when, "done", {kind: "done", ref: id})
 fn done_with(rules, log, id, when, result) = own(rules, log, id, when, "done", {kind: "done", ref: id, result: result})
 fn failed(rules, log, id, when, reason) = own(rules, log, id, when, "fail", {kind: "failure", reason: reason, ref: id})
 fn approvals(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then [] else q.approved
-fn requests(rules, log) = let st = state_of(rules, log) in map(filter(log, link => kind_of(link.entry) == "request"), link => let q = find(st, link.seal) in {approvals: q.approved, checked: q.checked, data: get(link.entry.detail, "data", nothing), id: link.seal, rule: link.entry.rule, status: q.status, what: link.entry.what, when: link.entry.when, who: link.entry.who})
+# Every request, oldest first. A log that starts with a carry record gives the open requests it
+# carries first; the requests that finished in older files are not in the list.
+fn carried_rows(st, c) = map(if c == nothing then [] else c.open, row => let q = find(st, row.id) in {approvals: q.approved, checked: q.checked, data: row.data, id: row.id, rule: row.rule, status: q.status, what: row.what, when: row.when, who: row.who})
+# What a carry record written after this log holds: carry_open is its `open`, to the byte.
+# Its `finished` is { rule: { how: [ids in text order] } }, and lunna cannot make an object whose
+# keys come from data. So carry_finished gives the same content as a list of {how, id, rule} in
+# the order of rule, how, id; finished_of reads that list from a record; and carry_holds says
+# whether a carry record is the one this log gives, which is what a checker asks.
+fn finished_of(f) = fold(keys(f), [], (out, rule) => out + fold(keys(get(f, rule, {})), [], (rows, how) => rows + map(get(get(f, rule, {}), how, []), id => {how: how, id: id, rule: rule})))
+fn carry_open(rules, log) = filter(requests(rules, log), q => is_open(q.status))
+fn carry_finished(rules, log) = let c = carried(log) in sort((if c == nothing then [] else finished_of(c.finished)) + map(filter(requests(rules, log), q => is_ended(q.status)), q => {how: q.status, id: q.id, rule: q.rule}), (x, y) => compare([x.rule, x.how, x.id], [y.rule, y.how, y.id]))
+fn finished_shape(f) = type(f) == "object" && all(keys(f), rule => type(get(f, rule, nothing)) == "object" && len(keys(get(f, rule, {}))) > 0 && all(keys(get(f, rule, {})), how => type(get(get(f, rule, {}), how, nothing)) == "list" && len(get(get(f, rule, {}), how, [])) > 0))
+fn carry_holds(rules, log, d) = type(d) == "object" && get(d, "open", nothing) == carry_open(rules, log) && finished_shape(get(d, "finished", nothing)) && finished_of(d.finished) == carry_finished(rules, log)
+fn requests(rules, log) = let st = state_of(rules, log) in carried_rows(st, carried(log)) + map(filter(log, link => kind_of(link.entry) == "request"), link => let q = find(st, link.seal) in {approvals: q.approved, checked: q.checked, data: get(link.entry.detail, "data", nothing), id: link.seal, rule: link.entry.rule, status: q.status, what: link.entry.what, when: link.entry.when, who: link.entry.who})
 fn status(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then "unknown" else q.status
 # For the tests: a small refund needs nobody, a large one needs ana or ben.
 let rules = {"delete-account": {approval: true, approvers: []}, "refunds-over-50": {approval: true, approvers: ["person:ana", "person:ben"]}, "refunds-under-50": {approval: false, approvers: []}}
@@ -99,6 +132,36 @@ let ana_yes = "a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a
 let ana_no = "5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807"
 let w2 = approve_signed(signed_rules, w1, "person:ana", wire, "2026-11-22T10:05:00Z", ana_yes)
 let w3 = done(signed_rules, w2, wire, "2026-11-22T10:05:01Z")
+# A log that starts with a carry record. An old file: one request done, one waiting for a second
+# approval, one denied, one started, one failed. Then the new file, which holds the carry record
+# alone, as the keeper writes it. The story and its hashes are those of the Python gate.
+let roll_rules = {free: {approval: false}, one: {approval: true}, two: {approval: true, approvers: ["person:ana", "person:ben", "person:cho"], needs: 2}}
+let pay = "agent:pay-1"
+let o1 = request(roll_rules, [], pay, "send 1", "free", "2026-12-07T10:00:00Z", {n: 1})
+let k1 = head(o1)
+let o2 = request(roll_rules, done(roll_rules, o1, k1, "2026-12-07T10:00:01Z"), pay, "wire 2", "two", "2026-12-07T10:00:02Z", {n: 2})
+let k2 = head(o2)
+let o3 = request(roll_rules, approve(roll_rules, o2, "person:ana", k2, "2026-12-07T10:00:03Z"), pay, "delete 3", "one", "2026-12-07T10:00:04Z", nothing)
+let k3 = head(o3)
+let o4 = request(roll_rules, deny(roll_rules, o3, "person:eve", k3, "2026-12-07T10:00:05Z"), pay, "send 4", "free", "2026-12-07T10:00:06Z", nothing)
+let k4 = head(o4)
+let o5 = request(roll_rules, start(roll_rules, o4, k4, "2026-12-07T10:00:07Z"), pay, "send 5", "free", "2026-12-07T10:00:08Z", nothing)
+let k5 = head(o5)
+let old = failed(roll_rules, start(roll_rules, o5, k5, "2026-12-07T10:00:09Z"), k5, "2026-12-07T10:00:10Z", "x")
+let carry_detail = {file: 1, finished: {free: {done: [k1], failed: [k5]}, one: {denied: [k3]}}, from: head(old), kind: "carry", open: carry_open(roll_rules, old), records: len(old), slips: []}
+fn carry_log(who, detail) = add([], make(who, "carry", "carry", "2026-12-07T10:00:10Z", detail))
+let fresh = carry_log("keeper", carry_detail)
+let late = "2026-12-07T10:00:11Z"
+let roll_ids = [k1, k2, k3, k4, k5]
+fn pick(xs, n) = fold(xs, {i: 0, out: nothing}, (s, x) => {i: s.i + 1, out: if s.i == (if n < 0 then 0 - n else n) % len(xs) then x else s.out}).out
+# Every kind of call on a request, by a number: what the gate answers (the reason, or "accepted").
+fn roll_call(log, id, n) = let i = (if n < 0 then 0 - n else n) % 8 in why(() => if i == 0 then start(roll_rules, log, id, late) else if i == 1 then done(roll_rules, log, id, late) else if i == 2 then failed(roll_rules, log, id, late, "y") else if i == 3 then approve(roll_rules, log, "person:ana", id, late) else if i == 4 then approve(roll_rules, log, "person:ben", id, late) else if i == 5 then deny(roll_rules, log, "person:cho", id, late) else if i == 6 then checked(roll_rules, log, "person:ana", id, late, true, nothing) else approve(roll_rules, log, pay, id, late))
+fn answer_of(log, id, n) = let x = roll_call(log, id, n) in if type(x) == "string" then x else "accepted"
+# The carry record with one row of `open` changed, or with `finished` replaced.
+fn with_row(change) = {file: 1, finished: carry_detail.finished, from: carry_detail.from, kind: "carry", open: fold(carry_detail.open, [], (out, row) => out + [if len(out) == 0 then change(row) else row]), records: 11, slips: []}
+fn with_finished(f) = {file: 1, finished: f, from: carry_detail.from, kind: "carry", open: carry_detail.open, records: 11, slips: []}
+fn refused(detail) = audit(roll_rules, carry_log("keeper", detail)) == {at: 0, ok: false, reason: bad_carry}
+fn row(q, id, status, who, when, approvals, checked) = {approvals: approvals, checked: checked, data: q.data, id: id, rule: q.rule, status: status, what: q.what, when: when, who: who}
 
 test "shared vector: the head after five steps" = head(a5) == "4e139733498607a455f33d558511f1a1ba323b8a644c81357a4c01a017d3864f"
 test "shared vector: the id of the large request" = big == "38e7b62611f954362340a647867974ff795a649109b0a707194483be7ac10898"
@@ -153,8 +216,21 @@ test "audit: someone else finishing the action is found" = audit(rules, add(a4, 
 test "audit: a plain record is not a gate record" = audit(rules, add(a5, make(bot, "note", "none", "2026-11-22T10:06:00Z", nothing))) == {at: 5, ok: false, reason: "not a gate record"}
 test "audit: an edited approver is a broken link" = audit(rules, with_entry(a5, 3, make("person:ben", "approve", "refunds-over-50", "2026-11-22T10:05:00Z", {kind: "approval", ref: big}))) == {at: 3, ok: false, reason: "broken link"}
 test "audit: stricter rules later show what would not pass today" = audit({"refunds-over-50": {approval: true, approvers: ["person:ben"]}, "refunds-under-50": {approval: false, approvers: []}}, a5) == {at: 3, ok: false, reason: "not an approver"}
+test "carry: the record is the one the Python gate writes, to the byte" = head(old) == "d68b15672d47901ac00c6556e30bd19f2683cd5c717563b63d2c4562c8fc8e35" && head(fresh) == "da478e8bc89aea83ecc6a23497d6b73df7f9e6f39cf30b274e4afffe2665bdec" && carried(old) == nothing && carried([]) == nothing && carried(fresh) == carry_detail
+test "carry: the gate takes its state from it" = audit(roll_rules, fresh).ok && map(roll_ids, id => status(roll_rules, fresh, id)) == ["done", "waiting", "denied", "started", "failed"] && map(roll_ids, id => status(roll_rules, old, id)) == ["done", "waiting", "denied", "started", "failed"] && approvals(roll_rules, fresh, k2) == ["person:ana"] && approvals(roll_rules, fresh, k1) == []
+test "carry: requests gives the open requests it carries, as they stood" = hash(requests(roll_rules, fresh)) == "2c4a5ae4e61f7dd9d9d5a28d2188e56589e4e57d7cfc731f618911548a4b1f47" && map(requests(roll_rules, fresh), q => q.id) == [k2, k4]
+test "carry: a request that finished in an older file does not start again" = answer_of(fresh, k1, 0) == "gate: not allowed" && answer_of(fresh, k3, 0) == "gate: not allowed" && answer_of(fresh, k5, 0) == "gate: not allowed" && answer_of(fresh, k1, 1) == "gate: not allowed" && answer_of(fresh, k5, 2) == "gate: not started" && answer_of(fresh, k3, 3) == "gate: already decided" && answer_of(fresh, k1, 3) == "gate: no approval needed" && answer_of(fresh, k1, 6) == "gate: no check needed"
+test "carry: a request started in the old file is carried open and does not start twice" = answer_of(fresh, k4, 0) == "gate: not allowed" && answer_of(fresh, k2, 3) == "gate: already approved by this person"
+test "carry: an approval pending across the roll-over still counts" = let l = done(roll_rules, done(roll_rules, approve(roll_rules, fresh, "person:ben", k2, late), k2, "2026-12-07T10:00:12Z"), k4, "2026-12-07T10:00:13Z") in head(l) == "c2df5e6e4ebd6ce4171af24b2261419a69552885b0f6818736184f6a7bb60aee" && audit(roll_rules, l).ok && all(requests(roll_rules, l), q => q.status == "done") && carry_open(roll_rules, l) == [] && map(carry_finished(roll_rules, l), x => x.id) == [k4, k1, k5, k3, k2] && carry_holds(roll_rules, l, {finished: {free: {done: [k4, k1], failed: [k5]}, one: {denied: [k3]}, two: {done: [k2]}}, open: []}) && hash({finished: {free: {done: [k4, k1], failed: [k5]}, one: {denied: [k3]}, two: {done: [k2]}}, open: []}) == "8def0442fbdedf34f78faedbd403bc5a71bc9862da03ebd4d719acec850a0503"
+test "carry: the record a log gives is recognised, and one that is not is not" = carry_holds(roll_rules, old, carry_detail) && hash({finished: carry_detail.finished, open: carry_detail.open}) == "fafba4862701aa11d8a65b5966609742b2cd08893534cfc5871aa3483718c98a" && !carry_holds(roll_rules, old, with_finished({free: {done: [k1]}, one: {denied: [k3]}})) && !carry_holds(roll_rules, old, with_finished({free: {done: [k1], failed: [k5]}, one: {denied: [k3]}, two: {done: ["f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0"]}})) && !carry_holds(roll_rules, old, with_finished({free: {done: [k1, k5]}, one: {denied: [k3]}})) && !carry_holds(roll_rules, old, with_row(q => row(q, q.id, "allowed", q.who, q.when, q.approvals, q.checked))) && !carry_holds(roll_rules, old, with_finished({free: {done: [k1], failed: [k5]}, one: {denied: [k3], done: []}})) && !carry_holds(roll_rules, old, with_finished(7))
+test "carry: anywhere but first it is not a gate record" = audit(roll_rules, add(fresh, make("keeper", "carry", "carry", late, carry_detail))) == {at: 1, ok: false, reason: "not a gate record"} && audit(roll_rules, add(old, make("keeper", "carry", "carry", late, carry_detail))) == {at: 11, ok: false, reason: "not a gate record"}
+test "carry: a row of open that is not well formed is refused" = !refused(carry_detail) && refused(with_row(q => row(q, q.id, "done", q.who, q.when, q.approvals, q.checked))) && refused(with_row(q => row(q, k4, q.status, q.who, q.when, q.approvals, q.checked))) && refused(with_row(q => row(q, "abc", q.status, q.who, q.when, q.approvals, q.checked))) && refused(with_row(q => row(q, q.id, q.status, "", q.when, q.approvals, q.checked))) && refused(with_row(q => row(q, q.id, q.status, q.who, "yesterday", q.approvals, q.checked))) && refused(with_row(q => row(q, q.id, q.status, q.who, q.when, ["person:ana", "person:ana"], q.checked))) && refused(with_row(q => row(q, q.id, q.status, q.who, q.when, q.approvals, "yes"))) && refused(with_row(q => {approvals: q.approvals, checked: q.checked, id: q.id, rule: q.rule, status: q.status, what: q.what, when: q.when, who: q.who})) && refused(with_row(q => 7))
+test "carry: a finished part that is not well formed is refused" = refused(with_finished({two: {done: [k2]}})) && refused(with_finished({free: {done: if k1 < k5 then [k5, k1] else [k1, k5]}})) && refused(with_finished({free: {done: [k1, k1]}})) && refused(with_finished({one: {done: []}})) && refused(with_finished({one: {started: [k3]}})) && refused(with_finished({one: {}})) && refused(with_finished({one: {done: ["abc"]}})) && refused(with_finished(7)) && refused({file: 1, finished: {}, kind: "carry", open: nothing}) && audit(roll_rules, carry_log("agent:pay-1", carry_detail)) == {at: 0, ok: false, reason: bad_carry} && why(() => start(roll_rules, carry_log("agent:pay-1", carry_detail), k4, late)) == "gate: the log does not check out"
 test "the gate will not build on a bad log" = why(() => request(rules, append(a5, "free text"), bot, "x", "refunds-under-50", "2026-11-22T10:07:00Z", nothing)) == "gate: the log does not check out"
 law every_request_is_judged(who: Str, what: Str, d: Any) = !(is_text(who) && is_text(what)) || (let l = request(rules, a5, who, what, "refunds-over-50", "2026-11-22T11:00:00Z", d) in status(rules, l, head(l)) == "waiting" && audit(rules, l).ok)
 law no_self_approval(who: Str) = !is_text(who) || (let l = request(rules, a5, who, "x", "delete-account", "2026-11-22T11:00:00Z", nothing) in why(() => approve(rules, l, who, head(l), "2026-11-22T11:00:01Z")) == "gate: self approval") proved "gate_no_self_approval"
 law done_needs_approval(who: Str) = !is_text(who) || (let l = request(rules, a5, who, "x", "delete-account", "2026-11-22T11:00:00Z", nothing) in why(() => done(rules, l, head(l), "2026-11-22T11:00:01Z")) == "gate: not allowed") proved "gate_done_needs_approval"
+law carry_changes_no_answer(id: Int, call: Int) = answer_of(fresh, pick(roll_ids, id), call) == answer_of(old, pick(roll_ids, id), call) proved "keeper_roll_changes_no_answer"
+law carry_reads_as_the_whole_history(id: Int, call: Int, next: Int) = let a = roll_call(fresh, pick(roll_ids, id), call) in let b = roll_call(old, pick(roll_ids, id), call) in type(a) == "string" && a == b || type(a) == "list" && type(b) == "list" && map(roll_ids, x => status(roll_rules, a, x)) == map(roll_ids, x => status(roll_rules, b, x)) && answer_of(a, pick(roll_ids, id), next) == answer_of(b, pick(roll_ids, id), next) proved "keeper_roll_carry_reads_as_the_whole_history"
+law carried_start_is_at_most_once(id: Int, call: Int) = let x = pick(roll_ids, id) in let a = roll_call(fresh, x, call) in x == k2 && type(a) == "list" && status(roll_rules, a, x) == "allowed" || answer_of(if type(a) == "list" then a else fresh, x, 0) == "gate: not allowed" proved "keeper_roll_starts_at_most_once"
 test "a rule that cannot be read is refused, not guessed at" = why(() => request({x: {approval: 1, approvers: ["person:ana"]}}, [], bot, "w", "x", "2026-11-22T10:00:00Z", nothing)) == "gate: rule is not well formed" && why(() => request({x: {approval: false, check: "yes"}}, [], bot, "w", "x", "2026-11-22T10:00:00Z", nothing)) == "gate: rule is not well formed"

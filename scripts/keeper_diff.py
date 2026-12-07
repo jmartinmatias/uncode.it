@@ -30,6 +30,10 @@ request must stand where the definition says, read from all the files, and the f
 out. Only Python is compared here: TypeScript and Go do not roll a log yet, and run the cases
 above on logs in one file. To switch one on, give it a runner of these cases and add it to
 ROLLERS.
+
+The Rust and lunna keepers are models that touch no file. Their `r_write` is the model of the
+keeper that rolls, and it runs on the same rolled cases: every answer, every count of files and
+of records and every final status compared with Lean's.
 """
 import json
 import os
@@ -179,6 +183,44 @@ def run_go_roll(cases, work):
 
 if shutil.which("go"):
     ROLLERS["go"] = run_go_roll
+
+def run_rust_roll(cases, work):
+    """The Rust keeper is the model (r_write), which touches no file: every answer and every
+    count of files and records compared, and where each request stands at the end."""
+    printed = rust_example("uncode-level4", "keeper_diff", "".join(roll_line(c) + "\n" for c in cases))
+    return [l.split(" ") for l in printed.split("\n")[:len(cases)]]
+
+
+def run_lunna_roll(cases, work):
+    """The lunna keeper is the model too (r_write in keeper.lunna), compared in the same way."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_kr", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    kinds = {"p": "approve", "n": "deny", "s": "start", "d": "done", "f": "fail"}
+    answers = []
+    for c in cases:
+        k, out, asked = {"count": 0, "older": 0, "state": ()}, [], 0
+        for rec in c["recs"]:
+            f = [int(x) for x in rec[1:].split(":")]
+            asked += rec[0] == "a"
+            r = {"id": f[0], "kind": "ask", "needs": f[2], "who": f[1]} if rec[0] == "a" else {"a": f[1], "id": f[0], "kind": kinds[rec[0]]}
+            answer = fn("r_answer", fn("r_rolled", c["limit"], k)["state"], r)
+            k = fn("r_write", c["limit"], k, r)
+            out.append("%s/%d/%d" % (answer, k["older"], k["count"]))
+        ends = [fn("r_find", k["state"], rid) for rid in range(asked)]
+        answers.append(out + ["|"] + [q["status"] if q else "none" for q in ends])
+    return answers
+
+
+if shutil.which("cargo"):
+    ROLLERS["rust (model)"] = run_rust_roll
+ROLLERS["lunna (model)"] = run_lunna_roll
 
 
 def run_python(cases, work):

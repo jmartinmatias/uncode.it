@@ -145,8 +145,8 @@ keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 |---|---|
 | Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
 | TypeScript, Go | the brick (`openLog`, `lockOwner`, `clearDeadLock`; `OpenLog`, `LockOwner`, `ClearDeadLock`) |
-| Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The four models its rules are proved on are (`level-4/src/keeper.rs`) |
-| lunna | the keeper is not written: lunna cannot read or write files, by design. The four models are (`level-4/keeper.lunna`) |
+| Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The five models its rules are proved on are (`level-4/src/keeper.rs`) |
+| lunna | the keeper is not written: lunna cannot read or write files, by design. The five models are (`level-4/keeper.lunna`) |
 
 The `ingest` command prints one line for each slip taken, refused or skipped, and counts each in its last line; the skipped ones are named since 7 Dec 2026 (row 663).
 
@@ -402,6 +402,17 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   limit of at least 2 **a file stays within its limit** (`keeper_roll_file_stays_within_the_limit`).
 - **The finished ids are needed for the answers**: without them a call on a finished request
   would be told "no such request" where it is told "not allowed" (`keeper_roll_needs_the_finished_keys`).
+
+The model is also written in Rust and in lunna (7 Dec 2026; `implementations/rust/level-4/src/keeper.rs`
+and `implementations/lunna/level-4/keeper.lunna`), name for name with Lean: the gate on numbers
+(`r_step`, `r_replay`), what a carry holds (`r_forget`), the limit and the roll (`r_rolled`,
+`r_write`, `r_writes`), the files of a log as a value, and the two readings of them (`r_checks`,
+which reads each file from its own carry computed again from the file before, and `r_true`,
+which replays the whole history). Each has one test or law for every theorem above, citing its
+name, tested against the rules; carry records forged in seven ways are refused by both
+readings. They touch no file, so the hard link, the folder sync and the kill moments are not in
+them, nor are checks, signatures and slips. `scripts/keeper_diff.py` runs their `r_write` on the
+rolled cases beside Lean's `rWrite`.
 
 `scripts/keeper_diff.py` runs the definition these are about (`Uncode.L4.rWrite`, through
 `proofs/lean/diff/KeeperDiff.lean`) beside the Python keeper on real logs with limits of 2 to 7

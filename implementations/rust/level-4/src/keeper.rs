@@ -2,8 +2,10 @@
 //! (specs/level-4/keeper/SPEC.md).
 //! Proofs: the `keeper` section of `proofs/lean/Uncode/Level4.lean`. This is not the keeper,
 //! which reads and writes a JSON file: it is the four small models its rules are proved on,
-//! tested against those rules. The clock, slips, acting at most once, and the lock.
+//! tested against those rules. The clock, slips, acting at most once, and the lock; and, since
+//! 7 Dec 2026, a fifth: a log that goes on in a new file (the `r_` names, as in Lean).
 
+use std::collections::BTreeMap;
 use uncode_level1::retry::{retry_with_sleep, Options};
 
 /// The time for the next record: the clock, but never before the last record.
@@ -176,6 +178,292 @@ impl Disk {
     }
 }
 
+// ---- a log in several files (7 Dec 2026; specs/level-4/keeper/SPEC.md, "A log in several files") ----
+// Once a file holds a set number of records the keeper goes on in a new file, whose first record
+// is a carry record: every open request in full and, of each finished one, its key, its rule and
+// how it ended. This is the model the `keeper_roll_*` theorems are proved on, name for name: a
+// request is a number, the files are values, and there are no checks, signatures, slips or disk.
+
+/// Where a request stands at the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RStatus {
+    Waiting,
+    Allowed,
+    Denied,
+    Started,
+    Done,
+    Failed,
+}
+
+/// Why the gate refuses a record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RNo {
+    Known,
+    Unknown,
+    NotAllowed,
+    NotStarted,
+    WrongActor,
+    NoApprovalNeeded,
+    AlreadyDecided,
+    SelfApproval,
+    Twice,
+}
+
+/// One request: who asked, how many approvals its rule needs (0: none), where it stands, who approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RReq {
+    pub who: u64,
+    pub needs: u64,
+    pub status: RStatus,
+    pub approvals: Vec<u64>,
+}
+
+/// One record of the log: a request is asked, or someone answers, starts or ends the request named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RRec {
+    Ask { id: u64, who: u64, needs: u64 },
+    Approve { id: u64, a: u64 },
+    Deny { id: u64, a: u64 },
+    Start { id: u64, a: u64 },
+    Done { id: u64, a: u64 },
+    Fail { id: u64, a: u64 },
+}
+
+/// What the gate reads from a log: each request by its key. The empty map is the empty log.
+pub type RState = BTreeMap<u64, RReq>;
+
+/// The request a record names.
+pub fn r_id(r: &RRec) -> u64 {
+    match *r {
+        RRec::Ask { id, .. } | RRec::Approve { id, .. } | RRec::Deny { id, .. } | RRec::Start { id, .. } | RRec::Done { id, .. } | RRec::Fail { id, .. } => id,
+    }
+}
+
+/// One record on the request it names, in the order the gate asks its questions.
+pub fn r_on(q: &RReq, r: &RRec) -> Result<RReq, RNo> {
+    let to = |status| Ok(RReq { status, ..q.clone() });
+    match *r {
+        RRec::Ask { .. } => Err(RNo::Known),
+        RRec::Approve { a, .. } => {
+            if q.needs == 0 {
+                Err(RNo::NoApprovalNeeded)
+            } else if q.status != RStatus::Waiting {
+                Err(RNo::AlreadyDecided)
+            } else if a == q.who {
+                Err(RNo::SelfApproval)
+            } else if q.approvals.contains(&a) {
+                Err(RNo::Twice)
+            } else {
+                let mut approvals = q.approvals.clone();
+                approvals.push(a);
+                let status = if q.needs <= approvals.len() as u64 { RStatus::Allowed } else { RStatus::Waiting };
+                Ok(RReq { approvals, status, ..q.clone() })
+            }
+        }
+        RRec::Deny { a, .. } => {
+            if q.needs == 0 {
+                Err(RNo::NoApprovalNeeded)
+            } else if q.status != RStatus::Waiting {
+                Err(RNo::AlreadyDecided)
+            } else if a == q.who {
+                Err(RNo::SelfApproval)
+            } else {
+                to(RStatus::Denied)
+            }
+        }
+        RRec::Start { a, .. } => {
+            if q.status != RStatus::Allowed {
+                Err(RNo::NotAllowed)
+            } else if a != q.who {
+                Err(RNo::WrongActor)
+            } else {
+                to(RStatus::Started)
+            }
+        }
+        RRec::Done { a, .. } => {
+            if q.status != RStatus::Allowed && q.status != RStatus::Started {
+                Err(RNo::NotAllowed)
+            } else if a != q.who {
+                Err(RNo::WrongActor)
+            } else {
+                to(RStatus::Done)
+            }
+        }
+        RRec::Fail { a, .. } => {
+            if q.status != RStatus::Started {
+                Err(RNo::NotStarted)
+            } else if a != q.who {
+                Err(RNo::WrongActor)
+            } else {
+                to(RStatus::Failed)
+            }
+        }
+    }
+}
+
+/// One record on the state. An error is the gate's refusal, with its reason.
+pub fn r_step(s: &RState, r: &RRec) -> Result<RState, RNo> {
+    let mut t = s.clone();
+    match (*r, s.get(&r_id(r))) {
+        (RRec::Ask { .. }, Some(_)) => return Err(RNo::Known),
+        (RRec::Ask { id, who, needs }, None) => {
+            let status = if needs == 0 { RStatus::Allowed } else { RStatus::Waiting };
+            t.insert(id, RReq { who, needs, status, approvals: Vec::new() });
+        }
+        (_, None) => return Err(RNo::Unknown),
+        (_, Some(q)) => {
+            t.insert(r_id(r), r_on(q, r)?);
+        }
+    }
+    Ok(t)
+}
+
+/// A whole log, as the audit reads it: every record must be accepted.
+pub fn r_replay(s: &RState, rs: &[RRec]) -> Result<RState, RNo> {
+    rs.iter().try_fold(s.clone(), |t, r| r_step(&t, r))
+}
+
+/// A request that will never change again.
+pub fn r_final(status: RStatus) -> bool {
+    matches!(status, RStatus::Denied | RStatus::Done | RStatus::Failed)
+}
+
+/// What a carry record keeps of one request: all of an open one; of a finished one its key (its
+/// place in the state), its rule and how it ended.
+pub fn r_forget_req(q: &RReq) -> RReq {
+    if r_final(q.status) {
+        RReq { who: 0, approvals: Vec::new(), ..q.clone() }
+    } else {
+        q.clone()
+    }
+}
+
+/// What a carry record holds of a state.
+pub fn r_forget(s: &RState) -> RState {
+    s.iter().map(|(&id, q)| (id, r_forget_req(q))).collect()
+}
+
+/// A result as far as a call can read it: the refusal with its reason, or the state as a carry holds it.
+pub fn r_seen(x: Result<RState, RNo>) -> Result<RState, RNo> {
+    x.map(|s| r_forget(&s))
+}
+
+/// How many records of a history start the request `id`.
+pub fn r_starts(id: u64, rs: &[RRec]) -> usize {
+    rs.iter().filter(|r| matches!(r, RRec::Start { id: j, .. } if *j == id)).count()
+}
+
+/// One file of a log: the carry it starts with (none in the first file) and its records. A
+/// carry is the last stamp of the file before it and the state it carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RFile<H> {
+    pub carry: Option<(H, RState)>,
+    pub recs: Vec<RRec>,
+}
+
+/// The list of files read one after the other. `from(s)` is the state the records of the next
+/// file are replayed on, `s` being the state at the end of the file before. The first file has
+/// no carry; every later carry must hold the last stamp of the file before it and exactly what
+/// `s` implies; every record must be accepted.
+fn r_from<H: PartialEq>(head_of: &impl Fn(&RFile<H>) -> H, fs: &[RFile<H>], from: impl Fn(&RState) -> RState) -> bool {
+    let Some((first, rest)) = fs.split_first() else { return false };
+    if first.carry.is_some() {
+        return false;
+    }
+    let Ok(mut s) = r_replay(&RState::new(), &first.recs) else { return false };
+    let mut p = first;
+    for f in rest {
+        if f.carry != Some((head_of(p), r_forget(&s))) {
+            return false;
+        }
+        let Ok(t) = r_replay(&from(&s), &f.recs) else { return false };
+        (p, s) = (f, t);
+    }
+    true
+}
+
+/// The check of a log in several files, one file at a time: each from its own carry, never
+/// further back, the carry computed again from the file before (`rChecks`).
+pub fn r_checks<H: PartialEq>(head_of: impl Fn(&RFile<H>) -> H, fs: &[RFile<H>]) -> bool {
+    r_from(&head_of, fs, r_forget)
+}
+
+/// The files tell one true history: replayed from nothing as one log, with nothing forgotten,
+/// each carry holding the last stamp of the file before it and what the whole history implies
+/// (`rTrue`).
+pub fn r_true<H: PartialEq>(head_of: impl Fn(&RFile<H>) -> H, fs: &[RFile<H>]) -> bool {
+    r_from(&head_of, fs, RState::clone)
+}
+
+/// The whole history of the files, as one log.
+pub fn r_whole<H>(fs: &[RFile<H>]) -> Vec<RRec> {
+    fs.iter().flat_map(|f| f.recs.iter().copied()).collect()
+}
+
+/// What a call is told: nothing when its record was written, or the reason it was refused.
+pub fn r_answer(s: &RState, r: &RRec) -> Option<RNo> {
+    r_step(s, r).err()
+}
+
+/// A keeper with one file: a call that is refused writes nothing.
+pub fn r_call(s: &RState, r: &RRec) -> RState {
+    r_step(s, r).unwrap_or_else(|_| s.clone())
+}
+
+/// The answers a keeper with one file gives to a run of calls.
+pub fn r_calls(s: &RState, rs: &[RRec]) -> Vec<Option<RNo>> {
+    let mut s = s.clone();
+    rs.iter()
+        .map(|r| {
+            let answer = r_answer(&s, r);
+            s = r_call(&s, r);
+            answer
+        })
+        .collect()
+}
+
+/// A keeper that rolls: how many records its newest file holds, how many older files there are,
+/// and the state its gate reads from the newest file.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RKeeper {
+    pub count: u64,
+    pub older: u64,
+    pub state: RState,
+}
+
+/// The newest file as it would be after a roll-over: the carry record alone. A limit of 0
+/// means the log never rolls.
+pub fn r_rolled(limit: u64, k: &RKeeper) -> RKeeper {
+    if 0 < limit && limit <= k.count {
+        RKeeper { count: 1, older: k.older + 1, state: r_forget(&k.state) }
+    } else {
+        k.clone()
+    }
+}
+
+/// One call on a keeper that rolls. When the newest file is full the record is tried on what
+/// the carry holds; only a record that is accepted is written, the carry with it. A call that is
+/// refused leaves the files as they were: nothing rolls without a record.
+pub fn r_write(limit: u64, k: &RKeeper, r: &RRec) -> RKeeper {
+    let rolled = r_rolled(limit, k);
+    match r_step(&rolled.state, r) {
+        Ok(state) => RKeeper { count: rolled.count + 1, state, ..rolled },
+        Err(_) => k.clone(),
+    }
+}
+
+/// The answers a keeper that rolls gives to a run of calls.
+pub fn r_writes(limit: u64, k: &RKeeper, rs: &[RRec]) -> Vec<Option<RNo>> {
+    let mut k = k.clone();
+    rs.iter()
+        .map(|r| {
+            let answer = r_answer(&r_rolled(limit, &k).state, r);
+            k = r_write(limit, &k, r);
+            answer
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +598,263 @@ mod tests {
         // keeper_without_the_lock_an_update_is_lost
         let d = [0, 1, 0, 1].iter().fold(Disk::default(), |d, &w| d.step_without_lock(w));
         assert_eq!((d.finished(), d.file), (2, 1));
+    }
+
+    // ---- a log in several files ----
+
+    /// Numbers that look random and are the same on every run.
+    struct Dice(u64);
+    impl Dice {
+        fn roll(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    /// Up to `len` records on up to 6 requests: mostly sensible ones, so that requests finish,
+    /// with wrong people, second tries and requests nobody asked among them.
+    fn some_recs(d: &mut Dice, len: u64) -> Vec<RRec> {
+        let mut who: Vec<u64> = Vec::new();
+        let mut out = Vec::new();
+        for _ in 0..d.roll(len + 1) {
+            if who.is_empty() || (who.len() < 6 && d.roll(10) < 3) {
+                who.push(1 + d.roll(3));
+                out.push(RRec::Ask { id: who.len() as u64 - 1, who: who[who.len() - 1], needs: [0, 0, 1, 1, 2][d.roll(5) as usize] });
+                continue;
+            }
+            let id = d.roll(who.len() as u64 + 1); // now and then a request nobody asked
+            let asked = who.get(id as usize).copied().unwrap_or(1);
+            let own = if d.roll(8) == 0 { 1 + d.roll(4) } else { asked };
+            out.push(match d.roll(9) {
+                0 | 1 => RRec::Approve { id, a: 1 + d.roll(4) },
+                2 => RRec::Deny { id, a: 1 + d.roll(4) },
+                3 | 4 => RRec::Start { id, a: own },
+                5 | 6 => RRec::Done { id, a: own },
+                7 => RRec::Fail { id, a: own },
+                _ => RRec::Ask { id, who: 1, needs: 0 },
+            });
+        }
+        out
+    }
+
+    /// The records of a run that a keeper starting from `s` accepts, and the state they leave.
+    fn accepted(s: &RState, rs: &[RRec]) -> (Vec<RRec>, RState) {
+        let mut s = s.clone();
+        let mut kept = Vec::new();
+        for r in rs {
+            if let Ok(t) = r_step(&s, r) {
+                kept.push(*r);
+                s = t;
+            }
+        }
+        (kept, s)
+    }
+
+    /// A stamp for a file in the tests: any function of the file will do.
+    fn stamp(f: &RFile<u64>) -> u64 {
+        let base = f.carry.as_ref().map_or(7, |(h, s)| h.wrapping_mul(31).wrapping_add(s.len() as u64));
+        f.recs.iter().fold(base, |h, r| h.wrapping_mul(1_000_003).wrapping_add(r_id(r) * 6 + format!("{r:?}").len() as u64))
+    }
+
+    /// An accepted history cut into files at the places given, each carry the true one.
+    fn files_of(history: &[RRec], cuts: &[usize]) -> Vec<RFile<u64>> {
+        let mut files: Vec<RFile<u64>> = Vec::new();
+        let mut s = RState::new();
+        let mut from = 0;
+        for &to in cuts.iter().chain([history.len()].iter()) {
+            let carry = files.last().map(|p| (stamp(p), r_forget(&s)));
+            s = r_replay(&s, &history[from..to]).expect("an accepted history");
+            files.push(RFile { carry, recs: history[from..to].to_vec() });
+            from = to;
+        }
+        files
+    }
+
+    /// The laws below compare the model with itself, so the gate on numbers is pinned here: one
+    /// run that reaches every refusal, in the order the gate asks its questions (`rOn`, `rStep`).
+    #[test]
+    fn the_gate_on_numbers_answers_each_record() {
+        use RNo::*;
+        let run = [
+            (RRec::Ask { id: 0, who: 1, needs: 2 }, None),
+            (RRec::Ask { id: 0, who: 1, needs: 0 }, Some(Known)),
+            (RRec::Approve { id: 9, a: 2 }, Some(Unknown)),
+            (RRec::Approve { id: 0, a: 1 }, Some(SelfApproval)),
+            (RRec::Approve { id: 0, a: 2 }, None),
+            (RRec::Approve { id: 0, a: 2 }, Some(Twice)),
+            (RRec::Start { id: 0, a: 1 }, Some(NotAllowed)),
+            (RRec::Approve { id: 0, a: 3 }, None),
+            (RRec::Approve { id: 0, a: 4 }, Some(AlreadyDecided)),
+            (RRec::Deny { id: 0, a: 4 }, Some(AlreadyDecided)),
+            (RRec::Start { id: 0, a: 2 }, Some(WrongActor)),
+            (RRec::Fail { id: 0, a: 1 }, Some(NotStarted)),
+            (RRec::Start { id: 0, a: 1 }, None),
+            (RRec::Start { id: 0, a: 1 }, Some(NotAllowed)),
+            (RRec::Done { id: 0, a: 2 }, Some(WrongActor)),
+            (RRec::Fail { id: 0, a: 2 }, Some(WrongActor)),
+            (RRec::Fail { id: 0, a: 1 }, None),
+            (RRec::Done { id: 0, a: 1 }, Some(NotAllowed)),
+            (RRec::Ask { id: 1, who: 1, needs: 0 }, None),
+            (RRec::Approve { id: 1, a: 2 }, Some(NoApprovalNeeded)),
+            (RRec::Deny { id: 1, a: 2 }, Some(NoApprovalNeeded)),
+            (RRec::Done { id: 1, a: 1 }, None),
+            (RRec::Ask { id: 2, who: 1, needs: 1 }, None),
+            (RRec::Deny { id: 2, a: 1 }, Some(SelfApproval)),
+            (RRec::Deny { id: 2, a: 2 }, None),
+            (RRec::Start { id: 2, a: 1 }, Some(NotAllowed)),
+        ];
+        let recs: Vec<RRec> = run.iter().map(|x| x.0).collect();
+        let want: Vec<Option<RNo>> = run.iter().map(|x| x.1).collect();
+        assert_eq!(r_calls(&RState::new(), &recs), want);
+        for limit in 0..6 {
+            assert_eq!(r_writes(limit, &RKeeper::default(), &recs), want); // keeper_roll_changes_no_answer
+        }
+        let (_, s) = accepted(&RState::new(), &recs);
+        assert_eq!(s.values().map(|q| q.status).collect::<Vec<_>>(), vec![RStatus::Failed, RStatus::Done, RStatus::Denied]);
+        assert_eq!(s[&0].approvals, vec![2, 3]);
+    }
+
+    #[test]
+    fn what_a_carry_holds() {
+        let open = RReq { who: 3, needs: 2, status: RStatus::Waiting, approvals: vec![1] };
+        assert_eq!(r_forget_req(&open), open);
+        for status in [RStatus::Denied, RStatus::Done, RStatus::Failed] {
+            let ended = RReq { who: 3, needs: 2, status, approvals: vec![1, 2] };
+            assert_eq!(r_forget_req(&ended), RReq { who: 0, needs: 2, status, approvals: vec![] });
+        }
+        let s = RState::from([(4, open.clone()), (9, RReq { who: 2, needs: 0, status: RStatus::Done, approvals: vec![] })]);
+        let held = r_forget(&s);
+        assert_eq!(held.keys().collect::<Vec<_>>(), vec![&4, &9]); // every key stays
+        assert_eq!((held[&4].clone(), held[&9].who), (open, 0));
+    }
+
+    #[test]
+    fn a_carry_reads_as_the_whole_history() {
+        let mut d = Dice(20261207);
+        let (mut refused, mut across) = (0, 0);
+        for _ in 0..600 {
+            let (old, s) = accepted(&RState::new(), &some_recs(&mut d, 30));
+            let new = some_recs(&mut d, 30);
+            let whole: Vec<RRec> = old.iter().chain(&new).copied().collect();
+            // keeper_roll_carry_reads_as_the_whole_history
+            let from_carry = r_seen(r_replay(&r_forget(&s), &new));
+            assert_eq!(from_carry, r_seen(r_replay(&RState::new(), &whole)));
+            refused += from_carry.is_err() as u32;
+            // keeper_roll_starts_at_most_once
+            let (new, _) = accepted(&r_forget(&s), &new);
+            let both: Vec<RRec> = old.iter().chain(&new).copied().collect();
+            for id in 0..8 {
+                assert!(r_starts(id, &both) <= 1);
+                across += (r_starts(id, &old) == 1 || r_starts(id, &new) == 1) as u32;
+            }
+        }
+        assert!(refused > 100 && across > 100, "the cases reach refusals and starts: {refused} {across}");
+    }
+
+    #[test]
+    fn files_check_exactly_when_the_history_is_true() {
+        let mut d = Dice(7122026);
+        let mut seen = [0u32; 8];
+        for _ in 0..400 {
+            let (history, _) = accepted(&RState::new(), &some_recs(&mut d, 40));
+            let mut cuts: Vec<usize> = (0..d.roll(4)).map(|_| d.roll(history.len() as u64 + 1) as usize).collect();
+            cuts.sort();
+            let files = files_of(&history, &cuts);
+            // keeper_roll_files_check_iff_the_history_is_true, on files that are true
+            assert!(r_checks(stamp, &files) && r_true(stamp, &files));
+            // keeper_roll_checked_files_are_one_accepted_history
+            assert_eq!(r_whole(&files), history);
+            assert!(r_replay(&RState::new(), &r_whole(&files)).is_ok());
+            // and on files that are not: every forged carry is refused by both readings
+            for at in 1..files.len() {
+                let (head, held) = files[at].carry.clone().expect("a carry");
+                let ended = held.iter().find(|(_, q)| r_final(q.status)).map(|(&id, _)| id);
+                let open = held.iter().find(|(_, q)| !r_final(q.status)).map(|(&id, _)| id);
+                let mut forged: Vec<(usize, Option<(u64, RState)>)> = vec![(0, Some((head + 1, held.clone()))), (1, None)];
+                let mut more = held.clone();
+                more.insert(99, RReq { who: 0, needs: 0, status: RStatus::Done, approvals: vec![] });
+                forged.push((2, Some((head, more)))); // a finished key the old file does not imply
+                if let Some(id) = ended {
+                    let mut less = held.clone();
+                    less.remove(&id);
+                    forged.push((3, Some((head, less)))); // a finished key left out
+                    let mut again = held.clone();
+                    again.insert(id, RReq { status: RStatus::Allowed, ..held[&id].clone() });
+                    forged.push((4, Some((head, again)))); // a finished request opened again
+                }
+                if let Some(id) = open {
+                    let mut dropped = held.clone();
+                    dropped.remove(&id);
+                    forged.push((5, Some((head, dropped)))); // an open request dropped
+                    let mut altered = held.clone();
+                    altered.insert(id, RReq { who: held[&id].who + 1, ..held[&id].clone() });
+                    forged.push((6, Some((head, altered)))); // an open request altered
+                }
+                for (kind, carry) in forged {
+                    let mut bad = files.clone();
+                    bad[at].carry = carry;
+                    assert!(!r_checks(stamp, &bad) && !r_true(stamp, &bad), "forged carry {kind} in file {at}");
+                    seen[kind] += 1;
+                }
+            }
+            // a record the gate refuses, and a first file with a carry
+            let mut bad = files.clone();
+            let last = bad.len() - 1;
+            bad[last].recs.push(RRec::Start { id: 77, a: 1 });
+            assert!(!r_checks(stamp, &bad) && !r_true(stamp, &bad));
+            let mut bad = files.clone();
+            bad[0].carry = Some((0, RState::new()));
+            assert!(!r_checks(stamp, &bad) && !r_true(stamp, &bad));
+            seen[7] += 1;
+        }
+        assert!(!r_checks(stamp, &[]) && !r_true(stamp, &[])); // no file at all
+        assert!(seen.iter().all(|&n| n > 50), "every kind of forged carry was tried: {seen:?}");
+    }
+
+    #[test]
+    fn rolling_changes_no_answer() {
+        let mut d = Dice(1207);
+        let (mut rolls, mut refusals) = (0, 0);
+        for _ in 0..600 {
+            let rs = some_recs(&mut d, 40);
+            for limit in [0, 1, 2, 3, 5, 7] {
+                // keeper_roll_changes_no_answer, from an empty log
+                assert_eq!(r_writes(limit, &RKeeper::default(), &rs), r_calls(&RState::new(), &rs));
+                let mut k = RKeeper::default();
+                for r in &rs {
+                    let next = r_write(limit, &k, r);
+                    if r_answer(&r_rolled(limit, &k).state, r).is_some() {
+                        assert_eq!(next, k); // keeper_roll_refused_call_changes_no_file
+                        refusals += 1;
+                    }
+                    if limit >= 2 {
+                        assert!(next.count <= limit); // keeper_roll_file_stays_within_the_limit
+                    } else if limit == 0 {
+                        assert_eq!(next.older, 0); // a limit of 0 never rolls
+                    }
+                    rolls += next.older - k.older;
+                    k = next;
+                }
+            }
+            // keeper_roll_changes_no_answer, from any keeper whose state a carry would hold alike
+            let (_, s) = accepted(&RState::new(), &some_recs(&mut d, 30));
+            let k = RKeeper { count: d.roll(9), older: d.roll(3), state: r_forget(&s) };
+            let limit = d.roll(6);
+            assert_eq!(r_writes(limit, &k, &rs), r_calls(&s, &rs));
+        }
+        assert!(rolls > 1000 && refusals > 1000, "the cases roll and are refused: {rolls} {refusals}");
+        // keeper_roll_file_stays_within_the_limit: a call on a full file leaves the carry and its record
+        let full = RKeeper { count: 3, older: 0, state: RState::new() };
+        let next = r_write(3, &full, &RRec::Ask { id: 0, who: 1, needs: 0 });
+        assert_eq!((next.count, next.older), (2, 1));
+    }
+
+    #[test]
+    fn the_finished_keys_are_needed() {
+        // keeper_roll_needs_the_finished_keys
+        let s = RState::from([(0, RReq { who: 0, needs: 0, status: RStatus::Done, approvals: vec![] })]);
+        let r = RRec::Start { id: 0, a: 0 };
+        assert_eq!(r_answer(&s, &r), Some(RNo::NotAllowed));
+        assert_eq!(r_answer(&RState::new(), &r), Some(RNo::Unknown));
     }
 }

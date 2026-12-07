@@ -1,7 +1,7 @@
 # keeper: one log in a file, shared without losing or repeating anything. lunna cannot read or
 # write files, by design, so this is not the keeper: it is the four rules the keeper rests on,
 # each on its own small model, as in Lean (keeper section of Level4.lean). The clock, slips,
-# acting at most once, and the lock.
+# acting at most once, and the lock; and, since 7 Dec 2026, a fifth: a log in several files.
 use retry
 fn nat(n) = if n < 0 then 0 - n else n
 fn small(n) = nat(n) % 7
@@ -40,6 +40,70 @@ fn turns(seed, size) = map(range(nat(size) % 14), i => (nat(seed) * (i + 1) + i 
 # The same two writers with no lock: load, then save.
 fn free_a(d) = if d.a == 0 then {a: 2, b: d.b, copy_a: d.file, copy_b: d.copy_b, file: d.file, lock: ""} else if d.a == 2 then {a: 3, b: d.b, copy_a: d.copy_a, copy_b: d.copy_b, file: d.copy_a + 1, lock: ""} else d
 fn free_b(d) = if d.b == 0 then {a: d.a, b: 2, copy_a: d.copy_a, copy_b: d.file, file: d.file, lock: ""} else if d.b == 2 then {a: d.a, b: 3, copy_a: d.copy_a, copy_b: d.copy_b, file: d.copy_b + 1, lock: ""} else d
+# A log in several files (7 Dec 2026). Once a file holds a set number of records the keeper goes
+# on in a new file, whose first record is a carry record: every open request in full and, of each
+# finished one, its key, its rule and how it ended. This is the model the keeper_roll_* theorems
+# are proved on, name for name (rStep is r_step): a request is a number, the files are values, and
+# there are no checks, signatures, slips or disk. A state is a list of requests in the order of
+# their ids, so that two states are equal when they hold the same. A result is {ok: true, value}
+# or {no: reason, ok: false}; the reasons are named as in Lean.
+fn r_div(n, d) = (n - n % d) / d
+fn r_req(id, who, needs, status, approvals) = {approvals: approvals, id: id, needs: needs, status: status, who: who}
+fn r_find(s, id) = fold(s, nothing, (acc, q) => if q.id == id then q else acc)
+fn r_put(s, q) = filter(s, x => x.id < q.id) + [q] + filter(s, x => x.id > q.id)
+fn r_yes(v) = {ok: true, value: v}
+fn r_no(reason) = {no: reason, ok: false}
+fn r_to(q, status) = r_yes(r_req(q.id, q.who, q.needs, status, q.approvals))
+# One record on the request it names, in the order the gate asks its questions.
+fn r_approve(q, a) = if q.needs == 0 then r_no("noApprovalNeeded") else if q.status != "waiting" then r_no("alreadyDecided") else if a == q.who then r_no("selfApproval") else if has(q.approvals, a) then r_no("twice") else r_yes(r_req(q.id, q.who, q.needs, if q.needs <= len(q.approvals) + 1 then "allowed" else "waiting", q.approvals + [a]))
+fn r_deny(q, a) = if q.needs == 0 then r_no("noApprovalNeeded") else if q.status != "waiting" then r_no("alreadyDecided") else if a == q.who then r_no("selfApproval") else r_to(q, "denied")
+fn r_on(q, r) = if r.kind == "ask" then r_no("known") else if r.kind == "approve" then r_approve(q, r.a) else if r.kind == "deny" then r_deny(q, r.a) else if r.kind == "start" then if q.status != "allowed" then r_no("notAllowed") else if r.a != q.who then r_no("wrongActor") else r_to(q, "started") else if r.kind == "done" then if q.status != "allowed" && q.status != "started" then r_no("notAllowed") else if r.a != q.who then r_no("wrongActor") else r_to(q, "done") else if q.status != "started" then r_no("notStarted") else if r.a != q.who then r_no("wrongActor") else r_to(q, "failed")
+# One record on the state, and a whole log as the audit reads it: every record must be accepted.
+fn r_step(s, r) = let q = r_find(s, r.id) in if r.kind == "ask" then if q != nothing then r_no("known") else r_yes(r_put(s, r_req(r.id, r.who, r.needs, if r.needs == 0 then "allowed" else "waiting", []))) else if q == nothing then r_no("unknown") else let n = r_on(q, r) in if n.ok then r_yes(r_put(s, n.value)) else n
+fn r_replay(s, rs) = fold(rs, r_yes(s), (acc, r) => if acc.ok then r_step(acc.value, r) else acc)
+# What a carry record holds: all of an open request; of a finished one its key, its rule and how it ended.
+fn r_final(status) = status == "denied" || status == "done" || status == "failed"
+fn r_forget_req(q) = if r_final(q.status) then r_req(q.id, 0, q.needs, q.status, []) else q
+fn r_forget(s) = map(s, r_forget_req)
+fn r_seen(x) = if x.ok then r_yes(r_forget(x.value)) else x
+fn r_starts(id, rs) = len(filter(rs, r => r.kind == "start" && r.id == id))
+# The files of one log, as a value: each {carry, recs}, the carry nothing in the first file and
+# {head, state} after it: the last stamp of the file before and the state carried. r_checks reads
+# each file from its own carry, computed again from the file before; r_true replays the whole
+# history with nothing forgotten.
+fn r_file_step(head_of, from, acc, f) = if !acc.ok then acc else if f.carry != (if acc.prev == nothing then nothing else {head: head_of(acc.prev), state: r_forget(acc.state)}) then {ok: false, prev: f, state: acc.state} else let t = r_replay(if acc.prev == nothing then [] else from(acc.state), f.recs) in if t.ok then {ok: true, prev: f, state: t.value} else {ok: false, prev: f, state: acc.state}
+fn r_from(head_of, fs, from) = len(fs) > 0 && fold(fs, {ok: true, prev: nothing, state: []}, (acc, f) => r_file_step(head_of, from, acc, f)).ok
+fn r_checks(head_of, fs) = r_from(head_of, fs, r_forget)
+fn r_true(head_of, fs) = r_from(head_of, fs, s => s)
+fn r_whole(fs) = fold(fs, [], (out, f) => out + f.recs)
+# The keeper call by call: with one file (r_call), and rolling (r_write) at a limit; 0 never rolls.
+# An answer is "ok" when the record was written, or the reason it was refused.
+fn r_answer(s, r) = let n = r_step(s, r) in if n.ok then "ok" else n.no
+fn r_call(s, r) = let n = r_step(s, r) in if n.ok then n.value else s
+fn r_calls(s, rs) = fold(rs, {out: [], state: s}, (acc, r) => {out: acc.out + [r_answer(acc.state, r)], state: r_call(acc.state, r)}).out
+fn r_keeper(count, older, state) = {count: count, older: older, state: state}
+fn r_rolled(limit, k) = if 0 < limit && limit <= k.count then r_keeper(1, k.older + 1, r_forget(k.state)) else k
+fn r_write(limit, k, r) = let rolled = r_rolled(limit, k) in let n = r_step(rolled.state, r) in if n.ok then r_keeper(rolled.count + 1, rolled.older, n.value) else k
+fn r_writes(limit, k, rs) = fold(rs, {k: k, out: []}, (acc, r) => {k: r_write(limit, acc.k, r), out: acc.out + [r_answer(r_rolled(limit, acc.k).state, r)]}).out
+# For the laws: records made from numbers, on four requests, mostly by the right people.
+fn r_asker(id) = id % 3 + 1
+fn r_rec(n) = let kind = n % 12 in let id = r_div(n, 12) % 4 in let x = r_div(n, 48) % 24 in if kind < 1 then {id: id, kind: "ask", needs: x % 3, who: r_asker(id)} else if kind < 5 then {a: x % 4 + 1, id: id, kind: "approve"} else if kind == 5 then {a: x % 4 + 1, id: id, kind: "deny"} else {a: if x % 6 == 0 then x % 4 + 1 else r_asker(id), id: id, kind: if kind < 8 then "start" else if kind < 10 then "done" else "fail"}
+fn r_recs(a, b, size) = map(range(4 + (nat(a) % 11 + nat(b) % 13 + nat(size) % 17) % 29), i => let n = (nat(a) % 100003 * (i + 7) + nat(b) % 99991 * (i * i + 1) + i * 7919) % 1152 in if i % 3 == 0 && i < 12 then {id: i / 3, kind: "ask", needs: n % 3, who: r_asker(i / 3)} else r_rec(n))
+fn r_accepted(s, rs) = fold(rs, {recs: [], state: s}, (acc, r) => let n = r_step(acc.state, r) in if n.ok then {recs: acc.recs + [r], state: n.value} else acc)
+fn r_stamp(f) = hash(f)
+# An accepted history cut into files of n records, each carry the true one.
+fn r_cut(acc, n, r) = if len(acc.recs) == n then let f = {carry: acc.carry, recs: acc.recs} in {carry: {head: r_stamp(f), state: r_forget(acc.state)}, files: acc.files + [f], recs: [r], state: r_call(acc.state, r)} else {carry: acc.carry, files: acc.files, recs: acc.recs + [r], state: r_call(acc.state, r)}
+fn r_files(history, n) = let acc = fold(history, {carry: nothing, files: [], recs: [], state: []}, (acc, r) => r_cut(acc, n, r)) in acc.files + [{carry: acc.carry, recs: acc.recs}]
+# A file changed by hand: its carry given another stamp, taken away, given a finished key the
+# old file does not imply, a finished key left out, a finished request opened again, an open
+# request dropped or altered; or a record the gate refuses put at its end.
+fn r_first(xs) = fold(xs, nothing, (acc, x) => if acc == nothing then x else acc)
+fn r_without(s, q) = filter(s, x => q == nothing || x.id != q.id)
+fn r_forged_state(s, kind) = let ended = r_first(filter(s, q => r_final(q.status))) in let open = r_first(filter(s, q => !r_final(q.status))) in if kind == 2 then r_put(s, r_req(99, 0, 0, "done", [])) else if kind == 3 then r_without(s, ended) else if kind == 4 then if ended == nothing then s else r_put(s, r_req(ended.id, ended.who, ended.needs, "allowed", ended.approvals)) else if kind == 5 then r_without(s, open) else if open == nothing then s else r_put(s, r_req(open.id, open.who + 1, open.needs, open.status, open.approvals))
+fn r_forged_file(f, kind) = if kind == 7 then {carry: f.carry, recs: f.recs + [{a: 1, id: 77, kind: "start"}]} else if f.carry == nothing then {carry: {head: "", state: []}, recs: f.recs} else if kind == 0 then {carry: {head: f.carry.head + "x", state: f.carry.state}, recs: f.recs} else if kind == 1 then {carry: nothing, recs: f.recs} else {carry: {head: f.carry.head, state: r_forged_state(f.carry.state, kind)}, recs: f.recs}
+fn r_forge(fs, at, kind) = fold(fs, {i: 0, out: []}, (acc, f) => {i: acc.i + 1, out: acc.out + [if acc.i == at % len(fs) then r_forged_file(f, kind) else f]}).out
+fn r_history(a, b, size) = r_accepted([], r_recs(a, b, size)).recs
+fn r_along(limit, k, rs, holds) = fold(rs, {k: k, ok: true}, (acc, r) => {k: r_write(limit, acc.k, r), ok: acc.ok && holds(acc.k, r, r_write(limit, acc.k, r))}).ok
 
 test "the clock that jumps back" = k_stamps(0, [3, 1, 5, 0, 5, 2, 9]) == [3, 3, 5, 5, 5, 5, 9]
 test "a slip in the inbox twice, and one already in the log" = k_ingest([7, 8], [9, 8, 9, 4]) == [7, 8, 9, 4]
@@ -68,3 +132,20 @@ law only_a_death_leaves_it_started(n: Int, dies: Bool, ok: Bool) = k_step({runs:
 law tries_only_a_death_leaves_it_started(n: Int, limit: Int, dies: Bool, xs: List) = k_step_try({runs: n, state: "allowed"}, {dies: dies, kind: "act", limit: small(limit), outs: xs}).state == "started" == dies proved "keeper_tries_only_a_death_leaves_it_started"
 law lock_loses_no_update(seed: Int, size: Int) = let d = schedule(disk0(), turns(seed, size)) in d.file == finished(d) proved "keeper_lock_loses_no_update"
 law lock_lets_one_writer_in(seed: Int, size: Int) = let d = schedule(disk0(), turns(seed, size)) in !(d.a == 2 && d.b == 2) proved "keeper_lock_lets_one_writer_in"
+fn r_ask(id, who, needs) = {id: id, kind: "ask", needs: needs, who: who}
+fn r_by(kind, id, a) = {a: a, id: id, kind: kind}
+let r_run = [r_ask(0, 1, 2), r_ask(0, 1, 0), r_by("approve", 9, 2), r_by("approve", 0, 1), r_by("approve", 0, 2), r_by("approve", 0, 2), r_by("start", 0, 1), r_by("approve", 0, 3), r_by("approve", 0, 4), r_by("deny", 0, 4), r_by("start", 0, 2), r_by("fail", 0, 1), r_by("start", 0, 1), r_by("start", 0, 1), r_by("done", 0, 2), r_by("fail", 0, 2), r_by("fail", 0, 1), r_by("done", 0, 1), r_ask(1, 1, 0), r_by("approve", 1, 2), r_by("deny", 1, 2), r_by("done", 1, 1), r_ask(2, 1, 1), r_by("deny", 2, 1), r_by("deny", 2, 2), r_by("start", 2, 1)]
+let r_run_answers = ["ok", "known", "unknown", "selfApproval", "ok", "twice", "notAllowed", "ok", "alreadyDecided", "alreadyDecided", "wrongActor", "notStarted", "ok", "notAllowed", "wrongActor", "wrongActor", "ok", "notAllowed", "ok", "noApprovalNeeded", "noApprovalNeeded", "ok", "ok", "selfApproval", "ok", "notAllowed"]
+test "the gate on numbers answers each record, and reaches every refusal" = r_calls([], r_run) == r_run_answers && all(range(6), limit => r_writes(limit, r_keeper(0, 0, []), r_run) == r_run_answers) && r_accepted([], r_run).state == [r_req(0, 1, 2, "failed", [2, 3]), r_req(1, 1, 0, "done", []), r_req(2, 1, 1, "denied", [])]
+test "a carry holds an open request whole and of a finished one its key, its rule and how it ended" = r_forget([r_req(4, 3, 2, "waiting", [1]), r_req(9, 2, 1, "denied", [5])]) == [r_req(4, 3, 2, "waiting", [1]), r_req(9, 0, 1, "denied", [])]
+test "a keeper with a limit of 3 goes on in a new file at the fourth record" = let k = fold([{id: 0, kind: "ask", needs: 0, who: 1}, {a: 1, id: 0, kind: "start"}, {a: 1, id: 0, kind: "done"}, {id: 1, kind: "ask", needs: 1, who: 2}], r_keeper(0, 0, []), (k, r) => r_write(3, k, r)) in k.count == 2 && k.older == 1 && r_find(k.state, 0) == r_req(0, 0, 0, "done", []) && r_answer(k.state, {a: 1, id: 0, kind: "start"}) == "notAllowed"
+test "files cut from one history check out, and a forged carry does not" = let fs = r_files(r_history(2, 2, 45), 3) in len(fs) == 4 && r_checks(r_stamp, fs) && r_true(r_stamp, fs) && all(range(8), kind => r_forge(fs, 2, kind) != fs && !r_checks(r_stamp, r_forge(fs, 2, kind)) && !r_true(r_stamp, r_forge(fs, 2, kind)))
+law roll_carry_reads_as_the_whole_history(a: Int, b: Int, c: Int, size: Int) = let old = r_accepted([], r_recs(a, b, size)) in let new = r_recs(b, c, size + 5) in r_seen(r_replay(r_forget(old.state), new)) == r_seen(r_replay([], old.recs + new)) proved "keeper_roll_carry_reads_as_the_whole_history"
+law roll_starts_at_most_once(a: Int, b: Int, c: Int, size: Int) = let old = r_accepted([], r_recs(a, b, size)) in let new = r_accepted(r_forget(old.state), r_recs(b, c, size + 5)) in all(range(4), id => r_starts(id, old.recs + new.recs) <= 1) proved "keeper_roll_starts_at_most_once"
+law roll_files_check_iff_the_history_is_true(a: Int, b: Int, size: Int, n: Int, at: Int) = let fs = r_files(r_history(a, b, size), small(n) + 1) in r_checks(r_stamp, fs) && r_true(r_stamp, fs) && all(range(8), kind => let bad = r_forge(fs, nat(at), kind) in r_checks(r_stamp, bad) == r_true(r_stamp, bad) && (bad == fs || !r_checks(r_stamp, bad))) proved "keeper_roll_files_check_iff_the_history_is_true"
+law roll_checked_files_are_one_accepted_history(a: Int, b: Int, size: Int, n: Int, at: Int) = let fs = r_files(r_history(a, b, size), small(n) + 1) in r_whole(fs) == r_history(a, b, size) && all(range(9), kind => let x = if kind == 8 then fs else r_forge(fs, nat(at), kind) in !r_checks(r_stamp, x) || r_replay([], r_whole(x)).ok) proved "keeper_roll_checked_files_are_one_accepted_history"
+law roll_changes_no_answer(a: Int, b: Int, size: Int, limit: Int) = let rs = r_recs(a, b, size) in r_writes(small(limit), r_keeper(0, 0, []), rs) == r_calls([], rs) proved "keeper_roll_changes_no_answer"
+law roll_changes_no_answer_from_any_keeper(a: Int, b: Int, c: Int, limit: Int) = let s = r_accepted([], r_recs(a, b, c)).state in let rs = r_recs(b, c, a) in r_writes(small(limit), r_keeper(small(c), small(a), r_forget(s)), rs) == r_calls(s, rs) proved "keeper_roll_changes_no_answer"
+law roll_refused_call_changes_no_file(a: Int, b: Int, size: Int, limit: Int) = r_along(small(limit), r_keeper(0, 0, []), r_recs(a, b, size), (k, r, next) => r_answer(r_rolled(small(limit), k).state, r) == "ok" || next == k) proved "keeper_roll_refused_call_changes_no_file"
+law roll_file_stays_within_the_limit(a: Int, b: Int, size: Int, limit: Int, count: Int) = let l = small(limit) + 2 in r_along(l, r_keeper(nat(count) % (l + 1), 0, []), r_recs(a, b, size), (k, r, next) => next.count <= l) proved "keeper_roll_file_stays_within_the_limit"
+law roll_needs_the_finished_keys(id: Int, who: Int, needs: Int) = r_answer([r_req(nat(id), 0, small(needs), "done", [])], {a: who, id: nat(id), kind: "start"}) == "notAllowed" && r_answer([], {a: who, id: nat(id), kind: "start"}) == "unknown" proved "keeper_roll_needs_the_finished_keys"
