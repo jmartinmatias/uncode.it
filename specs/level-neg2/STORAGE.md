@@ -4,7 +4,7 @@ Level −2 is the machine under the language. uncode relies on one fact about it
 code without passing through level −1: what a disk keeps when the machine stops at any moment.
 This file states that fact as a contract. Added 7 Dec 2026.
 
-The model and its proofs: `proofs/lean/Uncode/LevelNeg2.lean` (24 theorems, names below).
+The model and its proofs: `proofs/lean/Uncode/LevelNeg2.lean` (31 theorems, names below).
 The same model in Rust and lunna: `implementations/rust/level-neg2/src/lib.rs`,
 `implementations/lunna/level-neg2/storage.lunna`.
 The keeper tried against it: `test_keeper_storage.py` (Python), `storage_test.go` (Go), the two
@@ -55,7 +55,8 @@ not run: uncode has no Windows machine. The third row and rule 3 are tested in t
 languages and in nolo, by making the sync of a folder answer each of the codes named.
 
 What the caller is told. When step 4 fails the rename is done: a reader sees the new content, and
-a power cut may bring the old content back (`storage_needs_sync_dir`). So the error says both:
+a power cut may bring the old content back (`storage_failed_sync_dir_in_place`,
+`storage_needs_sync_dir`). So the error says both:
 "<what was saved> is in place, but its folder could not be synced (<the system's reason>): it is
 not known to survive a power cut". What each caller does with it:
 
@@ -72,6 +73,27 @@ not known to survive a power cut". What each caller does with it:
 | nolo, saving the outcome of an effect | the error says the command ran and its outcome is in the lock file |
 | nolo, every other save of the lock file | the error is printed and the command ends with code 1 |
 | nolo `format`, `edit` | the error is printed and the command ends with code 1; the source holds the new text, and `edit` has not checked it against the laws |
+
+In the model a save whose folder sync failed is a program that ran the first three steps and
+stopped: it has not returned. Two theorems say what the error says, and a third what can mend it.
+
+| Rule | Lean |
+|---|---|
+| In place, not known to survive. A reader sees the new content; a crash leaves the old content or the new | `storage_failed_sync_dir_in_place` |
+| A later sync of the same folder that succeeds completes the save: the new content then holds as after a save that returned | `storage_later_sync_dir_completes` |
+
+## A folder made a moment ago (8 Dec 2026)
+
+The model has one folder, and that folder is on the disk. A folder that was just made is a name
+in the folder above it, and by S6 that name may be lost in a crash until the folder above is
+synced. `submit` makes the inbox when it is missing, so it syncs the folder above each folder it
+made before it writes the first slip.
+
+| Rule | Lean |
+|---|---|
+| Without the sync of the folder above, a save into the new folder returns and a crash leaves nothing at the name, neither old nor new: the folder is gone | `storage_new_folder_needs_sync_above` |
+| With the folder above synced, a crash leaves in the new folder what the model of one folder says | `storage_new_folder_synced_above` |
+| So a save into a new folder that has returned survives, once the folder above was synced | `storage_new_folder_saved_survives` |
 
 ## What is assumed of the disk and the operating system
 
@@ -141,6 +163,15 @@ the tests try S1 as the running system shows it, and the order of the steps in t
 not try S2 to S7. Trying those needs a machine that loses power or a file system built to drop
 writes, and uncode has neither.
 
+Since 8 Dec 2026 the same files also try the rule of the folder sync: the sync of a folder is
+made to answer `EIO`, `ENOSPC`, `EDQUOT`, `EROFS` and `EACCES` (an error each time, with the file
+in place) and `EINVAL`, `EBADF`, `ENOTSUP` and `EOPNOTSUPP` (silence each time), and what `act`,
+`ingest` and `submit` then do is checked. They watch the syncs of `keygen` and of a `submit` into
+an inbox that does not exist, and Python kills a `keygen` at each of its four moments. nolo's
+checks are in `effects_selftest.py` (the lock file around an effect), `gate_selftest.py`
+(`keygen`) and `parse_selftest.py` (`format`, `edit`). No error of a real disk was produced: the
+answers are put in the place of the system's.
+
 ## What is not covered
 
 - A disk or a system that reports a sync as done when the data is not on the disk (a drive with a write cache that ignores flush, a virtual disk, a network share, `fsync` turned off). Then S2 and S3 are false and a returned save can be lost.
@@ -148,7 +179,7 @@ writes, and uncode has neither.
 - A folder that cannot be synced at all, as "A folder sync that fails" defines it. The keeper and nolo then pass step 4 without a word (`_sync_dir`, `syncDir`, `sync_dir`). On such a system "old or new" still holds and "a returned save survives" is not promised.
 - What follows a folder sync that failed. The error is raised once. A program that reads the file afterwards sees the new content with nothing to say it is not known to be on disk, and may act on it: the next `ingest` removes a slip it finds in such a log. A later save in the same folder whose sync succeeds puts the earlier rename on disk with its own (S7).
 - Bytes that change on the disk by themselves (bit rot, a failing drive). S4 is assumed. The keeper's seals find such a change when the log is read; they do not undo it.
-- A sync that fails. The keeper reports the save as failed. What the disk then holds for that temporary file is unknown, and the named file is untouched.
+- A sync of the temporary file that fails. The keeper reports the save as failed. What the disk then holds for that temporary file is unknown, and the named file is untouched.
 - The first save to a name that holds nothing. The model starts from a named file. The keeper makes a new log by link in place of rename, with the same four steps; the model does not include link.
 - Two saves at once to the same name. The model has one writer. The keeper's lock keeps writers apart (`keeper_lock_*` in `Level4.lean`).
 - A crash of the machine while a second machine reads the same folder.
@@ -161,7 +192,6 @@ this day.
 
 - A folder sync that failed was dropped, and the save returned as done (keeper in the three languages, nolo). Now the rule of "A folder sync that fails".
 - `keygen` wrote the secret key straight into the key file, with no sync (keeper in Python, nolo; the TypeScript and Go keepers make no key file). A power cut could leave a key file that was empty or cut, which no later `keygen` replaces. Now the four steps, with a link in place of the rename, so a key file that exists is still never replaced, and the new file is readable by its owner only from the moment it is made. When the folder sync fails the new key file is removed and no key is made: nobody had seen its public key.
-
 - `nolo format` and `nolo edit` wrote over the source file itself. A crash while they wrote could leave the source cut. Now both write through `write_file`, the four steps. The new file gets the mode of the old one. A source path that is a symbolic link is followed, as before: the file it points to is replaced and the link stays. What changes: the source is a new file after each rewrite, so another hard link to the old one keeps the old text, and the file belongs to whoever ran nolo. When `edit` finds that its change breaks a law it puts the old text back through the same four steps.
 - `submit` made a missing inbox and did not sync the folder above it (keeper in the three languages). A power cut could take a first slip together with its inbox, after `submit` had returned. Now, after making the inbox, the folder above each folder it made is synced, under the rule of "A folder sync that fails", before the slip is written. When that sync fails `submit` ends in the error and writes no slip; the new, empty inbox stays.
 

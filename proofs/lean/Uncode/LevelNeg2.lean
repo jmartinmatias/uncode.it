@@ -347,6 +347,100 @@ theorem storage_old_or_new_without_sync_dir {a b : α} {s t : StDisk α} (h0 : S
     stRead (stCrash t) = some (.whole a) ∨ stRead (stCrash t) = some (.whole b) :=
   storage_crash_old_or_new h0 (storage_mid_prefix [.syncDir] h)
 
+/-! ## A sync of the folder that fails (8 Dec 2026)
+
+When the sync of the folder fails, the program has run the first three steps and stops there: the
+save has not returned. The keeper then reports an error that says two things, and both are
+proved here: the new content is in place, and it is not known to survive. -/
+
+/-- A program that has run the first steps of a save and stopped is in the phase of the steps
+still to run. `storage_done_inv` is the case with no step left. -/
+theorem storage_done_inv_prefix {a b : α} {s t : StDisk α} {ops more : List (StOp α)}
+    (h : StDone s ops t) : StInv a b (ops ++ more) s → StInv a b more t := by
+  induction h with
+  | done s => exact id
+  | flush _ ih => exact fun hi => ih (storage_inv_flush hi)
+  | step _ ih => exact fun hi => ih (storage_inv_step hi)
+
+/-- After the write, the sync of the temporary file and the rename, with the sync of the folder
+not done: the save is in its last phase. -/
+theorem storage_unsynced_renamed {a b : α} {s t : StDisk α} (h0 : StHolds a s)
+    (h : StDone s [.write b, .syncTemp, .rename] t) : StRenamed a b t := by
+  have hi : StInv a b [.syncDir] t :=
+    storage_done_inv_prefix (more := [.syncDir]) h (.inl ⟨rfl, h0⟩)
+  rcases hi with ⟨e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, hr⟩ | ⟨e, _⟩
+  · cases e
+  · cases e
+  · cases e
+  · exact hr
+  · cases e
+
+/-- A save whose sync of the folder failed is in place and not known to survive: a reader sees
+the new content, and a crash leaves the old content or the new. This is what the error of the
+keeper says. That the old content can in fact come back is `storage_needs_sync_dir`. -/
+theorem storage_failed_sync_dir_in_place {a b : α} {s t : StDisk α} (h0 : StHolds a s)
+    (h : StDone s [.write b, .syncTemp, .rename] t) :
+    stRead t = some (.whole b) ∧
+      (stRead (stCrash t) = some (.whole a) ∨ stRead (stCrash t) = some (.whole b)) := by
+  obtain ⟨i, j, hn, _, hj, hi, hd⟩ := storage_unsynced_renamed h0 h
+  refine ⟨by simp [stRead, hn, hj], ?_⟩
+  rcases hd with hd | hd
+  · exact .inl (storage_holds_reads (storage_crash_restores ⟨i, _, hd, hi, rfl⟩))
+  · exact .inr (storage_holds_reads (storage_crash_restores ⟨j, _, hd, hj, rfl⟩))
+
+/-- A later sync of the same folder that succeeds completes the save: the new content then holds
+as after a save that returned. So a next save in that folder, when its own sync of the folder
+succeeds, puts the earlier rename on disk as well. -/
+theorem storage_later_sync_dir_completes {a b : α} {s t : StDisk α} (h0 : StHolds a s)
+    (h : StDone s [.write b, .syncTemp, .rename] t) : StHolds b (stSyncDir t) := by
+  obtain ⟨_, j, hn, ht, hj, _, _⟩ := storage_unsynced_renamed h0 h
+  exact ⟨j, hn, hn, hj, ht⟩
+
+/-! ## A folder made a moment ago (8 Dec 2026)
+
+The model above has one folder, and that folder is on the disk. A folder that was just made is
+a name in the folder above it, and that name is a change of the folder above: until the folder
+above is synced, the disk may not hold it. `submit` makes the inbox when it is missing, so it
+syncs the folder above before it writes the first slip. -/
+
+/-- A folder made a moment ago: the disk inside it, and whether the folder above it holds its
+name on disk. -/
+structure StNew (α : Type u) where
+  inner : StDisk α
+  linked : Bool
+
+/-- Sync the folder above: the disk now holds the name of the new folder. The system may also do
+this on its own at any moment. -/
+def stSyncAbove (n : StNew α) : StNew α := { n with linked := true }
+
+/-- A crash and the restart after it. When the disk does not hold the name of the new folder,
+the folder is gone with all that was in it. -/
+def stCrashNew (n : StNew α) : Option (StDisk α) :=
+  if n.linked then some (stCrash n.inner) else none
+
+/-- What a program reads at the name inside the new folder after the restart: nothing when the
+folder is gone. -/
+def stReadNew (o : Option (StDisk α)) : Option (StData α) := o.bind stRead
+
+/-- Without the sync of the folder above: a save into the new folder returns, with all four of
+its steps, and a crash leaves nothing at the name, neither the old content nor the new. The
+folder is gone. -/
+theorem storage_new_folder_needs_sync_above (a b : α) :
+    ∃ t, StDone (stClean a) (stSave b) t ∧ stRead t = some (.whole b) ∧
+      stReadNew (stCrashNew ⟨t, false⟩) = none :=
+  ⟨_, .step (.step (.step (.step (.done _)))), rfl, rfl⟩
+
+/-- With the folder above synced, a crash leaves in the new folder what the model of one folder
+says: every theorem above holds inside it. -/
+theorem storage_new_folder_synced_above (n : StNew α) :
+    stCrashNew (stSyncAbove n) = some (stCrash n.inner) := rfl
+
+/-- So a save into a new folder that has returned survives, once the folder above was synced. -/
+theorem storage_new_folder_saved_survives {a b : α} {s t : StDisk α} (h0 : StHolds a s)
+    (h : StDone s (stSave b) t) :
+    stReadNew (stCrashNew (stSyncAbove ⟨t, false⟩)) = some (.whole b) :=
+  storage_saved_survives h0 h
+
 /-! ## Leftover temporary files -/
 
 /-- A crash before the rename can leave the temporary file in the folder: here the system wrote
