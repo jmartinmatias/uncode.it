@@ -533,7 +533,9 @@ theorem retryFrom_stops_when_told (should : ε → Nat → Bool) (outs : Nat →
   | zero => simp [retryFrom, ho]
   | succ n => simp [retryFrom, ho, hs]
 
-/-- Work that always fails, with a caller that always retries: exactly `max` attempts. -/
+/-- Work that always fails, with a caller that always retries: starting at attempt `k` with `fuel`
+attempts left, the last attempt is number `k + fuel` (from attempt 0 with `max` left, that is
+`max`). -/
 theorem retryFrom_all_fail (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k : Nat)
     (h : ∀ j, ∃ e, outs j = .error e ∧ should e j = true) :
     (retryFrom should outs fuel k).2 = k + fuel := by
@@ -1221,8 +1223,9 @@ theorem filter_noting_nothing_is_filter {σ : Type u} (p : α → Bool) (s : σ)
   | nil => rfl
   | cons a rest ih => by_cases h : p a = true <;> simp [filterNoting, ih, h]
 
-/-- A test that remembers what it saw, "is this the first time?", keeps exactly the first of
-each: nothing is kept twice. Called twice per element it would keep nothing at all. -/
+/-- A test that remembers what it saw, "is this the first time?", never keeps an element that was
+already in its memory when it started. This is all that is proved here: that the output has no
+repeats, or keeps the first of each, is not stated. -/
 theorem filter_first_time_keeps_no_repeats [DecidableEq α] (seen : List α) (xs : List α) :
     ∀ x ∈ (filterNoting (fun (n : List α) a => (decide (a ∉ n), a :: n)) seen xs).1,
       x ∉ seen := by
@@ -1543,7 +1546,9 @@ def mergeDeep (a b : Nat → Option (Deep β)) : Nat → Option (Deep β) := fun
   | x, none => x
   | none, some y => some y
 
-/-- Nested records are merged, not overwritten: under a shared key, both records' fields survive. -/
+/-- Nested records are merged, not overwritten: under a shared key, the result is the flat merge of
+the two nested records, so the keys of both survive, and where both have a key the right one's
+value wins. -/
 theorem merge_deep_merges_nested (a b : Nat → Option (Deep β)) (k : Nat) (x y : Rec β)
     (ha : a k = some (.record x)) (hb : b k = some (.record y)) :
     mergeDeep a b k = some (.record (mergeFlat x y)) := by
@@ -1800,7 +1805,7 @@ def iterate (step : α → α) (done : α → Bool) : Nat → α → α × Bool 
     if done s then (s, true, 0)
     else ((iterate step done n (step s)).1, (iterate step done n (step s)).2.1, (iterate step done n (step s)).2.2 + 1)
 
-/-- It always ends, within the limit. -/
+/-- It never takes more steps than the limit. -/
 theorem iterate_steps_within_limit (step : α → α) (done : α → Bool) (limit : Nat) (s : α) :
     (iterate step done limit s).2.2 ≤ limit := by
   induction limit generalizing s with
@@ -2208,13 +2213,15 @@ theorem throttle_call_after_window_fires (trailing : Bool) (d t1 t2 : Nat) (a b 
     throttleRun true trailing d [TEv.call t1 a, TEv.call t2 b] = [(t1, a), (t2, b)] := by
   simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, h]
 
-/-- An interval of zero: every call fires. -/
+/-- An interval of zero, with `leading` on: three calls in time order all fire, each at its own
+time. -/
 theorem throttle_zero_interval_every_call_fires (trailing : Bool) (t1 t2 t3 : Nat) (a b c : α)
     (h12 : t1 ≤ t2) (h23 : t2 ≤ t3) :
     throttleRun true trailing 0 [TEv.call t1 a, TEv.call t2 b, TEv.call t3 c] = [(t1, a), (t2, b), (t3, c)] := by
   simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, h12, h23]
 
-/-- With `trailing`: of the calls inside the window, the last one fires, when the window ends. -/
+/-- With `leading` and `trailing` on: the first call fires at once and opens the window; of two
+more calls inside the window, only the last fires, when the window ends. -/
 theorem throttle_trailing_fires_last_at_window_end (d t1 t2 t3 : Nat) (a b c : α)
     (h2 : t2 < t1 + d) (h3 : t3 < t1 + d) :
     throttleRun true true d [TEv.call t1 a, TEv.call t2 b, TEv.call t3 c] = [(t1, a), (t1 + d, c)] := by
@@ -2313,7 +2320,8 @@ theorem tRun_spacing (leading trailing : Bool) (d : Nat) (s : DState α) (evs : 
       intro x hx y hy
       exact Nat.le_trans (he x hx).2 (ihb y hy)
 
-/-- The point of throttle: whatever happens, in whatever mode, two firings are never closer than `d`. -/
+/-- The point of throttle: for events given in time order, in whatever mode, two firings are never
+closer than `d`. -/
 theorem throttle_firings_at_least_an_interval_apart (leading trailing : Bool) (d : Nat)
     (evs : List (TEv α)) (h : tOrdered 0 evs) :
     (throttleRun leading trailing d evs).Pairwise (fun x y => x.1 + d ≤ y.1) :=

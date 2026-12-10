@@ -166,7 +166,8 @@ theorem philosopher_cascade_sound (sys : List PhPrim) (d t x : Nat) (h : x ∈ p
   obtain ⟨p, hp, hn, y, hy, hf⟩ := ph_layers_sound sys d [t] [t] x h
   exact ⟨p, hp, hn, y, hy, by simpa [phCascade] using hf⟩
 
-/-- With a depth of 1 or more, every primitive that depends on the target is affected. -/
+/-- With a depth of 1 or more, every primitive other than the target itself that depends on the
+target is affected. -/
 theorem philosopher_cascade_direct (sys : List PhPrim) (d t : Nat) (hd : 0 < d) (p : PhPrim)
     (hp : p ∈ sys) (ht : t ∈ p.deps) (hn : p.name ≠ t) : p.name ∈ phCascade sys d t := by
   obtain ⟨d, rfl⟩ : ∃ k, d = k + 1 := ⟨d - 1, by omega⟩
@@ -539,7 +540,7 @@ theorem ph_foldl_max_mem : ∀ (xs : List Nat) (m : Nat), xs.foldl max m = m ∨
 theorem philosopher_worst_is_upper (xs : List Nat) (x : Nat) (h : x ∈ xs) : x ≤ phWorst xs :=
   ((ph_foldl_max_le xs 0 (phWorst xs)).1 (Nat.le_refl _)).2 x h
 
-/-- A proposal's impact is the impact of one of its changes. -/
+/-- A proposal with at least one change has the impact of one of its changes. -/
 theorem philosopher_worst_is_one (xs : List Nat) (h : xs ≠ []) : phWorst xs ∈ xs := by
   rcases ph_foldl_max_mem xs 0 with h0 | h0
   · cases xs with
@@ -986,9 +987,10 @@ theorem synthesizer_carried_exact (m : List SyPair) (rb : List SyRel) (r : SyRel
       simp only [hs, ht] at h
       exact ⟨x, y, sy_find_a m _ _ hs, sy_find_a m _ _ ht, by simpa using h⟩
 
-/-- An exact mapping is an isomorphism: every primitive of each domain is mapped, every
-relationship of the first is carried onto one of the second, and every relationship of the second
-comes from one of the first. -/
+/-- An exact mapping covers both domains and carries structure both ways: every primitive of each
+domain is mapped, every relationship of the first is carried onto one of the second, and every
+relationship of the second comes from one of the first. That the pairing is one to one, which an
+isomorphism also needs, is not stated here. -/
 theorem synthesizer_exact_is_isomorphism (m : List SyPair) (A B : SyDom) (h : syExact m A B = true) :
     (∀ p ∈ A.prims, ∃ q ∈ m, q.a = p.name) ∧ (∀ p ∈ B.prims, ∃ q ∈ m, q.b = p.name) ∧
     (∀ r ∈ A.rels, ∃ x y, (∃ q ∈ m, q.a = r.src ∧ q.b = x) ∧ (∃ q ∈ m, q.a = r.tgt ∧ q.b = y) ∧
@@ -1057,8 +1059,8 @@ theorem synthesizer_kind_by_score (da db : Nat) (p : SyPair) :
   · simp [syOfPair, h1, show ¬ 500 ≤ p.sim by omega]
   · simp [syOfPair, show ¬ 500 ≤ p.sim by omega, show ¬ 200 < p.sim by omega]
 
-/-- The scores of an abstraction made from a pair are between 0 and 1000 thousandths, and its
-novelty is at least 500. -/
+/-- The scores of an abstraction made from a pair whose similarity is at most 1000 are between 0
+and 1000 thousandths, and its novelty is at least 500. -/
 theorem synthesizer_scores_in_range (da db : Nat) (p : SyPair) (hp : p.sim ≤ 1000) (q : SyAbs)
     (hq : q ∈ syOfPair da db p) :
     500 ≤ q.novelty ∧ q.novelty ≤ 1000 ∧ q.utility ≤ 1000 ∧ q.feasibility ≤ 1000 := by
@@ -1172,7 +1174,7 @@ theorem synthesizer_snapshots_are_newest {α : Type} (cap : Nat) (xs : List α) 
     ∃ old, old ++ syRetain cap xs x = xs ++ [x] :=
   ⟨_, List.take_append_drop _ _⟩
 
-/-- The new snapshot is kept, and is the last. -/
+/-- With room for at least one snapshot, the new snapshot is kept, and is the last. -/
 theorem synthesizer_newest_snapshot_kept {α : Type} (cap : Nat) (xs : List α) (x : α) (h : 0 < cap) :
     (syRetain cap xs x).getLast? = some x := by
   simp only [syRetain, List.getLast?_drop, List.length_append, List.length_cons, List.length_nil]
@@ -1561,7 +1563,7 @@ theorem transcender_layers_hold_concepts (deps : Nat → List Nat) (cs l : List 
     (h : l ∈ trLayers deps cs) (hc : c ∈ l) : c ∈ cs :=
   tr_rounds_sub deps _ _ _ l h c hc
 
-/-- No concept is in two layers, or twice in one. -/
+/-- When the concepts have no repeats, no concept is in two layers, or twice in one. -/
 theorem transcender_layered_once (deps : Nat → List Nat) (cs : List Nat) (h : cs.Nodup) :
     (trLayers deps cs).flatten.Nodup :=
   tr_rounds_nodup deps _ _ _ h
@@ -1571,7 +1573,7 @@ theorem transcender_layered_or_not (deps : Nat → List Nat) (cs : List Nat) (c 
     c ∈ trUnlayered deps cs ↔ trLayered deps cs c = false := by
   simp [trUnlayered, hc]
 
-/-- A concept with no layer builds on a concept with no layer: it is held back by something, never
+/-- A concept with no layer builds on something with no layer: it is held back by something, never
 left out for nothing. -/
 theorem transcender_unlayered_is_stuck (deps : Nat → List Nat) (cs : List Nat) (c : Nat)
     (h : c ∈ trUnlayered deps cs) : ∃ d ∈ deps c, trLayered deps cs d = false := by
@@ -1927,7 +1929,7 @@ theorem tr_found_sub (sn sd : Nat) (prims : List TrPrim) : ∀ cs : List (Nat ×
       rw [(tr_one_some sn sd prims c m h).1]
       exact ih.cons_cons _
 
-/-- No concept gets two mappings. -/
+/-- When the concept ids are distinct, no concept gets two mappings. -/
 theorem transcender_one_mapping_per_concept (sn sd : Nat) (prims : List TrPrim)
     (cs : List (Nat × List Nat)) (h : (cs.map (·.1)).Nodup) :
     ((trMappings sn sd prims cs).map (·.concept)).Nodup := by

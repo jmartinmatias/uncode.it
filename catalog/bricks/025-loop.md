@@ -35,7 +35,7 @@ No other brick imports it.
 
 9 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
-- `iterate_steps_within_limit`: It always ends, within the limit.
+- `iterate_steps_within_limit`: It never takes more steps than the limit.
 - `iterate_result_is_the_step_repeated`: The final state is the starting state with the step applied exactly that many times.
 - `iterate_flag_is_honest`: The flag says exactly whether the condition holds for the final state.
 - `iterate_gave_up_only_at_the_limit`: If it did not finish, it used every step it was allowed: it was the limit that stopped it.

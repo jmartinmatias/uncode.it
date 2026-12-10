@@ -30,12 +30,12 @@ A change here reaches 22 bricks in all. Beyond the ones above, through them: [ag
 - `emitter_emit_only_removes`: Emitting never adds a listener and never reorders them.
 - `emitter_unsubscribed_is_gone`: After unsubscribing, that listener is gone.
 - `emitter_unsubscribed_is_never_called`: Once unsubscribed, a listener is never called again, whatever is emitted and however often.
-- `emitter_unsubscribe_touches_no_one_else`: Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more.
+- `emitter_unsubscribe_touches_no_one_else`: Unsubscribing changes nothing for an event the removed listeners did not listen to: the same listeners are called, in the same order.
 - `emitter_cleared_calls_nobody`: With no listeners, nothing is ever called.
-- `emitter_listener_count`: How many are called is how many listen to that event; subscribing adds one.
+- `emitter_listener_count`: Subscribing a listener adds exactly one call to its own event.
 - `emitter_wildcard_hears_every_event`: A listener of every event is told about each event, whatever its name.
 - `emitter_nobody_is_called_twice`: Nobody is called twice for one event: a listener of every event is told once, not once as a listener of that event and once more as a listener of all.
-- `emitter_wildcard_comes_after`: The listeners of the event are called first, in order, then the listeners of every event.
+- `emitter_wildcard_comes_after`: A listener of every event, added last, is called last: after the listeners already there, in their order.
 - `emitter_without_wildcards`: With no listener of every event, emit calls exactly the listeners of that event.
 
 ## How the code is held to the rules

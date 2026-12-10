@@ -27,8 +27,8 @@ A change here reaches 7 bricks in all. Beyond the ones above, through them: [gat
 
 2 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
-- `hash_deterministic`: A hash is a function of the value and nothing else (no clock, no randomness, no address), so asking twice gives the same answer.
-- `hash_respects_equals`: Equal values have equal hashes, for any hash that is a function of the value: 1 and 1.0, NaN and NaN, and an object with its keys in another order hash alike.
+- `hash_deterministic`: Asking a hash twice for the same value gives the same answer.
+- `hash_respects_equals`: Deep-equal values have equal hashes, for any hash that is a function of the value.
 
 ## How the code is held to the rules
 

@@ -227,7 +227,8 @@ theorem fa_tries_spec (c : FaCfg) (p : Nat) : ∀ (k n : Nat) (st : FaSt),
         | zero => simpa using hg
         | succ j => have := e2 j (by omega); rw [show st.calls p + 1 + j = st.calls p + (j + 1) by omega] at this; exact this
 
-/-- A build tries at most `maxRetries + 1` times, touches no other brick, and ends locked or failed;
+/-- A build tries at most `maxRetries + 1` times, leaves the state of every other brick as it was,
+and ends locked or failed;
 it fails only when every try was used and none reached the lock threshold. -/
 theorem factory_build_bounded (c : FaCfg) (st : FaSt) (p : Nat) (h : st.state p ≠ .locked) :
     (faBuild c st p).calls p ≤ st.calls p + (c.retries + 1) ∧
@@ -395,8 +396,8 @@ theorem evolver_same_is_tie (thr : Nat) (rs : List EvRes) : evWinner thr rs rs =
     have : ¬ ((0 : Int) < -((thr : Int) * ((rs.length : Int) * rs.length))) := by omega
     simp [*]
 
-/-- A regression is a brick whose variant score is below its control score by more than the
-threshold. -/
+/-- Every brick reported as a regression has a variant score below its control score by more than
+the threshold. -/
 theorem evolver_regression_is_a_drop (thr : Nat) (c v : List EvRes) (b : Nat) (hb : b ∈ evRegressions thr c v) :
     ∃ r ∈ c, ∃ w, v.find? (·.brick == r.brick) = some w ∧ r.brick = b ∧ (evScore r : Int) - evScore w > thr := by
   unfold evRegressions at hb

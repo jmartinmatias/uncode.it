@@ -40,10 +40,10 @@ Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](0
 
 - `dp_stages_in_order`: The stages run in order: running a row of stages after another is running the two rows.
 - `dp_stopped_is_final`: A stopped run looks at nothing more.
-- `dp_every_record_counted`: Every record is accounted for: until the run stops, each one is processed, failed or skipped, exactly one of the three.
+- `dp_every_record_counted`: Every record is accounted for: until the run stops, each one adds exactly one to the total.
 - `dp_skip_counts_all`: Under `skip` and `dead` the run never stops, so every record is counted.
 - `dp_stop_fails_once`: Under `stop` a run fails at most once: the first failure ends it.
-- `dp_dead_letter_is_the_failures`: The dead letter holds exactly the failed records: under `dead` one entry per failure, under the other policies none.
+- `dp_dead_letter_is_the_failures`: The dead letter counts the failures: under `dead` it has one entry per failure, under the other policies none.
 - `dp_no_record_twice`: With deduplication no record goes in twice: the records that went in have no repeat.
 - `dp_loaded_came_through`: A loaded value came out of the stages from one of the records, and its load did not fail.
 - `dp_dropped_not_loaded`: A record a stage drops is not loaded, and nothing is counted as failed for it.

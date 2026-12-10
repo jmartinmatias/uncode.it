@@ -30,7 +30,7 @@ No other brick imports it.
 - `iterator_take_after_drop`: Take after drop (law 4): skip `n`, then the next `m`.
 - `iterator_law_filter_and_map_do_not_swap`: Law 1 as the spec states it is false: filtering after a map is not mapping after a filter.
 - `iterator_filter_after_map`: The law that does hold: filtering after a map is mapping after a filter that tests the mapped value.
-- `iterator_filter_and_map_swap_when_test_ignores_map`: So the two orders agree exactly when the test cannot tell a value from its mapped value.
+- `iterator_filter_and_map_swap_when_test_ignores_map`: So the two orders agree when the test cannot tell a value from its mapped value.
 - `iterator_toList_is_a_fold`: `toList` is a fold that appends each element: fold sees every element once, in order.
 
 ## How the code is held to the rules

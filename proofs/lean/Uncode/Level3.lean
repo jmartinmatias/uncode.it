@@ -183,8 +183,8 @@ theorem gate_run_keeps_backed (r r' : Req A) (es : List (Ev A)) (hb : Backed r) 
       exact ⟨hb', k1.trans h1, k2.trans h2, k3.trans h3, k4.trans h4⟩
 
 /-- The point of the gate. Whatever events arrive, in whatever order: if a request under a rule
-that needs `need` approvals ends up done, then at least `need` different people approved it, none
-of them the requester, each of them permitted to approve. -/
+that needs `need` approvals has gone past approval (started, done or failed), then at least `need`
+different people approved it, none of them the requester, each of them permitted to approve. -/
 theorem gate_past_needs_approval (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (r : Req A)
     (h : run (openReq who true need may) es = some r) (hd : Past r.status) :
     r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true := by
@@ -213,7 +213,9 @@ theorem gate_start_needs_approval (who : A) (need : Nat) (may : A → Bool) (es 
     r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true :=
   gate_past_needs_approval who need may es r h (Or.inl hd)
 
-/-- With "two approvers": a done request was approved by two different people other than the requester. -/
+/-- With "two approvers": when a request is done, there are two different people other than the
+requester who are permitted to approve. That they are the ones who approved is not stated here;
+`gate_past_needs_approval` says it. -/
 theorem gate_two_approvers (who : A) (may : A → Bool) (es : List (Ev A)) (r : Req A)
     (h : run (openReq who true 2 may) es = some r) (hd : r.status = .done) :
     ∃ a b, a ≠ b ∧ a ≠ who ∧ b ≠ who ∧ may a = true ∧ may b = true := by
@@ -234,7 +236,7 @@ theorem gate_no_self_approval (r : Req A) : step r (.approve r.who) = none := by
 theorem gate_no_double_approval (r : Req A) (a : A) (h : a ∈ r.approvedBy) : step r (.approve a) = none := by
   simp [step, h]
 
-/-- A waiting request cannot run. -/
+/-- A waiting request cannot be marked done. -/
 theorem gate_waiting_cannot_run (r : Req A) (a : A) (h : r.status = .waiting) : step r (.done a) = none := by
   simp [step, h]
 
@@ -335,7 +337,7 @@ theorem gate_starts_at_most_once (r r' : Req A) (es : List (Ev A)) (h : run r es
       | done a => simpa [starts, List.filter, isStart] using ih r1 h
       | fail a => simpa [starts, List.filter, isStart] using ih r1 h
 
-/-- A rule that needs no approval: the requester, and only the requester, can run it at once. -/
+/-- A rule that needs no approval: the requester can run it at once. -/
 theorem gate_free_rule_runs (who : A) (need : Nat) (may : A → Bool) :
     (step (openReq who false need may) (.done who)).map (·.status) = some .done := by
   simp [step, openReq]
@@ -603,7 +605,7 @@ the event names. -/
 def WellSigned (keyOf : A → K) (verify : K → Ev A → S → Bool) (log : List (Ev A × S)) : Prop :=
   ∀ es ∈ log, verify (keyOf es.1.actor) es.1 es.2 = true
 
-/-- Every approver of a done action really signed their approval. With signatures on the log,
+/-- Every approver of a request the log was accepted for really signed their approval. With signatures on the log,
 "Ana approved" is no longer only a name in a record: it is Ana's own signature on that approval,
 given that nobody can forge one (`hsound`). -/
 theorem gate_every_approver_signed (keyOf : A → K) (verify : K → Ev A → S → Bool)
@@ -1557,7 +1559,7 @@ theorem worker_restarts_after_stop (limit : Nat) (w : Worker) (h : w.status = .s
   simp [wStep, h]
 
 /-- Kill is for good: nothing is left running or waiting, and afterwards no event starts the
-worker again, runs a task or changes what it completed. Tasks submitted later are turned away. -/
+worker again, runs a task or changes what it completed or failed. -/
 theorem worker_killed_is_final (limit : Nat) (w : Worker) (evs : List WEvent) :
     let k := wStep limit w .kill
     k.status = .killed ∧ k.active = 0 ∧ k.queue = [] ∧

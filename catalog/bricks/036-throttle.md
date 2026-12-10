@@ -31,12 +31,12 @@ No other brick imports it.
 - `throttle_first_call_fires_at_once`: The first call fires at once.
 - `throttle_call_in_window_ignored`: A call inside the window is ignored (without `trailing`).
 - `throttle_call_after_window_fires`: A call after the window fires at once, like a first call.
-- `throttle_zero_interval_every_call_fires`: An interval of zero: every call fires.
-- `throttle_trailing_fires_last_at_window_end`: With `trailing`: of the calls inside the window, the last one fires, when the window ends.
+- `throttle_zero_interval_every_call_fires`: An interval of zero, with `leading` on: three calls in time order all fire, each at its own time.
+- `throttle_trailing_fires_last_at_window_end`: With `leading` and `trailing` on: the first call fires at once and opens the window; of two more calls inside the window, only the last fires, when the window ends.
 - `throttle_cancel_drops_the_waiting_call`: Cancel drops the waiting call: nothing fires when the window ends.
 - `throttle_cancel_keeps_the_window`: Cancel does not reopen the gate: a call still inside the window stays ignored.
 - `throttle_trailing_only`: Leading off, trailing on: the first call does not fire at once; the last of the window fires at its end.
-- `throttle_firings_at_least_an_interval_apart`: The point of throttle: whatever happens, in whatever mode, two firings are never closer than `d`.
+- `throttle_firings_at_least_an_interval_apart`: The point of throttle: for events given in time order, in whatever mode, two firings are never closer than `d`.
 - `throttle_never_fires_more_than_called`: It never fires more often than it was called.
 - `throttle_fires_only_what_was_called`: It never invents an argument: whatever it fires with was handed to it in some call.
 

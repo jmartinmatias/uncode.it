@@ -95,10 +95,13 @@ theorem beta_example : apply (fun x => x + 1) 5 = 6 := rfl
 /-- Eta conversion: wrapping a function in a lambda changes nothing. -/
 theorem eta (f : α → β) : (fun x => f x) = f := rfl
 theorem eta_identity : (fun x => identity x) = (identity : α → α) := rfl
-/-- Confluence, as the law states it: compose then apply always gives g(f(x)). In Lean every
-    term has one value, so the order of evaluation cannot change it. -/
+/-- The law the spec calls confluence, in the form it states it: compose then apply gives
+    g(f(x)), here by definition. Confluence in general (every order of evaluation reaching one
+    result) is not proved; in Lean every term has one value. -/
 theorem compose_then_apply (f : α → β) (g : β → γ) (x : α) : apply (compose f g) x = g (f x) := rfl
-/-- Curry-Howard, as the law states it (currying and partial application keep the meaning). -/
+/-- Currying keeps the meaning: the curried function, given `a` then `b`, gives what `f` gives on
+    the pair. The spec names this law after Curry-Howard; what is proved is currying, not the
+    correspondence between proofs and programs. -/
 theorem curry_keeps_meaning (f : α × β → γ) (a : α) (b : β) : curry f a b = f (a, b) := rfl
 theorem partial_keeps_meaning (f : α → β → γ) (a : α) (b : β) : «partial» f a b = f a b := rfl
 theorem identity_is_its_own_fixed_point : identity (identity : α → α) = identity := rfl
@@ -108,8 +111,7 @@ theorem not_every_function_has_a_fixed_point : ¬ (∀ f : Bool → Bool, ∃ x,
   intro h
   obtain ⟨x, hx⟩ := h (fun b => !b)
   cases x <;> simp at hx
-/-- What does hold: every function that is identity on some point has that point as a fixed point,
-    and every constant function has a fixed point (its value). -/
+/-- What does hold: every constant function has a fixed point, its value. -/
 theorem constant_has_a_fixed_point (c : α) : ∃ x, constant c x = x := ⟨c, rfl⟩
 
 /-! ## Set theory, on level 1's filter, map, reduce, merge -/

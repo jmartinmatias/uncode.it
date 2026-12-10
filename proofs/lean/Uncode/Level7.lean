@@ -399,8 +399,8 @@ theorem registry_published_is_in (colon : Nat → Bool) (cat : List RgEntry) (e 
     ∃ x ∈ rgPublish colon cat e, x.name = e.name ∧ x.lang = e.lang ∧ x.deprecated = false :=
   ⟨_, rg_publish_valid colon cat e h, rfl, rfl, rfl⟩
 
-/-- `deprecate` is true exactly when an entry of that name was there; after it no entry of that
-name is found, resolved or a dependent. -/
+/-- `deprecate` is true exactly when an entry of that name was there; after it every entry of that
+name is marked deprecated. -/
 theorem registry_deprecate (cat : List RgEntry) (n : Nat) :
     ((rgDeprecate cat n).2 = true ↔ ∃ e ∈ cat, e.name = n) ∧
     (∀ e ∈ (rgDeprecate cat n).1, e.name = n → e.deprecated = true) := by
@@ -537,7 +537,7 @@ theorem fd_best_attained (s : Nat) (r : FdReq) : ∀ (pool : List FdFac) (m : In
           rw [← h, hs]; exact (Int.max_eq_right (Int.le_of_lt (Int.lt_of_not_ge hle))).symm
 
 /-- A request goes nowhere exactly when no factory is eligible: none is online and speaks the
-language. A factory that is eligible is never left out, whatever its load. -/
+language. So load alone never leaves a request unrouted: one eligible factory is enough. -/
 theorem federation_route_none_iff (s : Nat) (r : FdReq) (pool : List FdFac) :
     fdSelect s r pool = none ↔ ∀ f ∈ pool, f.health = 2 ∨ r.lang ∉ f.langs := by
   constructor

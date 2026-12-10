@@ -63,7 +63,7 @@ No other brick imports it.
 - `philosopher_cascade_depth_bounded`: A cascade takes no more steps than the depth it is given.
 - `philosopher_cascade_without_target`: The primitive that is removed is not among those its removal affects.
 - `philosopher_cascade_sound`: Everything a removal affects is a primitive of the system that depends on the target or on something else the removal affects.
-- `philosopher_cascade_direct`: With a depth of 1 or more, every primitive that depends on the target is affected.
+- `philosopher_cascade_direct`: With a depth of 1 or more, every primitive other than the target itself that depends on the target is affected.
 - `philosopher_cascade_complete`: When the cascade ended before the depth ran out, nothing is missed: every primitive that depends on the target or on an affected primitive is the target or is affected.
 - `philosopher_leaf_removal`: Removing a primitive nothing else depends on affects nothing.
 - `philosopher_impact_none_iff`: The impact is none exactly when nothing is affected.
@@ -85,7 +85,7 @@ No other brick imports it.
 - `philosopher_foundation_weight`: A question about what rests on a primitive weighs as many primitives as its removal affects.
 - `philosopher_necessity_exact`: A primitive is asked whether it is necessary exactly when it is not marked essential and no other primitive depends on it.
 - `philosopher_worst_is_upper`: A proposal's impact is no lower than the impact of any of its changes.
-- `philosopher_worst_is_one`: A proposal's impact is the impact of one of its changes.
+- `philosopher_worst_is_one`: A proposal with at least one change has the impact of one of its changes.
 - `philosopher_proceed_iff`: A proposal is recommended to proceed exactly when every change has an impact of none or low.
 - `philosopher_reject_iff`: A proposal is recommended to be rejected exactly when some change has a high or critical impact.
 - `philosopher_more_changes_never_better`: Adding changes to a proposal never lowers its impact.

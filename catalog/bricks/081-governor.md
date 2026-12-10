@@ -22,7 +22,7 @@ No other brick imports it.
 - `governor_cascade_exact`: A primitive is in the cascade exactly when it is not the changed one and a path of at most `depth` steps reaches it; its distance is the fewest steps of any such path.
 - `governor_root_not_affected`: The changed primitive is never in its own cascade, even when the graph loops back to it.
 - `governor_cascade_monotone`: A deeper look never loses what a shallower one found, and finds it at the same distance.
-- `governor_inactive_for_good`: A rule that is deprecated or superseded is there for good, exactly as it is: nothing done afterwards makes it active again, or changes it at all.
+- `governor_inactive_for_good`: A rule that is deprecated or superseded is there for good, exactly as it is: whatever is done afterwards, the same rule, unchanged, is still among the rules.
 - `governor_audit_exact`: An audit finds a rule with a primitive exactly when the primitive is one it was given and an active rule with that id fails on it.
 - `governor_audit_counts`: In an audit every active rule is checked on every primitive: the checks that passed and the findings together are the primitives times the active rules.
 - `governor_ids_in_order`: Whatever a new governor is asked, the ids of its rules are 1, 2, 3 and so on in the order the rules were made: no two rules share an id.

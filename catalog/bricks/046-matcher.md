@@ -27,7 +27,7 @@ No other brick imports it.
 - `matcher_later_cases_change_nothing_decided`: Adding cases at the end never changes an answer already given: later cases only catch what earlier ones let through.
 - `matcher_default_only_when_nothing_fits`: The default is used only when nothing fits: if some case fits, the default does not matter.
 - `matcher_shadowed_case_never_decides`: A case that fits nothing an earlier case does not already catch never decides: it can be taken out and no answer changes.
-- `matcher_stops_testing_at_the_first_fit`: Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases.
+- `matcher_stops_testing_at_the_first_fit`: Short-circuit: never more tests are looked at than there are cases.
 - `matcher_shape_needs_the_same_length`: A list shape fits only a list of its own length.
 - `matcher_shape_fits_iff_every_part_fits`: A list shape fits exactly when every part fits its own position, and the lengths agree.
 - `matcher_shape_of_values_is_that_list`: A shape made of value patterns fits exactly that list: taking a value apart and naming each part is naming the value.

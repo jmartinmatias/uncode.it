@@ -29,12 +29,12 @@ No other brick imports it.
 - `specEq_is_identity`: The spec's equality is exactly "is the same number".
 - `deepEq_iff_eq`: deepEquals is exactly "the same data": nothing more is equal, nothing less.
 - `deepEq_agrees_with_equals`: On single values deepEquals is equals: the two must never disagree.
-- `deepEq_extra_key`: An object with an extra key is not equal, whichever side it is on.
-- `hash_deterministic`: A hash is a function of the value and nothing else (no clock, no randomness, no address), so asking twice gives the same answer.
-- `hash_respects_equals`: Equal values have equal hashes, for any hash that is a function of the value: 1 and 1.0, NaN and NaN, and an object with its keys in another order hash alike.
-- `cmpInt_consistent`: On ordinary numbers, ordering is consistent and transitive.
+- `deepEq_extra_key`: A value with one more key in front is not deep-equal to the value without it.
+- `hash_deterministic`: Asking a hash twice for the same value gives the same answer.
+- `hash_respects_equals`: Deep-equal values have equal hashes, for any hash that is a function of the value.
+- `cmpInt_consistent`: On ordinary numbers, ordering is consistent: a is below b exactly when b is above a.
 - `spec_compare_inconsistent_with_nan`: THE GAP: read literally, the spec breaks its own consistency rule once NaN is in play.
-- `the_two_fixes_disagree`: Both fixes are sound, and they disagree: so the spec has to choose one.
+- `the_two_fixes_disagree`: The two fixes disagree on NaN against 0, so the spec has to choose one.
 
 ## How the code is held to the rules
 

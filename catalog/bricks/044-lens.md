@@ -31,7 +31,7 @@ A change here reaches 13 bricks in all. Beyond the ones above, through them: [au
 - `lens_field_is_lawful`: A field lens is well-behaved.
 - `lens_field_leaves_the_others`: Setting one field leaves every other field as it was.
 - `lens_position_inside_the_list`: Inside the list, a position lens gives back what was set, keeps the length and leaves every other position as it was.
-- `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there, and no choice of `set` that keeps the list a list can mend it.
+- `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there.
 - `lens_scenario_custom_lens_breaks_a_law`: The custom lens in the scenarios (read the number of items, write a separate count) is not well-behaved: what is set does not read back.
 
 ## How the code is held to the rules

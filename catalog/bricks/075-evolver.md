@@ -63,7 +63,7 @@ No other brick imports it.
 
 - `evolver_winner_needs_the_threshold`: The variant wins only by more than the threshold, and the control likewise: they never both win, and a gap within the threshold is a tie.
 - `evolver_same_is_tie`: With the same results on both sides, the experiment is a tie.
-- `evolver_regression_is_a_drop`: A regression is a brick whose variant score is below its control score by more than the threshold.
+- `evolver_regression_is_a_drop`: Every brick reported as a regression has a variant score below its control score by more than the threshold.
 - `evolver_apply_needs_the_last_win`: A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.
 
 ## How the code is held to the rules

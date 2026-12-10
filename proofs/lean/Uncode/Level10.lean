@@ -287,7 +287,8 @@ theorem mirror_trace_keeps (ds : List MiDec) (o : Nat) (alts : List Nat) (chain 
     ds <+: miTrace ds o alts chain ∧ (miTrace ds o alts chain).length = ds.length + 1 := by
   simp [miTrace]
 
-/-- The decisions are numbered 1, 2, 3 in the order traced, so no two share a number. -/
+/-- If the decisions so far are numbered 1 to n, tracing one more numbers it n + 1: the numbers
+stay 1, 2, 3 in the order traced, so no two share a number. -/
 theorem mirror_trace_numbered (ds : List MiDec) (o : Nat) (alts : List Nat) (chain : List MiStep)
     (h : ds.map (·.id) = List.range' 1 ds.length) :
     (miTrace ds o alts chain).map (·.id) = List.range' 1 (ds.length + 1) ∧
@@ -930,8 +931,8 @@ theorem empathy_navigation_preference_once (xs : List EmInt) : ((emNavPrefs xs).
   rw [h]
   exact (em_dedup_nodup _).sublist List.filter_sublist
 
-/-- A destination is counted no more often than there are navigations: the confidence of a
-navigation preference is at most 1. -/
+/-- A destination is counted no more often than there are navigations, so a confidence taken as
+that count over the number of navigations is at most 1. -/
 theorem empathy_navigation_confidence_bounded (xs : List EmInt) (d k : Nat) (h : (d, k) ∈ emNavPrefs xs) :
     k ≤ (emDests xs).length := by
   rw [((empathy_navigation_preference_exact xs d k).1 h).1]
@@ -1419,7 +1420,7 @@ theorem empathy_profiles_ranked (depth th : Nat) (obs : List (Nat × EmInt)) :
       (fun a b => emLast (emOf depth obs a) ≥ emLast (emOf depth obs b)) :=
   em_sort_sorted _ _
 
-/-- A user never observed has nothing kept, and with a threshold of at least one, no profile. -/
+/-- A user never observed has nothing kept and no profile, whatever the threshold. -/
 theorem empathy_unseen_has_no_profile (depth th : Nat) (obs : List (Nat × EmInt)) (u : Nat)
     (h : u ∉ obs.map (·.1)) : emOf depth obs u = [] ∧ u ∉ emProfiles depth th obs := by
   refine ⟨?_, fun hp => h ((empathy_profiles_exact depth th obs u).1 hp).1⟩
@@ -1599,7 +1600,8 @@ theorem narrative_chapters_keep_every_event (min : Nat) (evs : List NaEvent) :
     (naChapters min evs).flatten = naByTime evs := by
   simp [naChapters, na_split_flatten]
 
-/-- Every event chronicled is in the chapters as often as it was given: once. -/
+/-- Every event chronicled is in the chapters as often as it was given: the chapters, read in
+order, are the events rearranged. -/
 theorem narrative_chapters_hold_the_events (min : Nat) (evs : List NaEvent) :
     (naChapters min evs).flatten.Perm evs := by
   rw [narrative_chapters_keep_every_event]

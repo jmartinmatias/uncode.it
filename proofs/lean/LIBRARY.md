@@ -117,10 +117,10 @@ Theorems:
 - `alpha`: Alpha equivalence: the name of the variable does not matter.
 - `beta`: Beta reduction: applying a function substitutes its argument.
 - `eta`: Eta conversion: wrapping a function in a lambda changes nothing.
-- `compose_then_apply`: Confluence, as the law states it: compose then apply always gives g(f(x)).
-- `curry_keeps_meaning`: Curry-Howard, as the law states it (currying and partial application keep the meaning).
+- `compose_then_apply`: The law the spec calls confluence, in the form it states it: compose then apply gives g(f(x)), here by definition.
+- `curry_keeps_meaning`: Currying keeps the meaning: the curried function, given `a` then `b`, gives what `f` gives on the pair.
 - `not_every_function_has_a_fixed_point`: The law as written is FALSE: not every function has a fixed point.
-- `constant_has_a_fixed_point`: What does hold: every function that is identity on some point has that point as a fixed point, and every constant function has a fixed point (its value).
+- `constant_has_a_fixed_point`: What does hold: every constant function has a fixed point, its value.
 - Without a sentence (the name says it, or it is a helper step): `beta_example`, `eta_identity`, `partial_keeps_meaning`, `identity_is_its_own_fixed_point`
 
 ### Set theory, on level 1's filter, map, reduce, merge
@@ -239,7 +239,7 @@ Theorems:
 Theorems:
 
 - `storage_seen_then_sync_dir_kept`: What a reader sees at the name is on disk once the reader has synced the folder, when the file there is whole on disk.
-- `storage_drop_after_sync_dir_survives`: A request that is dropped only after a sync of the folder that succeeded is not lost: after a save whose own sync of the folder failed, a reader that syncs the folder and then drops its copy leaves a disk where a crash finds the new content.
+- `storage_drop_after_sync_dir_survives`: After a save whose own sync of the folder failed, syncing the folder makes the new content survive a crash: a crash then reads `b`.
 
 ### A folder made a moment ago (8 Dec 2026)
 
@@ -317,10 +317,10 @@ Definitions:
 Theorems:
 
 - `S_is_converge_with_identity`: S is converge with identity as its first branch.
-- `converge_pair_fork`: converge into a pair runs two functions side by side on one input.
+- `converge_pair_fork`: converge into a pair applies two functions to one input and pairs the results.
 - `converge_compose`: converge after compose: preparing the input first is the same as preparing it in each branch.
 - `SKK_is_identity`: S, K and nothing else rebuild identity: S K K = I, for any second branch.
-- `SK_builds_compose`: With K and S, constant and converge are a complete base: S (K f) g = f ∘ g (composition).
+- `SK_builds_compose`: With K and S (constant and converge), composition can be built: S (K f) g = f ∘ g.
 - Without a sentence (the name says it, or it is a helper step): `converge_applies_both`
 
 ### apply
@@ -462,12 +462,12 @@ Theorems:
 - `specEq_is_identity`: The spec's equality is exactly "is the same number".
 - `deepEq_iff_eq`: deepEquals is exactly "the same data": nothing more is equal, nothing less.
 - `deepEq_agrees_with_equals`: On single values deepEquals is equals: the two must never disagree.
-- `deepEq_extra_key`: An object with an extra key is not equal, whichever side it is on.
-- `hash_deterministic`: A hash is a function of the value and nothing else (no clock, no randomness, no address), so asking twice gives the same answer.
-- `hash_respects_equals`: Equal values have equal hashes, for any hash that is a function of the value: 1 and 1.0, NaN and NaN, and an object with its keys in another order hash alike.
-- `cmpInt_consistent`: On ordinary numbers, ordering is consistent and transitive.
+- `deepEq_extra_key`: A value with one more key in front is not deep-equal to the value without it.
+- `hash_deterministic`: Asking a hash twice for the same value gives the same answer.
+- `hash_respects_equals`: Deep-equal values have equal hashes, for any hash that is a function of the value.
+- `cmpInt_consistent`: On ordinary numbers, ordering is consistent: a is below b exactly when b is above a.
 - `spec_compare_inconsistent_with_nan`: THE GAP: read literally, the spec breaks its own consistency rule once NaN is in play.
-- `the_two_fixes_disagree`: Both fixes are sound, and they disagree: so the spec has to choose one.
+- `the_two_fixes_disagree`: The two fixes disagree on NaN against 0, so the spec has to choose one.
 - Without a sentence (the name says it, or it is a helper step): `ieee_nan_not_equal_to_itself`, `specEq_reflexive`, `specEq_symmetric`, `specEq_transitive`, `deepEq_reflexive`, `deepEq_symmetric`, `deepEq_transitive`, `deepEq_nan_inside_a_list`, `deepEq_null_is_not_undefined`, `deepEq_list_is_not_object`, `cmpInt_neg`, `cmpInt_pos`, `cmpInt_zero`, `cmpInt_transitive`, `compareLiteral_on_numbers`, `ieee_compare_disagrees_with_equals`, `ieee_compare_inconsistent_with_nan`, `nanLast_consistent`, `nanLast_agrees_with_equals`, `nanLast_transitive`, `nanFirst_consistent`, `nanFirst_agrees_with_equals`, `nanFirst_transitive`, `compare_consistent`, `compare_transitive`, `compare_agrees_with_equals`, `compare_nan_last`
 
 ### compareBy and reverseCompare
@@ -645,7 +645,7 @@ Theorems:
 - `retry_limit_one`: A limit of one, or of zero, is the work itself, run once.
 - `retryFrom_error_reason`: When an error comes out, it is for one of two reasons only: the attempts ran out, or the caller said not to try again.
 - `retryFrom_stops_when_told`: When the caller says "do not retry" on attempt `k`, that is the last attempt: no wait, no more.
-- `retryFrom_all_fail`: Work that always fails, with a caller that always retries: exactly `max` attempts.
+- `retryFrom_all_fail`: Work that always fails, with a caller that always retries: starting at attempt `k` with `fuel` attempts left, the last attempt is number `k + fuel` (from attempt 0 with `max` left, that is `max`).
 - `waits_none_for_one_attempt`: One attempt means no waiting at all.
 - `waitAfter_first`: The first wait is the base delay, under every strategy.
 - `waitAfter_exponential_doubles`: Exponential waits double each time.
@@ -752,7 +752,7 @@ Theorems:
 - `filter_and_its_opposite_split_the_list`: Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice.
 - `filter_calls_the_test_once_per_element`: The test is called once for each element, in order: the calls made are the list itself.
 - `filter_noting_nothing_is_filter`: With a test that keeps no notes this is the plain filter.
-- `filter_first_time_keeps_no_repeats`: A test that remembers what it saw, "is this the first time?", keeps exactly the first of each: nothing is kept twice.
+- `filter_first_time_keeps_no_repeats`: A test that remembers what it saw, "is this the first time?", never keeps an element that was already in its memory when it started.
 
 ### select: the first case that matches decides
 
@@ -819,7 +819,7 @@ Theorems:
 - `merge_order_free_without_shared_keys`: The order matters only where both have a key: with no key in common, either order gives the same.
 - `merge_lists_lengths_add`: Merging two lists is the first followed by the second: lengths add up.
 - `merge_lists_empty_and_grouping`: Merging lists: an empty list changes nothing, and the grouping does not matter.
-- `merge_deep_merges_nested`: Nested records are merged, not overwritten: under a shared key, both records' fields survive.
+- `merge_deep_merges_nested`: Nested records are merged, not overwritten: under a shared key, the result is the flat merge of the two nested records, so the keys of both survive, and where both have a key the right one's value wins.
 - `merge_deep_plain_replaces`: When the right side holds a plain value under a key, it replaces whatever the left had.
 - `merge_deep_keeps_and_adds`: A key only the left has is kept; a key only the right has is added.
 - `merge_deep_not_associative`: Deep merge is not associative.
@@ -896,7 +896,7 @@ Definitions:
 
 Theorems:
 
-- `iterate_steps_within_limit`: It always ends, within the limit.
+- `iterate_steps_within_limit`: It never takes more steps than the limit.
 - `iterate_result_is_the_step_repeated`: The final state is the starting state with the step applied exactly that many times.
 - `iterate_flag_is_honest`: The flag says exactly whether the condition holds for the final state.
 - `iterate_gave_up_only_at_the_limit`: If it did not finish, it used every step it was allowed: it was the limit that stopped it.
@@ -961,12 +961,12 @@ Theorems:
 - `throttle_first_call_fires_at_once`: The first call fires at once.
 - `throttle_call_in_window_ignored`: A call inside the window is ignored (without `trailing`).
 - `throttle_call_after_window_fires`: A call after the window fires at once, like a first call.
-- `throttle_zero_interval_every_call_fires`: An interval of zero: every call fires.
-- `throttle_trailing_fires_last_at_window_end`: With `trailing`: of the calls inside the window, the last one fires, when the window ends.
+- `throttle_zero_interval_every_call_fires`: An interval of zero, with `leading` on: three calls in time order all fire, each at its own time.
+- `throttle_trailing_fires_last_at_window_end`: With `leading` and `trailing` on: the first call fires at once and opens the window; of two more calls inside the window, only the last fires, when the window ends.
 - `throttle_cancel_drops_the_waiting_call`: Cancel drops the waiting call: nothing fires when the window ends.
 - `throttle_cancel_keeps_the_window`: Cancel does not reopen the gate: a call still inside the window stays ignored.
 - `throttle_trailing_only`: Leading off, trailing on: the first call does not fire at once; the last of the window fires at its end.
-- `throttle_firings_at_least_an_interval_apart`: The point of throttle: whatever happens, in whatever mode, two firings are never closer than `d`.
+- `throttle_firings_at_least_an_interval_apart`: The point of throttle: for events given in time order, in whatever mode, two firings are never closer than `d`.
 - `throttle_never_fires_more_than_called`: It never fires more often than it was called.
 - `throttle_fires_only_what_was_called`: It never invents an argument: whatever it fires with was handed to it in some call.
 - Without a sentence (the name says it, or it is a helper step): `tStep_spacing`, `tRun_spacing`, `tStep_length`, `tCalls_cons`, `tRun_length_le`, `tStep_mem`, `tRun_mem`
@@ -1011,8 +1011,8 @@ Definitions:
 
 Theorems:
 
-- `record_add_appends`: An accepted entry goes on the end and nothing before it changes.
-- `record_add_keeps_good`: Adding to a good log gives a good log.
+- `record_add_appends`: An accepted entry goes on as the newest (the head of the list, which keeps the newest first) and nothing before it changes.
+- `record_add_keeps_good`: Adding to a good log gives a good log: the step by which every log made only with `add`, from a good start, stays good.
 - `record_add_refuses`: Something that is not a good record never gets in.
 - `record_add_refuses_the_past`: An entry dated before the newest one never gets in.
 - `record_newest_is_latest`: In an ordered log the newest entry carries the latest time of all.
@@ -1181,7 +1181,7 @@ Definitions:
 
 Theorems:
 
-- `fetcher_attempts_within_the_limit`: At least one attempt is made, and never more than the limit.
+- `fetcher_attempts_within_the_limit`: At least one attempt is made, and, with a limit of at least one, never more than the limit.
 - `fetcher_result_is_the_last_attempts`: What comes out is what the last attempt gave: a value, or that attempt's own error, unchanged.
 - `fetcher_first_success_is_the_answer`: If the first attempt succeeds, that is the answer and no other attempt is made.
 - `fetcher_earlier_attempts_all_failed`: Every attempt before the last one failed with an error that was worth retrying.
@@ -1224,8 +1224,8 @@ Theorems:
 - `pool_release_serves_the_first_in_line`: A resource given back goes straight to the first in line: it never lies idle while someone waits.
 - `pool_release_with_no_line_goes_idle`: With nobody waiting, a resource given back lies idle for the next asker.
 - `pool_release_of_nothing_changes_nothing`: Giving back when nothing is out changes nothing: a pool cannot be made to grow by extra releases.
-- `pool_release_then_acquire_makes_nothing`: What was given back and then asked for again is the same resource: nothing new is made.
-- `pool_give_up_keeps_the_order`: Whoever gives up leaves the line, and the order of everyone else is kept.
+- `pool_release_then_acquire_makes_nothing`: Giving a resource back and asking for one again leaves the counts where they were: nothing new is made.
+- `pool_give_up_keeps_the_order`: Whoever gives up leaves the line, and the order of everyone else is kept: stated here for the second in line.
 - `pool_life_starts_accounted`: A fresh pool has every resource accounted for.
 - `pool_life_acquire_keeps_account`: Asking loses no resource and destroys none twice.
 - `pool_life_release_keeps_account`: Giving back loses no resource, before or after close.
@@ -1234,7 +1234,7 @@ Theorems:
 - `pool_closed_keeps_nothing`: Once closed, a pool stays closed and keeps nothing idle, whatever is given back.
 - `pool_release_after_close_destroys`: A resource given back after close is destroyed, not dropped.
 - `pool_close_destroys_the_idle`: Close destroys every idle resource.
-- `pool_closed_and_all_back_destroys_everything`: After close, once everything handed out has come back, every resource ever made was destroyed.
+- `pool_closed_and_all_back_destroys_everything`: Once nothing is idle and nothing is handed out, as after close when everything has come back, every resource ever made was destroyed.
 
 ### scheduler: run this later, or again and again
 
@@ -1303,7 +1303,7 @@ Theorems:
 
 - `stream_take_gives_exactly_n`: `take n` gives exactly `n` elements: never more than asked, and a stream never runs out.
 - `stream_take_kth`: The k-th element taken is the k-th element of the stream.
-- `stream_take_looks_no_further`: Lazy: `take n` looks at the first `n` elements and no further.
+- `stream_take_looks_no_further`: Lazy: the answer of `take n` depends only on the first `n` elements.
 - `stream_taking_more_only_adds`: Taking more only adds at the end: what was taken before is unchanged.
 - `stream_starts_at_initial_and_steps`: The stream starts with the initial value, and each element is `next` of the one before.
 - `stream_tail_is_stream_from_the_next`: Leaving out the first element of `stream(initial, next)` is `stream(next initial, next)`.
@@ -1346,12 +1346,12 @@ Theorems:
 - `emitter_emit_only_removes`: Emitting never adds a listener and never reorders them.
 - `emitter_unsubscribed_is_gone`: After unsubscribing, that listener is gone.
 - `emitter_unsubscribed_is_never_called`: Once unsubscribed, a listener is never called again, whatever is emitted and however often.
-- `emitter_unsubscribe_touches_no_one_else`: Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more.
+- `emitter_unsubscribe_touches_no_one_else`: Unsubscribing changes nothing for an event the removed listeners did not listen to: the same listeners are called, in the same order.
 - `emitter_cleared_calls_nobody`: With no listeners, nothing is ever called.
-- `emitter_listener_count`: How many are called is how many listen to that event; subscribing adds one.
+- `emitter_listener_count`: Subscribing a listener adds exactly one call to its own event.
 - `emitter_wildcard_hears_every_event`: A listener of every event is told about each event, whatever its name.
 - `emitter_nobody_is_called_twice`: Nobody is called twice for one event: a listener of every event is told once, not once as a listener of that event and once more as a listener of all.
-- `emitter_wildcard_comes_after`: The listeners of the event are called first, in order, then the listeners of every event.
+- `emitter_wildcard_comes_after`: A listener of every event, added last, is called last: after the listeners already there, in their order.
 - `emitter_without_wildcards`: With no listener of every event, emit calls exactly the listeners of that event.
 
 ### iterator: walk through a collection one element at a time
@@ -1380,7 +1380,7 @@ Theorems:
 - `iterator_take_after_drop`: Take after drop (law 4): skip `n`, then the next `m`.
 - `iterator_law_filter_and_map_do_not_swap`: Law 1 as the spec states it is false: filtering after a map is not mapping after a filter.
 - `iterator_filter_after_map`: The law that does hold: filtering after a map is mapping after a filter that tests the mapped value.
-- `iterator_filter_and_map_swap_when_test_ignores_map`: So the two orders agree exactly when the test cannot tell a value from its mapped value.
+- `iterator_filter_and_map_swap_when_test_ignores_map`: So the two orders agree when the test cannot tell a value from its mapped value.
 - `iterator_toList_is_a_fold`: `toList` is a fold that appends each element: fold sees every element once, in order.
 
 ### list: a list that is never changed, only built on
@@ -1436,7 +1436,7 @@ Theorems:
 - `lens_field_is_lawful`: A field lens is well-behaved.
 - `lens_field_leaves_the_others`: Setting one field leaves every other field as it was.
 - `lens_position_inside_the_list`: Inside the list, a position lens gives back what was set, keeps the length and leaves every other position as it was.
-- `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there, and no choice of `set` that keeps the list a list can mend it.
+- `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there.
 - `lens_scenario_custom_lens_breaks_a_law`: The custom lens in the scenarios (read the number of items, write a separate count) is not well-behaved: what is set does not read back.
 
 ### matcher: a list of cases, and the first one that fits decides
@@ -1462,7 +1462,7 @@ Theorems:
 - `matcher_later_cases_change_nothing_decided`: Adding cases at the end never changes an answer already given: later cases only catch what earlier ones let through.
 - `matcher_default_only_when_nothing_fits`: The default is used only when nothing fits: if some case fits, the default does not matter.
 - `matcher_shadowed_case_never_decides`: A case that fits nothing an earlier case does not already catch never decides: it can be taken out and no answer changes.
-- `matcher_stops_testing_at_the_first_fit`: Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases.
+- `matcher_stops_testing_at_the_first_fit`: Short-circuit: never more tests are looked at than there are cases.
 - `matcher_shape_needs_the_same_length`: A list shape fits only a list of its own length.
 - `matcher_shape_fits_iff_every_part_fits`: A list shape fits exactly when every part fits its own position, and the lengths agree.
 - `matcher_shape_of_values_is_that_list`: A shape made of value patterns fits exactly that list: taking a value apart and naming each part is naming the value.
@@ -1529,14 +1529,14 @@ Theorems:
 - `gate_past_needs_approval`: The point of the gate.
 - `gate_done_needs_approval`: The same, read for a finished action.
 - `gate_start_needs_approval`: And for one that has only begun: nothing touches the outside world before the approvals are in.
-- `gate_two_approvers`: With "two approvers": a done request was approved by two different people other than the requester.
+- `gate_two_approvers`: With "two approvers": when a request is done, there are two different people other than the requester who are permitted to approve.
 - `gate_no_self_approval`: Nobody approves their own request.
 - `gate_no_double_approval`: The same person cannot approve twice.
-- `gate_waiting_cannot_run`: A waiting request cannot run.
+- `gate_waiting_cannot_run`: A waiting request cannot be marked done.
 - `gate_final`: Denied, done and failed are final: nothing is accepted after them.
 - `gate_past_stays`: Once an action has started, every later event leaves it started, done or failed, and none of them is another start.
 - `gate_starts_at_most_once`: Whatever events arrive, in whatever order, an accepted history holds at most one start: the gate never lets the same action touch the outside world twice.
-- `gate_free_rule_runs`: A rule that needs no approval: the requester, and only the requester, can run it at once.
+- `gate_free_rule_runs`: A rule that needs no approval: the requester can run it at once.
 - `gate_open_needs_check`: Whatever events arrive, in whatever order: under a rule that wants a check, a request that is allowed, started, done or failed has a passing check behind it, made by someone other than the requester who was permitted to check.
 - `gate_no_self_check`: Nobody checks their own request.
 - `gate_no_approval_unchecked`: Under a rule that wants a check, no approval counts before a check has passed.
@@ -1563,7 +1563,7 @@ Definitions:
 Theorems:
 
 - `gate_approvers_are_in_the_events`: Every approver of a request that started with none appears in the events as an approval: the gate invents no approver.
-- `gate_every_approver_signed`: Every approver of a done action really signed their approval.
+- `gate_every_approver_signed`: Every approver of a request the log was accepted for really signed their approval.
 - `gate_done_was_approved_and_signed`: The trust column with signatures: a signed log that replays to "done" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.
 - `gate_a_wrong_signature_spoils_the_log`: A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.
 - `gate_on_a_record_log`: In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.
@@ -1667,7 +1667,7 @@ Theorems:
 - `worker_stopped_means_nothing_left`: A stopped worker has nothing running and nothing waiting: stop does not come back early.
 - `worker_stop_waits_for_the_last_task`: Stop finishes what is running: a stopping worker becomes stopped exactly when its last running task finishes, however that task ends.
 - `worker_restarts_after_stop`: A worker that was stopped can be started again.
-- `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed.
+- `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed or failed.
 - `worker_stop_always_ends`: A stop always ends: from a worker that is idle or running, after `stop` and the end of each running task, however each ends, the worker is stopped.
 - `worker_stop_disturbs_nothing_running`: A stop does not disturb what is running: the count of running tasks and what was completed and failed are as they were, and a task that finishes well while the worker is stopping still counts as completed.
 - `worker_killed_means_nothing_left`: A killed worker has nothing running and nothing waiting, like a stopped one.
@@ -1931,10 +1931,10 @@ Theorems:
 - `keeper_ingest_adds_nothing_else`: Nothing gets into the log that was not already there or in the inbox.
 - `keeper_ingest_takes_no_slip_twice`: No slip is taken twice: a log without repeats stays without repeats, even when the same slip is in the inbox many times.
 - `keeper_ingest_again_changes_nothing`: A slip that comes round again changes nothing: taking the same inbox in a second time leaves the log as it was.
-- `keeper_ingest_in_pieces`: Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together.
+- `keeper_ingest_in_pieces`: Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together, in that order.
 - `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
-- `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.
+- `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it.
 - `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
 - `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
 - `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
@@ -1961,7 +1961,7 @@ Theorems:
 - `rStep_asked`: One accepted record: the requests the gate knows after it are those before it and the one it asks.
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
-- `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is the file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
@@ -2050,9 +2050,9 @@ Definitions:
 Theorems:
 
 - `aStep_keeps_closed`: A step never reopens a session: a closed one stays closed.
-- `auth_revoked_never_acts`: Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act again, and it cannot be refreshed into a new one.
+- `auth_revoked_never_acts`: Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act again.
 - `auth_expired_never_acts`: A session past its end may not act.
-- `auth_refresh_ends_the_old`: Refreshing ends the old session: the old one may never act again, and the new one has the same user and roles and a new end.
+- `auth_refresh_ends_the_old`: Refreshing ends the old session: right after it the old one is closed, and the new one has the same user and roles and a new end.
 - `auth_refuses_by_default`: Refusal by default: a role the permission table does not list may do nothing.
 - `auth_locked_out_cannot_log_in`: A locked-out user cannot log in, even with the right password, until the lock ends; nothing is opened and nothing changes.
 - `auth_lockout_is_per_user`: `max` wrong passwords in a row lock that user out, and only that user.
@@ -2109,7 +2109,7 @@ Theorems:
 - `notify_channel_order`: The channel is the one the message names, else the user's preferred one, else the default.
 - `notify_urgent_goes_now`: An urgent message goes at once, quiet hours or not.
 - `nQuiet_end`: Quiet hours never take their own end hour.
-- `notify_never_in_quiet_hours`: A message that is not urgent never goes inside its user's quiet hours, and is held less than a day: it goes at `t`, or at the end of the quiet hours, within 24 hours.
+- `notify_never_in_quiet_hours`: A message that is not urgent never goes inside its user's quiet hours, and is held at most a day: it goes at `t`, or at the end of the quiet hours, within 24 hours.
 - `notify_due_is_sent`: A message that is due at a tick, and is urgent or outside quiet hours then, is sent at that tick: a held message is not lost.
 - `notify_cancelled_never_goes`: A cancelled message waits no more: after `cancel k`, nothing scheduled under `k` is left to go.
 - Without a sentence (the name says it, or it is a helper step): `nNextEnd_hour`, `nNextEnd_after`
@@ -2136,10 +2136,10 @@ Theorems:
 
 - `dp_stages_in_order`: The stages run in order: running a row of stages after another is running the two rows.
 - `dp_stopped_is_final`: A stopped run looks at nothing more.
-- `dp_every_record_counted`: Every record is accounted for: until the run stops, each one is processed, failed or skipped, exactly one of the three.
+- `dp_every_record_counted`: Every record is accounted for: until the run stops, each one adds exactly one to the total.
 - `dp_skip_counts_all`: Under `skip` and `dead` the run never stops, so every record is counted.
 - `dp_stop_fails_once`: Under `stop` a run fails at most once: the first failure ends it.
-- `dp_dead_letter_is_the_failures`: The dead letter holds exactly the failed records: under `dead` one entry per failure, under the other policies none.
+- `dp_dead_letter_is_the_failures`: The dead letter counts the failures: under `dead` it has one entry per failure, under the other policies none.
 - `dp_no_record_twice`: With deduplication no record goes in twice: the records that went in have no repeat.
 - `dp_loaded_came_through`: A loaded value came out of the stages from one of the records, and its load did not fail.
 - `dp_dropped_not_loaded`: A record a stage drops is not loaded, and nothing is counted as failed for it.
@@ -2250,7 +2250,7 @@ Theorems:
 - `toolbox_again_keeps_one_open`: At most one request of a key can still run, and it is the newest: asking again keeps that so.
 - `toolbox_death_keeps_one_open`: A death changes only the newest request, so the older ones stay ended.
 - `toolbox_again_after_any_number_of_deaths`: However many deaths, and however the calls fall between them: at most one request of the key can still run, and it is the newest.
-- `toolbox_again_keeps_what_was_done`: A request that is done is never asked again and never changed: what was done stays done.
+- `toolbox_again_keeps_what_was_done`: A request that is done stays done through another round of asking: it is not asked again and not changed.
 - `toolbox_refused_now_changes_nothing`: A tool refused now changes no request: whatever state it is in, it is in that state after.
 - `toolbox_refused_now_runs_nothing`: A tool refused now runs nothing, and its request stays allowed with its tries unused, however often it is called: the approval is still good when the tool's time comes.
 - `toolbox_allowed_now_changes_nothing`: When the tool's answer is yes, nothing is different from a tool with no `only_if`.
@@ -2267,7 +2267,7 @@ Theorems:
 - `toolbox_roll_needs_the_older_files`: The older files are needed, or what the carry record holds of them: read from the request records of the newest file alone, a key whose call is in an older file has no request, and a call with that key would file a second one.
 - `toolbox_roll_carry_finds_the_requests_of_a_key`: What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.
 - `toolbox_roll_carry_says_where_each_request_stands`: And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.
-- `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in: it is not asked a second time, and one older file is read for its story.
+- `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in, and that file holds the record that ended it.
 - Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`, `xIds_files`, `xStatus_forget`, `xStatus_alike`, `xNewest_seen`, `xReplay_final`, `xIds_mem`
 
 ### kept-machine: a state machine that is where it was after a restart
@@ -2287,7 +2287,7 @@ Theorems:
 - `kept_refused_event_records_nothing`: A refused event records nothing.
 - `kept_at_most_one_record_per_event`: At most one record per event sent.
 - `kept_stopped_and_resumed_is_the_same_log`: Stopping anywhere and resuming gives the same log as not stopping: the records of two runs of events, the second begun where the first ended, are the records of the two runs joined.
-- `kept_key_twice_is_once`: An event sent again with its key is recorded once: the keys recorded are the toolbox's.
+- `kept_key_twice_is_once`: Asking twice with the same key records it once: the toolbox's rule, which the kept machine's keys rely on.
 - `kept_roll_walk_back_finds_the_last_record`: Walking back through the files finds the last record of the whole log.
 - `kept_roll_step_is_the_step_on_the_whole_log`: A step of the machine on a log in several files is the step on the whole log in one file: the same event is accepted or refused, and leads to the same state and context.
 - `kept_roll_walk_stops_at_the_first_record`: The walk reads no further back than the first file that holds a record of the machine.
@@ -2355,7 +2355,7 @@ Theorems:
 - `cli_eq_is_space`: `--name=value` is `--name value`, for an option that takes a value.
 - `cli_route_longest`: The command is the longest path: the first argument is not a subcommand of the last command.
 - `cli_ran_is_valid`: The handler runs only with options that belong to the path and with every required one.
-- `cli_exit_codes`: Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a valid command line; 0 for the help.
+- `cli_exit_codes`: Exit codes: 2 for a usage error and nothing else; 1 only when the handler ran on a valid command line and failed.
 - Without a sentence (the name says it, or it is a helper step): `cli_getLastD_cons`, `cli_walk_longest`
 
 ### web-service: parts start in order and a failed start undoes itself, stop reaches every part
@@ -2431,7 +2431,7 @@ Definitions:
 Theorems:
 
 - `factory_locked_is_skipped`: A locked brick is not built again: nothing changes and nothing is called.
-- `factory_build_bounded`: A build tries at most `maxRetries + 1` times, touches no other brick, and ends locked or failed; it fails only when every try was used and none reached the lock threshold.
+- `factory_build_bounded`: A build tries at most `maxRetries + 1` times, leaves the state of every other brick as it was, and ends locked or failed; it fails only when every try was used and none reached the lock threshold.
 - `factory_locks_at_first_good`: A build locks at the first try that reaches the lock threshold: if the first try is good, the brick is locked after one call.
 - `factory_locked_stays_locked`: A locked brick stays locked, whatever is built after.
 - `factory_levels_in_order`: Levels go in order: the bricks of a later level are built only when every brick of the levels before is locked.
@@ -2457,7 +2457,7 @@ Theorems:
 
 - `evolver_winner_needs_the_threshold`: The variant wins only by more than the threshold, and the control likewise: they never both win, and a gap within the threshold is a tie.
 - `evolver_same_is_tie`: With the same results on both sides, the experiment is a tie.
-- `evolver_regression_is_a_drop`: A regression is a brick whose variant score is below its control score by more than the threshold.
+- `evolver_regression_is_a_drop`: Every brick reported as a regression has a variant score below its control score by more than the threshold.
 - `evolver_apply_needs_the_last_win`: A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.
 
 ## Level 7: all 3 bricks
@@ -2507,7 +2507,7 @@ Theorems:
 - `registry_dependents_exact`: The dependents of a name are exactly the live entries that compose from it, whatever order they were published in.
 - `registry_breaking_reaches_the_dependents`: A breaking change is reported to each dependent, and only when something is removed.
 - `registry_published_is_in`: After a valid publish the primitive is in the catalog, live.
-- `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it no entry of that name is found, resolved or a dependent.
+- `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it every entry of that name is marked deprecated.
 - Without a sentence (the name says it, or it is a helper step): `rg_insert_mem`, `rg_fold_mem`, `rg_insert_sorted`, `rg_fold_sorted`, `rg_insert_ties`, `rg_fold_ties`, `rg_term_le_score`, `rg_common_comm`, `rg_common_le`, `rg_publish_valid`
 
 ### federation: a request goes to an online factory that speaks its language, the best scoring
@@ -2678,7 +2678,7 @@ Theorems:
 - `governor_cascade_exact`: A primitive is in the cascade exactly when it is not the changed one and a path of at most `depth` steps reaches it; its distance is the fewest steps of any such path.
 - `governor_root_not_affected`: The changed primitive is never in its own cascade, even when the graph loops back to it.
 - `governor_cascade_monotone`: A deeper look never loses what a shallower one found, and finds it at the same distance.
-- `governor_inactive_for_good`: A rule that is deprecated or superseded is there for good, exactly as it is: nothing done afterwards makes it active again, or changes it at all.
+- `governor_inactive_for_good`: A rule that is deprecated or superseded is there for good, exactly as it is: whatever is done afterwards, the same rule, unchanged, is still among the rules.
 - `governor_audit_exact`: An audit finds a rule with a primitive exactly when the primitive is one it was given and an active rule with that id fails on it.
 - `governor_audit_counts`: In an audit every active rule is checked on every primitive: the checks that passed and the findings together are the primitives times the active rules.
 - `governor_ids_in_order`: Whatever a new governor is asked, the ids of its rules are 1, 2, 3 and so on in the order the rules were made: no two rules share an id.
@@ -2740,7 +2740,7 @@ Theorems:
 - `philosopher_cascade_depth_bounded`: A cascade takes no more steps than the depth it is given.
 - `philosopher_cascade_without_target`: The primitive that is removed is not among those its removal affects.
 - `philosopher_cascade_sound`: Everything a removal affects is a primitive of the system that depends on the target or on something else the removal affects.
-- `philosopher_cascade_direct`: With a depth of 1 or more, every primitive that depends on the target is affected.
+- `philosopher_cascade_direct`: With a depth of 1 or more, every primitive other than the target itself that depends on the target is affected.
 - `philosopher_cascade_complete`: When the cascade ended before the depth ran out, nothing is missed: every primitive that depends on the target or on an affected primitive is the target or is affected.
 - `philosopher_leaf_removal`: Removing a primitive nothing else depends on affects nothing.
 - `philosopher_impact_none_iff`: The impact is none exactly when nothing is affected.
@@ -2762,7 +2762,7 @@ Theorems:
 - `philosopher_foundation_weight`: A question about what rests on a primitive weighs as many primitives as its removal affects.
 - `philosopher_necessity_exact`: A primitive is asked whether it is necessary exactly when it is not marked essential and no other primitive depends on it.
 - `philosopher_worst_is_upper`: A proposal's impact is no lower than the impact of any of its changes.
-- `philosopher_worst_is_one`: A proposal's impact is the impact of one of its changes.
+- `philosopher_worst_is_one`: A proposal with at least one change has the impact of one of its changes.
 - `philosopher_proceed_iff`: A proposal is recommended to proceed exactly when every change has an impact of none or low.
 - `philosopher_reject_iff`: A proposal is recommended to be rejected exactly when some change has a high or critical impact.
 - `philosopher_more_changes_never_better`: Adding changes to a proposal never lowers its impact.
@@ -2824,11 +2824,11 @@ Theorems:
 - `synthesizer_gap_exact_right`: The same for the second domain.
 - `synthesizer_mapped_or_gap`: Every primitive is mapped or a gap, and never both.
 - `synthesizer_carried_exact`: A relationship that is carried has both ends mapped, and its image is a relationship of the second domain.
-- `synthesizer_exact_is_isomorphism`: An exact mapping is an isomorphism: every primitive of each domain is mapped, every relationship of the first is carried onto one of the second, and every relationship of the second comes from one of the first.
+- `synthesizer_exact_is_isomorphism`: An exact mapping covers both domains and carries structure both ways: every primitive of each domain is mapped, every relationship of the first is carried onto one of the second, and every relationship of the second comes from one of the first.
 - `sy_score_le`: A score is never above 1000 thousandths when the shared part is no more than the whole.
 - `synthesizer_similarity_in_range`: The similarity of two primitives is between 0 and 1000 thousandths.
 - `synthesizer_kind_by_score`: A pair gives a fusion exactly from a score of 500, a bridge between 200 and 500, both ends out, and nothing at 200 or below.
-- `synthesizer_scores_in_range`: The scores of an abstraction made from a pair are between 0 and 1000 thousandths, and its novelty is at least 500.
+- `synthesizer_scores_in_range`: The scores of an abstraction made from a pair whose similarity is at most 1000 are between 0 and 1000 thousandths, and its novelty is at least 500.
 - `synthesizer_abstractions_ranked`: The abstractions kept come most novel first.
 - `synthesizer_abstractions_capped`: No more are kept than the cap.
 - `synthesizer_kept_is_novel_candidate`: Every abstraction kept is a candidate whose novelty reaches the threshold.
@@ -2836,7 +2836,7 @@ Theorems:
 - `synthesizer_all_kept_when_room`: With room for all, every candidate novel enough is kept.
 - `synthesizer_snapshots_bounded`: No more snapshots are kept than the cap.
 - `synthesizer_snapshots_are_newest`: The snapshots kept are the newest, in their order.
-- `synthesizer_newest_snapshot_kept`: The new snapshot is kept, and is the last.
+- `synthesizer_newest_snapshot_kept`: With room for at least one snapshot, the new snapshot is kept, and is the last.
 - `synthesizer_add_keeps_order`: Adding a domain whose id is there keeps every domain in its place.
 - `synthesizer_add_ids_unique`: Adding never makes two domains of one id.
 - `synthesizer_add_overwrites`: After adding a domain it is there, and it is the only one of its id: an earlier one of the same id is gone.
@@ -2881,9 +2881,9 @@ Theorems:
 - `transcender_layer_is_tight`: No layer is skipped: a concept above layer 0 builds on something in the layer just below, so it is in the lowest layer that is above all it builds on.
 - `transcender_no_empty_layer`: No layer is empty.
 - `transcender_layers_hold_concepts`: A layer holds concepts and nothing else.
-- `transcender_layered_once`: No concept is in two layers, or twice in one.
+- `transcender_layered_once`: When the concepts have no repeats, no concept is in two layers, or twice in one.
 - `transcender_layered_or_not`: Every concept is in a layer or among the unlayered, never both.
-- `transcender_unlayered_is_stuck`: A concept with no layer builds on a concept with no layer: it is held back by something, never left out for nothing.
+- `transcender_unlayered_is_stuck`: A concept with no layer builds on something with no layer: it is held back by something, never left out for nothing.
 - `transcender_self_has_no_layer`: A concept that builds on itself has no layer.
 - `transcender_pair_has_no_layer`: Two concepts that build on each other have no layer.
 - `transcender_above_unlayered_has_no_layer`: A concept that builds on a concept with no layer has no layer.
@@ -2894,7 +2894,7 @@ Theorems:
 - `transcender_mapped_exact`: A concept is mapped exactly when some registered primitive is similar enough to it.
 - `transcender_no_primitive_no_mapping`: With no primitive registered, nothing is mapped.
 - `transcender_mappings_ranked`: The mappings come most similar first.
-- `transcender_one_mapping_per_concept`: No concept gets two mappings.
+- `transcender_one_mapping_per_concept`: When the concept ids are distinct, no concept gets two mappings.
 - `transcender_unmapped_exact`: The unmapped are exactly the concepts no mapping is for.
 - Without a sentence (the name says it, or it is a helper step): `tr_dedup_mem`, `tr_dedup_nodup`, `tr_ready_mem`, `tr_rounds_head`, `tr_rounds_lower`, `tr_rounds_tight`, `tr_rounds_nonempty`, `tr_rounds_sub`, `tr_rounds_nodup`, `tr_filter_lt`, `tr_rounds_stuck`, `tr_layered_false`, `tr_descent`, `tr_not_layered`, `tr_frac_trans`, `tr_more_false`, `tr_le_trans`, `tr_more_asymm`, `tr_bar_mono`, `tr_best_spec`, `tr_best_none`, `tr_one_some`, `tr_insert_perm`, `tr_fold_perm`, `tr_mappings_mem`, `tr_insert_sorted`, `tr_fold_sorted`, `tr_found_sub`
 
@@ -2942,7 +2942,7 @@ Theorems:
 
 - `mi_groups_mem`: What a group holds: a bias of the kind whose decisions are all those of its value, `th` or more.
 - `mirror_trace_keeps`: Tracing changes no decision already traced: they are the first part of what is there after.
-- `mirror_trace_numbered`: The decisions are numbered 1, 2, 3 in the order traced, so no two share a number.
+- `mirror_trace_numbered`: If the decisions so far are numbered 1 to n, tracing one more numbers it n + 1: the numbers stay 1, 2, 3 in the order traced, so no two share a number.
 - `mirror_below_threshold_none`: With fewer decisions than the threshold there is no bias.
 - `mirror_confirmation_exact`: A confirmation bias is exactly a key that the outcomes of at least `th` decisions have, with all the decisions of that key.
 - `mirror_anchoring_exact`: An anchoring bias is exactly a first step that the chains of at least `th` decisions start with, with all the decisions that start so.
@@ -3018,7 +3018,7 @@ Theorems:
 - `empathy_no_complex_query_not_advanced`: Without a complex query nobody is advanced or expert: there is nothing to show it.
 - `empathy_navigation_preference_exact`: A destination is a navigation preference exactly when the user went there at least twice, and the preference says how often.
 - `empathy_navigation_preference_once`: No destination is a preference twice.
-- `empathy_navigation_confidence_bounded`: A destination is counted no more often than there are navigations: the confidence of a navigation preference is at most 1.
+- `empathy_navigation_confidence_bounded`: A destination is counted no more often than there are navigations, so a confidence taken as that count over the number of navigations is at most 1.
 - `empathy_complexity_is_most_asked`: The preferred complexity is one the user asked, and none was asked more often.
 - `empathy_complexity_none_iff`: There is a preferred complexity exactly when the user asked something.
 - `empathy_explore_goal_iff`: There is an exploring goal exactly when the user went to three different destinations.
@@ -3053,7 +3053,7 @@ Theorems:
 - `empathy_profiles_exact`: A user has a profile exactly when the user was observed and at least `th` interactions are kept.
 - `empathy_one_profile_per_user`: No user has two profiles.
 - `empathy_profiles_ranked`: The profiles come the user seen last first.
-- `empathy_unseen_has_no_profile`: A user never observed has nothing kept, and with a threshold of at least one, no profile.
+- `empathy_unseen_has_no_profile`: A user never observed has nothing kept and no profile, whatever the threshold.
 - Without a sentence (the name says it, or it is a helper step): `em_dedup_mem`, `em_dedup_nodup`, `em_dedup_length`, `em_best_spec`, `em_best_none`, `em_when_mem`, `em_insert_perm`, `em_fold_perm`, `em_sort_perm`, `em_insert_sorted`, `em_fold_sorted`, `em_sort_sorted`, `em_raw_mem`, `em_needs_mem`, `em_foldl_max_le`, `em_foldl_max_mem`, `em_foldl_min_le`
 
 ### narrative: the chapters of the events chronicled, cut where a shift comes; the arcs, each with
@@ -3099,7 +3099,7 @@ Definitions:
 Theorems:
 
 - `narrative_chapters_keep_every_event`: The chapters, one after the other, are the events in the order of their time: no event is left out and none is added.
-- `narrative_chapters_hold_the_events`: Every event chronicled is in the chapters as often as it was given: once.
+- `narrative_chapters_hold_the_events`: Every event chronicled is in the chapters as often as it was given: the chapters, read in order, are the events rearranged.
 - `narrative_chapters_in_time_order`: Read from the first chapter to the last, no event comes before an earlier one.
 - `narrative_no_empty_chapter`: No chapter is empty.
 - `narrative_later_chapter_starts_with_shift`: Every chapter after the first starts with a shift.

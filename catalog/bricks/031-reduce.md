@@ -65,7 +65,7 @@ No other brick imports it.
 - `filter_and_its_opposite_split_the_list`: Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice.
 - `filter_calls_the_test_once_per_element`: The test is called once for each element, in order: the calls made are the list itself.
 - `filter_noting_nothing_is_filter`: With a test that keeps no notes this is the plain filter.
-- `filter_first_time_keeps_no_repeats`: A test that remembers what it saw, "is this the first time?", keeps exactly the first of each: nothing is kept twice.
+- `filter_first_time_keeps_no_repeats`: A test that remembers what it saw, "is this the first time?", never keeps an element that was already in its memory when it started.
 
 ## How the code is held to the rules
 

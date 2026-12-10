@@ -761,8 +761,8 @@ theorem gv_try_keeps {P : Type} (s s' : GvState P) (op : GvOp P) (r : GvRule P)
     simp only [gvTry, gvAudit] at h
     cases h; exact hr
 
-/-- A rule that is deprecated or superseded is there for good, exactly as it is: nothing done
-afterwards makes it active again, or changes it at all. -/
+/-- A rule that is deprecated or superseded is there for good, exactly as it is: whatever is done
+afterwards, the same rule, unchanged, is still among the rules. -/
 theorem governor_inactive_for_good {P : Type} (ops : List (GvOp P)) :
     ∀ (s : GvState P) (r : GvRule P), r ∈ s.rules → r.status ≠ .active → r ∈ (gvRun s ops).rules := by
   induction ops with

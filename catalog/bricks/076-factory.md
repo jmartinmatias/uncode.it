@@ -65,7 +65,7 @@ Imports, in the TypeScript code: [event-bus](068-event-bus.md) (level 4), [task-
 10 theorems in `proofs/lean/Uncode/Level6.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `factory_locked_is_skipped`: A locked brick is not built again: nothing changes and nothing is called.
-- `factory_build_bounded`: A build tries at most `maxRetries + 1` times, touches no other brick, and ends locked or failed; it fails only when every try was used and none reached the lock threshold.
+- `factory_build_bounded`: A build tries at most `maxRetries + 1` times, leaves the state of every other brick as it was, and ends locked or failed; it fails only when every try was used and none reached the lock threshold.
 - `factory_locks_at_first_good`: A build locks at the first try that reaches the lock threshold: if the first try is good, the brick is locked after one call.
 - `factory_locked_stays_locked`: A locked brick stays locked, whatever is built after.
 - `factory_levels_in_order`: Levels go in order: the bricks of a later level are built only when every brick of the levels before is locked.

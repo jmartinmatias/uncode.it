@@ -49,7 +49,7 @@ No other brick imports it.
 - `worker_stopped_means_nothing_left`: A stopped worker has nothing running and nothing waiting: stop does not come back early.
 - `worker_stop_waits_for_the_last_task`: Stop finishes what is running: a stopping worker becomes stopped exactly when its last running task finishes, however that task ends.
 - `worker_restarts_after_stop`: A worker that was stopped can be started again.
-- `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed.
+- `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed or failed.
 - `worker_stop_always_ends`: A stop always ends: from a worker that is idle or running, after `stop` and the end of each running task, however each ends, the worker is stopped.
 - `worker_stop_disturbs_nothing_running`: A stop does not disturb what is running: the count of running tasks and what was completed and failed are as they were, and a task that finishes well while the worker is stopping still counts as completed.
 - `worker_killed_means_nothing_left`: A killed worker has nothing running and nothing waiting, like a stopped one.

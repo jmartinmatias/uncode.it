@@ -68,14 +68,14 @@ theorem converge_applies_both (combine : β → γ → δ) (f : α → β) (g : 
     converge combine f g a = combine (f a) (g a) := rfl
 /-- S is converge with identity as its first branch. -/
 theorem S_is_converge_with_identity (f : α → β → γ) (g : α → β) : S f g = converge f identity g := rfl
-/-- converge into a pair runs two functions side by side on one input. -/
+/-- converge into a pair applies two functions to one input and pairs the results. -/
 theorem converge_pair_fork (f : α → β) (g : α → γ) (a : α) : converge Prod.mk f g a = (f a, g a) := rfl
 /-- converge after compose: preparing the input first is the same as preparing it in each branch. -/
 theorem converge_compose (combine : β → γ → δ) (f : α → β) (g : α → γ) {ε : Type u} (h : ε → α) :
     compose h (converge combine f g) = converge combine (compose h f) (compose h g) := rfl
 /-- S, K and nothing else rebuild identity: S K K = I, for any second branch. -/
 theorem SKK_is_identity (g : α → β) : S (fun a (_ : β) => constant a ()) g = identity := rfl
-/-- With K and S, constant and converge are a complete base: S (K f) g = f ∘ g (composition). -/
+/-- With K and S (constant and converge), composition can be built: S (K f) g = f ∘ g. -/
 theorem SK_builds_compose (f : β → γ) (g : α → β) : S (fun _ => f) g = compose g f := rfl
 
 /-! ## apply -/
@@ -287,7 +287,7 @@ theorem deepEq_nan_inside_a_list :
     deepEq (.cons (.num .nan) .nil) (.cons (.num .nan) .nil) = true := rfl
 theorem deepEq_null_is_not_undefined : deepEq .null .undef = false := rfl
 theorem deepEq_list_is_not_object : deepEq .nil .empty = false := rfl
-/-- An object with an extra key is not equal, whichever side it is on. -/
+/-- A value with one more key in front is not deep-equal to the value without it. -/
 theorem deepEq_extra_key (k : String) (v r : Json) : deepEq r (.field k v r) = false := by
   cases h : deepEq r (.field k v r)
   · rfl
@@ -297,12 +297,12 @@ theorem deepEq_extra_key (k : String) (v r : Json) : deepEq r (.field k v r) = f
 
 /-! ### hash: any fingerprint taken from the value respects equals -/
 
-/-- A hash is a function of the value and nothing else (no clock, no randomness, no address),
-    so asking twice gives the same answer. -/
+/-- Asking a hash twice for the same value gives the same answer. This cannot fail in Lean, where
+    every function is pure; `hash_respects_equals` is the guarantee with content. -/
 theorem hash_deterministic {H : Type} (h : Json → H) (a : Json) : h a = h a := rfl
 
-/-- Equal values have equal hashes, for any hash that is a function of the value:
-    1 and 1.0, NaN and NaN, and an object with its keys in another order hash alike. -/
+/-- Deep-equal values have equal hashes, for any hash that is a function of the value. Which values
+    count as equal is decided by `deepEq` on this model's values. -/
 theorem hash_respects_equals {H : Type} (h : Json → H) (a b : Json) (e : deepEq a b = true) :
     h a = h b := by
   rw [(deepEq_iff_eq a b).1 e]
@@ -318,7 +318,8 @@ theorem cmpInt_pos (a b : Int) : cmpInt a b = 1 ↔ b < a := by
 theorem cmpInt_zero (a b : Int) : cmpInt a b = 0 ↔ a = b := by
   unfold cmpInt; split <;> (try split) <;> omega
 
-/-- On ordinary numbers, ordering is consistent and transitive. -/
+/-- On ordinary numbers, ordering is consistent: a is below b exactly when b is above a.
+    Transitivity is the next theorem. -/
 theorem cmpInt_consistent (a b : Int) : cmpInt a b = -1 ↔ cmpInt b a = 1 := by
   rw [cmpInt_neg, cmpInt_pos]
 theorem cmpInt_transitive (a b c : Int) (h₁ : cmpInt a b = -1) (h₂ : cmpInt b c = -1) :
@@ -382,7 +383,8 @@ theorem nanFirst_transitive (a b c : Num) (h₁ : compareNaNFirst a b = -1) (h�
   cases a <;> cases b <;> cases c <;> simp_all [compareNaNFirst]
   exact cmpInt_transitive _ _ _ h₁ h₂
 
-/-- Both fixes are sound, and they disagree: so the spec has to choose one. -/
+/-- The two fixes disagree on NaN against 0, so the spec has to choose one. That each fix is sound
+    is proved by the `nanLast_*` and `nanFirst_*` theorems. -/
 theorem the_two_fixes_disagree : compareNaNLast .nan (.val 0) ≠ compareNaNFirst .nan (.val 0) := by decide
 
 /-- THE CHOICE (owner, 22 Nov 2026): NaN goes last. This is the spec's compare on numbers. -/
@@ -792,7 +794,8 @@ theorem valid_text_fits_greater_limit (n m : Nat) (v : VtValue) (h : vtFits n v 
 
 /-- A value put into a list, or into an object, is one level deeper and no more. So the detail of a
     record, which is sealed as a list that holds the record that holds the detail, has two levels
-    around it: detail that fits the limit less two is sealed within the limit. -/
+    around it: detail that fits the limit less two, sealed after a previous entry of depth 0, is
+    within the limit. -/
 theorem valid_text_wrapped_twice_fits (n : Nat) (prev : VtValue) (keys : List (List Nat)) (detail : VtValue)
     (hp : vtDepth prev = 0) (h : vtFits n detail = true) :
     vtFits (n + 2) (.list [prev, .object keys [detail]]) = true := by

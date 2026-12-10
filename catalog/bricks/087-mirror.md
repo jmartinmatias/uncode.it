@@ -58,7 +58,7 @@ No other brick imports it.
 
 - `mi_groups_mem`: What a group holds: a bias of the kind whose decisions are all those of its value, `th` or more.
 - `mirror_trace_keeps`: Tracing changes no decision already traced: they are the first part of what is there after.
-- `mirror_trace_numbered`: The decisions are numbered 1, 2, 3 in the order traced, so no two share a number.
+- `mirror_trace_numbered`: If the decisions so far are numbered 1 to n, tracing one more numbers it n + 1: the numbers stay 1, 2, 3 in the order traced, so no two share a number.
 - `mirror_below_threshold_none`: With fewer decisions than the threshold there is no bias.
 - `mirror_confirmation_exact`: A confirmation bias is exactly a key that the outcomes of at least `th` decisions have, with all the decisions of that key.
 - `mirror_anchoring_exact`: An anchoring bias is exactly a first step that the chains of at least `th` decisions start with, with all the decisions that start so.

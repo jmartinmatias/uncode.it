@@ -36,7 +36,7 @@ No other brick imports it.
 - `kept_refused_event_records_nothing`: A refused event records nothing.
 - `kept_at_most_one_record_per_event`: At most one record per event sent.
 - `kept_stopped_and_resumed_is_the_same_log`: Stopping anywhere and resuming gives the same log as not stopping: the records of two runs of events, the second begun where the first ended, are the records of the two runs joined.
-- `kept_key_twice_is_once`: An event sent again with its key is recorded once: the keys recorded are the toolbox's.
+- `kept_key_twice_is_once`: Asking twice with the same key records it once: the toolbox's rule, which the kept machine's keys rely on.
 - `kept_roll_walk_back_finds_the_last_record`: Walking back through the files finds the last record of the whole log.
 - `kept_roll_step_is_the_step_on_the_whole_log`: A step of the machine on a log in several files is the step on the whole log in one file: the same event is accepted or refused, and leads to the same state and context.
 - `kept_roll_walk_stops_at_the_first_record`: The walk reads no further back than the first file that holds a record of the machine.

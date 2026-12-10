@@ -68,9 +68,9 @@ No other brick imports it.
 - `transcender_layer_is_tight`: No layer is skipped: a concept above layer 0 builds on something in the layer just below, so it is in the lowest layer that is above all it builds on.
 - `transcender_no_empty_layer`: No layer is empty.
 - `transcender_layers_hold_concepts`: A layer holds concepts and nothing else.
-- `transcender_layered_once`: No concept is in two layers, or twice in one.
+- `transcender_layered_once`: When the concepts have no repeats, no concept is in two layers, or twice in one.
 - `transcender_layered_or_not`: Every concept is in a layer or among the unlayered, never both.
-- `transcender_unlayered_is_stuck`: A concept with no layer builds on a concept with no layer: it is held back by something, never left out for nothing.
+- `transcender_unlayered_is_stuck`: A concept with no layer builds on something with no layer: it is held back by something, never left out for nothing.
 - `transcender_self_has_no_layer`: A concept that builds on itself has no layer.
 - `transcender_pair_has_no_layer`: Two concepts that build on each other have no layer.
 - `transcender_above_unlayered_has_no_layer`: A concept that builds on a concept with no layer has no layer.
@@ -81,7 +81,7 @@ No other brick imports it.
 - `transcender_mapped_exact`: A concept is mapped exactly when some registered primitive is similar enough to it.
 - `transcender_no_primitive_no_mapping`: With no primitive registered, nothing is mapped.
 - `transcender_mappings_ranked`: The mappings come most similar first.
-- `transcender_one_mapping_per_concept`: No concept gets two mappings.
+- `transcender_one_mapping_per_concept`: When the concept ids are distinct, no concept gets two mappings.
 - `transcender_unmapped_exact`: The unmapped are exactly the concepts no mapping is for.
 
 ## How the code is held to the rules

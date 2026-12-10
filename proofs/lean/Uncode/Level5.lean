@@ -155,7 +155,8 @@ theorem toolbox_again_after_any_number_of_deaths (steps : List Bool) (rs : TKey)
     · exact ih _ (toolbox_again_keeps_one_open rs h)
     · exact ih _ (toolbox_death_keeps_one_open rs h)
 
-/-- A request that is done is never asked again and never changed: what was done stays done. -/
+/-- A request that is done stays done through another round of asking: it is not asked again and
+not changed. -/
 theorem toolbox_again_keeps_what_was_done (rs : TKey) (i : Nat) (h : rs[i]? = some .done) :
     (tAgain rs)[i]? = some .done := by
   unfold tAgain
@@ -654,7 +655,7 @@ theorem toolbox_roll_carry_says_where_each_request_stands (files : List (List RR
     exact ⟨T, rfl, fun id => xStatus_alike t T a id⟩
 
 /-- A call that finished in an older file is found through the carry record, with the number of
-the file it ended in: it is not asked a second time, and one older file is read for its story. -/
+the file it ended in, and that file holds the record that ended it. -/
 theorem toolbox_roll_finished_call_is_found_in_the_carry (files : List (List RRec)) (S : RState) (id : Nat) (q : RReq)
     (h : rReplay rEmpty files.flatten = .ok S) (hq : S id = some q) (hf : rFinal q.status = true) :
     ∃ n, (id, n) ∈ rFacts rKeyStep [] 1 files ∧ 1 ≤ n ∧ ∃ f, files[n - 1]? = some f ∧ id ∈ f.filterMap rEnds := by
@@ -733,7 +734,8 @@ theorem kept_stopped_and_resumed_is_the_same_log (t : Table σ ε κ) (m : σ ×
       | none => simpa using ih m
       | some m' => simpa using ih m'
 
-/-- An event sent again with its key is recorded once: the keys recorded are the toolbox's. -/
+/-- Asking twice with the same key records it once: the toolbox's rule, which the kept machine's
+keys rely on. -/
 theorem kept_key_twice_is_once (log : List Nat) (key : Nat) :
     tAsk (tAsk log key) key = tAsk log key :=
   toolbox_ask_twice_is_once log key
@@ -1316,8 +1318,8 @@ theorem cli_ran_is_valid (c : CCfg) (argv : List String) (path : List Nat) (give
         exact ⟨hv.1, hv.2⟩
       · simp at h
 
-/-- Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a
-valid command line; 0 for the help. -/
+/-- Exit codes: 2 for a usage error and nothing else; 1 only when the handler ran on a valid
+command line and failed. -/
 theorem cli_exit_codes (fails : List String → Bool) (o : COut) :
     (cExit fails o = 2 ↔ o = .usage) ∧ (cExit fails o = 1 → ∃ p g a, o = .ran p g a ∧ fails a = true) := by
   cases o with

@@ -411,10 +411,10 @@ theorem storage_seen_then_sync_dir_kept {x : α} {s : StDisk α} {i : Nat}
     StKept x (stSyncDir s) :=
   ⟨i, _, hn, hf, rfl⟩
 
-/-- A request that is dropped only after a sync of the folder that succeeded is not lost: after
-a save whose own sync of the folder failed, a reader that syncs the folder and then drops its
-copy leaves a disk where a crash finds the new content. Without that sync the old content can
-come back (`storage_needs_sync_dir`), and the dropped copy is then the only one there was. -/
+/-- After a save whose own sync of the folder failed, syncing the folder makes the new content
+survive a crash: a crash then reads `b`. So a reader may drop its copy of a request once it has
+synced the folder. Without that sync the old content can come back (`storage_needs_sync_dir`),
+and a dropped copy would have been the only one there was. -/
 theorem storage_drop_after_sync_dir_survives {a b : α} {s t : StDisk α} (h0 : StHolds a s)
     (h : StDone s [.write b, .syncTemp, .rename] t) :
     stRead (stCrash (stSyncDir t)) = some (.whole b) :=

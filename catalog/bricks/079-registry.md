@@ -83,7 +83,7 @@ No other brick imports it.
 - `registry_dependents_exact`: The dependents of a name are exactly the live entries that compose from it, whatever order they were published in.
 - `registry_breaking_reaches_the_dependents`: A breaking change is reported to each dependent, and only when something is removed.
 - `registry_published_is_in`: After a valid publish the primitive is in the catalog, live.
-- `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it no entry of that name is found, resolved or a dependent.
+- `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it every entry of that name is marked deprecated.
 
 ## How the code is held to the rules
 

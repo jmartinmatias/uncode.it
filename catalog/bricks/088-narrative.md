@@ -61,7 +61,7 @@ No other brick imports it.
 58 theorems in `proofs/lean/Uncode/Level10.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `narrative_chapters_keep_every_event`: The chapters, one after the other, are the events in the order of their time: no event is left out and none is added.
-- `narrative_chapters_hold_the_events`: Every event chronicled is in the chapters as often as it was given: once.
+- `narrative_chapters_hold_the_events`: Every event chronicled is in the chapters as often as it was given: the chapters, read in order, are the events rearranged.
 - `narrative_chapters_in_time_order`: Read from the first chapter to the last, no event comes before an earlier one.
 - `narrative_no_empty_chapter`: No chapter is empty.
 - `narrative_later_chapter_starts_with_shift`: Every chapter after the first starts with a shift.

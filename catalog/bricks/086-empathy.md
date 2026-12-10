@@ -72,7 +72,7 @@ No other brick imports it.
 - `empathy_no_complex_query_not_advanced`: Without a complex query nobody is advanced or expert: there is nothing to show it.
 - `empathy_navigation_preference_exact`: A destination is a navigation preference exactly when the user went there at least twice, and the preference says how often.
 - `empathy_navigation_preference_once`: No destination is a preference twice.
-- `empathy_navigation_confidence_bounded`: A destination is counted no more often than there are navigations: the confidence of a navigation preference is at most 1.
+- `empathy_navigation_confidence_bounded`: A destination is counted no more often than there are navigations, so a confidence taken as that count over the number of navigations is at most 1.
 - `empathy_complexity_is_most_asked`: The preferred complexity is one the user asked, and none was asked more often.
 - `empathy_complexity_none_iff`: There is a preferred complexity exactly when the user asked something.
 - `empathy_explore_goal_iff`: There is an exploring goal exactly when the user went to three different destinations.
@@ -107,7 +107,7 @@ No other brick imports it.
 - `empathy_profiles_exact`: A user has a profile exactly when the user was observed and at least `th` interactions are kept.
 - `empathy_one_profile_per_user`: No user has two profiles.
 - `empathy_profiles_ranked`: The profiles come the user seen last first.
-- `empathy_unseen_has_no_profile`: A user never observed has nothing kept, and with a threshold of at least one, no profile.
+- `empathy_unseen_has_no_profile`: A user never observed has nothing kept and no profile, whatever the threshold.
 
 ## How the code is held to the rules
 

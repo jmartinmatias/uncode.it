@@ -25,10 +25,10 @@ No other brick imports it.
 6 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `S_is_converge_with_identity`: S is converge with identity as its first branch.
-- `converge_pair_fork`: converge into a pair runs two functions side by side on one input.
+- `converge_pair_fork`: converge into a pair applies two functions to one input and pairs the results.
 - `converge_compose`: converge after compose: preparing the input first is the same as preparing it in each branch.
 - `SKK_is_identity`: S, K and nothing else rebuild identity: S K K = I, for any second branch.
-- `SK_builds_compose`: With K and S, constant and converge are a complete base: S (K f) g = f ∘ g (composition).
+- `SK_builds_compose`: With K and S (constant and converge), composition can be built: S (K f) g = f ∘ g.
 
 ## How the code is held to the rules
 

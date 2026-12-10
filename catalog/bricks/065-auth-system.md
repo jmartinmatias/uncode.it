@@ -37,9 +37,9 @@ Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](0
 11 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `aStep_keeps_closed`: A step never reopens a session: a closed one stays closed.
-- `auth_revoked_never_acts`: Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act again, and it cannot be refreshed into a new one.
+- `auth_revoked_never_acts`: Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act again.
 - `auth_expired_never_acts`: A session past its end may not act.
-- `auth_refresh_ends_the_old`: Refreshing ends the old session: the old one may never act again, and the new one has the same user and roles and a new end.
+- `auth_refresh_ends_the_old`: Refreshing ends the old session: right after it the old one is closed, and the new one has the same user and roles and a new end.
 - `auth_refuses_by_default`: Refusal by default: a role the permission table does not list may do nothing.
 - `auth_locked_out_cannot_log_in`: A locked-out user cannot log in, even with the right password, until the lock ends; nothing is opened and nothing changes.
 - `auth_lockout_is_per_user`: `max` wrong passwords in a row lock that user out, and only that user.

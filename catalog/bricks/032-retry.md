@@ -44,7 +44,7 @@ A change here reaches 6 bricks in all. Beyond the ones above, through them: [dat
 - `retry_limit_one`: A limit of one, or of zero, is the work itself, run once.
 - `retryFrom_error_reason`: When an error comes out, it is for one of two reasons only: the attempts ran out, or the caller said not to try again.
 - `retryFrom_stops_when_told`: When the caller says "do not retry" on attempt `k`, that is the last attempt: no wait, no more.
-- `retryFrom_all_fail`: Work that always fails, with a caller that always retries: exactly `max` attempts.
+- `retryFrom_all_fail`: Work that always fails, with a caller that always retries: starting at attempt `k` with `fuel` attempts left, the last attempt is number `k + fuel` (from attempt 0 with `max` left, that is `max`).
 - `waits_none_for_one_attempt`: One attempt means no waiting at all.
 - `waitAfter_first`: The first wait is the base delay, under every strategy.
 - `waitAfter_exponential_doubles`: Exponential waits double each time.

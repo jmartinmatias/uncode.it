@@ -70,11 +70,11 @@ No other brick imports it.
 - `synthesizer_gap_exact_right`: The same for the second domain.
 - `synthesizer_mapped_or_gap`: Every primitive is mapped or a gap, and never both.
 - `synthesizer_carried_exact`: A relationship that is carried has both ends mapped, and its image is a relationship of the second domain.
-- `synthesizer_exact_is_isomorphism`: An exact mapping is an isomorphism: every primitive of each domain is mapped, every relationship of the first is carried onto one of the second, and every relationship of the second comes from one of the first.
+- `synthesizer_exact_is_isomorphism`: An exact mapping covers both domains and carries structure both ways: every primitive of each domain is mapped, every relationship of the first is carried onto one of the second, and every relationship of the second comes from one of the first.
 - `sy_score_le`: A score is never above 1000 thousandths when the shared part is no more than the whole.
 - `synthesizer_similarity_in_range`: The similarity of two primitives is between 0 and 1000 thousandths.
 - `synthesizer_kind_by_score`: A pair gives a fusion exactly from a score of 500, a bridge between 200 and 500, both ends out, and nothing at 200 or below.
-- `synthesizer_scores_in_range`: The scores of an abstraction made from a pair are between 0 and 1000 thousandths, and its novelty is at least 500.
+- `synthesizer_scores_in_range`: The scores of an abstraction made from a pair whose similarity is at most 1000 are between 0 and 1000 thousandths, and its novelty is at least 500.
 - `synthesizer_abstractions_ranked`: The abstractions kept come most novel first.
 - `synthesizer_abstractions_capped`: No more are kept than the cap.
 - `synthesizer_kept_is_novel_candidate`: Every abstraction kept is a candidate whose novelty reaches the threshold.
@@ -82,7 +82,7 @@ No other brick imports it.
 - `synthesizer_all_kept_when_room`: With room for all, every candidate novel enough is kept.
 - `synthesizer_snapshots_bounded`: No more snapshots are kept than the cap.
 - `synthesizer_snapshots_are_newest`: The snapshots kept are the newest, in their order.
-- `synthesizer_newest_snapshot_kept`: The new snapshot is kept, and is the last.
+- `synthesizer_newest_snapshot_kept`: With room for at least one snapshot, the new snapshot is kept, and is the last.
 - `synthesizer_add_keeps_order`: Adding a domain whose id is there keeps every domain in its place.
 - `synthesizer_add_ids_unique`: Adding never makes two domains of one id.
 - `synthesizer_add_overwrites`: After adding a domain it is there, and it is the only one of its id: an earlier one of the same id is gone.

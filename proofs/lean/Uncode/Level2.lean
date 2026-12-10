@@ -43,7 +43,8 @@ def Good (good : E → Bool) (time : E → Nat) (log : List E) : Prop :=
 theorem record_empty_good (good : E → Bool) (time : E → Nat) : Good good time [] :=
   ⟨fun _ h => absurd h (List.not_mem_nil), trivial⟩
 
-/-- An accepted entry goes on the end and nothing before it changes. -/
+/-- An accepted entry goes on as the newest (the head of the list, which keeps the newest first)
+and nothing before it changes. -/
 theorem record_add_appends (good : E → Bool) (time : E → Nat) (log log' : List E) (e : E)
     (h : add good time log e = some log') : log' = e :: log := by
   unfold add at h
@@ -51,7 +52,8 @@ theorem record_add_appends (good : E → Bool) (time : E → Nat) (log log' : Li
   · exact (Option.some.inj h).symm
   · cases h
 
-/-- Adding to a good log gives a good log. So every log made only with `add` is good. -/
+/-- Adding to a good log gives a good log: the step by which every log made only with `add`,
+from a good start, stays good. -/
 theorem record_add_keeps_good (good : E → Bool) (time : E → Nat) (log log' : List E) (e : E)
     (hg : Good good time log) (h : add good time log e = some log') : Good good time log' := by
   unfold add at h
@@ -814,7 +816,8 @@ def fetchWithFallback (max : Nat) (should : ε → Nat → Bool) (outs : Nat →
   | .ok a => .ok a
   | .err e => toRes (fallback e)
 
-/-- At least one attempt is made, and never more than the limit. From level 1. -/
+/-- At least one attempt is made, and, with a limit of at least one, never more than the limit.
+From level 1. -/
 theorem fetcher_attempts_within_the_limit (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
     1 ≤ fetchAttempts max should outs ∧ (1 ≤ max → fetchAttempts max should outs ≤ max) :=
   Uncode.L1.retry_attempts_bounds max should outs
@@ -1052,14 +1055,16 @@ theorem pool_release_of_nothing_changes_nothing (s : PState ω) (hu : s.inUse = 
     pRelease s = (s, none) := by
   simp [pRelease, hu]
 
-/-- What was given back and then asked for again is the same resource: nothing new is made. -/
+/-- Giving a resource back and asking for one again leaves the counts where they were: nothing
+new is made. The model counts resources; it does not tell them apart. -/
 theorem pool_release_then_acquire_makes_nothing (size : Nat) (s : PState ω) (w : ω)
     (hu : s.inUse ≠ 0) (hq : s.waiting = []) :
     (pAcquire size (pRelease s).1 w).1 = ⟨s.idle, s.inUse, []⟩ := by
   have : s.inUse - 1 + 1 = s.inUse := by omega
   simp [pRelease, pAcquire, hu, hq, this]
 
-/-- Whoever gives up leaves the line, and the order of everyone else is kept. -/
+/-- Whoever gives up leaves the line, and the order of everyone else is kept: stated here for the
+second in line. -/
 theorem pool_give_up_keeps_the_order [DecidableEq ω] (s : PState ω) (a w b : ω) (rest : List ω)
     (hq : s.waiting = a :: w :: b :: rest) (haw : a ≠ w) :
     (pGiveUp s w).waiting = a :: b :: rest := by
@@ -1150,7 +1155,8 @@ theorem pool_close_destroys_the_idle (s : PLife) :
     (plClose s).idle = 0 ∧ (plClose s).destroyed = s.destroyed + s.idle ∧ (plClose s).closed = true := by
   simp [plClose]
 
-/-- After close, once everything handed out has come back, every resource ever made was destroyed. -/
+/-- Once nothing is idle and nothing is handed out, as after close when everything has come back,
+every resource ever made was destroyed. -/
 theorem pool_closed_and_all_back_destroys_everything (s : PLife) (h : plAccounted s)
     (hi : s.idle = 0) (hu : s.inUse = 0) : s.destroyed = s.made := by
   unfold plAccounted at h; omega
@@ -1497,8 +1503,8 @@ theorem stream_take_gives_exactly_n (n : Nat) (s : Stream' α) : (sTake n s).len
 theorem stream_take_kth (n k : Nat) (s : Stream' α) (h : k < n) : (sTake n s)[k]? = some (s k) := by
   simp [sTake, h]
 
-/-- Lazy: `take n` looks at the first `n` elements and no further. Two streams that agree there
-give the same answer, whatever comes later. -/
+/-- Lazy: the answer of `take n` depends only on the first `n` elements. Two streams that agree
+there give the same answer, whatever comes later. -/
 theorem stream_take_looks_no_further (n : Nat) (s t : Stream' α) (h : ∀ i, i < n → s i = t i) :
     sTake n s = sTake n t := by
   simp only [sTake]
@@ -1729,7 +1735,8 @@ theorem emitter_unsubscribed_is_never_called (es : List ε) :
       exact h l hl hid
     · exact ih (eAfter s e) id (fun l hl => h l ((emitter_emit_only_removes s e).subset hl))
 
-/-- Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more. -/
+/-- Unsubscribing changes nothing for an event the removed listeners did not listen to: the same
+listeners are called, in the same order. Doing it twice changes nothing more. -/
 theorem emitter_unsubscribe_touches_no_one_else (s : List (Listener ε)) (id : Nat) (e : ε)
     (h : ∀ l ∈ s, l.id = id → l.event ≠ e) :
     eCalled (eOff s id) e = eCalled s e ∧ eOff (eOff s id) id = eOff s id := by
@@ -1752,7 +1759,7 @@ theorem emitter_cleared_calls_nobody (es : List ε) : eCalledAll ([] : List (Lis
   | nil => rfl
   | cons e es ih => simpa [eCalledAll, eCalled, eAfter] using ih
 
-/-- How many are called is how many listen to that event; subscribing adds one. -/
+/-- Subscribing a listener adds exactly one call to its own event. -/
 theorem emitter_listener_count (s : List (Listener ε)) (l : Listener ε) :
     (eCalled (eOn s l) l.event).length = (eCalled s l.event).length + 1 := by
   rw [emitter_calls_listeners_in_order]; simp
@@ -1808,7 +1815,8 @@ theorem emitter_nobody_is_called_twice (s : List (WListener ε)) (e : ε)
         simp only [List.filter_cons, hev, this]
         simpa using iht
 
-/-- The listeners of the event are called first, in order, then the listeners of every event. -/
+/-- A listener of every event, added last, is called last: after the listeners already there,
+in their order. -/
 theorem emitter_wildcard_comes_after (s : List (WListener ε)) (l : WListener ε) (e : ε) (hw : l.event = none) :
     wCalled (s ++ [l]) e = wCalled s e ++ [l.id] := by
   simp [wCalled, List.filter_append, hw]
@@ -1942,7 +1950,7 @@ theorem iterator_filter_after_map (f : α → β) (p : β → Bool) (l : List α
     simp only [List.map_cons, List.filter_cons]
     by_cases h : p (f x) = true <;> simp [h, ih]
 
-/-- So the two orders agree exactly when the test cannot tell a value from its mapped value. -/
+/-- So the two orders agree when the test cannot tell a value from its mapped value. -/
 theorem iterator_filter_and_map_swap_when_test_ignores_map (f : α → α) (p : α → Bool) (l : List α)
     (h : ∀ x, p (f x) = p x) : (l.map f).filter p = (l.filter p).map f := by
   rw [iterator_filter_after_map]
@@ -2187,7 +2195,7 @@ theorem lens_position_inside_the_list (i : Nat) (l : List α) (x : α) (h : i < 
     simp [Lens.at, List.getElem?_set_ne this]
 
 /-- Outside the list a set changes nothing, so the value set does not read back: the first lens
-law fails there, and no choice of `set` that keeps the list a list can mend it. -/
+law fails there. -/
 theorem lens_position_outside_the_list (i : Nat) (l : List α) (x : α) (h : l.length ≤ i) :
     (Lens.at i).set l (some x) = l ∧ (Lens.at i).get ((Lens.at i).set l (some x)) = none := by
   have hs : l.set i x = l := List.set_eq_of_length_le h
@@ -2323,7 +2331,7 @@ theorem matcher_shadowed_case_never_decides (before after : List (Pat α × (α 
         · exact ⟨b', hin, hfit⟩)
       simpa [matchRun, select, hb] using ih'
 
-/-- Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases. -/
+/-- Short-circuit: never more tests are looked at than there are cases. -/
 theorem matcher_stops_testing_at_the_first_fit (cases : List (Pat α × (α → β))) (x : α) :
     selectTestsRun (cases.map (fun c => (c.1.fits, c.2))) x ≤ cases.length := by
   have := Uncode.L1.select_tests_run_bounds (cases.map (fun c => (c.1.fits, c.2))) x

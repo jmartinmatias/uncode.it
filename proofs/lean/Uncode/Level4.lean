@@ -144,7 +144,7 @@ theorem keeper_ingest_again_changes_nothing (log inbox : List Nat) :
   kIngest_known inbox _ (keeper_ingest_takes_every_slip log inbox)
 
 /-- Slips can arrive in pieces: taking in two inboxes one after the other is taking in both
-together. Copies of a folder of slips merge without anyone deciding an order beforehand. -/
+together, in that order. Whether the order of the pieces matters is not stated here. -/
 theorem keeper_ingest_in_pieces (log a b : List Nat) :
     kIngest log (a ++ b) = kIngest (kIngest log a) b := by
   simp [kIngest, List.foldl_append]
@@ -201,7 +201,7 @@ theorem keeper_started_is_not_run_again (n : Nat) (dies ok : Bool) :
     kStep (.started, n) (.act dies ok) = (.started, n) := rfl
 
 /-- If the process dies while the effect runs, the request stays started, and no further `act`
-moves it: only a person's `resolve` does. -/
+moves it. -/
 theorem keeper_a_death_leaves_it_started (n : Nat) (ok : Bool) (acts : List (Bool × Bool)) :
     kRunEvents (kStep (.allowed, n) (.act true ok)) (acts.map (fun a => .act a.1 a.2))
       = (.started, n + 1) := by
@@ -1211,9 +1211,9 @@ theorem rKeys_file (files : List (List RRec)) : ∀ (k : List (Nat × Nat)) (m i
       rw [show n - m = (n - (m + 1)) + 1 by omega]
       simpa using hg
 
-/-- And the file it names is the file the request ended in: a request the carry record names
-with the number `n` is ended by a record of the file with that number. So one older file, and
-no other, is read for what the carry record does not hold of a finished request. -/
+/-- And the file it names is a file the request ended in: a request the carry record names with
+the number `n` is ended by a record of the file with that number. So the older file it names
+holds what the carry record does not hold of a finished request. -/
 theorem keeper_roll_carry_names_the_file_it_ended_in (files : List (List RRec)) (id n : Nat)
     (h : (id, n) ∈ rFacts rKeyStep [] 1 files) :
     1 ≤ n ∧ ∃ f, files[n - 1]? = some f ∧ id ∈ f.filterMap rEnds := by
@@ -1332,7 +1332,8 @@ A workflow is a list of steps numbered from 0; each names the steps it depends o
 number of times before it succeeds; each may be tried `retries + 1` times. It runs in waves: every
 step not yet run whose dependencies have all completed runs, in order; once a step has failed no
 other step starts, and the workflow fails. A workflow is accepted when, with no failures,
-the waves run every step: so a dependency on a step that does not exist, or a cycle, is refused.
+the waves run every step: so a dependency on a step that does not exist is refused, and so is a
+cycle (proved here for two steps that depend on each other).
 Human steps, pausing and cancelling are outside the model.
 -/
 
@@ -1842,7 +1843,7 @@ theorem aStep_keeps_closed (c : ACfg) (st : ASt) (o : AOp) (id : Nat) (s : ASess
     · exact ⟨s, h, hc⟩
 
 /-- Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act
-again, and it cannot be refreshed into a new one. -/
+again. -/
 theorem auth_revoked_never_acts (c : ACfg) (st : ASt) (id : Nat) (hid : id < st.sess.length) (os : List AOp)
     (act : String) (t : Nat) : aMay c (aRun c (aStep c st (.revoke id)) os) id act t = false := by
   have closed : ∀ (os : List AOp) (st' : ASt) (s : ASess), st'.sess[id]? = some s → s.open_ = false →
@@ -1866,8 +1867,8 @@ theorem auth_expired_never_acts (c : ACfg) (st : ASt) (id : Nat) (s : ASess) (ac
   have : ¬ t ≤ s.ends := by omega
   simp [aMay, aLive, h, this]
 
-/-- Refreshing ends the old session: the old one may never act again, and the new one has the
-same user and roles and a new end. -/
+/-- Refreshing ends the old session: right after it the old one is closed, and the new one has
+the same user and roles and a new end. -/
 theorem auth_refresh_ends_the_old (c : ACfg) (st : ASt) (id t : Nat) (s : ASess)
     (h : st.sess[id]? = some s) (hl : aLive st id t = true) :
     (aStep c st (.refresh id t)).sess[id]? = some { s with open_ := false } ∧
@@ -2151,7 +2152,7 @@ theorem nNextEnd_after (e t : Nat) (he : e < 24) : t < nNextEnd e t ∧ nNextEnd
 theorem nQuiet_end (s e : Nat) : nQuiet s e e = false := by
   unfold nQuiet; split <;> simp <;> omega
 
-/-- A message that is not urgent never goes inside its user's quiet hours, and is held less than a
+/-- A message that is not urgent never goes inside its user's quiet hours, and is held at most a
 day: it goes at `t`, or at the end of the quiet hours, within 24 hours. -/
 theorem notify_never_in_quiet_hours (c : NCfg) (m : NMsg) (t : Nat) (s e : Nat) (hq : c.quiet m.user = some (s, e))
     (he : e < 24) (hu : m.urgent = false) :
@@ -2335,8 +2336,7 @@ theorem dp_enter_counts (c : DCfg) (st : DSt) (r : Nat) : (dEnter c st r).total 
     · simp [dFail, DSt.total]; omega
     · simp [DSt.total]; omega
 
-/-- Every record is accounted for: until the run stops, each one is processed, failed or
-skipped, exactly one of the three. -/
+/-- Every record is accounted for: until the run stops, each one adds exactly one to the total. -/
 theorem dp_every_record_counted (c : DCfg) (st : DSt) (r : Nat) (h : st.stopped = false) :
     (dStep c st r).total = st.total + 1 := by
   unfold dStep; simp only [h, Bool.false_eq_true, if_false]
@@ -2402,8 +2402,8 @@ theorem dp_stop_fails_once (c : DCfg) (hp : c.policy = .stop) :
       have := ih (dStep c st r) step.1 step.2
       exact ⟨fun _ => this.2, this.2⟩
 
-/-- The dead letter holds exactly the failed records: under `dead` one entry per failure, under
-the other policies none. -/
+/-- The dead letter counts the failures: under `dead` it has one entry per failure, under the
+other policies none. Which records the entries are is not stated here. -/
 theorem dp_dead_letter_is_the_failures (c : DCfg) :
     ∀ (rs : List Nat) (st : DSt),
       (c.policy = .dead → st.dead.length = st.failed) → (c.policy ≠ .dead → st.dead = []) →

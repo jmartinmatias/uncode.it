@@ -61,10 +61,10 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `keeper_ingest_adds_nothing_else`: Nothing gets into the log that was not already there or in the inbox.
 - `keeper_ingest_takes_no_slip_twice`: No slip is taken twice: a log without repeats stays without repeats, even when the same slip is in the inbox many times.
 - `keeper_ingest_again_changes_nothing`: A slip that comes round again changes nothing: taking the same inbox in a second time leaves the log as it was.
-- `keeper_ingest_in_pieces`: Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together.
+- `keeper_ingest_in_pieces`: Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together, in that order.
 - `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
-- `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.
+- `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it.
 - `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
 - `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
 - `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
@@ -91,7 +91,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `rStep_asked`: One accepted record: the requests the gate knows after it are those before it and the one it asks.
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
-- `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is the file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.

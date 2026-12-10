@@ -40,7 +40,7 @@ No other brick imports it.
 - `cli_eq_is_space`: `--name=value` is `--name value`, for an option that takes a value.
 - `cli_route_longest`: The command is the longest path: the first argument is not a subcommand of the last command.
 - `cli_ran_is_valid`: The handler runs only with options that belong to the path and with every required one.
-- `cli_exit_codes`: Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a valid command line; 0 for the help.
+- `cli_exit_codes`: Exit codes: 2 for a usage error and nothing else; 1 only when the handler ran on a valid command line and failed.
 
 ## How the code is held to the rules
 

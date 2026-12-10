@@ -20,7 +20,7 @@ No other brick imports it.
 
 - `stream_take_gives_exactly_n`: `take n` gives exactly `n` elements: never more than asked, and a stream never runs out.
 - `stream_take_kth`: The k-th element taken is the k-th element of the stream.
-- `stream_take_looks_no_further`: Lazy: `take n` looks at the first `n` elements and no further.
+- `stream_take_looks_no_further`: Lazy: the answer of `take n` depends only on the first `n` elements.
 - `stream_taking_more_only_adds`: Taking more only adds at the end: what was taken before is unchanged.
 - `stream_starts_at_initial_and_steps`: The stream starts with the initial value, and each element is `next` of the one before.
 - `stream_tail_is_stream_from_the_next`: Leaving out the first element of `stream(initial, next)` is `stream(next initial, next)`.

@@ -52,7 +52,7 @@ No other brick imports it.
 - `toolbox_again_keeps_one_open`: At most one request of a key can still run, and it is the newest: asking again keeps that so.
 - `toolbox_death_keeps_one_open`: A death changes only the newest request, so the older ones stay ended.
 - `toolbox_again_after_any_number_of_deaths`: However many deaths, and however the calls fall between them: at most one request of the key can still run, and it is the newest.
-- `toolbox_again_keeps_what_was_done`: A request that is done is never asked again and never changed: what was done stays done.
+- `toolbox_again_keeps_what_was_done`: A request that is done stays done through another round of asking: it is not asked again and not changed.
 - `toolbox_refused_now_changes_nothing`: A tool refused now changes no request: whatever state it is in, it is in that state after.
 - `toolbox_refused_now_runs_nothing`: A tool refused now runs nothing, and its request stays allowed with its tries unused, however often it is called: the approval is still good when the tool's time comes.
 - `toolbox_allowed_now_changes_nothing`: When the tool's answer is yes, nothing is different from a tool with no `only_if`.
@@ -69,7 +69,7 @@ No other brick imports it.
 - `toolbox_roll_needs_the_older_files`: The older files are needed, or what the carry record holds of them: read from the request records of the newest file alone, a key whose call is in an older file has no request, and a call with that key would file a second one.
 - `toolbox_roll_carry_finds_the_requests_of_a_key`: What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.
 - `toolbox_roll_carry_says_where_each_request_stands`: And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.
-- `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in: it is not asked a second time, and one older file is read for its story.
+- `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in, and that file holds the record that ended it.
 
 ## How the code is held to the rules
 

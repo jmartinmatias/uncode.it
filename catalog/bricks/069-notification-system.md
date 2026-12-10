@@ -52,7 +52,7 @@ A change here reaches 7 bricks in all. Beyond the ones above, through them: [cou
 - `notify_channel_order`: The channel is the one the message names, else the user's preferred one, else the default.
 - `notify_urgent_goes_now`: An urgent message goes at once, quiet hours or not.
 - `nQuiet_end`: Quiet hours never take their own end hour.
-- `notify_never_in_quiet_hours`: A message that is not urgent never goes inside its user's quiet hours, and is held less than a day: it goes at `t`, or at the end of the quiet hours, within 24 hours.
+- `notify_never_in_quiet_hours`: A message that is not urgent never goes inside its user's quiet hours, and is held at most a day: it goes at `t`, or at the end of the quiet hours, within 24 hours.
 - `notify_due_is_sent`: A message that is due at a tick, and is urgent or outside quiet hours then, is sent at that tick: a held message is not lost.
 - `notify_cancelled_never_goes`: A cancelled message waits no more: after `cancel k`, nothing scheduled under `k` is left to go.
 

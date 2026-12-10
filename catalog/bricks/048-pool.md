@@ -28,8 +28,8 @@ No other brick imports it.
 - `pool_release_serves_the_first_in_line`: A resource given back goes straight to the first in line: it never lies idle while someone waits.
 - `pool_release_with_no_line_goes_idle`: With nobody waiting, a resource given back lies idle for the next asker.
 - `pool_release_of_nothing_changes_nothing`: Giving back when nothing is out changes nothing: a pool cannot be made to grow by extra releases.
-- `pool_release_then_acquire_makes_nothing`: What was given back and then asked for again is the same resource: nothing new is made.
-- `pool_give_up_keeps_the_order`: Whoever gives up leaves the line, and the order of everyone else is kept.
+- `pool_release_then_acquire_makes_nothing`: Giving a resource back and asking for one again leaves the counts where they were: nothing new is made.
+- `pool_give_up_keeps_the_order`: Whoever gives up leaves the line, and the order of everyone else is kept: stated here for the second in line.
 - `pool_life_starts_accounted`: A fresh pool has every resource accounted for.
 - `pool_life_acquire_keeps_account`: Asking loses no resource and destroys none twice.
 - `pool_life_release_keeps_account`: Giving back loses no resource, before or after close.
@@ -38,7 +38,7 @@ No other brick imports it.
 - `pool_closed_keeps_nothing`: Once closed, a pool stays closed and keeps nothing idle, whatever is given back.
 - `pool_release_after_close_destroys`: A resource given back after close is destroyed, not dropped.
 - `pool_close_destroys_the_idle`: Close destroys every idle resource.
-- `pool_closed_and_all_back_destroys_everything`: After close, once everything handed out has come back, every resource ever made was destroyed.
+- `pool_closed_and_all_back_destroys_everything`: Once nothing is idle and nothing is handed out, as after close when everything has come back, every resource ever made was destroyed.
 
 ## How the code is held to the rules
 

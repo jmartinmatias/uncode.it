@@ -52,14 +52,14 @@ Imports, in the TypeScript code: [chain](091-chain.md) (level 1), [signature](09
 - `gate_past_needs_approval`: The point of the gate.
 - `gate_done_needs_approval`: The same, read for a finished action.
 - `gate_start_needs_approval`: And for one that has only begun: nothing touches the outside world before the approvals are in.
-- `gate_two_approvers`: With "two approvers": a done request was approved by two different people other than the requester.
+- `gate_two_approvers`: With "two approvers": when a request is done, there are two different people other than the requester who are permitted to approve.
 - `gate_no_self_approval`: Nobody approves their own request.
 - `gate_no_double_approval`: The same person cannot approve twice.
-- `gate_waiting_cannot_run`: A waiting request cannot run.
+- `gate_waiting_cannot_run`: A waiting request cannot be marked done.
 - `gate_final`: Denied, done and failed are final: nothing is accepted after them.
 - `gate_past_stays`: Once an action has started, every later event leaves it started, done or failed, and none of them is another start.
 - `gate_starts_at_most_once`: Whatever events arrive, in whatever order, an accepted history holds at most one start: the gate never lets the same action touch the outside world twice.
-- `gate_free_rule_runs`: A rule that needs no approval: the requester, and only the requester, can run it at once.
+- `gate_free_rule_runs`: A rule that needs no approval: the requester can run it at once.
 - `gate_open_needs_check`: Whatever events arrive, in whatever order: under a rule that wants a check, a request that is allowed, started, done or failed has a passing check behind it, made by someone other than the requester who was permitted to check.
 - `gate_no_self_check`: Nobody checks their own request.
 - `gate_no_approval_unchecked`: Under a rule that wants a check, no approval counts before a check has passed.

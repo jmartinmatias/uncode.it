@@ -18,7 +18,7 @@ No other brick imports it.
 
 12 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
-- `fetcher_attempts_within_the_limit`: At least one attempt is made, and never more than the limit.
+- `fetcher_attempts_within_the_limit`: At least one attempt is made, and, with a limit of at least one, never more than the limit.
 - `fetcher_result_is_the_last_attempts`: What comes out is what the last attempt gave: a value, or that attempt's own error, unchanged.
 - `fetcher_first_success_is_the_answer`: If the first attempt succeeds, that is the answer and no other attempt is made.
 - `fetcher_earlier_attempts_all_failed`: Every attempt before the last one failed with an error that was worth retrying.

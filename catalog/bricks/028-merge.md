@@ -37,7 +37,7 @@ No other brick imports it.
 - `merge_order_free_without_shared_keys`: The order matters only where both have a key: with no key in common, either order gives the same.
 - `merge_lists_lengths_add`: Merging two lists is the first followed by the second: lengths add up.
 - `merge_lists_empty_and_grouping`: Merging lists: an empty list changes nothing, and the grouping does not matter.
-- `merge_deep_merges_nested`: Nested records are merged, not overwritten: under a shared key, both records' fields survive.
+- `merge_deep_merges_nested`: Nested records are merged, not overwritten: under a shared key, the result is the flat merge of the two nested records, so the keys of both survive, and where both have a key the right one's value wins.
 - `merge_deep_plain_replaces`: When the right side holds a plain value under a key, it replaces whatever the left had.
 - `merge_deep_keeps_and_adds`: A key only the left has is kept; a key only the right has is added.
 - `merge_deep_not_associative`: Deep merge is not associative.
