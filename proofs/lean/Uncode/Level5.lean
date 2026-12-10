@@ -547,12 +547,13 @@ theorem xReplay_final (rs : List RRec) : ∀ (s t : RState) (id : Nat) (q : RReq
       rw [hs] at h
       exact ih s1 t id q (xStep_final s s1 r id q hq hf hs) hf h
 
-/-- A call finished before a roll-over is not run again after it. `old` is the history up to
-the roll-over, in which the request `id` ended as done; `new` is the file after it, accepted
-from what the carry record holds. Then the newest file still says done, and holds no start of
-that request. -/
-theorem toolbox_roll_finished_call_is_not_run_again (old new : List RRec) (s t : RState) (id : Nat) (q : RReq)
-    (_h : rReplay rEmpty old = .ok s) (hq : s id = some q) (hd : q.status = .done)
+/-- A call finished before a roll-over is not run again after it. `s` is the state at the
+roll-over, in which the request `id` ended as done; `new` is the file after it, accepted from
+what the carry record holds. Then the newest file still says done, and holds no start of that
+request. Any state will do, not only one read from an older history: until 10 Dec 2026 the
+theorem also assumed `rReplay rEmpty old = .ok s`, and the proof never used it. -/
+theorem toolbox_roll_finished_call_is_not_run_again (new : List RRec) (s t : RState) (id : Nat) (q : RReq)
+    (hq : s id = some q) (hd : q.status = .done)
     (hn : rReplay (rForget s) new = .ok t) :
     xStatus t id = some .done ∧ rStarts id new = 0 := by
   have hc : (rForget s) id = some (rForgetReq q) := by simp [rForget, hq]
