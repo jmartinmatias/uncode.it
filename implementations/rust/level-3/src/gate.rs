@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use uncode_level0::is_type::Value;
-use uncode_level1::chain::Link;
+use uncode_level1::chain::{self, Link};
 use uncode_level1::signature;
 use uncode_level2::record::{self, Check, Record};
 
@@ -22,6 +22,11 @@ pub struct Rule {
     pub check: bool,
     /// Who may check; empty means anyone else.
     pub checkers: Vec<String>,
+    /// who -> public key (13 Dec 2026). When not empty: only the people listed may ask under the
+    /// rule, every request is signed by its asker for its place in the log (the seal of the record
+    /// before it), and whoever holds the asker's key may not approve, deny or check that request
+    /// under any name the rule lists a key for. Empty is the same as none.
+    pub askers: BTreeMap<String, String>,
 }
 
 /// What a checker signs: the request, who they are, when, whether it passed, and what they saw.
@@ -30,9 +35,27 @@ pub fn check_message(id: &str, who: &str, when: &str, passed: bool, evidence: &V
     Value::List(vec![s("uncode-gate"), s("check"), s(id), s(who), s(when), Value::Bool(passed), evidence.clone()])
 }
 
+/// What an asker signs: the place in the log the request is asked at (`after`: the seal of the
+/// record before it, or the chain's genesis value for the first record), who they are, what they
+/// ask, under which rule, when, and the data of the request. A signature made for one place is
+/// good at no other, so a signed request cannot be copied.
+pub fn request_message(after: &str, who: &str, what: &str, rule: &str, when: &str, data: &Value) -> Value {
+    let s = |x: &str| Value::Str(x.to_string());
+    Value::List(vec![s("uncode-gate"), s("request"), s(after), s(who), s(what), s(rule), s(when), data.clone()])
+}
+
 impl Rule {
     fn count(&self) -> usize {
         self.needs.max(1)
+    }
+
+    /// Whether `who`, deciding on a request, holds the key its asker asked with: the key listed
+    /// for `who` under `keys` is the key listed for the asker under `askers`, whatever the names.
+    fn own_key(&self, who: &str, asker: Option<&str>) -> bool {
+        match (self.keys.get(who), asker.and_then(|a| self.askers.get(a))) {
+            (Some(mine), Some(theirs)) => mine == theirs,
+            _ => false,
+        }
     }
 }
 
@@ -70,7 +93,8 @@ fn detail(kind: &str, key: &str, value: Value) -> Value {
 }
 
 /// Apply one record to the state. Returns the reason it is refused, or "" when accepted.
-fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static str {
+/// `after` is the seal of the record before this one: the place a signed request is signed for.
+fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -> &'static str {
     let empty = BTreeMap::new();
     let d = if let Value::Object(m) = &r.detail { m } else { &empty };
     let kind = if let Some(Value::Str(k)) = d.get("kind") { k.as_str() } else { "" };
@@ -80,6 +104,14 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         let usable: std::collections::BTreeSet<&String> = rule.approvers.iter().filter(|a| **a != r.who).collect();
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
             return "rule asks for more approvers than it lists";
+        }
+        if !rule.askers.is_empty() {
+            let Some(key) = rule.askers.get(&r.who) else { return "no key for asker" };
+            let sig = if let Some(Value::Str(s)) = d.get("sig") { s.as_str() } else { "" };
+            let data = d.get("data").cloned().unwrap_or(Value::Nothing);
+            if !signature::verify(&request_message(after, &r.who, &r.what, &r.rule, &r.when, &data), sig, key) {
+                return "bad signature";
+            }
         }
         state.insert(seal.to_string(), Req { who: Some(r.who.clone()), rule: r.rule.clone(), status, approved: Vec::new(), checked: None });
         return "";
@@ -112,7 +144,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         if q.status != Status::Waiting {
             return "already decided";
         }
-        if q.who.as_deref() == Some(r.who.as_str()) {
+        if q.who.as_deref() == Some(r.who.as_str()) || rule.own_key(&r.who, q.who.as_deref()) {
             return "self check";
         }
         if !rule.checkers.is_empty() && !rule.checkers.contains(&r.who) {
@@ -139,7 +171,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     if q.status != Status::Waiting {
         return "already decided";
     }
-    if q.who.as_deref() == Some(r.who.as_str()) {
+    if q.who.as_deref() == Some(r.who.as_str()) || rule.own_key(&r.who, q.who.as_deref()) {
         return "self approval";
     }
     if !rule.approvers.is_empty() && !rule.approvers.contains(&r.who) {
@@ -390,7 +422,7 @@ fn replay(rules: &Rules, log: &[Link]) -> (State, usize, &'static str) {
             }
             continue;
         }
-        let reason = step(rules, &mut state, &r, &link.seal);
+        let reason = step(rules, &mut state, &r, &link.seal, &link.prev);
         if !reason.is_empty() {
             return (state, at, reason);
         }
@@ -419,7 +451,7 @@ fn state_of(rules: &Rules, log: &[Link]) -> Result<State, String> {
 
 fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
     let mut state = state_of(rules, log)?;
-    let reason = step(rules, &mut state, &r, "");
+    let reason = step(rules, &mut state, &r, "", &chain::head(log));
     if !reason.is_empty() {
         return Err(format!("gate: {reason}"));
     }
@@ -429,6 +461,18 @@ fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
 /// Ask to do something under a rule. The id of the request is the head of the log returned.
 pub fn request(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value) -> Result<Vec<Link>, String> {
     put(rules, log, record::make(who, what, rule, when, detail("request", "data", data))?)
+}
+
+/// For a rule that lists askers: sig is the asker's signature of
+/// request_message(head of the log, who, what, rule, when, data). It is stored in the record's
+/// detail as `sig`. Under a rule without askers it is kept and not read.
+#[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
+pub fn request_signed(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value, sig: &str) -> Result<Vec<Link>, String> {
+    let mut d = detail("request", "data", data);
+    if let Value::Object(m) = &mut d {
+        m.insert("sig".to_string(), Value::Str(sig.to_string()));
+    }
+    put(rules, log, record::make(who, what, rule, when, d)?)
 }
 
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
@@ -1176,5 +1220,198 @@ mod tests {
         let twice = k1(list(vec![pair(&e, 2.0), pair(&f, 2.0)]));
         assert!(carry_with(&|d| { with_keys(d); twice(d); }).0.ok);
         assert!(carry_with(&|d| { with_keys(d); inside(d, "keys", &[], &|m| drop(m.insert("agent:b".into(), m["agent:a"].clone()))); }).0.ok);
+    }
+
+    // ---- signed requests (13 Dec 2026; SPEC.md, "Signed requests") ----
+    // The rules are proved in Lean on a model (`gate_no_self_approval_by_key`,
+    // `gate_no_self_decision_by_key`, `gate_a_request_is_signed_for_one_place` in Level3.lean); the
+    // code is tested against them here, on the cases of the Python gate (test_gate_askers.py).
+    // The keys are test keys, used nowhere else. bo is listed with the asker's own key.
+
+    const SA: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const SB: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    const SC: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    const ASKER: &str = "agent:a";
+    const ANA: &str = "person:ana";
+    const BO: &str = "person:bo";
+    const D0: &str = "2026-12-13T10:00:00Z";
+    const D1: &str = "2026-12-13T10:00:01Z";
+    const D2: &str = "2026-12-13T10:00:02Z";
+
+    fn table(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(who, key)| (who.to_string(), key.clone())).collect()
+    }
+    fn asker_rules() -> Rules {
+        let (pa, pb) = (signature::public_key(SA).unwrap(), signature::public_key(SB).unwrap());
+        let keys = table(&[(ANA, pb), (BO, pa.clone())]);
+        let askers = table(&[(ASKER, pa)]);
+        Rules::from([
+            ("money".to_string(), Rule { approval: true, approvers: vec![ANA.into(), BO.into()], keys: keys.clone(), askers: askers.clone(), ..Rule::default() }),
+            ("looked".to_string(), Rule { check: true, keys, askers, ..Rule::default() }),
+            ("free".to_string(), Rule::default()),
+        ])
+    }
+    /// Two values are the same value: `Value` has no `==`, its hash says it.
+    fn same(a: &Value, b: &Value) -> bool {
+        uncode_level0::hash::hash(a).unwrap() == uncode_level0::hash::hash(b).unwrap()
+    }
+    fn n(x: f64) -> Value {
+        Value::Object(BTreeMap::from([("n".to_string(), Value::Number(x))]))
+    }
+    /// A request signed with `secret` for the head of `log`, as the asker's own process makes it.
+    fn ask(r: &Rules, log: &[Link], who: &str, secret: &str, rule: &str, when: &str, data: Value) -> Result<Vec<Link>, String> {
+        let sig = signature::sign(&request_message(&chain::head(log), who, "pay", rule, when, &data), secret).unwrap();
+        request_signed(r, log, who, "pay", rule, when, data, &sig)
+    }
+    fn asked(rule: &str) -> (Rules, Vec<Link>, String) {
+        let r = asker_rules();
+        let log = ask(&r, &[], ASKER, SA, rule, D0, n(1.0)).unwrap();
+        let id = chain::head(&log);
+        (r, log, id)
+    }
+
+    #[test]
+    fn a_signed_request_is_the_one_the_python_gate_takes() {
+        let zeros = "0".repeat(64);
+        let s = |x: &str| Value::Str(x.to_string());
+        let shared = Value::List(vec![s("uncode-gate"), s("request"), s(&zeros), s(ASKER), s("pay"), s("money"), s(D0), n(1.0)]);
+        assert!(same(&request_message(&zeros, ASKER, "pay", "money", D0, &n(1.0)), &shared));
+        assert_eq!(chain::head(&[]), zeros); // the place of the first record
+        let (r, log, id) = asked("money");
+        assert!(status(&r, &log, &id) == Ok(Status::Waiting) && audit(&r, &log).ok);
+        let Value::Object(entry) = &log[0].entry else { panic!("a record") };
+        let Some(Value::Object(d)) = entry.get("detail") else { panic!("a detail") };
+        // The signature and the id the Python gate gives for the same request.
+        assert!(matches!(d.get("sig"), Some(Value::Str(x)) if x == "e8ca782b47b4b18bad034969bdd0ce53e2675d0347a90110010a444b1e59d286d4a7421e7202988c3ccf3194a5149e41140caed5c07018debe8909c91241d509"));
+        assert_eq!(id, "0f324ae3e46ef4c3a4bc97f06c0d42176d7d68b4c08a4e52a00657b346be76c8");
+    }
+
+    #[test]
+    fn a_request_that_is_unsigned_wrongly_signed_or_from_an_unlisted_asker_is_refused() {
+        let r = asker_rules();
+        assert_eq!(why(request(&r, &[], ASKER, "pay", "money", D0, n(1.0))), "gate: bad signature");
+        assert_eq!(why(ask(&r, &[], ASKER, SC, "money", D0, n(1.0))), "gate: bad signature");
+        assert_eq!(why(ask(&r, &[], ASKER, SB, "money", D0, n(1.0))), "gate: bad signature"); // a listed approver's key is not the asker's
+        assert_eq!(why(ask(&r, &[], "agent:x", SA, "money", D0, n(1.0))), "gate: no key for asker");
+        assert_eq!(why(ask(&r, &[], ANA, SB, "money", D0, n(1.0))), "gate: no key for asker"); // an approver may not ask under this rule
+        // The order of the questions: the rule first, then who asks, then the signature.
+        assert_eq!(why(ask(&r, &[], "agent:x", SA, "made-up-rule", D0, n(1.0))), "gate: unknown rule");
+        let mut few = asker_rules();
+        few.get_mut("money").unwrap().needs = 3;
+        assert_eq!(why(ask(&few, &[], "agent:x", SA, "money", D0, n(1.0))), "gate: rule asks for more approvers than it lists");
+    }
+
+    #[test]
+    fn a_signature_covers_every_part_of_the_request() {
+        let r = asker_rules();
+        let good = signature::sign(&request_message(&chain::head(&[]), ASKER, "pay", "money", D0, &n(1.0)), SA).unwrap();
+        assert_eq!(why(request_signed(&r, &[], ASKER, "pay", "money", D0, n(1.0), &good)), "accepted");
+        assert_eq!(why(request_signed(&r, &[], ASKER, "pay more", "money", D0, n(1.0), &good)), "gate: bad signature");
+        assert_eq!(why(request_signed(&r, &[], ASKER, "pay", "money", D1, n(1.0), &good)), "gate: bad signature");
+        assert_eq!(why(request_signed(&r, &[], ASKER, "pay", "money", D0, n(2.0), &good)), "gate: bad signature");
+        assert_eq!(why(request_signed(&r, &[], ASKER, "pay", "looked", D0, n(1.0), &good)), "gate: bad signature");
+    }
+
+    #[test]
+    fn a_signed_request_cannot_be_copied_to_another_place() {
+        let (r, log, _) = asked("money");
+        let first = Record::from_value(&log[0].entry).unwrap();
+        let twice = record::add(&log, &first).unwrap(); // the very same record, signature and all, a second time
+        assert_eq!(audit(&r, &twice), found(1, "bad signature"));
+        let other = request(&r, &[], "agent:z", "look", "free", D0, Value::Nothing).unwrap();
+        assert_eq!(audit(&r, &record::add(&other, &first).unwrap()), found(1, "bad signature")); // or in another log
+        // The same thing asked again is a new request with a new signature.
+        let again = ask(&r, &log, ASKER, SA, "money", D1, n(1.0)).unwrap();
+        assert!(audit(&r, &again).ok && requests(&r, &again).unwrap().len() == 2);
+        // A signature made for an older head is refused.
+        let stale = signature::sign(&request_message(&chain::head(&[]), ASKER, "pay", "money", D1, &n(1.0)), SA).unwrap();
+        assert_eq!(why(request_signed(&r, &log, ASKER, "pay", "money", D1, n(1.0), &stale)), "gate: bad signature");
+    }
+
+    #[test]
+    fn signed_requests_after_other_records_use_the_head_before_them() {
+        let r = asker_rules();
+        let log = request(&r, &[], "agent:z", "look", "free", D0, Value::Nothing).unwrap();
+        let log = ask(&r, &log, ASKER, SA, "money", D1, n(1.0)).unwrap();
+        let log = ask(&r, &log, ASKER, SA, "money", D1, n(2.0)).unwrap();
+        assert!(audit(&r, &log).ok);
+        let rec = |i: usize| Record::from_value(&log[i].entry).unwrap();
+        let swapped = record::add(&record::add(&log[..1], &rec(2)).unwrap(), &rec(1)).unwrap(); // the two signed requests in the other order
+        assert_eq!(audit(&r, &swapped), found(1, "bad signature"));
+    }
+
+    #[test]
+    fn whoever_holds_the_askers_key_cannot_approve_or_deny_under_another_name() {
+        let (r, log, id) = asked("money");
+        // bo's signatures are good ones, made with the key the rule lists for bo: the asker's.
+        let own = signature::sign(&approval_message("approval", &id, BO, D1), SA).unwrap();
+        assert_eq!(why(approve_signed(&r, &log, BO, &id, D1, &own)), "gate: self approval");
+        let no = signature::sign(&approval_message("denial", &id, BO, D1), SA).unwrap();
+        assert_eq!(why(deny_signed(&r, &log, BO, &id, D1, &no)), "gate: self approval");
+        // A log forged around the gate fails the audit at that record.
+        let mut d = BTreeMap::from([("kind".to_string(), Value::Str("approval".into())), ("ref".to_string(), Value::Str(id.clone()))]);
+        d.insert("sig".to_string(), Value::Str(own));
+        assert_eq!(audit(&r, &slip(&log, BO, "approve", "money", D1, Value::Object(d))), found(1, "self approval"));
+        // Someone with another key approves, or denies.
+        let other = signature::sign(&approval_message("approval", &id, ANA, D1), SB).unwrap();
+        let ended = done(&r, &approve_signed(&r, &log, ANA, &id, D1, &other).unwrap(), &id, D2).unwrap();
+        assert!(status(&r, &ended, &id) == Ok(Status::Done) && audit(&r, &ended).ok);
+        assert_eq!(chain::head(&ended), "32f00a365c1bdaafbe3aa86ee260b3649230ef9775220d7aa9d60b4a67b5a021"); // as the Python gate
+        let other_no = signature::sign(&approval_message("denial", &id, ANA, D1), SB).unwrap();
+        assert_eq!(status(&r, &deny_signed(&r, &log, ANA, &id, D1, &other_no).unwrap(), &id), Ok(Status::Denied));
+    }
+
+    #[test]
+    fn whoever_holds_the_askers_key_cannot_check_under_another_name() {
+        let (r, log, id) = asked("looked");
+        let own = signature::sign(&check_message(&id, BO, D1, true, &Value::Nothing), SA).unwrap();
+        assert_eq!(why(checked(&r, &log, BO, &id, D1, true, Value::Nothing, Some(&own))), "gate: self check");
+        let other = signature::sign(&check_message(&id, ANA, D1, true, &Value::Nothing), SB).unwrap();
+        assert_eq!(status(&r, &checked(&r, &log, ANA, &id, D1, true, Value::Nothing, Some(&other)).unwrap(), &id), Ok(Status::Allowed));
+    }
+
+    #[test]
+    fn the_name_is_still_compared() {
+        let (pa, pb) = (signature::public_key(SA).unwrap(), signature::public_key(SB).unwrap());
+        let r = Rules::from([("m".to_string(), Rule { approval: true, keys: table(&[(ASKER, pb)]), askers: table(&[(ASKER, pa)]), ..Rule::default() })]);
+        let log = ask(&r, &[], ASKER, SA, "m", D0, Value::Nothing).unwrap();
+        let id = chain::head(&log);
+        let sig = signature::sign(&approval_message("approval", &id, ASKER, D1), SB).unwrap();
+        assert_eq!(why(approve_signed(&r, &log, ASKER, &id, D1, &sig)), "gate: self approval");
+    }
+
+    #[test]
+    fn a_rule_without_askers_is_as_before() {
+        let r = asker_rules();
+        let detail_of = |log: &[Link]| Record::from_value(&log[0].entry).unwrap().detail;
+        let plain = request(&r, &[], "agent:z", "look", "free", D0, n(1.0)).unwrap();
+        assert!(same(&detail_of(&plain), &detail("request", "data", n(1.0)))); // no sig key appears by itself
+        // A signature on a request under such a rule is kept and not read.
+        let kept = request_signed(&r, &[], "agent:z", "look", "free", D0, n(1.0), "not even hex").unwrap();
+        let Value::Object(d) = detail_of(&kept) else { panic!("a detail") };
+        assert!(matches!(d.get("sig"), Some(Value::Str(x)) if x == "not even hex") && audit(&r, &kept).ok);
+        // An empty table is no table: anyone asks, unsigned.
+        let empty = Rules::from([("m".to_string(), Rule { askers: BTreeMap::new(), ..Rule::default() })]);
+        assert!(audit(&empty, &request(&empty, &[], "anyone", "x", "m", D0, Value::Nothing).unwrap()).ok);
+        // Two names with one key under `keys`, and no askers: the keys are not compared.
+        let mut old = asker_rules();
+        old.get_mut("money").unwrap().askers.clear();
+        let log = request(&old, &[], ASKER, "pay", "money", D0, n(1.0)).unwrap();
+        let id = chain::head(&log);
+        let own = signature::sign(&approval_message("approval", &id, BO, D1), SA).unwrap();
+        assert_eq!(why(approve_signed(&old, &log, BO, &id, D1, &own)), "accepted");
+        // A log signed under askers replays as before against rules that list none.
+        let (_, signed, _) = asked("money");
+        assert!(audit(&old, &signed).ok);
+    }
+
+    #[test]
+    fn a_bad_key_in_the_table_refuses_every_request() {
+        let r = Rules::from([("m".to_string(), Rule { askers: table(&[(ASKER, "zz".to_string())]), ..Rule::default() })]);
+        assert_eq!(why(ask(&r, &[], ASKER, SA, "m", D0, Value::Nothing)), "gate: bad signature");
+        // An audit against another key for the asker refuses the old request.
+        let (mut swapped, log, _) = asked("money");
+        swapped.get_mut("money").unwrap().askers = table(&[(ASKER, signature::public_key(SC).unwrap())]);
+        assert_eq!(audit(&swapped, &log), found(0, "bad signature"));
     }
 }
