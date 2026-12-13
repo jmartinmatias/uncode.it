@@ -909,4 +909,6 @@ A test fixed and not counted as an error, 7 Dec 2026: the Go queue test "message
 
 GitHub's CI, 8 Dec 2026: no job of the test workflow had started in at least the last 100 runs, because of a billing limit on the account while the repository was private. Every "the suite passed" in this file before that day means the suite run on one machine. The first real run passed 8 of 10 groups and showed row 693 and the test above.
 
+Seen while building signed requests and not counted, 13 Dec 2026: the new Python code that reads a rule's `askers` raised an AttributeError, where it should refuse with "rule is not well formed", when a request carried over from an older file was decided under a rule whose `askers` is not a table. It was found by the TypeScript port asking what to do there, fixed with a test before the branch was merged, and was never on `main`. Seen in the same work and left alone (class B, a difference between languages that fails closed): Go's `ReadRules` reads a `keys` value of null as an empty key, so a signed approval under it is refused, where Python and TypeScript read null as no key.
+
 Running figures, every section counted: 693 items; A 314, B 282, C 58, L 39; 587 distinct root causes.

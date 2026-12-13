@@ -14,11 +14,11 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [event-bus](bricks/068-event-bus.md) | 4 | emitter, queue, store | agent, cli-tool, web-service, council, factory |
 | [task-engine](bricks/070-task-engine.md) | 4 | emitter, result, state-machine, store | agent, web-service, council, evolver, factory |
 | [retry](bricks/032-retry.md) | 1 | none | fetcher, api-client, pipeline, worker |
+| [signature](bricks/092-signature.md) | 1 | hash | gate, keeper, kept-machine, toolbox |
 | [timeout](bricks/037-timeout.md) | 1 | none | fetcher, api-client, pipeline, worker |
 | [middleware](bricks/056-middleware.md) | 3 | result | api-gateway, auth-system, agent, cli-tool |
 | [gate](bricks/094-gate.md) | 3 | chain, signature, record | keeper, kept-machine, toolbox |
 | [agent](bricks/071-agent.md) | 5 | cache, middleware, state-machine, store, event-bus, notification-system, task-engine | council, evolver, factory |
-| [signature](bricks/092-signature.md) | 1 | hash | gate, keeper |
 | [record](bricks/093-record.md) | 2 | hash, valid-text, chain | gate, keeper |
 | [monitor](bricks/057-monitor.md) | 3 | emitter, result | api-gateway, bug-detector |
 | [keeper](bricks/095-keeper.md) | 4 | hash, chain, signature, record, gate | kept-machine, toolbox |
@@ -85,8 +85,8 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [worker](bricks/063-worker.md) | 3 | retry, timeout, emitter, result | none |
 | [bug-detector](bricks/066-bug-detector.md) | 4 | emitter, result, monitor, state-machine | none |
 | [cli-tool](bricks/072-cli-tool.md) | 5 | middleware, store, event-bus | none |
-| [kept-machine](bricks/096-kept-machine.md) | 5 | hash, chain, result, gate, state-machine, keeper | none |
-| [toolbox](bricks/097-toolbox.md) | 5 | hash, chain, gate, keeper | none |
+| [kept-machine](bricks/096-kept-machine.md) | 5 | hash, chain, signature, result, gate, state-machine, keeper | none |
+| [toolbox](bricks/097-toolbox.md) | 5 | hash, chain, signature, gate, keeper | none |
 | [web-service](bricks/073-web-service.md) | 5 | api-gateway, auth-system, data-pipeline, event-bus, notification-system, task-engine | none |
 | [council](bricks/074-council.md) | 6 | event-bus, task-engine, agent | none |
 | [evolver](bricks/075-evolver.md) | 6 | task-engine, agent | none |

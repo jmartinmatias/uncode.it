@@ -37,8 +37,10 @@ definitions on random cases in five languages.
 package by an outside user, with a list of what it still had to write itself.
 
 **Where it stops.** One writer at a time on a log, held by a lock file. The log is one file on one
-machine or a shared folder; there is no server. A request is not signed, so with keys the log proves
-who approved, not who asked.
+machine or a shared folder; there is no server. Who asked is proved only under a
+rule that lists a key for each asker: the asker then signs every request, and no holder of the
+asker's key can approve it (13 Dec 2026). Without that list the asker is a typed name. The start
+and the end of an action are not signed.
 
 ## 2. A workflow that is where it was after a restart
 

@@ -49,7 +49,7 @@ such a language. A wrong proof in Lean does not compile.
 
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
-- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1494 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1503 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
@@ -95,8 +95,8 @@ only if its rule allows it, and where the rule says so, only after a person othe
 approved. The start is noted before the payment is tried. If the machine dies in between, the agent
 does not pay again by itself: a person looks at it.
 Start from `examples/agent-harness/`. Stops at: the log records what was asked, allowed and noted,
-not what happened at the bank; a request is not signed, so the log proves who approved, not who
-asked. [Use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate).
+not what happened at the bank; who asked is proved only under a rule that lists a key for each
+asker (signed requests, 13 Dec 2026), and otherwise it is a typed name. [Use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate).
 
 **2. A job of several steps that is killed halfway.**
 A release bot has built and tested a version and is killed before it publishes. With kept-machine

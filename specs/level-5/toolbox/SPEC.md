@@ -11,7 +11,7 @@ adds the things two outside users each had to write by hand.
 
 ## Interface (pseudocode)
 ```
-toolbox(path, rules, who, tools)            → Toolbox
+toolbox(path, rules, who, tools, secret?)   → Toolbox      secret: the asker's signing key; every request the toolbox files is then signed (gate SPEC, "Signed requests", 13 Dec 2026). A text that is not a key is refused at making
   tools: { name: { fn, rule, attempts?, wait?, repeatable?, only_if? } }      fn takes the args of a call and gives a result, or fails
 
 box.ask(tool, args?, key?, at?)             → request id     one request per key

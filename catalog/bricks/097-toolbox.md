@@ -9,7 +9,7 @@ An agent's tools, reachable only through the gate. A toolbox holds a set of tool
 ## Interface
 
 ```
-toolbox(path, rules, who, tools)            → Toolbox
+toolbox(path, rules, who, tools, secret?)   → Toolbox      secret: the asker's signing key; every request the toolbox files is then signed (gate SPEC, "Signed requests", 13 Dec 2026). A text that is not a key is refused at making
   tools: { name: { fn, rule, attempts?, wait?, repeatable?, only_if? } }      fn takes the args of a call and gives a result, or fails
 
 box.ask(tool, args?, key?, at?)             → request id     one request per key
@@ -30,7 +30,7 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 
 ## Built from
 
-Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4).
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4).
 
 ## Used by
 

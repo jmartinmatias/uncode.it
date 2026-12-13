@@ -18,7 +18,7 @@ save(path, log)
 update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
-request(path, rules, who, what, rule, data?, at?)       → request id
+request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
@@ -123,7 +123,8 @@ keeper.set_limit(path, limit)                   # a whole number of at least 2, 
 keeper.parts(path) -> [log, ...]                # every file of a log in several files, oldest first
 keeper.load(path, rolled=False) -> log          # rolled=True: also the newest file of a log in several files
 keeper.update(path, change, wait=5.0, rules=None) -> log   # with rules: may be handed the newest file alone, and may roll over
-keeper.request(path, rules, who, what, rule, data=None, at=None) -> str
+keeper.request(path, rules, who, what, rule, data=None, at=None, secret=None) -> str   # secret: the asker's key; the request is signed for the head it is added to
+keeper.sign_request(log, who, what, rule, when, data, secret) -> signature         # the same signature, for a caller that adds the record itself
 keeper.answer(path, rules, kind, prefix, who, secret=None, at=None) -> dict       # kind: "approve" | "deny"
 keeper.act(path, rules, prefix, effect, at=None, attempts=1, wait_ms=0) -> dict   # {"ok": True, "result"} | {"ok": False, "reason"}
 keeper.resolve(path, rules, prefix, who, *, done=None, failed=None, at=None) -> dict
@@ -155,7 +156,11 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   the log itself is written in one place. Two keepers writing two copies of the same log is not
   supported: one of them must become an asker.
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
-  approval) is signed at the keeper's end.
+  approval) is signed at the keeper's end. Under a rule that lists `askers` (13 Dec 2026) a
+  request must be signed for its place in the log, which a slip cannot know, so `ingest` refuses
+  such a slip with "gate: bad signature". An asker under such a rule calls `request` with its key
+  (Python: `secret=`, or `--key <key file>` on the command line; TypeScript: the last argument;
+  Go: `RequestSigned`).
 - **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
   several files" below; in Python, TypeScript and Go, and also for a log a toolbox or a kept machine uses).
   What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.

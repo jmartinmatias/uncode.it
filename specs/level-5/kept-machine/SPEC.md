@@ -11,7 +11,7 @@ new process that opens the same log finds the machine where the last one left it
 
 ## Interface (pseudocode)
 ```
-kept_machine(path, rules, who, name, initial, states, context?, rule)   → KeptMachine
+kept_machine(path, rules, who, name, initial, states, context?, rule, secret?)   → KeptMachine      secret: the asker's signing key; every event is then filed as a signed request (gate SPEC, "Signed requests", 13 Dec 2026). A text that is not a key is refused at making
   states: as the state-machine brick's
   rule:   a rule that needs no approval; each accepted event is recorded under it
 

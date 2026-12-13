@@ -9,7 +9,7 @@ An action runs only when its rule allows it. A rule may demand an approval from 
 ## Interface
 
 ```
-request(rules, log, who, what, rule, when, data?)  → log    (the request's id is the head of this log)
+request(rules, log, who, what, rule, when, data?, sig?) → log  (the request's id is the head of this log)
 checked(rules, log, who, id, when, passed, evidence?) → log  (who ran the request's check, and whether it passed)
 approve(rules, log, who, id, when)                 → log
 deny(rules, log, who, id, when)                    → log
@@ -29,9 +29,11 @@ Where:
          needs (optional): how many different people must approve; 1 when absent
          keys (optional): { who: public key }. When given, an approval or denial counts only if it is
          signed by an approver whose key is listed
+         askers (optional): { who: public key }. When given, only the people listed may ask under
+         the rule, and a request counts only if it is signed by its asker for its place in the log
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "request", data, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
     { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
@@ -97,18 +99,19 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.
-- **It does not prove who ASKED, even with keys** (said plainly on 6 Dec 2026, after a security
-  review). A request is not signed: its `who` is what the caller says. "Someone other than the
-  requester" compares names, so an approver with a key can file a request under another name and
-  then approve it alone. The gate's separation of duties holds only when the host program
-  establishes who is asking before it calls `request`. Signing requests is not built.
+- **Without `askers`, it does not prove who asked.** A request's `who` is then what the caller
+  says, and "someone other than the requester" compares names: an approver with a key can file a
+  request under another name and approve it alone. List `askers` on the rule, beside `keys`, to
+  require a signed request and a second key ("Signed requests", above; before 13 Dec 2026 this
+  could not be done at all, as a security review of 6 Dec 2026 pointed out). With both, the proof
+  is as good as the secrecy of the keys and the protection of the place the rules are kept.
 - **A later passing check replaces a failed one** (also noted 6 Dec 2026). That is what lets a
   fix be checked again; it also means that when a rule lists no checkers, any name other than the
   requester's can record the pass. List the checkers on any rule where that matters.
 - **No roles or thresholds by amount.** A rule says how many people, not "one from finance and one
   from legal", and it does not read the request's data. Use different rules for different sizes.
 
-- Still open: Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
+- Still open: Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties; the comparison of the code with the Lean definition (`gate_diff.py`) does not yet make cases with askers.
 - Still open: Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Still open: Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 

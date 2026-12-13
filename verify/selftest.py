@@ -102,6 +102,48 @@ run("the newest record cut off and resealed: accepted without a pinned head (the
 run("the same cut log with the head pinned: refused", cut, RULES, False, head=GOOD["head"])
 
 
+# ---- signed requests (13 Dec 2026; specs/level-3/gate/SPEC.md) ----
+# Under a rule that lists `askers`, every checker must refuse a request that its asker did not
+# sign for that place in that log, and an approval under the asker's own key.
+def signed_requests():
+    keeper = brick(4, "keeper")
+    sign = keeper.gate._signature
+    sa, sb = "11" * 32, "22" * 32  # test keys, used nowhere else
+    pa, pb = sign.public_key(sa), sign.public_key(sb)
+    rules = {"money": {"approval": True, "approvers": ["person:ana", "person:bo"],
+                       "keys": {"person:ana": pb, "person:bo": pa}, "askers": {"agent:a": pa}},
+             "free": {"approval": False}}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "log.json")
+        keeper.init(path)
+        keeper.request(path, rules, "agent:z", "look", "free")
+        rid = keeper.request(path, rules, "agent:a", "pay", "money", {"n": 1}, secret=sa)
+        keeper.answer(path, rules, "approve", rid, "person:ana", secret=sb)
+        keeper.act(path, rules, rid, lambda q: "paid")
+        with open(path) as fh:
+            good = json.load(fh)
+    entries = [link["entry"] for link in good["log"]]
+    at = next(i for i, e in enumerate(entries) if e.get("detail", {}).get("sig") and e["who"] == "agent:a")
+    run("signed requests: a log asked, approved and done under keys is accepted", good, rules, True, head=good["head"])
+    run("signed requests: the request's signature removed, seals recomputed", resealed(edited(entries, at, lambda e: e["detail"].pop("sig"))), rules, False)
+    run("signed requests: the request's signature altered, seals recomputed", resealed(edited(entries, at, lambda e: e["detail"].update(sig=flip(e["detail"]["sig"])))), rules, False)
+    run("signed requests: the amount changed under the signature, seals recomputed", resealed(edited(entries, at, lambda e: e["detail"]["data"].update(n=9))), rules, False)
+    run("signed requests: the request filed under another name, seals recomputed", resealed(edited(entries, at, lambda e: e.update(who="agent:x"))), rules, False)
+    run("signed requests: the signed request copied to another place in the log, seals recomputed", resealed(entries + [entries[at]]), rules, False)
+    run("signed requests: the signed request moved to the start of the log, seals recomputed", resealed([entries[at]] + entries[:at]), rules, False)
+    unlisted = copy.deepcopy(rules)
+    unlisted["money"]["askers"] = {"agent:b": pa}
+    run("signed requests: the same log against rules that do not list the asker", good, unlisted, False)
+    other = copy.deepcopy(rules)
+    other["money"]["askers"]["agent:a"] = pb
+    run("signed requests: the same log against rules where the asker holds the approver's key", good, other, False)
+    malformed = copy.deepcopy(rules)
+    malformed["money"]["askers"] = ["agent:a"]
+    run("signed requests: the same log against rules whose askers are a list", good, malformed, False)
+
+
+signed_requests()
+
 # ---- a log in several files, by the Go checker (7 Dec 2026; verify/README.md) ----
 # The Python keeper rolls a log over into three files; the Go checker must give the verdict of
 # the Python checker on it, to the word, and refuse each forgery with the same reason.

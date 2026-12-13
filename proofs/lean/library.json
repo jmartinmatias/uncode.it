@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 106,
-  "theorems": 1494,
-  "definitions": 923,
-  "links_between_bricks": 79
+  "bricks": 107,
+  "theorems": 1503,
+  "definitions": 926,
+  "links_between_bricks": 81
  },
  "bricks": [
   {
@@ -11342,7 +11342,8 @@
    "builds_on": [],
    "used_by": [
     "L3/The gate on the chain",
-    "L3/Signatures and records"
+    "L3/Signatures and records",
+    "L3/Signed requests"
    ]
   },
   {
@@ -11521,6 +11522,170 @@
    "builds_on": [
     "L2/record",
     "L3/gate"
+   ],
+   "used_by": [
+    "L3/Signed requests"
+   ]
+  },
+  {
+   "id": "L3/Signed requests",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "Signed requests",
+   "plain": "Who asked, and that the asker is not the approver",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Ev.decider",
+     "full": "Uncode.L3.Ev.decider",
+     "says": "Who decides something about a request with this event: its approver, denier or checker.",
+     "uses": [
+      "Uncode.L3.Ev"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stepKeyed",
+     "full": "Uncode.L3.stepKeyed",
+     "says": "The gate's step where people hold keys: a decision made with the asker's own key is refused, whatever name it comes under.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.decider",
+      "Uncode.L3.Req",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "runKeyed",
+     "full": "Uncode.L3.runKeyed",
+     "says": "A whole history under keys: every event must be accepted.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_keyed_step_is_a_step",
+     "full": "Uncode.L3.gate_keyed_step_is_a_step",
+     "says": "Comparing keys only ever refuses more: what the keyed gate accepts, the gate accepts, with the same result.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.decider",
+      "Uncode.L3.Req",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_keyed_run_is_a_run",
+     "full": "Uncode.L3.gate_keyed_run_is_a_run",
+     "says": "The same for a whole history.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.run",
+      "Uncode.L3.runKeyed",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_no_self_approval_by_key",
+     "full": "Uncode.L3.gate_no_self_approval_by_key",
+     "says": "Nobody approves their own request under a second name: an approval from whoever holds the asker's key is refused.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_no_self_decision_by_key",
+     "full": "Uncode.L3.gate_no_self_decision_by_key",
+     "says": "Nor do they deny or check it under a second name.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_keyed_step_keeps_other_keys",
+     "full": "Uncode.L3.gate_keyed_step_keeps_other_keys",
+     "says": "One keyed step keeps this true: every approver holds a key that is not the asker's.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.gate_no_self_approval_by_key",
+      "Uncode.L3.gate_step_keeps_rule",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_keyed_approvers_hold_another_key",
+     "full": "Uncode.L3.gate_keyed_approvers_hold_another_key",
+     "says": "Whatever events arrive, in whatever order: every approver of a request the keyed gate has handled holds a key that is not the asker's.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_keyed_step_keeps_other_keys",
+      "Uncode.L3.runKeyed",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_request_was_signed_by_its_asker",
+     "full": "Uncode.L3.gate_request_was_signed_by_its_asker",
+     "says": "A request the gate took was signed by its asker, for the place it stands at.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_request_is_signed_for_one_place",
+     "full": "Uncode.L3.gate_a_request_is_signed_for_one_place",
+     "says": "A signature made for one place opens no other.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_done_was_asked_and_approved_under_different_keys",
+     "full": "Uncode.L3.gate_done_was_asked_and_approved_under_different_keys",
+     "says": "The trust column with keys on both sides.",
+     "uses": [
+      "Uncode.L3.Backed",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.WellSigned",
+      "Uncode.L3.gate_done_was_approved_and_signed",
+      "Uncode.L3.gate_keyed_approvers_hold_another_key",
+      "Uncode.L3.gate_keyed_run_is_a_run",
+      "Uncode.L3.gate_open_backed",
+      "Uncode.L3.gate_run_keeps_backed",
+      "Uncode.L3.openReq",
+      "Uncode.L3.run",
+      "Uncode.L3.runKeyed"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L3/gate",
+    "L3/Signatures and records"
    ],
    "used_by": []
   },

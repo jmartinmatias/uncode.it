@@ -9,7 +9,7 @@ A state machine that is where it was after a restart. Every accepted event is re
 ## Interface
 
 ```
-kept_machine(path, rules, who, name, initial, states, context?, rule)   → KeptMachine
+kept_machine(path, rules, who, name, initial, states, context?, rule, secret?)   → KeptMachine      secret: the asker's signing key; every event is then filed as a signed request (gate SPEC, "Signed requests", 13 Dec 2026). A text that is not a key is refused at making
   states: as the state-machine brick's
   rule:   a rule that needs no approval; each accepted event is recorded under it
 
@@ -22,7 +22,7 @@ m.events()                         → list of { id, n, event, payload, key, whe
 
 ## Built from
 
-Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [result](049-result.md) (level 2), [gate](094-gate.md) (level 3), [state-machine](061-state-machine.md) (level 3), [keeper](095-keeper.md) (level 4).
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [result](049-result.md) (level 2), [gate](094-gate.md) (level 3), [state-machine](061-state-machine.md) (level 3), [keeper](095-keeper.md) (level 4).
 
 ## Used by
 

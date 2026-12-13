@@ -92,13 +92,16 @@ with the length of the log: about 0.2 to 0.4 s at 10 000 records and 1.8 s (Type
 toolbox call, at log lengths of 100, 10 000 and 1 000 000, on more than one machine, and the numbers are written
 to the sheets with the machine and the date. The first two lengths are done; 1 000 000 is not.
 
-## 7. The gate proves who approved, not who asked
+## 7. The gate proves who asked only where the rules list askers
 
-**Today.** With keys, every approval is signed by its approver. A request is not signed. A later
-passing check replaces an earlier failed one. Both are stated in the spec (row 514 of `BUGS.md`).
+**Today.** With keys, every approval is signed by its approver. Since 13 Dec 2026 a rule may list
+`askers`, and under it every request is signed by its asker for its place in the log. A rule
+without the list works as before: the asker is a typed name. The start and the end of an action
+are not signed, and a request handed in as a slip cannot be signed. A later passing check replaces
+an earlier failed one (row 514 of `BUGS.md`).
 
-**Done when.** Requests are signed. That changes the log format, so it needs a version of the
-format, the three checkers changed with it, and the owner's word.
+**Done when.** A slip can be signed, and the records of start and end are signed or the spec says
+why they need not be.
 
 ## 8. Levels 6 to 10 have rules and no user
 

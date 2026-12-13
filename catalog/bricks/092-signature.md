@@ -25,9 +25,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 
 ## Used by
 
-[gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4).
-
-A change here reaches 4 bricks in all. Beyond the ones above, through them: [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
+[gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4), [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
 
 ## Rules proved
 

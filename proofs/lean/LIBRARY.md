@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 923 definitions and 1494 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 926 definitions and 1503 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1502,7 +1502,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 114 definitions, 133 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 117 definitions, 142 theorems.
 
 
 ### gate
@@ -1567,6 +1567,27 @@ Theorems:
 - `gate_done_was_approved_and_signed`: The trust column with signatures: a signed log that replays to "done" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.
 - `gate_a_wrong_signature_spoils_the_log`: A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.
 - `gate_on_a_record_log`: In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.
+
+### Signed requests: who asked, and that the asker is not the approver
+
+
+Definitions:
+
+- `Ev.decider`: Who decides something about a request with this event: its approver, denier or checker.
+- `stepKeyed`: The gate's step where people hold keys: a decision made with the asker's own key is refused, whatever name it comes under.
+- `runKeyed`: A whole history under keys: every event must be accepted.
+
+Theorems:
+
+- `gate_keyed_step_is_a_step`: Comparing keys only ever refuses more: what the keyed gate accepts, the gate accepts, with the same result.
+- `gate_keyed_run_is_a_run`: The same for a whole history.
+- `gate_no_self_approval_by_key`: Nobody approves their own request under a second name: an approval from whoever holds the asker's key is refused.
+- `gate_no_self_decision_by_key`: Nor do they deny or check it under a second name.
+- `gate_keyed_step_keeps_other_keys`: One keyed step keeps this true: every approver holds a key that is not the asker's.
+- `gate_keyed_approvers_hold_another_key`: Whatever events arrive, in whatever order: every approver of a request the keyed gate has handled holds a key that is not the asker's.
+- `gate_request_was_signed_by_its_asker`: A request the gate took was signed by its asker, for the place it stands at.
+- `gate_a_request_is_signed_for_one_place`: A signature made for one place opens no other.
+- `gate_done_was_asked_and_approved_under_different_keys`: The trust column with keys on both sides.
 
 ### state-machine: only the allowed moves happen
 

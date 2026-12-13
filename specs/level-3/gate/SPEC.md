@@ -116,6 +116,12 @@ approvers. Under such a rule:
 A rule without `askers` behaves exactly as before, and a `sig` on a request under such a rule is
 kept and not read. A log written before this date checks out as it did.
 
+In the languages: Python, TypeScript and Go carry it in the gate, the keeper, the toolbox and the
+kept machine, and sign the same message to the same signature (a fixed example is in the tests of
+each). Rust and lunna carry the rule in the gate of level 3. Go reads rules through `ReadRules`,
+which refuses a file where any rule's `askers` is not a table of texts. The three checkers of
+`verify/` refuse nine forgeries of a signed log (`verify/selftest.py`).
+
 What this leaves open, on purpose:
 
 - **`start`, `done` and `fail` are not signed.** They are written under the asker's name by
