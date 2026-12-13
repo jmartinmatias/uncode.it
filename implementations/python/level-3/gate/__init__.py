@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message",
+__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message", "request_message",
            "carried", "carry_state"]
 
 _spec = importlib.util.spec_from_file_location(
@@ -32,12 +32,33 @@ _sspec.loader.exec_module(_signature)
 # checkers: who may (empty: anyone else). With keys, a check is signed like an approval.
 # approvers empty: anyone other than the requester. keys given: every approval or denial must be
 # signed by an approver whose public key is listed.
+# askers: {who: public key} (13 Dec 2026). Given: only the people listed may ask under the rule, and
+# every request is signed by its asker for its place in the log, the seal of the record before
+# it. Whoever holds the asker's key may then not approve, deny or check that request under any
+# name the rule lists a key for.
 Rules = Dict[str, dict]
 
 
 def approval_message(kind: str, request_id: str, who: str, when: str) -> list:
     """What an approver signs: the decision, the request it answers, who they are, and when."""
     return ["uncode-gate", kind, request_id, who, when]
+
+
+def request_message(after: str, who: str, what: str, rule: str, when: str, data: Any) -> list:
+    """What an asker signs: the place in the log the request is asked at (the seal of the record
+    before it), who they are, what they ask, under which rule, when, and the data of the request.
+    A signature made for one place is good at no other, so a signed request cannot be copied."""
+    return ["uncode-gate", "request", after, who, what, rule, when, data]
+
+
+def _askers(rules: Rules, rule: str) -> dict:
+    return rules.get(rule, {}).get("askers") or {}
+
+
+def _own_key(rules: Rules, rule: str, who: str, asker: Optional[str]) -> bool:
+    """Whether `who`, deciding on a request, holds the key its asker asked with."""
+    mine, theirs = (rules[rule].get("keys") or {}).get(who), _askers(rules, rule).get(asker)
+    return mine is not None and mine == theirs
 
 
 def _needs(rules: Rules, rule: str) -> bool:
@@ -69,11 +90,15 @@ def _well_formed(rule: Any) -> bool:
     number above one means one; 2.0, which a JSON reader may give for 2, is 2, as in TypeScript.)"""
     if not isinstance(rule, dict):
         return False
+    askers = rule.get("askers")
+    if askers is not None and not (isinstance(askers, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in askers.items())):
+        return False
     return all(isinstance(rule[flag], bool) for flag in ("approval", "check") if flag in rule)
 
 
-def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
-    """Apply one record to the state. Returns the reason it is refused, or "" when accepted."""
+def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
+    """Apply one record to the state. Returns the reason it is refused, or "" when accepted.
+    `after` is the seal of the record before this one: the place a signed request is signed for."""
     d = r["detail"]
     kind = d.get("kind") if isinstance(d, dict) else None
     if kind == "request":
@@ -84,6 +109,12 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
         listed = rules[r["rule"]].get("approvers") or []
         if _needs(rules, r["rule"]) and listed and _count(rules, r["rule"]) > len(set(listed) - {r["who"]}):
             return "rule asks for more approvers than it lists"
+        askers = _askers(rules, r["rule"])
+        if askers:
+            if r["who"] not in askers:
+                return "no key for asker"
+            if not _signature.verify(request_message(after, r["who"], r["what"], r["rule"], r["when"], d.get("data")), d.get("sig"), askers[r["who"]]):
+                return "bad signature"
         held = _needs(rules, r["rule"]) or _checks(rules, r["rule"])
         state[seal] = [r["who"], r["rule"], "waiting" if held else "allowed", [], None]
         return ""
@@ -105,7 +136,7 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
             return "no check needed"
         if q[2] != "waiting":
             return "already decided"
-        if r["who"] == q[0]:
+        if r["who"] == q[0] or _own_key(rules, q[1], r["who"], q[0]):
             return "self check"
         checkers = rules[q[1]].get("checkers") or []
         if checkers and r["who"] not in checkers:
@@ -126,7 +157,7 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
         return "no approval needed"
     if q[2] != "waiting":
         return "already decided"
-    if r["who"] == q[0]:
+    if r["who"] == q[0] or _own_key(rules, q[1], r["who"], q[0]):
         return "self approval"
     approvers = rules[q[1]].get("approvers") or []
     if approvers and r["who"] not in approvers:
@@ -232,7 +263,7 @@ def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
             if reason:
                 return state, 0, reason
             continue
-        reason = _step(rules, state, link["entry"], link["seal"])
+        reason = _step(rules, state, link["entry"], link["seal"], link["prev"])
         if reason:
             return state, at, reason
     return state, len(log), ""
@@ -256,15 +287,20 @@ def _state(rules: Rules, log) -> dict:
 def _put(rules: Rules, log, r: dict, state: Optional[dict] = None):
     # `state` is the state of this same log, checked a moment ago by the caller in this same call:
     # the log is then not checked a second time (7 Dec 2026, a check hashes every record).
-    reason = _step(rules, _state(rules, log) if state is None else state, r, "")
+    reason = _step(rules, _state(rules, log) if state is None else state, r, "", _chain.head(log))
     if reason:
         raise ValueError("gate: " + reason)
     return _record.add(log, r)
 
 
-def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: Any = None):
-    """Ask to do something under a rule. The id of the request is the head of the log returned."""
-    return _put(rules, log, _record.make(who, what, rule, when, {"kind": "request", "data": data}))
+def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: Any = None, sig: Optional[str] = None):
+    """Ask to do something under a rule. The id of the request is the head of the log returned.
+    sig: the asker's signature of request_message(head of the log, who, what, rule, when, data),
+    when the rule lists askers."""
+    detail = {"kind": "request", "data": data}
+    if sig is not None:
+        detail["sig"] = sig
+    return _put(rules, log, _record.make(who, what, rule, when, detail))
 
 
 def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str, sig: Optional[str]):

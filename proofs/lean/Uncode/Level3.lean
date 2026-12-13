@@ -677,6 +677,210 @@ theorem gate_on_a_record_log {R : Type} (good : R → Bool) (time : R → Nat) (
 
 end signedAndDated
 
+/-! ## Signed requests: who asked, and that the asker is not the approver
+
+Until 13 Dec 2026 an approval could be signed and a request could not: "who asked" was a name
+typed into the record, and the rule that nobody approves their own request compared two names.
+Two things are added. A request is signed by its asker **for one place in the log** (the seal of
+the record before it), so a signature made for one place says nothing at another. And the gate
+compares keys as well as names: an approval, a denial or a check from whoever holds the asker's
+key is refused, under whatever name it is given.
+
+As for approvals, what a signature scheme gives is assumed, not proved: a signature that checks
+out under a person's key was made by that person (`hsound`).
+-/
+
+section signedRequests
+
+variable {K : Type} [DecidableEq K]
+
+/-- Who decides something about a request with this event: its approver, denier or checker. -/
+def Ev.decider : Ev A → Option A
+  | .approve a => some a
+  | .deny a => some a
+  | .check a _ => some a
+  | .start _ => none
+  | .done _ => none
+  | .fail _ => none
+
+/-- The gate's step where people hold keys: a decision made with the asker's own key is refused,
+whatever name it comes under. Everything else is the gate's step. -/
+def stepKeyed (keyOf : A → K) (r : Req A) (e : Ev A) : Option (Req A) :=
+  match e.decider with
+  | some a => if keyOf a = keyOf r.who then none else step r e
+  | none => step r e
+
+/-- A whole history under keys: every event must be accepted. -/
+def runKeyed (keyOf : A → K) (r : Req A) : List (Ev A) → Option (Req A)
+  | [] => some r
+  | e :: es => match stepKeyed keyOf r e with
+    | none => none
+    | some r' => runKeyed keyOf r' es
+
+/-- Comparing keys only ever refuses more: what the keyed gate accepts, the gate accepts, with
+the same result. So every theorem about `step` holds of the keyed gate too. -/
+theorem gate_keyed_step_is_a_step (keyOf : A → K) (r r' : Req A) (e : Ev A)
+    (h : stepKeyed keyOf r e = some r') : step r e = some r' := by
+  unfold stepKeyed at h
+  split at h
+  · split at h
+    · cases h
+    · exact h
+  · exact h
+
+/-- The same for a whole history. -/
+theorem gate_keyed_run_is_a_run (keyOf : A → K) (es : List (Ev A)) :
+    ∀ (r r' : Req A), runKeyed keyOf r es = some r' → run r es = some r' := by
+  induction es with
+  | nil => intro r r' h; simpa [runKeyed, run] using h
+  | cons e es ih =>
+    intro r r' h
+    simp only [runKeyed] at h
+    cases hs : stepKeyed keyOf r e with
+    | none => simp [hs] at h
+    | some r1 =>
+      simp only [hs] at h
+      simp only [run, gate_keyed_step_is_a_step keyOf r r1 e hs]
+      exact ih r1 r' h
+
+/-- Nobody approves their own request under a second name: an approval from whoever holds the
+asker's key is refused. -/
+theorem gate_no_self_approval_by_key (keyOf : A → K) (r : Req A) (a : A)
+    (h : keyOf a = keyOf r.who) : stepKeyed keyOf r (.approve a) = none := by
+  simp [stepKeyed, Ev.decider, h]
+
+/-- Nor do they deny or check it under a second name. -/
+theorem gate_no_self_decision_by_key (keyOf : A → K) (r : Req A) (a : A) (passed : Bool)
+    (h : keyOf a = keyOf r.who) :
+    stepKeyed keyOf r (.deny a) = none ∧ stepKeyed keyOf r (.check a passed) = none := by
+  simp [stepKeyed, Ev.decider, h]
+
+/-- One keyed step keeps this true: every approver holds a key that is not the asker's. -/
+theorem gate_keyed_step_keeps_other_keys (keyOf : A → K) (r r' : Req A) (e : Ev A)
+    (hk : ∀ a ∈ r.approvedBy, keyOf a ≠ keyOf r.who)
+    (h : stepKeyed keyOf r e = some r') :
+    ∀ a ∈ r'.approvedBy, keyOf a ≠ keyOf r'.who := by
+  have hstep := gate_keyed_step_is_a_step keyOf r r' e h
+  have hwho := (gate_step_keeps_rule r r' e hstep).1
+  cases e with
+  | approve b =>
+    have hb : keyOf b ≠ keyOf r.who := by
+      intro heq
+      rw [gate_no_self_approval_by_key keyOf r b heq] at h
+      cases h
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep
+      intro a ha
+      rcases List.mem_cons.mp ha with rfl | h2
+      · exact hb
+      · exact hk a h2
+    · cases hstep
+  | deny b =>
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep; exact hk
+    · cases hstep
+  | check b passed =>
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep; exact hk
+    · cases hstep
+  | start b =>
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep; exact hk
+    · cases hstep
+  | done b =>
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep; exact hk
+    · cases hstep
+  | fail b =>
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep; exact hk
+    · cases hstep
+
+/-- Whatever events arrive, in whatever order: every approver of a request the keyed gate has
+handled holds a key that is not the asker's. -/
+theorem gate_keyed_approvers_hold_another_key (keyOf : A → K) (es : List (Ev A)) :
+    ∀ (r r' : Req A), (∀ a ∈ r.approvedBy, keyOf a ≠ keyOf r.who) →
+      runKeyed keyOf r es = some r' → ∀ a ∈ r'.approvedBy, keyOf a ≠ keyOf r'.who := by
+  induction es with
+  | nil =>
+    intro r r' hk h
+    simp only [runKeyed, Option.some.injEq] at h
+    subst h
+    exact hk
+  | cons e es ih =>
+    intro r r' hk h
+    simp only [runKeyed] at h
+    cases hs : stepKeyed keyOf r e with
+    | none => simp [hs] at h
+    | some r1 =>
+      simp only [hs] at h
+      exact ih r1 r' (gate_keyed_step_keeps_other_keys keyOf r r1 e hk hs) h
+
+variable {S P C : Type}
+
+omit [DecidableEq A] [DecidableEq K] in
+/-- A request the gate took was signed by its asker, for the place it stands at. `place` is the
+seal of the record before the request and `what` is everything the request says. Given that
+nobody can forge a signature (`hsound`), "the agent asked" is the agent's own signature on this
+request at this place, no longer a typed name. -/
+theorem gate_request_was_signed_by_its_asker (keyOf : A → K) (verifyAsk : K → P × C → S → Bool)
+    (SignedAsk : A → P × C → Prop)
+    (hsound : ∀ a m s, verifyAsk (keyOf a) m s = true → SignedAsk a m)
+    (who : A) (place : P) (what : C) (sig : S)
+    (h : verifyAsk (keyOf who) (place, what) sig = true) : SignedAsk who (place, what) :=
+  hsound who (place, what) sig h
+
+omit [DecidableEq A] [DecidableEq K] in
+/-- A signature made for one place opens no other. If the asker never signed this request for
+`place`, no signature at all makes the gate take it there: a signed request copied to a second
+place in the log, or into another log, is refused. -/
+theorem gate_a_request_is_signed_for_one_place (keyOf : A → K) (verifyAsk : K → P × C → S → Bool)
+    (SignedAsk : A → P × C → Prop)
+    (hsound : ∀ a m s, verifyAsk (keyOf a) m s = true → SignedAsk a m)
+    (who : A) (place : P) (what : C) (hnot : ¬ SignedAsk who (place, what)) :
+    ∀ sig, verifyAsk (keyOf who) (place, what) sig = false := by
+  intro sig
+  cases hv : verifyAsk (keyOf who) (place, what) sig with
+  | false => rfl
+  | true => exact absurd (hsound who (place, what) sig hv) hnot
+
+/-- The trust column with keys on both sides. A request that the gate took at `place`, on a
+signed log that the keyed gate replays to "done" under a rule asking for `need` approvals: the
+asker signed the request for that place; at least `need` different people approved, each
+permitted, each signing their own approval; and each of them holds a key that is not the
+asker's, so none of them is the asker under another name. -/
+theorem gate_done_was_asked_and_approved_under_different_keys
+    (keyOf : A → K) (verifyAsk : K → P × C → S → Bool) (verify : K → Ev A → S → Bool)
+    (SignedAsk : A → P × C → Prop) (Signed : A → Ev A → Prop)
+    (hask : ∀ a m s, verifyAsk (keyOf a) m s = true → SignedAsk a m)
+    (hsound : ∀ a e s, verify (keyOf a) e s = true → Signed a e)
+    (who : A) (place : P) (what : C) (sig : S) (need : Nat) (may : A → Bool)
+    (log : List (Ev A × S)) (r : Req A)
+    (hreq : verifyAsk (keyOf who) (place, what) sig = true)
+    (hw : WellSigned keyOf verify log)
+    (hrun : runKeyed keyOf (openReq who true need may) (log.map Prod.fst) = some r)
+    (hd : r.status = .done) :
+    SignedAsk who (place, what) ∧ r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length
+      ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ keyOf a ≠ keyOf who ∧ may a = true ∧ Signed a (.approve a) := by
+  have hrun' := gate_keyed_run_is_a_run keyOf _ _ r hrun
+  obtain ⟨hnd, hlen, hmem⟩ :=
+    gate_done_was_approved_and_signed keyOf verify Signed hsound who need may log r hw hrun' hd
+  have hwho : r.who = who :=
+    (gate_run_keeps_backed _ r _ (gate_open_backed who true need may) hrun').2.1
+  have hkeys := gate_keyed_approvers_hold_another_key keyOf _ _ r
+    (by intro a ha; simp [openReq] at ha) hrun
+  refine ⟨hask who (place, what) sig hreq, hnd, hlen, fun a ha => ?_⟩
+  obtain ⟨h1, h2, h3⟩ := hmem a ha
+  exact ⟨h1, by simpa [hwho] using hkeys a ha, h2, h3⟩
+
+end signedRequests
+
 /-! ## state-machine: only the allowed moves happen
 
 A machine is in one state at a time and carries some data, its context. A table says, for each

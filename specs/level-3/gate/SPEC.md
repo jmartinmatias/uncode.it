@@ -7,7 +7,7 @@ record, so the log alone shows that each action was allowed when it ran.
 
 ## Interface (pseudocode)
 ```
-request(rules, log, who, what, rule, when, data?)  → log    (the request's id is the head of this log)
+request(rules, log, who, what, rule, when, data?, sig?) → log  (the request's id is the head of this log)
 checked(rules, log, who, id, when, passed, evidence?) → log  (who ran the request's check, and whether it passed)
 approve(rules, log, who, id, when)                 → log
 deny(rules, log, who, id, when)                    → log
@@ -27,9 +27,11 @@ Where:
          needs (optional): how many different people must approve; 1 when absent
          keys (optional): { who: public key }. When given, an approval or denial counts only if it is
          signed by an approver whose key is listed
+         askers (optional): { who: public key }. When given, only the people listed may ask under
+         the rule, and a request counts only if it is signed by its asker for its place in the log
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "request", data, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
     { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
@@ -84,6 +86,48 @@ Where:
   past actions would not pass now.
 - No function changes the log it is given.
 - The same steps give the same request id and head in every language.
+
+### Signed requests (13 Dec 2026)
+Until now an approval could be signed and a request could not: who asked was a name typed into
+the record. A rule may now list `askers`, a table from a name to a public key, as `keys` is for
+approvers. Under such a rule:
+
+- **Only a listed asker may ask.** A request from a name the table does not hold is refused: "no
+  key for asker".
+- **The asker signs the request for its place in the log.** `request` takes `sig`, the level 1
+  signature, by the asker, of
+  `["uncode-gate", "request", after, who, what, rule, when, data]`, where `after` is the head of
+  the log the request is added to: the seal of the record before it, or the chain's genesis value
+  for the first record. It is stored in the record's detail as `sig`. A missing or wrong signature
+  is refused: "bad signature". `after` is not stored: it is read from the log, the `prev` of the
+  request's own link, so nobody can state a place other than the one the request stands at.
+- **A signed request cannot be copied.** Because the message names the place, the same record
+  added a second time, at another place in the log or in another log, has a signature that no
+  longer checks out, and `audit` refuses the log at that record.
+- **The asker's key decides nothing about the request.** An approval, a denial or a check is
+  refused ("self approval", "self check") when the key the rule lists for its author under `keys`
+  is the key the rule lists for the asker under `askers`, whatever the two names are. The names
+  are still compared as before. So with both tables on a rule, "someone other than the asker"
+  no longer rests on a typed name: it takes a second key.
+- **A rule whose `askers` is not a table of texts is refused**: "rule is not well formed". An
+  empty table is the same as none.
+- `audit` checks every request's signature again, against the `prev` of its link.
+
+A rule without `askers` behaves exactly as before, and a `sig` on a request under such a rule is
+kept and not read. A log written before this date checks out as it did.
+
+What this leaves open, on purpose:
+
+- **`start`, `done` and `fail` are not signed.** They are written under the asker's name by
+  whoever holds the log. What is signed is that the asker asked, and that the approvers approved.
+- **A request that arrives as a slip cannot be signed yet.** A slip is written before its place in
+  the log is known (`specs/level-4/keeper/SPEC.md`), so under a rule with `askers` the keeper's
+  `ingest` refuses it with "bad signature".
+- **One party with two keys is two parties to the gate.** The check compares the keys the rules
+  list. Handing each key to a different party is the work of whoever writes the rules.
+- **The asker's secret key sits where the asker runs.** An agent that signs its own requests
+  holds its key in its own process. That proves the request came from the holder of that key; it
+  does not stop that process from acting around the gate (`LEAN-FOR-AGENTS.md`, step 8).
 
 ### A rule that cannot be read is refused (6 Dec 2026)
 A rule's `approval` and `check`, when given, must be true or false. Anything else (`1`, `"true"`,
@@ -165,11 +209,12 @@ fields empty, and its hashes were made again by the Python keeper.
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.
-- **It does not prove who ASKED, even with keys** (said plainly on 6 Dec 2026, after a security
-  review). A request is not signed: its `who` is what the caller says. "Someone other than the
-  requester" compares names, so an approver with a key can file a request under another name and
-  then approve it alone. The gate's separation of duties holds only when the host program
-  establishes who is asking before it calls `request`. Signing requests is not built.
+- **Without `askers`, it does not prove who asked.** A request's `who` is then what the caller
+  says, and "someone other than the requester" compares names: an approver with a key can file a
+  request under another name and approve it alone. List `askers` on the rule, beside `keys`, to
+  require a signed request and a second key ("Signed requests", above; before 13 Dec 2026 this
+  could not be done at all, as a security review of 6 Dec 2026 pointed out). With both, the proof
+  is as good as the secrecy of the keys and the protection of the place the rules are kept.
 - **A later passing check replaces a failed one** (also noted 6 Dec 2026). That is what lets a
   fix be checked again; it also means that when a rule lists no checkers, any name other than the
   requester's can record the pass. List the checkers on any rule where that matters.
@@ -188,6 +233,18 @@ permitted to check), `gate_no_self_check`, `gate_no_approval_unchecked`,
 `gate_starts_at_most_once` (whatever events arrive, an accepted history holds at most one start),
 `gate_no_restart`, `gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`,
 `gate_final`, `gate_free_rule_runs`, and the lemmas they rest on: 22 theorems.
+
+For signed requests (13 Dec 2026), on the same model with a key for each person: the keyed gate
+refuses a decision made with the asker's key and otherwise is the gate (`gate_keyed_step_is_a_step`,
+`gate_keyed_run_is_a_run`, so every theorem above holds of it); `gate_no_self_approval_by_key` and
+`gate_no_self_decision_by_key`; `gate_keyed_approvers_hold_another_key` (whatever events arrive,
+every approver holds a key that is not the asker's); `gate_request_was_signed_by_its_asker` and
+`gate_a_request_is_signed_for_one_place` (if the asker never signed the request for a place, no
+signature makes the gate take it there); and `gate_done_was_asked_and_approved_under_different_keys`,
+which joins them: a request shown as done was signed by its asker for its place, and approved by
+enough different people, each permitted, each signing, none holding the asker's key. Nine
+theorems. They assume what the theorems on signed approvals assume: a signature that checks out
+under a key was made by its holder. Ed25519 is believed to give that; it is not proved here.
 
 **The code against the definition itself** (28 Nov 2026). The theorems are about `Uncode.L3.step`.
 `scripts/gate_diff.py` runs that very definition, through Lean's interpreter
