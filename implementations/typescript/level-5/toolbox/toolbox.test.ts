@@ -9,6 +9,7 @@ import { start as gateStart } from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
 import { toolbox, history, timeline, ToolboxError, Rules, Tool, LEFT_STARTED } from './index';
 import { rolloverCases } from './rollover.cases';
+import { askersCases } from './askers.cases';
 
 let passed = 0;
 let failed = 0;
@@ -290,6 +291,10 @@ async function run() {
   // runner takes the first test file of a brick only.
   const more = await rolloverCases();
   passed += more.passed; failed += more.failed;
+
+  // Signed requests (13 Dec 2026): the cases of askers.cases.ts, run here for the same reason.
+  const signed = await askersCases();
+  passed += signed.passed; failed += signed.failed;
 
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

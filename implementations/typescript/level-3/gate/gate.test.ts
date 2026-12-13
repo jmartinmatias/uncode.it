@@ -1,9 +1,9 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, carried, carryState, Rules } from './index';
+import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, carried, carryState, Rules } from './index';
 import { hash } from '../../level-0/hash/index';
-import { sign } from '../../level-1/signature/index';
+import { publicKey, sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
 import { append, head, Chain } from '../../level-1/chain/index';
 
@@ -239,6 +239,115 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     && odd((d) => { d.finished['delete-account'] = { done: [OPENED] }; }) && odd((d) => { d.finished['refunds-over-50'].done.push(BIG); })
     && odd((d) => { d.finished['refunds-over-50'] = { lost: [BIG] }; }) && odd((d) => { delete d.open[0].data; }) && odd((d) => { d.open[0].id = 'abc'; });
 });
+
+// ---- signed requests (13 Dec 2026; SPEC.md, "Signed requests") ----
+// The cases of implementations/python/level-3/gate/test_gate_askers.py, in TypeScript. The rules
+// they follow are proved in Lean on a model (gate_no_self_approval_by_key,
+// gate_a_request_is_signed_for_one_place, gate_done_was_asked_and_approved_under_different_keys).
+{
+  const SA = '11'.repeat(32), SB = '22'.repeat(32), SC = '33'.repeat(32); // test keys, used nowhere else
+  const PA = publicKey(SA), PB = publicKey(SB);
+  const AGENT = 'agent:a', ANA = 'person:ana', BO = 'person:bo', ZERO = '0'.repeat(64);
+  const R: Rules = {
+    money: { approval: true, approvers: [ANA, BO], keys: { [ANA]: PB, [BO]: PA }, askers: { [AGENT]: PA } },
+    looked: { approval: false, check: true, keys: { [ANA]: PB, [BO]: PA }, askers: { [AGENT]: PA } },
+    free: { approval: false },
+  };
+  const T0 = '2026-12-13T10:00:00Z', T1 = '2026-12-13T10:00:01Z', T2 = '2026-12-13T10:00:02Z';
+  const ask = (log: Chain, o: { who?: string; secret?: string | null; rule?: string; when?: string; data?: unknown; what?: string } = {}): Chain => {
+    const who = o.who ?? AGENT, secret = o.secret === undefined ? SA : o.secret, rule = o.rule ?? 'money', when = o.when ?? T0, data = o.data ?? { n: 1 }, what = o.what ?? 'pay';
+    return request(R, log, who, what, rule, when, data, secret === null ? undefined : sign(requestMessage(head(log), who, what, rule, when, data), secret));
+  };
+  const detail = (log: Chain, at: number): Record<string, unknown> => (log[at].entry as { detail: Record<string, unknown> }).detail;
+
+  test('askers: the message is the shared one, and the first place is the genesis head', () =>
+    JSON.stringify(requestMessage(ZERO, AGENT, 'pay', 'money', T0, { n: 1 })) === JSON.stringify(['uncode-gate', 'request', ZERO, AGENT, 'pay', 'money', T0, { n: 1 }]) && head([]) === ZERO);
+  test('askers: shared vector, the signature is the one the Python brick makes, byte for byte', () =>
+    // python3: signature.sign(gate.request_message("0"*64, "agent:a", "pay", "money", "2026-12-13T00:00:00Z", {"n": 1}), "11"*32)
+    sign(requestMessage(ZERO, AGENT, 'pay', 'money', '2026-12-13T00:00:00Z', { n: 1 }), SA)
+      === 'ac021f135dbc3f1a2cb3a8c482ce9cef31a3810e4e64482dbafe06ff7cda8d803e3fcbe819f9af10287869198506fc1f6d06d170989ba39b9a7c144e54121d0b'
+      && PA === 'd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737');
+  test('askers: a signed request is taken and audits clean', () => {
+    const log = ask([]);
+    return status(R, log, head(log)) === 'waiting' && is(audit(R, log), -1, '') && typeof detail(log, 0).sig === 'string' && !!detail(log, 0).sig;
+  });
+  test('askers: a request without a signature is refused', () => why(() => ask([], { secret: null })) === 'gate: bad signature');
+  test('askers: a request signed with another key is refused, a listed approver\'s key too', () =>
+    why(() => ask([], { secret: SC })) === 'gate: bad signature' && why(() => ask([], { secret: SB })) === 'gate: bad signature');
+  test('askers: an asker the rule does not list is refused, an approver too', () =>
+    why(() => ask([], { who: 'agent:x' })) === 'gate: no key for asker' && why(() => ask([], { who: ANA, secret: SB })) === 'gate: no key for asker'
+      && why(() => ask([], { who: 'constructor' })) === 'gate: no key for asker');
+  test('askers: a signature covers every part of the request', () => {
+    const good = sign(requestMessage(head([]), AGENT, 'pay', 'money', T0, { n: 1 }), SA);
+    return request(R, [], AGENT, 'pay', 'money', T0, { n: 1 }, good).length === 1 && [
+      () => request(R, [], AGENT, 'pay more', 'money', T0, { n: 1 }, good), () => request(R, [], AGENT, 'pay', 'money', T1, { n: 1 }, good),
+      () => request(R, [], AGENT, 'pay', 'money', T0, { n: 2 }, good), () => request(R, [], AGENT, 'pay', 'looked', T0, { n: 1 }, good),
+    ].every((changed) => why(changed) === 'gate: bad signature');
+  });
+  test('askers: a signed request cannot be copied to another place', () => {
+    const log = ask([]);
+    const first = log[0].entry as ReturnType<typeof make>;
+    const twice = add(log, first); // the very same record, signature and all, a second time
+    const elsewhere = add(request(R, [], 'agent:z', 'look', 'free', T0), first); // or in another log
+    const again = ask(log, { when: T1 }); // the same thing asked again is a new request with a new signature
+    return is(audit(R, twice), 1, 'bad signature') && is(audit(R, elsewhere), 1, 'bad signature') && is(audit(R, again), -1, '') && requests(R, again).length === 2;
+  });
+  test('askers: a signature made for an older head is refused', () => {
+    const log = ask([]);
+    const stale = sign(requestMessage(head([]), AGENT, 'pay', 'money', T1, { n: 1 }), SA);
+    return why(() => request(R, log, AGENT, 'pay', 'money', T1, { n: 1 }, stale)) === 'gate: bad signature';
+  });
+  test('askers: whoever holds the asker\'s key cannot approve or deny under another name', () => {
+    const log = ask([]), id = head(log);
+    const own = sign(approvalMessage('approval', id, BO, T1), SA); // bo is listed with the asker's own key
+    const no = sign(approvalMessage('denial', id, BO, T1), SA);
+    const other = sign(approvalMessage('approval', id, ANA, T1), SB);
+    const ended = done(R, approve(R, log, ANA, id, T1, other), id, T2);
+    return why(() => approve(R, log, BO, id, T1, own)) === 'gate: self approval' && why(() => deny(R, log, BO, id, T1, no)) === 'gate: self approval'
+      && status(R, ended, id) === 'done' && is(audit(R, ended), -1, '');
+  });
+  test('askers: whoever holds the asker\'s key cannot check under another name', () => {
+    const log = ask([], { rule: 'looked' }), id = head(log);
+    const own = sign(checkMessage(id, BO, T1, true, null), SA), other = sign(checkMessage(id, ANA, T1, true, null), SB);
+    return why(() => checked(R, log, BO, id, T1, true, null, own)) === 'gate: self check' && status(R, checked(R, log, ANA, id, T1, true, null, other), id) === 'allowed';
+  });
+  test('askers: a forged log with a self approval by key fails the audit', () => {
+    const log = ask([]), id = head(log);
+    const own = sign(approvalMessage('approval', id, BO, T1), SA);
+    return is(audit(R, add(log, make(BO, 'approve', 'money', T1, { kind: 'approval', ref: id, sig: own }))), 1, 'self approval');
+  });
+  test('askers: the name is still compared', () => {
+    const rules: Rules = { m: { approval: true, keys: { [AGENT]: PB }, askers: { [AGENT]: PA } } };
+    const log = request(rules, [], AGENT, 'pay', 'm', T0, null, sign(requestMessage(head([]), AGENT, 'pay', 'm', T0, null), SA)), id = head(log);
+    return why(() => approve(rules, log, AGENT, id, T1, sign(approvalMessage('approval', id, AGENT, T1), SB))) === 'gate: self approval';
+  });
+  test('askers: a table that is not a table of texts is refused, a list too, even an empty one', () =>
+    ([[], [AGENT], 'x', 3, true, { [AGENT]: 3 }, { [AGENT]: null }, { [AGENT]: [PA] }] as unknown[]).every((askers) =>
+      why(() => request({ m: { approval: false, askers } } as unknown as Rules, [], AGENT, 'pay', 'm', T0)) === 'gate: rule is not well formed'));
+  test('askers: an empty table is no table, and neither is null or a table left out', () => {
+    const rules = { m: { approval: false, askers: {} }, n: { approval: false, askers: null }, o: { approval: false, askers: undefined } } as unknown as Rules;
+    const log = request(rules, request(rules, request(rules, [], 'anyone', 'x', 'm', T0), 'anyone', 'y', 'n', T0), 'anyone', 'z', 'o', T0);
+    return is(audit(rules, log), -1, '');
+  });
+  test('askers: a rule without askers is as before, and keeps a signature unread', () => {
+    const plain = request(R, [], 'agent:z', 'look', 'free', T0, { n: 1 });
+    const kept = request(R, [], 'agent:z', 'look', 'free', T0, { n: 1 }, 'not even hex');
+    return JSON.stringify(detail(plain, 0)) === '{"kind":"request","data":{"n":1}}' // no sig key appears by itself
+      && head(plain) === head(add([], make('agent:z', 'look', 'free', T0, { kind: 'request', data: { n: 1 } })))
+      && detail(kept, 0).sig === 'not even hex' && is(audit(R, kept), -1, '');
+  });
+  test('askers: a bad key in the table refuses every request', () => {
+    const rules: Rules = { m: { approval: false, askers: { [AGENT]: 'zz' } } };
+    return why(() => request(rules, [], AGENT, 'pay', 'm', T0, null, sign(requestMessage(head([]), AGENT, 'pay', 'm', T0, null), SA))) === 'gate: bad signature';
+  });
+  test('askers: signed requests after other records use the head before them', () => {
+    let log = request(R, [], 'agent:z', 'look', 'free', T0);
+    log = ask(log, { when: T1 });
+    log = ask(log, { when: T1, data: { n: 2 } });
+    const swapped = add(add(log.slice(0, 1), log[2].entry as ReturnType<typeof make>), log[1].entry as ReturnType<typeof make>); // the two signed requests in the other order
+    return is(audit(R, log), -1, '') && audit(R, swapped).reason === 'bad signature';
+  });
+}
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

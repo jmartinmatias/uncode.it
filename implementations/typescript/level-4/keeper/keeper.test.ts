@@ -10,6 +10,7 @@ import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
 import { start as gateStart } from '../../level-3/gate/index';
 import { rolloverCases } from './rollover.cases';
+import { askersCases } from './askers.cases';
 
 let passed = 0;
 let failed = 0;
@@ -1075,7 +1076,10 @@ async function storageKills(): Promise<void> {
 // A log in several files (7 Dec 2026): the cases are in rollover.cases.ts, and run here.
 const rollover = async (): Promise<void> => { const r = await rolloverCases(); passed += r.passed; failed += r.failed; };
 
-asyncEffects().then(asyncFaults).then(storageKills).then(rollover).then(() => {
+// Signed requests (13 Dec 2026): the cases are in askers.cases.ts, and run here.
+const askers = (): void => { const r = askersCases(); passed += r.passed; failed += r.failed; };
+
+asyncEffects().then(asyncFaults).then(storageKills).then(rollover).then(askers).then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);
 });

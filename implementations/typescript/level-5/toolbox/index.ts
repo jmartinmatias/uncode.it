@@ -19,6 +19,7 @@
 import { lstatSync } from 'node:fs';
 import { hash } from '../../level-0/hash/index';
 import { Chain, head } from '../../level-1/chain/index';
+import { publicKey } from '../../level-1/signature/index';
 import * as gate from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
 
@@ -305,9 +306,16 @@ export function timeline(path: string, rules: Rules): TimelineItem[] {
   return out;
 }
 
-/** A toolbox for `who` on the keeper log at `path` (made with the keeper's init). */
-export function toolbox(path: string, rules: Rules, who: string, tools: Record<string, Tool>): Toolbox {
+/** A toolbox for `who` on the keeper log at `path` (made with the keeper's init).
+ *  secret: the asker's secret key (13 Dec 2026). Given, every request the toolbox files (a call, a
+ *  retry, a call left started and asked again) is signed with it, inside the same locked update,
+ *  for the head of the log at that moment: a rule that lists askers demands it. A secret that is
+ *  not a signing key is refused here, when the toolbox is made. */
+export function toolbox(path: string, rules: Rules, who: string, tools: Record<string, Tool>, secret?: string | null): Toolbox {
   if (typeof who !== 'string' || !who) throw new ToolboxError("toolbox: who is the asker's name");
+  if (secret !== undefined && secret !== null) {
+    try { publicKey(secret); } catch { throw new ToolboxError('toolbox: that is not a signing key'); }
+  }
   const kept = new Map<string, Required<Tool>>();
   for (const [name, tool] of Object.entries(tools ?? {})) {
     if (typeof tool !== 'object' || tool === null || typeof tool.fn !== 'function') throw new ToolboxError(`toolbox: tool '${name}' needs a function: { fn, rule }`);
@@ -322,6 +330,11 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     const answer = kept.get(tool)!.onlyIf();
     if (answer === null || answer === undefined || answer === true) return;
     throw new ToolboxError(`toolbox: tool '${tool}' is refused now: ${typeof answer === 'string' && answer ? answer : 'its onlyIf says no'}`);
+  };
+  /** File one request of this toolbox at the end of `log`, signed for that place when there is a secret. */
+  const file = (log: Chain, tool: string, when: string, data: unknown): Chain => {
+    const rule = kept.get(tool)!.rule;
+    return gate.request(rules, log, who, tool, rule, when, data, keeper.signRequest(log, who, tool, rule, when, data, secret));
   };
   const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
   const all = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));
@@ -396,7 +409,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
         }
         if (id) return log;
       }
-      const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), data);
+      const next = file(log, tool, keeper.now(log, at), data);
       id = head(next);
       return next;
     }, undefined, rules));
@@ -428,7 +441,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       if (q === undefined || q.status !== 'started' || running.has(path + '\n' + id) || keeper.running(path, id) === true) return log;
       refuseUnlessNow(tool);
       const when = keeper.now(log, at);
-      return gate.request(rules, gate.fail(rules, log, id, when, LEFT_STARTED), who, tool, kept.get(tool)!.rule, when, q.data);
+      return file(gate.fail(rules, log, id, when, LEFT_STARTED), tool, when, q.data);
     }, undefined, rules));
     return ask(tool, args, key, at);
   };
@@ -473,7 +486,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
         const [last, data] = withKey(path, log, who, key).slice(-1)[0];
         const status = standing(rules, log, last);
         if (status !== 'failed') throw new ToolboxError(`toolbox: the newest call with the key '${key}' is ${status}, not failed`);
-        const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), data);
+        const next = file(log, tool, keeper.now(log, at), data);
         id = head(next);
         return next;
       }, undefined, rules));
