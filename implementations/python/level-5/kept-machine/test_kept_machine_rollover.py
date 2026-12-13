@@ -407,7 +407,9 @@ def test_steps_killed_from_outside_while_the_log_rolls_over_again_and_again(tmp_
         child.kill()
         out = first + child.communicate(timeout=60)[0]
         assert child.returncode == -signal.SIGKILL
-        tried = [int(line.split()[1]) for line in out.splitlines() if line.startswith("TRY ")]
+        # only whole lines count: a kill can land in the middle of the child's print, and a step is
+        # sent after its line is out, so a line cut short is a step that was never sent
+        tried = [int(line.split()[1]) for line in out.split("\n")[:-1] if line.startswith("TRY ") and len(line.split()) == 2]
         k.clear_dead_lock(log)
         assert k.audit(log, FREE) == {"ok": True, "at": -1, "reason": ""}
         at = tried[-1]  # the next process sends again the step the kill cut short

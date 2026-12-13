@@ -226,8 +226,8 @@ def faults():
     for line in read("BUGS.md").split("\n"):
         cells = [c.strip() for c in line.split("|")]
         if len(cells) > 8 and cells[1].isdigit():
-            for brick in re.split(r",\s*", cells[2]):
-                out.setdefault(brick.strip("` "), []).append((int(cells[1]), cells[7] if cells[7] in ("A", "B", "C", "L") else "?"))
+            for named in re.split(r",\s*", cells[2]):
+                out.setdefault(named.strip("` "), []).append((int(cells[1]), cells[7] if cells[7] in ("A", "B", "C", "L") else "?"))
     return out
 
 
