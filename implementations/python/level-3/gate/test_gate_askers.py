@@ -160,3 +160,16 @@ def test_signed_requests_after_other_records_use_the_head_before_them():
     assert g.audit(RULES, log) == OK
     swapped = record.add(record.add(log[:1], log[2]["entry"]), log[1]["entry"])  # the two signed requests in the other order
     assert g.audit(RULES, swapped)["reason"] == "bad signature"
+
+
+def test_a_table_that_is_not_one_is_empty_when_a_carried_request_is_decided():
+    """A request seeded from a carry record skips the check that refuses a rule that cannot be
+    read. Until 14 Dec 2026 an approval of it under a rule whose `askers` was a list raised an
+    AttributeError; found when the TypeScript port asked what Python does there."""
+    good = {"m": {"approval": True}}
+    log = g.request(good, (), BOT, "pay", "m", T0)
+    carry = record.make("keeper", "carry", "carry", T1, {"kind": "carry", **g.carry_state(good, log)})
+    bad = {"m": {"approval": True, "askers": [BOT], "keys": {ANA: PB}}}
+    rid = chain.head(log)
+    after = record.add((), carry)
+    assert why(lambda: g.approve(bad, after, ANA, rid, T2, "x")) == "gate: bad signature"  # judged as an approval, not a crash

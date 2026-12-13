@@ -52,7 +52,10 @@ def request_message(after: str, who: str, what: str, rule: str, when: str, data:
 
 
 def _askers(rules: Rules, rule: str) -> dict:
-    return rules.get(rule, {}).get("askers") or {}
+    # A table that is not one counts as empty here: a request under such a rule is refused when it
+    # is asked, but one carried over from an older file is met again without that check.
+    askers = rules.get(rule, {}).get("askers")
+    return askers if isinstance(askers, dict) else {}
 
 
 def _own_key(rules: Rules, rule: str, who: str, asker: Optional[str]) -> bool:
