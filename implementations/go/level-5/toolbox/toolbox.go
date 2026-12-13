@@ -24,6 +24,7 @@ import (
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
 )
@@ -88,12 +89,23 @@ type Toolbox struct {
 	rules gate.Rules
 	who   string
 	tools map[string]Tool
+	// secret is the asker's own signing key, or "" for none.
+	secret string
 }
 
 // New makes a toolbox for who on the keeper log at path (made with the keeper's Init).
-func New(path string, rules gate.Rules, who string, tools map[string]Tool) (*Toolbox, error) {
+// secret, when given, is the asker's own signing key: every request the toolbox files is then
+// signed with it, which a rule that lists askers demands (13 Dec 2026).
+func New(path string, rules gate.Rules, who string, tools map[string]Tool, secret ...string) (*Toolbox, error) {
 	if who == "" {
 		return nil, errors.New("toolbox: who is the asker's name")
+	}
+	key := ""
+	if len(secret) > 0 {
+		if _, err := signature.PublicKey(secret[0]); err != nil {
+			return nil, errors.New("toolbox: that is not a signing key")
+		}
+		key = secret[0]
 	}
 	kept := map[string]Tool{}
 	for name, tool := range tools {
@@ -108,7 +120,18 @@ func New(path string, rules gate.Rules, who string, tools map[string]Tool) (*Too
 		}
 		kept[name] = tool
 	}
-	return &Toolbox{path: path, rules: rules, who: who, tools: kept}, nil
+	return &Toolbox{path: path, rules: rules, who: who, tools: kept, secret: key}, nil
+}
+
+// request adds one request of this toolbox to the log, signed by its asker when the toolbox
+// holds a key: for this place, the head of the log as it is now, inside the lock.
+func (b *Toolbox) request(log []chain.Link, tool, when string, data any) ([]chain.Link, error) {
+	rule := b.tools[tool].Rule
+	sig, err := keeper.SignRequest(log, b.who, tool, rule, when, data, b.secret)
+	if err != nil {
+		return nil, err
+	}
+	return gate.Request(b.rules, log, b.who, tool, rule, when, data, sig...)
 }
 
 // callData reads a request's data as a tool call: the tool, the args and the key.
@@ -135,8 +158,7 @@ func (b *Toolbox) mine(q gate.RequestInfo) bool {
 // each time. (7 Dec 2026: a key a kept machine of the same asker had recorded a step under was
 // taken for a new key here, where the Python toolbox refuses it.)
 func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, error) {
-	t, ok := b.tools[tool]
-	if !ok {
+	if _, ok := b.tools[tool]; !ok {
 		return "", fmt.Errorf("toolbox: no tool %q", tool)
 	}
 	fingerprint, err := hash.Hash(args)
@@ -168,7 +190,7 @@ func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, 
 				return log, nil
 			}
 		}
-		next, err := gate.Request(b.rules, log, b.who, tool, t.Rule, keeper.Now(log, at...), map[string]any{"tool": tool, "args": args, "key": keyValue})
+		next, err := b.request(log, tool, keeper.Now(log, at...), map[string]any{"tool": tool, "args": args, "key": keyValue})
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +270,7 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 			if err != nil {
 				return nil, err
 			}
-			return gate.Request(b.rules, closed, b.who, tool, b.tools[tool].Rule, when, q.Data)
+			return b.request(closed, tool, when, q.Data)
 		}
 		return log, nil // it is not in the newest file: it has ended, and an older file holds it
 	})
@@ -457,7 +479,7 @@ func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
 		if status != gate.Failed {
 			return nil, fmt.Errorf("toolbox: the newest call with the key %q is %s, not failed", key, status)
 		}
-		next, err := gate.Request(b.rules, log, b.who, tool, b.tools[tool].Rule, keeper.Now(log, at...), newest.data)
+		next, err := b.request(log, tool, keeper.Now(log, at...), newest.data)
 		if err != nil {
 			return nil, err
 		}
