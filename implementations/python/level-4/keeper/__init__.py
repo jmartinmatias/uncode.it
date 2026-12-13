@@ -7,7 +7,7 @@ pattern for acting on the outside world at most once (specs/level-4/keeper/SPEC.
 
 As a command:
   python3 keeper/__init__.py <log.json> <rules.json> init [--limit <records>]     with a limit the log goes on in a new file once it holds that many
-  ...  request --as <who> --what "<text>" --rule <rule> [--data '<json>']
+  ...  request --as <who> --what "<text>" --rule <rule> [--data '<json>'] [--key <key file>]
   ...  pending | requests | audit
   ...  submit <inbox folder> --as <who> --what "<text>" --rule <rule> [--data '<json>']    ask from another machine: writes a slip
   ...  ingest <inbox folder>                                                             the keeper takes the slips in
@@ -33,7 +33,7 @@ import time
 import uuid
 from typing import Any, Callable, Optional, Tuple
 
-__all__ = ["KeeperError", "init", "open_log", "load", "save", "update", "lock_owner", "clear_dead_lock", "running", "now", "request", "answer", "check", "run_command", "act", "resolve",
+__all__ = ["KeeperError", "init", "open_log", "load", "save", "update", "lock_owner", "clear_dead_lock", "running", "now", "request", "sign_request", "answer", "check", "run_command", "act", "resolve",
            "submit", "slips", "ingest", "parts", "set_limit",
            "requests", "pending", "find", "audit", "keygen", "read_key", "gate"]
 
@@ -1726,7 +1726,7 @@ def main(argv) -> int:
             what, rule, data = _flag(rest, "--what"), _flag(rest, "--rule"), _json(_flag(rest, "--data"))
             if not (who and what and rule):
                 raise KeeperError('keeper: request --as <who> --what "<text>" --rule <rule>')
-            rid = request(path, rules, who, what, rule, data)
+            rid = request(path, rules, who, what, rule, data, secret=read_key(key) if key else None)
             _say(f"{rid[:12]} {find(path, rules, rid)['status']}")
         elif cmd == "submit" and len(rest) >= 1:
             what, rule, data = _flag(rest, "--what"), _flag(rest, "--rule"), _json(_flag(rest, "--data"))

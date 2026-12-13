@@ -152,14 +152,19 @@ def _seen(path: str, log, rid: str, number: int, older: Optional[Dict[int, tuple
 
 class KeptMachine:
     def __init__(self, path: str, rules: Dict[str, Any], who: str, name: str, initial: str, states: Dict[str, Any],
-                 context: Optional[dict] = None, rule: str = "free"):
+                 context: Optional[dict] = None, rule: str = "free", secret: Optional[str] = None):
         if not isinstance(who, str) or not who or not isinstance(name, str) or not name:
             raise KeptMachineError("kept-machine: who is the owner's name and name is the machine's")
         if rule not in rules:
             raise KeptMachineError(f"kept-machine: the rules do not have the rule {rule!r}")
         if rules[rule].get("approval") or rules[rule].get("check"):
             raise KeptMachineError(f"kept-machine: the rule {rule!r} waits for a person; a machine's own steps cannot")
-        self._path, self._rules, self._who, self._name, self._rule = path, rules, who, name, rule
+        if secret is not None:
+            try:
+                keeper._signature.public_key(secret)
+            except ValueError:
+                raise KeptMachineError("kept-machine: that is not a signing key")
+        self._path, self._rules, self._who, self._name, self._rule, self._secret = path, rules, who, name, rule, secret
         self._initial, self._states, self._context = initial, states, copy.deepcopy(context if context is not None else {})
         try:
             _sm.state_machine(initial, states, copy.deepcopy(self._context))  # refuse a bad table now, not at the first event
@@ -282,7 +287,8 @@ class KeptMachine:
             snapshot = {"state": machine.state(), "context": machine.context()}
             try:
                 when = keeper.now(log, at)
-                log = _gate.request(self._rules, log, self._who, "event", self._rule, when, data)
+                log = _gate.request(self._rules, log, self._who, "event", self._rule, when, data,
+                                    keeper.sign_request(log, self._who, "event", self._rule, when, data, self._secret))
                 rid = _chain.head(log)
                 log = _gate.start(self._rules, log, rid, when)
                 log = _gate.done(self._rules, log, rid, when, snapshot)
@@ -319,7 +325,9 @@ class KeptMachine:
 
 
 def kept_machine(path: str, rules: Dict[str, Any], who: str, name: str, initial: str, states: Dict[str, Any],
-                 context: Optional[dict] = None, rule: str = "free") -> KeptMachine:
+                 context: Optional[dict] = None, rule: str = "free", secret: Optional[str] = None) -> KeptMachine:
     """A state machine named `name`, owned by `who`, kept in the keeper log at `path`.
-    `rule` names a rule that needs no approval; each accepted event is recorded under it."""
-    return KeptMachine(path, rules, who, name, initial, states, context, rule)
+    `rule` names a rule that needs no approval; each accepted event is recorded under it.
+    secret: the owner's signing key; each event's request is then signed, which a rule that
+    lists askers demands (13 Dec 2026)."""
+    return KeptMachine(path, rules, who, name, initial, states, context, rule, secret)

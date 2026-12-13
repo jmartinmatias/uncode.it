@@ -232,9 +232,14 @@ def _standing(rules, log, rid: str, rows: Optional[list] = None) -> Optional[str
 
 
 class Toolbox:
-    def __init__(self, path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]):
+    def __init__(self, path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]], secret: Optional[str] = None):
         if not isinstance(who, str) or not who:
             raise ToolboxError("toolbox: who is the asker's name")
+        if secret is not None:
+            try:
+                keeper._signature.public_key(secret)
+            except ValueError:
+                raise ToolboxError("toolbox: that is not a signing key")
         kept: Dict[str, Dict[str, Any]] = {}
         for name, tool in (tools or {}).items():
             if not isinstance(tool, dict) or not callable(tool.get("fn")):
@@ -249,7 +254,14 @@ class Toolbox:
                           "wait_ms": tool.get("wait_ms", 0), "repeatable": tool.get("repeatable") is True, "only_if": tool.get("only_if")}
             if kept[name]["only_if"] is not None and not callable(kept[name]["only_if"]):
                 raise ToolboxError(f"toolbox: tool {name!r}: only_if is a function that says whether the tool may be used now")
-        self._path, self._rules, self._who, self._tools = path, rules, who, kept
+        self._path, self._rules, self._who, self._tools, self._secret = path, rules, who, kept, secret
+
+    def _request(self, log, tool: str, when: str, data: Any):
+        """One request of this toolbox added to the log, signed by its asker when the toolbox
+        holds a key: for this place, the head of the log as it is now, inside the lock."""
+        rule = self._tools[tool]["rule"]
+        return _gate.request(self._rules, log, self._who, tool, rule, when, data,
+                             keeper.sign_request(log, self._who, tool, rule, when, data, self._secret))
 
     # ---- asking ----
     def _refuse_unless_now(self, tool: str) -> None:
@@ -294,7 +306,7 @@ class Toolbox:
                 if found:
                     return log
             try:
-                new = _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], keeper.now(log, at), data)
+                new = self._request(log, tool, keeper.now(log, at), data)
             except TypeError:
                 raise ToolboxError("toolbox: the args of a call must be plain data")
             found.append(_chain.head(new))
@@ -381,7 +393,7 @@ class Toolbox:
             status = _standing(self._rules, log, rid)
             if status != "failed":
                 raise ToolboxError(f"toolbox: the newest call with the key {key!r} is {status}, not failed")
-            new = _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], keeper.now(log, at), data)
+            new = self._request(log, tool, keeper.now(log, at), data)
             found.append(_chain.head(new))
             return new
 
@@ -448,7 +460,7 @@ class Toolbox:
             self._refuse_unless_now(tool)
             when = keeper.now(log, at)
             log = _gate.fail(self._rules, log, rid, when, LEFT_STARTED)
-            return _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], when, q["data"])
+            return self._request(log, tool, when, q["data"])
 
         seen = seen if seen is not None else _Seen()
         self._locked(change, seen)
@@ -664,10 +676,12 @@ def timeline(path: str, rules: Dict[str, Any]) -> List[dict]:
     return out
 
 
-def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]) -> Toolbox:
+def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]], secret: Optional[str] = None) -> Toolbox:
     """A toolbox for `who` on the keeper log at `path` (made with the keeper's init).
     tools: {name: {"fn": function of args, "rule": rule name, "attempts": 1, "wait_ms": 0, "repeatable": False}}.
     repeatable: True says the tool may safely run more than once for one call, even at the same moment.
     only_if: a function of nothing, asked before the tool is run (not before it is asked for); it gives
-    nothing or True for yes, a text (the reason) or False for no. A kept machine's only_in(...) is one."""
-    return Toolbox(path, rules, who, tools)
+    nothing or True for yes, a text (the reason) or False for no. A kept machine's only_in(...) is one.
+    secret: the asker's own signing key. Every request the toolbox files is then signed with it,
+    which a rule that lists askers demands (13 Dec 2026)."""
+    return Toolbox(path, rules, who, tools, secret)
