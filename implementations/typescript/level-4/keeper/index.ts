@@ -1110,10 +1110,25 @@ export function audit(path: string, rules: Rules): gate.Audit {
   }
 }
 
-/** Record a request and return its id. */
-export const request = (path: string, rules: Rules, who: string, what: string, rule: string, data: unknown = null, at?: string): string => {
+/** The asker's signature of a request about to be added to this log, or undefined without a key.
+ *  It is made for this place: the head of the log as it is now, inside the lock. */
+export function signRequest(log: Chain, who: string, what: string, rule: string, when: string, data: unknown, secret?: string | null): string | undefined {
+  if (secret === undefined || secret === null) return undefined;
+  try {
+    return sign(gate.requestMessage(head(log), who, what, rule, when, data ?? null), secret);
+  } catch {
+    throw new KeeperError('keeper: that is not a signing key');
+  }
+}
+
+/** Record a request and return its id. With a secret key the request is signed by its asker,
+ *  which a rule that lists askers demands. */
+export const request = (path: string, rules: Rules, who: string, what: string, rule: string, data: unknown = null, at?: string, secret?: string | null): string => {
   keep(data);
-  return head(update(path, (log) => gate.request(rules, log, who, what, rule, now(log, at), data), undefined, rules));
+  return head(update(path, (log) => {
+    const when = now(log, at);
+    return gate.request(rules, log, who, what, rule, when, data, signRequest(log, who, what, rule, when, data, secret));
+  }, undefined, rules));
 };
 
 /** Approve or deny. With a secret key the answer is signed. */
@@ -1511,4 +1526,4 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
   return report;
 }
 
-export default { init, openLog, load, save, update, setLimit, parts, count, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest };
+export default { init, openLog, load, save, update, setLimit, parts, count, now, requests, pending, find, audit, request, signRequest, answer, check, act, resolve, submit, slips, ingest };

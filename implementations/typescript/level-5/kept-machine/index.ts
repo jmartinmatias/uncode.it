@@ -19,6 +19,7 @@
 import { hash } from '../../level-0/hash/index';
 import { lstatSync } from 'node:fs';
 import { Chain, head } from '../../level-1/chain/index';
+import { publicKey } from '../../level-1/signature/index';
 import { type Result, ok } from '../../level-2/result/index';
 import * as gate from '../../level-3/gate/index';
 import { stateMachine, type Context, type Machine, type MachineConfig } from '../../level-3/state-machine/state-machine';
@@ -160,14 +161,20 @@ function seen(path: string, log: Chain, id: string, number: number): Step | null
 }
 
 /** A state machine named `name`, owned by `who`, kept in the keeper log at `path`. `rule` names a
- *  rule that needs no approval; each accepted event is recorded under it. */
+ *  rule that needs no approval; each accepted event is recorded under it.
+ *  secret: the owner's secret key (13 Dec 2026). Given, every step's request is signed with it,
+ *  inside the same locked update, for the head of the log at that moment: a rule that lists
+ *  askers demands it. A secret that is not a signing key is refused here, when the machine is made. */
 export function keptMachine<C extends Context = Context>(
-  path: string, rules: Rules, who: string, name: string, config: MachineConfig<C>, rule = 'free',
+  path: string, rules: Rules, who: string, name: string, config: MachineConfig<C>, rule = 'free', secret?: string | null,
 ): KeptMachine<C> {
   if (typeof who !== 'string' || !who || typeof name !== 'string' || !name) throw new KeptMachineError("kept-machine: who is the owner's name and name is the machine's");
   if (!Object.prototype.hasOwnProperty.call(rules, rule)) throw new KeptMachineError(`kept-machine: the rules do not have the rule '${rule}'`);
   const r = rules[rule] as { approval?: unknown; check?: unknown };
   if (r.approval || r.check) throw new KeptMachineError(`kept-machine: the rule '${rule}' waits for a person; a machine's own steps cannot`);
+  if (secret !== undefined && secret !== null) {
+    try { publicKey(secret); } catch { throw new KeptMachineError('kept-machine: that is not a signing key'); }
+  }
   guard(() => stateMachine(config)); // refuse a bad table now, not at the first event
 
   const me = at(who, name);
@@ -271,7 +278,7 @@ export function keptMachine<C extends Context = Context>(
           throw new KeptMachineError('kept-machine: the payload and the context must be plain data');
         }
         const when = keeper.now(log, at);
-        let next = gate.request(rules, log, who, 'event', rule, when, data);
+        let next = gate.request(rules, log, who, 'event', rule, when, data, keeper.signRequest(log, who, 'event', rule, when, data, secret));
         const id = head(next);
         next = gate.start(rules, next, id, when);
         next = gate.done(rules, next, id, when, [snapshot]);
