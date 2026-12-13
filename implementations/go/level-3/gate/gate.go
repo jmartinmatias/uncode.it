@@ -26,6 +26,26 @@ type Rule struct {
 	// Checkers lists who may; empty means anyone else.
 	Check    bool
 	Checkers []string
+	// Askers maps an asker to a public key (13 Dec 2026). When given, only the people listed may
+	// ask under the rule, and every request is signed by its asker for its place in the log, the
+	// seal of the record before it. Whoever holds the asker's key may then not approve, deny or
+	// check that request under any name the rule lists a key for. Empty is the same as none.
+	Askers map[string]string
+}
+
+// RequestMessage is what an asker signs: the place in the log the request is asked at (the seal
+// of the record before it), who they are, what they ask, under which rule, when, and the data of
+// the request. A signature made for one place is good at no other, so a signed request cannot be
+// copied.
+func RequestMessage(after, who, what, rule, when string, data any) []any {
+	return []any{"uncode-gate", "request", after, who, what, rule, when, data}
+}
+
+// ownKey says whether who, deciding on a request, holds the key its asker asked with.
+func (r Rule) ownKey(who, asker string) bool {
+	mine, listed := r.Keys[who]
+	theirs, asks := r.Askers[asker]
+	return listed && asks && mine == theirs
 }
 
 // CheckMessage is what a checker signs: the request, who they are, when, whether it passed, and what they saw.
@@ -70,7 +90,8 @@ type req struct {
 }
 
 // step applies one record to the state and returns why it is refused, or "" when accepted.
-func step(rules Rules, state map[string]*req, r record.Record, seal string) string {
+// after is the seal of the record before this one: the place a signed request is signed for.
+func step(rules Rules, state map[string]*req, r record.Record, seal, after string) string {
 	d, _ := r.Detail.(map[string]any)
 	kind, _ := d["kind"].(string)
 	if kind == "request" {
@@ -92,6 +113,16 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 			}
 			if len(rule.Approvers) > 0 && rule.count() > len(usable) {
 				return "rule asks for more approvers than it lists"
+			}
+		}
+		if len(rule.Askers) > 0 {
+			key, listed := rule.Askers[r.Who]
+			if !listed {
+				return "no key for asker"
+			}
+			sig, _ := d["sig"].(string)
+			if !signature.Verify(RequestMessage(after, r.Who, r.What, r.Rule, r.When, d["data"]), sig, key) {
+				return "bad signature"
 			}
 		}
 		state[seal] = &req{who: r.Who, rule: r.Rule, status: status}
@@ -128,7 +159,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 		if q.status != Waiting {
 			return "already decided"
 		}
-		if r.Who == q.who {
+		if r.Who == q.who || rule.ownKey(r.Who, q.who) {
 			return "self check"
 		}
 		if len(rule.Checkers) > 0 {
@@ -166,7 +197,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 	if q.status != Waiting {
 		return "already decided"
 	}
-	if r.Who == q.who {
+	if r.Who == q.who || rule.ownKey(r.Who, q.who) {
 		return "self approval"
 	}
 	if len(rule.Approvers) > 0 {
@@ -398,7 +429,7 @@ func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 			}
 			continue
 		}
-		if reason := step(rules, state, r, link.Seal); reason != "" {
+		if reason := step(rules, state, r, link.Seal, link.Prev); reason != "" {
 			return state, at, reason
 		}
 	}
@@ -434,15 +465,22 @@ func put(rules Rules, log []chain.Link, r record.Record, err error) ([]chain.Lin
 	if err != nil {
 		return nil, err
 	}
-	if reason := step(rules, state, r, ""); reason != "" {
+	if reason := step(rules, state, r, "", chain.Head(log)); reason != "" {
 		return nil, errors.New("gate: " + reason)
 	}
 	return record.Add(log, r)
 }
 
 // Request asks to do something under a rule. The id of the request is the head of the log returned.
-func Request(rules Rules, log []chain.Link, who, what, rule, when string, data any) ([]chain.Link, error) {
-	r, err := record.Make(who, what, rule, when, map[string]any{"kind": "request", "data": data})
+// When the rule lists askers, pass the asker's signature of
+// RequestMessage(head of the log, who, what, rule, when, data) as sig. It is kept in the record;
+// under a rule without askers it is kept and not read.
+func Request(rules Rules, log []chain.Link, who, what, rule, when string, data any, sig ...string) ([]chain.Link, error) {
+	detail := map[string]any{"kind": "request", "data": data}
+	if len(sig) > 0 {
+		detail["sig"] = sig[0]
+	}
+	r, err := record.Make(who, what, rule, when, detail)
 	return put(rules, log, r, err)
 }
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 	statemachine "github.com/jmartinmatias/uncode.it/implementations/go/level-3/state-machine"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
@@ -48,11 +49,15 @@ type Machine struct {
 	rules           gate.Rules
 	who, name, rule string
 	config          Config
+	// secret is the owner's signing key, or "" for none.
+	secret string
 }
 
 // New gives the machine named name, owned by who, kept in the keeper log at path. rule names a
-// rule that needs no approval; each accepted event is recorded under it.
-func New(path string, rules gate.Rules, who, name string, config Config, rule string) (*Machine, error) {
+// rule that needs no approval; each accepted event is recorded under it. secret, when given, is
+// the owner's signing key: each event's request is then signed, which a rule that lists askers
+// demands (13 Dec 2026).
+func New(path string, rules gate.Rules, who, name string, config Config, rule string, secret ...string) (*Machine, error) {
 	if who == "" || name == "" {
 		return nil, errors.New("kept-machine: who is the owner's name and name is the machine's")
 	}
@@ -63,13 +68,20 @@ func New(path string, rules gate.Rules, who, name string, config Config, rule st
 	if r.Approval || r.Check {
 		return nil, fmt.Errorf("kept-machine: the rule %q waits for a person; a machine's own steps cannot", rule)
 	}
+	key := ""
+	if len(secret) > 0 {
+		if _, err := signature.PublicKey(secret[0]); err != nil {
+			return nil, errors.New("kept-machine: that is not a signing key")
+		}
+		key = secret[0]
+	}
 	if _, ok := config.States[config.Initial]; !ok {
 		return nil, fmt.Errorf("kept-machine: the initial state %q is not defined in states", config.Initial)
 	}
 	if _, err := plain(config.Context); err != nil {
 		return nil, errors.New("kept-machine: the payload and the context must be plain data")
 	}
-	return &Machine{path: path, rules: rules, who: who, name: name, rule: rule, config: config}, nil
+	return &Machine{path: path, rules: rules, who: who, name: name, rule: rule, config: config, secret: key}, nil
 }
 
 // plain copies a context through JSON: a fresh map nobody else holds, with every number a float64.
@@ -252,7 +264,11 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 		_, _, n, _ := m.carried(log) // the steps the files before hold, and those done in this one
 		n += steps.count[name{m.who, m.name}]
 		data := map[string]any{"machine": m.name, "n": n, "event": event, "payload": payload, "key": keyValue}
-		out, err := gate.Request(m.rules, log, m.who, "event", m.rule, when, data)
+		sig, err := keeper.SignRequest(log, m.who, "event", m.rule, when, data, m.secret)
+		if err != nil {
+			return nil, err
+		}
+		out, err := gate.Request(m.rules, log, m.who, "event", m.rule, when, data, sig...)
 		if err != nil {
 			return nil, err
 		}

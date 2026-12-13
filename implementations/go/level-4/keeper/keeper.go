@@ -1097,13 +1097,40 @@ func Audit(path string, rules gate.Rules) Verdict {
 	return Verdict{true, -1, ""}
 }
 
-// Request records a request and returns its id.
+// Request records a request and returns its id. Under a rule that lists askers the request must
+// be signed by its asker: see RequestSigned.
 func Request(path string, rules gate.Rules, who, what, rule string, data any, at ...string) (string, error) {
+	return RequestSigned(path, rules, who, what, rule, data, "", at...)
+}
+
+// SignRequest is the asker's signature of a request about to be added to this log, as the list
+// gate.Request takes: empty without a key (secret ""). It is made for this place, the head of the
+// log as it is now, so it is called inside the lock, with the when the record gets (13 Dec 2026).
+func SignRequest(log []chain.Link, who, what, rule, when string, data any, secret string) ([]string, error) {
+	if secret == "" {
+		return nil, nil
+	}
+	sig, err := signature.Sign(gate.RequestMessage(chain.Head(log), who, what, rule, when, data), secret)
+	if err != nil {
+		return nil, errors.New("keeper: that is not a signing key")
+	}
+	return []string{sig}, nil
+}
+
+// RequestSigned is Request with the asker's secret key: the request is signed by its asker, which
+// a rule that lists askers demands. The signature is made inside the lock, over the head of the
+// log at that moment. An empty secret means no key, as in Answer.
+func RequestSigned(path string, rules gate.Rules, who, what, rule string, data any, secret string, at ...string) (string, error) {
 	if err := keep(data); err != nil {
 		return chain.Head(nil), err
 	}
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		return gate.Request(rules, log, who, what, rule, Now(log, at...), data)
+		when := Now(log, at...)
+		sig, err := SignRequest(log, who, what, rule, when, data, secret)
+		if err != nil {
+			return nil, err
+		}
+		return gate.Request(rules, log, who, what, rule, when, data, sig...)
 	})
 	return chain.Head(log), err
 }
@@ -1652,7 +1679,11 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 	return report, nil
 }
 
-// ReadRules reads gate rules from a JSON file: {rule: {approval, approvers, needs, keys}}.
+// ReadRules reads gate rules from a JSON file:
+// {rule: {approval, approvers, needs, keys, check, checkers, askers}}.
+// A rule whose askers is not a table of texts is refused, as the gates whose rules are not typed
+// refuse it ("rule is not well formed"): a list is not a table, even an empty one. No askers,
+// null and an empty table all mean no table.
 func ReadRules(path string) (gate.Rules, error) {
 	var raw map[string]struct {
 		Approval  bool              `json:"approval"`
@@ -1661,6 +1692,7 @@ func ReadRules(path string) (gate.Rules, error) {
 		Keys      map[string]string `json:"keys"`
 		Check     bool              `json:"check"`
 		Checkers  []string          `json:"checkers"`
+		Askers    json.RawMessage   `json:"askers"`
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &raw) != nil {
@@ -1668,9 +1700,34 @@ func ReadRules(path string) (gate.Rules, error) {
 	}
 	rules := gate.Rules{}
 	for name, r := range raw {
-		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers}
+		askers, ok := askersOf(r.Askers)
+		if !ok {
+			return nil, fmt.Errorf("keeper: cannot read rules from %s: rule %q is not well formed", path, name)
+		}
+		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers, Askers: askers}
 	}
 	return rules, nil
+}
+
+// askersOf reads a rule's askers: a table from a name to a text, or nothing (absent or null).
+// Anything else is not a table of texts: a list, even an empty one, or a value that is not a text.
+func askersOf(text json.RawMessage) (map[string]string, bool) {
+	var table map[string]any
+	if text = bytes.TrimSpace(text); len(text) == 0 || string(text) == "null" {
+		return nil, true
+	}
+	if text[0] != '{' || json.Unmarshal(text, &table) != nil {
+		return nil, false
+	}
+	askers := map[string]string{}
+	for who, key := range table {
+		public, isText := key.(string)
+		if !isText {
+			return nil, false
+		}
+		askers[who] = public
+	}
+	return askers, true
 }
 
 // writeNew writes data to target without following what stands at its name: to a new file of its

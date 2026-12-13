@@ -5,6 +5,7 @@ go 1.22
 require (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/state-machine v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper v0.0.0
@@ -12,7 +13,6 @@ require (
 
 require (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext v0.0.0 // indirect
-	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature v0.0.0 // indirect
 	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record v0.0.0 // indirect
 )
 
