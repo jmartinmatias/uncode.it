@@ -39,6 +39,10 @@ CACHE_PATH = Path(__file__).resolve().parent / "cross_verify_cache.json"
 REPORT_DIR = ROOT / "reports"
 REPORT_PATH = REPORT_DIR / "cross-language-verification.md"
 
+# One primitive's tests in one language must finish within this. keeper's TypeScript suite (187 tests) takes about
+# 56 s on the Mac mini, so 60 s failed it as a divergence whenever the machine was a little busy (18 Dec 2026).
+TEST_TIMEOUT = 180
+
 LANGUAGES = ("typescript", "python", "go")
 LANG_SHORT = {"typescript": "TS", "python": "PY", "go": "GO"}
 
@@ -209,13 +213,13 @@ def run_typescript_tests(impl_dir: Path) -> tuple[int, str, str, float]:
             ["npx", "tsx", str(target)],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=TEST_TIMEOUT,
             cwd=str(impl_dir),
         )
         elapsed = time.monotonic() - start
         return result.returncode, result.stdout, result.stderr, elapsed
     except subprocess.TimeoutExpired:
-        return -1, "", "Test execution timed out (60s)", time.monotonic() - start
+        return -1, "", f"Test execution timed out ({TEST_TIMEOUT}s)", time.monotonic() - start
     except Exception as e:
         return -1, "", str(e), time.monotonic() - start
 
@@ -235,13 +239,13 @@ def run_python_tests(impl_dir: Path) -> tuple[int, str, str, float]:
             ["python3", "-m", "pytest", ".", "-q", "--tb=short", "--import-mode=importlib", "-p", "no:cacheprovider"],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=TEST_TIMEOUT,
             cwd=str(impl_dir),
         )
         elapsed = time.monotonic() - start
         return result.returncode, result.stdout, result.stderr, elapsed
     except subprocess.TimeoutExpired:
-        return -1, "", "Test execution timed out (60s)", time.monotonic() - start
+        return -1, "", f"Test execution timed out ({TEST_TIMEOUT}s)", time.monotonic() - start
     except Exception as e:
         return -1, "", str(e), time.monotonic() - start
 
@@ -258,13 +262,13 @@ def run_go_tests(impl_dir: Path) -> tuple[int, str, str, float]:
             ["go", "test", "./...", "-v"],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=TEST_TIMEOUT,
             cwd=str(impl_dir),
         )
         elapsed = time.monotonic() - start
         return result.returncode, result.stdout, result.stderr, elapsed
     except subprocess.TimeoutExpired:
-        return -1, "", "Test execution timed out (60s)", time.monotonic() - start
+        return -1, "", f"Test execution timed out ({TEST_TIMEOUT}s)", time.monotonic() - start
     except Exception as e:
         return -1, "", str(e), time.monotonic() - start
 
