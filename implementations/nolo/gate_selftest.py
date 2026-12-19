@@ -282,13 +282,16 @@ with tempfile.TemporaryDirectory() as tmp:
 # it). The next keygen in that folder removes it, when its name says it was made on this host and
 # pid namespace by a process that is gone. No check here reads or shows a key file.
 KILLED = r"""
-import os, runpy, signal, sys, time
+import os, runpy, signal, sys, threading, time
 real = os.fsync
 
 def fsync(fd):
     real(fd)
-    os.kill(os.getpid(), signal.SIGKILL)
-    while True:   # macOS may deliver a signal a process sends itself a few steps late (19 Dec 2026): nothing more runs
+    # nolo runs its work in a thread of its own. A kill sent to the whole process (os.kill) let that thread go on
+    # a step or two on macOS, so keygen linked the key file before it died (19 Dec 2026). The kill is sent to this
+    # thread, and the thread waits for it, so nothing more runs.
+    signal.pthread_kill(threading.get_ident(), signal.SIGKILL)
+    while True:
         time.sleep(1)
 
 os.fsync = fsync
