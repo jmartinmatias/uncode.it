@@ -227,6 +227,10 @@ theorem gate_two_approvers (who : A) (may : A → Bool) (es : List (Ev A)) (r : 
 theorem gate_no_self_approval (r : Req A) : step r (.approve r.who) = none := by
   simp [step]
 
+/-- Nobody denies their own request. -/
+theorem gate_deny_requester_refused (r : Req A) : step r (.deny r.who) = none := by
+  simp [step]
+
 /-- The same person cannot approve twice. -/
 theorem gate_no_double_approval (r : Req A) (a : A) (h : a ∈ r.approvedBy) : step r (.approve a) = none := by
   simp [step, h]
@@ -336,6 +340,13 @@ theorem gate_starts_at_most_once (r r' : Req A) (es : List (Ev A)) (h : run r es
 theorem gate_free_rule_runs (who : A) (need : Nat) (may : A → Bool) :
     (step (openReq who false need may) (.done who)).map (·.status) = some .done := by
   simp [step, openReq]
+
+/-- The gate is not a wall: two different permitted approvers, neither of them the requester,
+open a request that needs two approvals. -/
+theorem gate_two_approvals_allow (who a b : A) (may : A → Bool) (hab : a ≠ b) (ha : a ≠ who)
+    (hb : b ≠ who) (hma : may a = true) (hmb : may b = true) :
+    (run (openReq who true 2 may) [.approve a, .approve b]).map (·.status) = some .allowed := by
+  simp [run, step, openReq, ha, hb, hma, hmb, Ne.symm hab]
 
 /-! ### Checks: nothing opens before someone else saw the check pass -/
 
