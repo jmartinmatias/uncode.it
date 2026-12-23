@@ -231,6 +231,14 @@ theorem gate_no_self_approval (r : Req A) : step r (.approve r.who) = none := by
 theorem gate_deny_requester_refused (r : Req A) : step r (.deny r.who) = none := by
   simp [step]
 
+/-- Someone who is not permitted cannot approve. -/
+theorem gate_no_unpermitted_approval (r : Req A) (a : A) (h : r.may a = false) : step r (.approve a) = none := by
+  simp [step, h]
+
+/-- Only the requester can start the action. -/
+theorem gate_only_requester_starts (r : Req A) (a : A) (h : a ≠ r.who) : step r (.start a) = none := by
+  simp [step, h]
+
 /-- The same person cannot approve twice. -/
 theorem gate_no_double_approval (r : Req A) (a : A) (h : a ∈ r.approvedBy) : step r (.approve a) = none := by
   simp [step, h]
