@@ -70,6 +70,11 @@ theorem record_add_keeps_good (good : E → Bool) (time : E → Nat) (log log' :
       | cons b rest => exact ⟨hc.2, hg.2⟩
   · cases h
 
+/-- A good record dated no earlier than the newest one always gets in, equal times included. -/
+theorem record_add_accepts (good : E → Bool) (time : E → Nat) (log : List E) (e : E)
+    (hg : good e = true) (ht : lastTime time log ≤ time e) : add good time log e = some (e :: log) := by
+  simp [add, hg, ht]
+
 /-- Something that is not a good record never gets in. -/
 theorem record_add_refuses (good : E → Bool) (time : E → Nat) (log : List E) (e : E)
     (hb : good e = false) : add good time log e = none := by

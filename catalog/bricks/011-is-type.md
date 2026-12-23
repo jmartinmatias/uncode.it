@@ -29,8 +29,10 @@ No other brick imports it.
 
 ## Rules proved
 
-4 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+6 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
+- `isType_names`: Each kind of value gets its own name, as the spec lists them.
+- `isNothingType_only_nothing`: isNothingType is true of nothing, and of nothing else.
 
 ## How the code is held to the rules
 

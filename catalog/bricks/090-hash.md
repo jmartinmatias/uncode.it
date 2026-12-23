@@ -25,9 +25,8 @@ A change here reaches 7 bricks in all. Beyond the ones above, through them: [gat
 
 ## Rules proved
 
-2 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+1 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
-- `hash_deterministic`: Asking a hash twice for the same value gives the same answer.
 - `hash_respects_equals`: Deep-equal values have equal hashes, for any hash that is a function of the value.
 
 ## How the code is held to the rules

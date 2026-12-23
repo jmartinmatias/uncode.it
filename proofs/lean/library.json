@@ -3,7 +3,7 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 107,
-  "theorems": 1503,
+  "theorems": 1515,
   "definitions": 926,
   "links_between_bricks": 81
  },
@@ -523,6 +523,15 @@
     },
     {
      "kind": "theorem",
+     "name": "reduce_first_to_last",
+     "full": "Uncode.LNeg3.reduce_first_to_last",
+     "says": "reduce works from the first element to the last.",
+     "uses": [
+      "Uncode.LNeg3.reduce"
+     ]
+    },
+    {
+     "kind": "theorem",
      "name": "merge_total",
      "full": "Uncode.LNeg3.merge_total",
      "says": "",
@@ -544,6 +553,15 @@
      "name": "merge_empty_left",
      "full": "Uncode.LNeg3.merge_empty_left",
      "says": "",
+     "uses": [
+      "Uncode.LNeg3.merge"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "merge_first_then_second",
+     "full": "Uncode.LNeg3.merge_first_then_second",
+     "says": "merge keeps the order: the first list, then the second.",
      "uses": [
       "Uncode.LNeg3.merge"
      ]
@@ -2619,6 +2637,26 @@
     },
     {
      "kind": "theorem",
+     "name": "isType_names",
+     "full": "Uncode.L0.isType_names",
+     "says": "Each kind of value gets its own name, as the spec lists them.",
+     "uses": [
+      "Uncode.L0.Value",
+      "Uncode.L0.isType"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "isNothingType_only_nothing",
+     "full": "Uncode.L0.isNothingType_only_nothing",
+     "says": "isNothingType is true of nothing, and of nothing else.",
+     "uses": [
+      "Uncode.L0.Value",
+      "Uncode.L0.isNothingType"
+     ]
+    },
+    {
+     "kind": "theorem",
      "name": "isType_one_of_eight",
      "full": "Uncode.L0.isType_one_of_eight",
      "says": "",
@@ -2831,15 +2869,6 @@
       "Uncode.L0.Json",
       "Uncode.L0.deepEq",
       "Uncode.L0.deepEq_iff_eq"
-     ]
-    },
-    {
-     "kind": "theorem",
-     "name": "hash_deterministic",
-     "full": "Uncode.L0.hash_deterministic",
-     "says": "Asking a hash twice for the same value gives the same answer.",
-     "uses": [
-      "Uncode.L0.Json"
      ]
     },
     {
@@ -3987,6 +4016,28 @@
      "says": "After a call the cache is still honest, so the next call is right too.",
      "uses": [
       "Uncode.L1.Honest",
+      "Uncode.L1.lookup",
+      "Uncode.L1.memoCall"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "memo_remembers",
+     "full": "Uncode.L1.memo_remembers",
+     "says": "After a call the answer is in the cache, so asking again does not compute again.",
+     "uses": [
+      "Uncode.L1.Honest",
+      "Uncode.L1.lookup",
+      "Uncode.L1.lookup_honest",
+      "Uncode.L1.memoCall"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "memo_forgets_nothing",
+     "full": "Uncode.L1.memo_forgets_nothing",
+     "says": "A call forgets nothing that was already in the cache.",
+     "uses": [
       "Uncode.L1.lookup",
       "Uncode.L1.memoCall"
      ]
@@ -7239,6 +7290,16 @@
      "uses": [
       "Uncode.L2.Good",
       "Uncode.L2.Ordered",
+      "Uncode.L2.add",
+      "Uncode.L2.lastTime"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "record_add_accepts",
+     "full": "Uncode.L2.record_add_accepts",
+     "says": "A good record dated no earlier than the newest one always gets in, equal times included.",
+     "uses": [
       "Uncode.L2.add",
       "Uncode.L2.lastTime"
      ]
@@ -11133,6 +11194,54 @@
     },
     {
      "kind": "theorem",
+     "name": "gate_deny_requester_refused",
+     "full": "Uncode.L3.gate_deny_requester_refused",
+     "says": "Nobody denies their own request.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_no_unpermitted_approval",
+     "full": "Uncode.L3.gate_no_unpermitted_approval",
+     "says": "Someone who is not permitted cannot approve.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_no_unpermitted_denial",
+     "full": "Uncode.L3.gate_no_unpermitted_denial",
+     "says": "Someone who is not permitted cannot deny.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_only_requester_starts",
+     "full": "Uncode.L3.gate_only_requester_starts",
+     "says": "Only the requester can start the action.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
      "name": "gate_no_double_approval",
      "full": "Uncode.L3.gate_no_double_approval",
      "says": "The same person cannot approve twice.",
@@ -11246,6 +11355,19 @@
      ]
     },
     {
+     "kind": "theorem",
+     "name": "gate_two_approvals_allow",
+     "full": "Uncode.L3.gate_two_approvals_allow",
+     "says": "The gate is not a wall: two different permitted approvers, neither of them the requester, open a request that needs two approvals.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.openReq",
+      "Uncode.L3.run"
+     ]
+    },
+    {
      "kind": "definition",
      "name": "Checked",
      "full": "Uncode.L3.Checked",
@@ -11323,6 +11445,19 @@
       "Uncode.L3.Ev",
       "Uncode.L3.Req",
       "Uncode.L3.Status",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_passing_check_opens",
+     "full": "Uncode.L3.gate_passing_check_opens",
+     "says": "A rule that wants only a check: one passing check, by a permitted person other than the requester, opens the request.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.openChecked",
       "Uncode.L3.step"
      ]
     },

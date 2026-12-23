@@ -95,7 +95,8 @@ Where:
 
 ## Proofs
 `proofs/lean/Uncode/Level2.lean`: `record_empty_good`, `record_add_appends`, `record_add_keeps_good`
-(so every log made only with `add` holds only records, in time order), `record_add_refuses`,
+(so every log made only with `add` holds only records, in time order), `record_add_accepts`,
+`record_add_refuses`,
 `record_add_refuses_the_past`, `record_newest_is_latest`.
 
 ## Why It Exists

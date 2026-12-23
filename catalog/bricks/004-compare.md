@@ -24,13 +24,12 @@ No other brick imports it.
 
 ## Rules proved
 
-36 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+35 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `specEq_is_identity`: The spec's equality is exactly "is the same number".
 - `deepEq_iff_eq`: deepEquals is exactly "the same data": nothing more is equal, nothing less.
 - `deepEq_agrees_with_equals`: On single values deepEquals is equals: the two must never disagree.
 - `deepEq_extra_key`: A value with one more key in front is not deep-equal to the value without it.
-- `hash_deterministic`: Asking a hash twice for the same value gives the same answer.
 - `hash_respects_equals`: Deep-equal values have equal hashes, for any hash that is a function of the value.
 - `cmpInt_consistent`: On ordinary numbers, ordering is consistent: a is below b exactly when b is above a.
 - `spec_compare_inconsistent_with_nan`: THE GAP: read literally, the spec breaks its own consistency rule once NaN is in play.

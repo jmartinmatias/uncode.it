@@ -64,4 +64,4 @@ The answer does not depend on how deep the caller already is: Python's walk keep
 - Cache keys and deduplication that respect equals
 
 ## Proved
-proofs/lean/Uncode/Level0.lean: hash_deterministic and hash_respects_equals hold for any function of the value. That the encoding is one-to-one, and that SHA-256 does not collide, are not proved.
+proofs/lean/Uncode/Level0.lean: hash_respects_equals holds for any function of the value. That the encoding is one-to-one, and that SHA-256 does not collide, are not proved.

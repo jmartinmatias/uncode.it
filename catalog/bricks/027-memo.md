@@ -27,10 +27,12 @@ No other brick imports it.
 
 ## Rules proved
 
-4 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+6 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `memo_answer_is_f`: The memoized answer is always `f a`, whatever is in an honest cache.
 - `memo_keeps_cache_honest`: After a call the cache is still honest, so the next call is right too.
+- `memo_remembers`: After a call the answer is in the cache, so asking again does not compute again.
+- `memo_forgets_nothing`: A call forgets nothing that was already in the cache.
 - `evict_keeps_cache_honest`: Evicting entries (the spec's maxSize) keeps a cache honest.
 
 ## How the code is held to the rules

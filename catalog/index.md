@@ -7,14 +7,14 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 001 | [and](bricks/001-and.md) | 0 | Logic and comparison | 2026-03-03 | 11 | 6 | yes | 0 |
 | 002 | [apply](bricks/002-apply.md) | 0 | Functions | 2026-03-03 | 4 | 6 | yes | 0 |
 | 003 | [clone](bricks/003-clone.md) | 0 | Values | 2026-03-03 | 1 | 6 | yes | 0 |
-| 004 | [compare](bricks/004-compare.md) | 0 | Logic and comparison | 2026-03-03 | 36 | 6 | yes | 2 |
+| 004 | [compare](bricks/004-compare.md) | 0 | Logic and comparison | 2026-03-03 | 35 | 6 | yes | 2 |
 | 005 | [compose](bricks/005-compose.md) | 0 | Functions | 2026-03-03 | 8 | 6 | yes | 0 |
 | 006 | [constant](bricks/006-constant.md) | 0 | Functions | 2026-03-03 | 2 | 6 | yes | 0 |
 | 007 | [curry](bricks/007-curry.md) | 0 | Functions | 2026-03-03 | 6 | 6 | yes | 0 |
-| 008 | [equals](bricks/008-equals.md) | 0 | Logic and comparison | 2026-03-03 | 36 | 6 | yes | 1 |
+| 008 | [equals](bricks/008-equals.md) | 0 | Logic and comparison | 2026-03-03 | 35 | 6 | yes | 1 |
 | 009 | [flip](bricks/009-flip.md) | 0 | Functions | 2026-03-03 | 2 | 6 | yes | 0 |
 | 010 | [identity](bricks/010-identity.md) | 0 | Functions | 2026-03-03 | 2 | 6 | yes | 0 |
-| 011 | [is-type](bricks/011-is-type.md) | 0 | Logic and comparison | 2026-03-03 | 4 | 6 | yes | 1 |
+| 011 | [is-type](bricks/011-is-type.md) | 0 | Logic and comparison | 2026-03-03 | 6 | 6 | yes | 1 |
 | 012 | [noop](bricks/012-noop.md) | 0 | Functions | 2026-03-03 | 1 | 6 | yes | 0 |
 | 013 | [not](bricks/013-not.md) | 0 | Logic and comparison | 2026-03-03 | 11 | 6 | yes | 0 |
 | 014 | [nothing](bricks/014-nothing.md) | 0 | Values | 2026-03-03 | 7 | 6 | yes | 0 |
@@ -30,7 +30,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 024 | [join](bricks/024-join.md) | 1 | Collections | 2026-03-03 | 7 | 6 | yes | 2 |
 | 025 | [loop](bricks/025-loop.md) | 1 | Control flow | 2026-03-03 | 9 | 6 | yes | 4 |
 | 026 | [map](bricks/026-map.md) | 1 | Collections | 2026-03-03 | 36 | 6 | yes | 2 |
-| 027 | [memo](bricks/027-memo.md) | 1 | Observation | 2026-03-03 | 4 | 6 | yes | 0 |
+| 027 | [memo](bricks/027-memo.md) | 1 | Observation | 2026-03-03 | 6 | 6 | yes | 0 |
 | 028 | [merge](bricks/028-merge.md) | 1 | Collections | 2026-03-03 | 13 | 6 | yes | 4 |
 | 029 | [pipe](bricks/029-pipe.md) | 1 | Control flow | 2026-03-03 | 36 | 6 | yes | 3 |
 | 030 | [race](bricks/030-race.md) | 1 | Failure handling | 2026-03-03 | 13 | 6 | no | 5 |
@@ -93,11 +93,11 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 087 | [mirror](bricks/087-mirror.md) | 10 | Reflection | 2026-03-19 | 35 | 6 | yes | 18 |
 | 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 21 |
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | yes | 0 |
-| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 7 |
+| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 1 | 6 | yes | 7 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 2 |
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 2 |
-| 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 10 |
-| 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 22 | 6 | yes | 8 |
+| 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 7 | 6 | yes | 10 |
+| 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 28 | 6 | yes | 8 |
 | 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 67 | 6 | yes | 39 |
 | 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 17 | 6 | yes | 6 |
 | 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 40 | 6 | yes | 11 |
