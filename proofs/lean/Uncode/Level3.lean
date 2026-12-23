@@ -235,6 +235,10 @@ theorem gate_deny_requester_refused (r : Req A) : step r (.deny r.who) = none :=
 theorem gate_no_unpermitted_approval (r : Req A) (a : A) (h : r.may a = false) : step r (.approve a) = none := by
   simp [step, h]
 
+/-- Someone who is not permitted cannot deny. -/
+theorem gate_no_unpermitted_denial (r : Req A) (a : A) (h : r.may a = false) : step r (.deny a) = none := by
+  simp [step, h]
+
 /-- Only the requester can start the action. -/
 theorem gate_only_requester_starts (r : Req A) (a : A) (h : a ≠ r.who) : step r (.start a) = none := by
   simp [step, h]
@@ -464,6 +468,13 @@ theorem gate_open_needs_check (who : A) (needs : Bool) (need : Nat) (may mayChec
 /-- Nobody checks their own request. -/
 theorem gate_no_self_check (r : Req A) (passed : Bool) : step r (.check r.who passed) = none := by
   simp [step]
+
+/-- A rule that wants only a check: one passing check, by a permitted person other than the
+requester, opens the request. -/
+theorem gate_passing_check_opens (who a : A) (need : Nat) (may mayCheck : A → Bool)
+    (ha : a ≠ who) (hm : mayCheck a = true) :
+    (step (openChecked who false need may mayCheck) (.check a true)).map (·.status) = some .allowed := by
+  simp [step, openChecked, ha, hm]
 
 /-- Under a rule that wants a check, no approval counts before a check has passed. -/
 theorem gate_no_approval_unchecked (r : Req A) (a : A) (hn : r.needsCheck = true) (hc : r.checkedBy = none) :
