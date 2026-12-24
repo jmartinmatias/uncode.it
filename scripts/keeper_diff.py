@@ -46,18 +46,13 @@ on the spot: it must be a request of that asker that the carry record names with
 is not compared with a last step of the definition, because the keeper takes the requests done
 in one file in the order they were asked (see the SPEC).
 """
-import json
 import os
-import random
 import shutil
-import subprocess
 import sys
 import tempfile
 
-from diff_common import rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, run_go, run_ts, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"]}}
 
 
@@ -79,23 +74,6 @@ def lean_line(c):
 def blind_deaths(c, answer):
     """What a dying act tried is not in the log: its attempts are not compared."""
     return [a.split("/")[0] + "/?" if e[0] == "x" else a for e, a in zip(c["events"], answer)]
-
-
-def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/KeeperDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
-    if out.returncode != 0 or len(lines) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [l.split(" ") for l in lines]
-
-
-def python_keeper():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("keeper_for_diff", os.path.join(ROOT, "implementations", "python", "level-4", "keeper", "__init__.py"))
-    k = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(k)
-    return k
 
 
 # ---- a log in several files ----
@@ -127,17 +105,8 @@ def roll_line(c):
     return "roll %d ; %s" % (c["limit"], " ".join(c["recs"]))
 
 
-def run_lean_roll(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/KeeperDiff.lean"], cwd=LEAN,
-                         input="".join(roll_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
-    if out.returncode != 0 or len(lines) != len(cases):
-        sys.exit("lean did not answer every roll case:\n" + out.stderr[-2000:])
-    return [l.split(" ") for l in lines]
-
-
 def run_python_roll(cases, work):
-    k = python_keeper()
+    k = python_brick(4, "keeper")
     gate, answers = k.gate, []
     for n, c in enumerate(cases):
         path = os.path.join(work, "py-roll-%d.json" % n)
@@ -187,31 +156,14 @@ def run_python_roll(cases, work):
     return answers
 
 
-def run_typescript_roll(cases, work):
-    data = json.dumps({"work": work, "rules": ROLL_RULES, "rule": ROLL_RULE, "reasons": REASONS, "cases": cases})
-    cmd = ["npx", "tsx", os.path.join(ROOT, "scripts", "keeper_diff_roll_ts.ts")]
-    out = subprocess.run(cmd, cwd=ROOT, input=data, capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
-
-
 ROLLERS = {"python": run_python_roll}
-# These do not write the keys and the machines of the carry record yet (7 Dec 2026): they are compared
-# on the answers, the counts and the final statuses only. Take a name out when its runner reports them.
-WITHOUT_KEYS = set()
 if shutil.which("node"):
-    ROLLERS["typescript"] = run_typescript_roll
+    ROLLERS["typescript"] = lambda cases, work: run_ts("keeper_diff_roll", {"work": work, "rules": ROLL_RULES, "rule": ROLL_RULE, "reasons": REASONS, "cases": cases})
 
 
 def run_go_roll(cases, work):
     """The Go keeper on the same cases (scripts/keeper_diff_go, `go run . roll`): it says what each
     call answered in the keeper's own words, and where the log stands; the words are read here."""
-    data = json.dumps({"work": work, "roll": cases})
-    out = subprocess.run(["go", "run", ".", "roll"], cwd=os.path.join(ROOT, "scripts", "keeper_diff_go"), input=data,
-                         capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("the Go keeper failed on the cases of a log in several files:\n%s" % (out.stdout + out.stderr)[-2000:])
 
     def read(said):
         text, _, stands = said.partition("\t")
@@ -220,7 +172,7 @@ def run_go_roll(cases, work):
         answer = "unknown" if "no request starts with" in text else REASONS.get(text.replace("gate: ", "", 1), text)
         return "%s/%s" % (answer, stands)
 
-    return [[read(said) for said in case] for case in json.loads(out.stdout)]
+    return [[read(said) for said in case] for case in run_go("keeper_diff", {"work": work, "roll": cases}, words=["roll"])]
 
 
 if shutil.which("go"):
@@ -243,8 +195,7 @@ def run_rust_roll(cases, work):
     records this `r_write` accepted. What that part compares is therefore which records each
     model accepted and which file each fell in. It says nothing of a carry record that holds
     machines: only the keepers on real logs are compared on that."""
-    printed = rust_example("uncode-level4", "keeper_diff", "".join(roll_line(c) + "\n" for c in cases))
-    return [l.split(" ") for l in printed.split("\n")[:len(cases)]]
+    return [l.split(" ") for l in rust_rows(4, "keeper", [roll_line(c) for c in cases])]
 
 
 def run_lunna_roll(cases, work):
@@ -254,17 +205,9 @@ def run_lunna_roll(cases, work):
     records of the files before the newest. The machines part is counted here, in Python, from
     the records lunna's `r_write` accepted and the file each fell in, as the Lean driver counts
     it from its own: see run_rust_roll for what that does and does not compare."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_kr", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    fn = lunna_model(4, "keeper")
     kinds = {"p": "approve", "n": "deny", "s": "start", "d": "done", "f": "fail"}
-    key_step = lunna.lookup(env, "r_key_step", 0)
+    key_step = fn.lunna.lookup(fn.env, "r_key_step", 0)
     answers = []
     for c in cases:
         k, out, asked = {"count": 0, "older": 0, "state": ()}, [], 0
@@ -273,8 +216,8 @@ def run_lunna_roll(cases, work):
             f = [int(x) for x in rec[1:].split(":")]
             asked += rec[0] == "a"
             r = {"id": f[0], "kind": "ask", "needs": f[2], "who": f[1]} if rec[0] == "a" else {"a": f[1], "id": f[0], "kind": kinds[rec[0]]}
-            answer = fn("r_answer", fn("r_rolled", c["limit"], k)["state"], r)
-            nxt = fn("r_write", c["limit"], k, r)
+            answer = fn("r_answer")(fn("r_rolled")(c["limit"], k)["state"], r)
+            nxt = fn("r_write")(c["limit"], k, r)
             if answer == "ok":
                 if nxt["older"] > k["older"]:
                     files.append([])
@@ -283,10 +226,10 @@ def run_lunna_roll(cases, work):
                     asker[f[0]] = f[1]
             k = nxt
             out.append("%s/%d/%d" % (answer, k["older"], k["count"]))
-        ends = [fn("r_find", k["state"], rid) for rid in range(asked)]
+        ends = [fn("r_find")(k["state"], rid) for rid in range(asked)]
         out += ["|"] + [q["status"] if q else "none" for q in ends]
         before = files[:-1]
-        facts = fn("r_facts", key_step, (), 1, tuple(tuple(recs) for recs in before))
+        facts = fn("r_facts")(key_step, (), 1, tuple(tuple(recs) for recs in before))
         named = {}
         for fact in facts:
             named.setdefault(fact["id"], fact["file"])
@@ -305,7 +248,7 @@ ROLLERS["lunna (model)"] = run_lunna_roll
 
 
 def run_python(cases, work):
-    k = python_keeper()
+    k = python_brick(4, "keeper")
     answers = []
     for n, c in enumerate(cases):
         path = os.path.join(work, "py-%d.json" % n)
@@ -345,18 +288,13 @@ def run_python(cases, work):
 
 def run_rust_model(cases):
     """The Rust keeper is the model, not a file keeper: its step_try, every event compared."""
-    printed = rust_example("uncode-level4", "keeper_diff", "".join(lean_line(c) + "\n" for c in cases))
-    return [l.split(" ") for l in printed.split("\n")[:len(cases)]]
+    return [l.split(" ") for l in rust_rows(4, "keeper", [lean_line(c) for c in cases])]
 
 
 def run_lunna_model(cases):
     """lunna cannot touch files either: its keeper is the model too (k_step_try), every event compared."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_kd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env
-    step = lunna.lookup(env, "k_step_try", 0)
+    fn = lunna_model(4, "keeper")
+    step = fn("k_step_try")
     answers = []
     for c in cases:
         r, out = {"runs": 0, "state": c["start"]}, []
@@ -366,35 +304,21 @@ def run_lunna_model(cases):
             else:
                 limit, outs = e[1:].split(":")
                 ev = {"dies": e[0] == "x", "kind": "act", "limit": int(limit), "outs": tuple("ok" if ch == "+" else 0 for ch in outs)}
-            lunna.STEPS[0] = 0
-            nxt = lunna.call(step, [r, ev])
+            nxt = step(r, ev)
             out.append("%s/%d" % (nxt["state"], nxt["runs"] - r["runs"]))
             r = nxt
         answers.append(out)
     return answers
 
 
-def run_other(cases, cmd, cwd, work):
-    data = json.dumps({"work": work, "rules": RULES, "cases": cases})
-    out = subprocess.run(cmd, cwd=cwd, input=data, capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 600
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129
-    rng = random.Random(seed)
+    n, rng = arguments(600, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
+    split = lambda rows: [r.split(" ") for r in rows]
+    lean = split(lean_rows("KeeperDiff", [lean_line(c) for c in cases]))
     work = tempfile.mkdtemp(prefix="keeper-diff-")
     try:
-        langs = {"python": run_python(cases, work)}
-        if shutil.which("node"):
-            langs["typescript"] = run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "keeper_diff_ts.ts")], ROOT, work)
-        if shutil.which("go"):
-            langs["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "keeper_diff_go"), work)
+        langs = {"python": run_python(cases, work), **other_languages("keeper", {"work": work, "rules": RULES, "cases": cases})}
     finally:
         shutil.rmtree(work, ignore_errors=True)
     langs = {lang: [blind_deaths(c, a) for c, a in zip(cases, got)] for lang, got in langs.items()}
@@ -404,36 +328,25 @@ def main():
         models["rust (model)"] = run_rust_model(cases)
     models["lunna (model)"] = run_lunna_model(cases)
     events = sum(len(c["events"]) for c in cases)
-    bad = 0
-    for lang, got in list(langs.items()) + list(models.items()):
-        want = lean if lang in models else blind
-        diffs = [i for i in range(n) if got[i] != want[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d events)" % (lang, n - len(diffs), n, events))
-        for i in diffs[:5]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", " ".join(want[i]))
-            print("   %s:" % lang, " ".join(got[i]))
+    want = lambda lang: lean if lang in models else blind
+    bad = report({**langs, **models}, want, lambda i: lean_line(cases[i]), "%d events" % events, first=5)
     # a log in several files
     m = max(n // 3, 1)
     rolls = [some_roll_case(rng) for _ in range(m)]
-    want = run_lean_roll(rolls)
+    want = split(lean_rows("KeeperDiff", [roll_line(c) for c in rolls]))
     records = sum(len(c["recs"]) for c in rolls)
     files = sum(int(w[w.index("|") - 1].split("/")[1]) for w in want)
     work = tempfile.mkdtemp(prefix="keeper-diff-roll-")
     try:
         for lang, runner in ROLLERS.items():
             got = runner(rolls, work)
-            wanted = want
-            if lang in WITHOUT_KEYS:
-                wanted = [w[:[j for j, x in enumerate(w) if x == "|"][1]] for w in want]
-            diffs = [i for i in range(m) if got[i] != wanted[i]]
+            diffs = [i for i in range(m) if got[i] != want[i]]
             bad += len(diffs)
             print("%-14s %d of %d cases of a log in several files agree with the Lean definition (%d records, %d roll-overs)"
                   % (lang, m - len(diffs), m, records, files))
             for i in diffs[:5]:
                 print("   case:", roll_line(rolls[i]))
-                print("   lean:", " ".join(wanted[i]))
+                print("   lean:", " ".join(want[i]))
                 print("   %s:" % lang, " ".join(got[i]))
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -16,15 +16,10 @@ check that they agree.
 
     python3 scripts/synthesizer_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
-import importlib.util
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
 
 def some_domain(rng, ident):
@@ -81,15 +76,6 @@ def lean_line(c):
                                  " ; ".join(doms + [" ".join(map(str, o)) for o in c["ops"]]))
 
 
-def load_python():
-    path = os.path.join(ROOT, "implementations", "python", "level-9", "synthesizer", "__init__.py")
-    spec = importlib.util.spec_from_file_location("synthesizer_diff_mod", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["synthesizer_diff_mod"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def th(x):
     return int(round(x * 1000))
 
@@ -111,8 +97,8 @@ def show_abs(abstractions):
         th(a.novelty), th(a.utility), th(a.feasibility)) for a in abstractions) or "-"
 
 
-def run_python(cases, sm=None):
-    sm = sm or load_python()
+def run_python(cases):
+    sm = python_brick(9, "synthesizer")
     out = []
     for c in cases:
         s = sm.Synthesizer(sm.SynthesizerConfig(similarity_threshold=c["th"] / 1000, novelty_threshold=c["nv"] / 1000,
@@ -149,42 +135,34 @@ def run_models(cases):
     given and returned; properties and relationships are given once each, as the Lean driver has it."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level9", "synthesizer_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    spec = importlib.util.spec_from_file_location("lunna_synthesizer", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-9", "synthesizer.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(9, "synthesizer", [lean_line(c) for c in cases])
+    fn = lunna_model(9, "synthesizer")
     once = lambda xs: tuple(dict.fromkeys(xs))  # noqa: E731
     commas = lambda xs, sep=",": sep.join(xs) or "-"  # noqa: E731
 
     def isos(th, doms):
         said = []
-        for x in fn("pairs_of", doms):
+        for x in fn("pairs_of")(doms):
             a, b = x["a"], x["b"]
-            m = fn("iso", th, a, b)
+            m = fn("iso")(th, a, b)
             if m:
                 said.append("%d>%d[%s]c%dp%de%d" % (a["id"], b["id"], ",".join("%d=%d:%d" % (p["a"], p["b"], p["sim"]) for p in m),
-                                                    fn("confidence", m), fn("preserved", m, a, b), int(fn("exact", m, a, b) is True)))
+                                                    fn("confidence")(m), fn("preserved")(m, a, b), int(fn("exact")(m, a, b) is True)))
         return commas(said, "+")
 
     def gaps(th, doms):
         said = []
-        for x in fn("pairs_of", doms):
+        for x in fn("pairs_of")(doms):
             a, b = x["a"], x["b"]
-            m = fn("iso", th, a, b)
-            said += ["%d>%d:%d" % (a["id"], b["id"], n) for n in fn("gaps_a", m, a["prims"])]
-            said += ["%d>%d:%d" % (b["id"], a["id"], n) for n in fn("gaps_b", m, b["prims"])]
+            m = fn("iso")(th, a, b)
+            said += ["%d>%d:%d" % (a["id"], b["id"], n) for n in fn("gaps_a")(m, a["prims"])]
+            said += ["%d>%d:%d" % (b["id"], a["id"], n) for n in fn("gaps_b")(m, b["prims"])]
         return commas(said)
 
     def kept(c, doms):
         return commas("%s:%d>%d:%s:%d:%d:%d" % (q["kind"][0], q["src"], q["tgt"], str(q["a"]) if q["b"] is None else "%d=%d" % (q["a"], q["b"]),
                                                 q["novelty"], q["utility"], q["feasibility"])
-                      for q in fn("keep", c["nv"], c["cap"], fn("all_cands", c["th"], doms)))
+                      for q in fn("keep")(c["nv"], c["cap"], fn("all_cands")(c["th"], doms)))
     rows = []
     for c in cases:
         given = [{"id": d["id"], "prims": tuple({"name": p["name"], "props": once(p["props"])} for p in d["prims"]),
@@ -192,13 +170,13 @@ def run_models(cases):
         doms, snaps, said = (), (), []
         for op in c["ops"]:
             if op[0] == "a":
-                ok = fn("valid", given[op[1]]) is True
+                ok = fn("valid")(given[op[1]]) is True
                 if ok:
-                    doms = fn("add", doms, given[op[1]])
+                    doms = fn("add")(doms, given[op[1]])
                 said.append("ok" if ok else "refused")
             elif op[0] == "r":
                 said.append(str(any(d["id"] == op[1] for d in doms)).lower())
-                doms = fn("remove", doms, op[1])
+                doms = fn("remove")(doms, op[1])
             elif op[0] == "i":
                 said.append(isos(c["th"], doms))
             elif op[0] == "g":
@@ -206,7 +184,7 @@ def run_models(cases):
             elif op[0] == "x":
                 said.append(kept(c, doms))
             else:
-                snaps = fn("retain", c["snaps"], snaps, 0)
+                snaps = fn("retain")(c["snaps"], snaps, 0)
                 said.append("%s | %s | %s | %d" % (isos(c["th"], doms), gaps(c["th"], doms), kept(c, doms), len(snaps)))
         rows.append(" ; ".join(said))
     out["lunna (model)"] = rows
@@ -214,31 +192,15 @@ def run_models(cases):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
+    n, rng = arguments(800, 20261207)
     cases = [some_case(rng) for _ in range(n)]
     lean = lean_rows("SynthesizerDiff", [lean_line(c) for c in cases])
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "synthesizer_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "synthesizer_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    langs = {"python": run_python(cases), **other_languages("synthesizer", cases), **run_models(cases)}
     ops = sum(len(c["ops"]) for c in cases)
     pairs = sum(row.count("=") for row in lean)
     exact = sum(row.count("e1") for row in lean)
     refused = sum(row.count("refused") for row in lean)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d operations, %d pairs listed, %d exact, %d domains refused)"
-              % (lang, n - len(diffs), n, ops, pairs, exact, refused))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), "%d operations, %d pairs listed, %d exact, %d domains refused" % (ops, pairs, exact, refused)) else 0)
 
 
 if __name__ == "__main__":

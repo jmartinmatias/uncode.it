@@ -9,18 +9,14 @@ both (7 Dec 2026): hash takes a value up to 200 deep and refuses one that is dee
 
     python3 scripts/hash_diff.py [cases] [seed] [--surrogates]   node, go and cargo when present
 """
-import importlib.util
 import json
 import math
-import os
-import random
 import shutil
 import struct
 import sys
 
-from diff_common import run_json, rust_example
+from diff_common import arguments, lunna_interpreter, other_languages, python_brick, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPECIAL = [0.0, -0.0, 1.0, -1.0, 0.5, 1e300, -1e300, 2.0 ** 53, 2.0 ** 53 + 2, 2.0 ** 63, 2.0 ** 64, 2.0 ** 1023, 5e-324,
            2.2250738585072014e-308, 0.1, 1 / 3, math.inf, -math.inf, math.nan, 1e21, 1e-7, 123456789.125]
 
@@ -98,13 +94,6 @@ def native(t):
     return {native(["s", k]): native(v) for k, v in t[1]}
 
 
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
 def attempt(f, v):
     try:
         return f(v)
@@ -133,23 +122,16 @@ def tokens(t):
 
 
 def run_rust(cases):
-    p_text = rust_example("uncode-level0", "hash_diff", "".join(" ".join(tokens(c)) + "\n" for c in cases))
-    return p_text.split()
-
-
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
+    return rust_rows(0, "hash", [" ".join(tokens(c)) for c in cases])
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     surrogates = "--surrogates" in sys.argv
-    n = int(args[0]) if args else 3000
-    rng = random.Random(int(args[1]) if len(args) > 1 else 20261129)
+    n, rng = arguments(3000, 20261129)
     cases = [tagged(rng, 0, surrogates) for _ in range(n)] + deep_cases()
     n = len(cases)
-    py = load("hash_hd", os.path.join(ROOT, "implementations", "python", "level-0", "hash", "__init__.py"))
-    lunna = load("lunna_hd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    py = python_brick(0, "hash")
+    lunna = lunna_interpreter()
 
     def to_lunna(v):
         if isinstance(v, list):
@@ -160,10 +142,7 @@ def main():
     vals = [native(c) for c in cases]
     langs = {"python": [attempt(py.hash_value, v) for v in vals],
              "lunna": [attempt(lambda x: lunna.b_hash(to_lunna(x)), v) for v in vals]}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "hash_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "hash_diff_go"), cases)
+    langs.update(other_languages("hash", cases))
     if shutil.which("cargo"):
         langs["rust"] = run_rust(cases)
     names = list(langs)

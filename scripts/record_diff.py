@@ -14,25 +14,14 @@ script, where it cannot go that deep, so it does not answer these; its own tests
 
     python3 scripts/record_diff.py [cases] [seed]        node, go and cargo when present
 """
-import importlib.util
 import json
-import os
-import random
 import shutil
 import struct
 import sys
 
-from diff_common import run_json, rust_example
+from diff_common import arguments, lunna_model, other_languages, python_brick, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIELDS = ["who", "what", "rule", "when", "detail"]
-
-
-def load(name, *parts):
-    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "implementations", "python", *parts, "__init__.py"))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
 
 
 def stamp(s):
@@ -112,8 +101,8 @@ def add(record, log, r):
 
 
 def run_python(cases):
-    chain = load("chain_rd", "level-1", "chain")
-    record = load("record_rd", "level-2", "record")
+    chain = python_brick(1, "chain")
+    record = python_brick(2, "record")
     out = []
     for c in cases:
         log = chain.build(c["entries"])
@@ -130,10 +119,6 @@ def run_python(cases):
                 res[name] = "error"
         out.append(res)
     return out
-
-
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
 
 
 def tokens(v):
@@ -181,9 +166,9 @@ def run_rust(cases):
         parts = [str(len(c["entries"]))] + [t for e in c["entries"] for t in tokens(e)]
         parts += [str(c["tamper"][0])] + tokens(c["tamper"][1]) if c["tamper"] else ["-"]
         parts += [t for f, v in c["queries"] for t in tokens(f) + tokens(v)] + tokens(c["add"])
-        lines.append(" ".join(parts) + "\n")
+        lines.append(" ".join(parts))
     out = []
-    for line in rust_example("uncode-level2", "record_diff", "".join(lines)).split("\n")[:len(cases)]:
+    for line in rust_rows(2, "record", lines):
         ts = iter(line.split())
         out.append({part: untoken(ts) for part in ("check", "receipt", "by", "add")})
     return out
@@ -191,11 +176,7 @@ def run_rust(cases):
 
 def run_lunna(cases):
     """The lunna record, run by the lunna interpreter: a list is a tuple there, an object a dict."""
-    spec = importlib.util.spec_from_file_location("lunna_rd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-2", "record.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    fn = lunna_model(2, "record")
     into = lambda x: tuple(into(v) for v in x) if isinstance(x, list) else {k: into(v) for k, v in x.items()} if isinstance(x, dict) else x
     back = lambda x: [back(v) for v in x] if isinstance(x, tuple) else {k: back(v) for k, v in x.items()} if isinstance(x, dict) else x
     out = []
@@ -203,7 +184,6 @@ def run_lunna(cases):
         if c.get("deep"):  # lunna cannot go that deep inside this script
             out.append(None)
             continue
-        lunna.STEPS[0] = 0
         built = fn("build")(into(c["entries"]))
         log = built
         if c["tamper"]:  # one entry replaced without resealing
@@ -212,7 +192,7 @@ def run_lunna(cases):
                "by": [back(fn("by")(log, f, into(v))) for f, v in c["queries"]]}
         try:
             res["add"] = fn("head")(fn("add")(built, into(c["add"])))
-        except lunna.LunnaError as err:
+        except fn.lunna.LunnaError as err:
             res["add"] = str(err)
         out.append(res)
     return out
@@ -223,15 +203,10 @@ def canon(x):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 400
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(400, 20261129)
     cases = [case(rng) for _ in range(n)] + deep_cases()
     n = len(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "record_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "record_diff_go"), cases)
+    langs = {"python": run_python(cases), **other_languages("record", cases)}
     if shutil.which("cargo"):
         langs["rust"] = run_rust(cases)
     langs["lunna"] = run_lunna(cases)

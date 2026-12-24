@@ -15,16 +15,11 @@ to answer: they are given the words. Not a proof that the code is right: a check
     python3 scripts/genesis_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
-import importlib.util
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 # Words 0 to 3 are common words; a section of one word never uses the two that are three letters
 # long, which the code drops as too short to be a subsystem.
 WORDS = ["the", "with", "build", "and", "ledger", "invoice", "payment", "audit", "report", "account",
@@ -85,10 +80,6 @@ def lean_line(c):
     return "%d ; %s ; %s" % (c["max"], ".".join(map(str, c["known"])) or "-", " ; ".join(ops))
 
 
-def run_lean(cases):
-    return lean_rows("GenesisDiff", [lean_line(c) for c in cases])
-
-
 def num(word):
     return "dc" if word == "domain-core" else str(WORDS.index(word.lower()))
 
@@ -99,17 +90,8 @@ def show_analysis(subsystems, gaps, initial):
     return "%s %d/%d %d %s" % (mapped, covered, len(subsystems), gaps, ".".join(num(p) for p in initial) or "-")
 
 
-def load_python():
-    path = os.path.join(ROOT, "implementations", "python", "level-7", "genesis", "__init__.py")
-    spec = importlib.util.spec_from_file_location("genesis_diff_mod", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["genesis_diff_mod"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def run_python(cases, gm=None):
-    gm = gm or load_python()
+def run_python(cases):
+    gm = python_brick(7, "genesis")
     out = []
     for c in cases:
         g = gm.Genesis(gm.GenesisConfig(known_primitives=known_names(c), max_spawned=c["max"]))
@@ -136,40 +118,28 @@ def run_python(cases, gm=None):
     return out
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def run_models(cases):
     """The Rust and lunna genesis are models of the analysis: a spec is its words as numbers (0 to
     3 the common words, 999 "domain-core"), as the Lean driver reads it, not a text to cut."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level7", "genesis_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    spec = importlib.util.spec_from_file_location("lunna_genesis", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-7", "genesis.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(7, "genesis", [lean_line(c) for c in cases])
+    fn = lunna_model(7, "genesis")
     nums = lambda xs: ".".join("dc" if x == 999 else str(x) for x in xs) or "-"
 
     def show(a):
-        return "%s %d/%d %d %s" % (",".join(nums(s["mapped"]) for s in a), fn("covered", a), len(a), fn("gaps", a), nums(fn("initial", a)))
+        return "%s %d/%d %d %s" % (",".join(nums(s["mapped"]) for s in a), fn("covered")(a), len(a), fn("gaps")(a), nums(fn("initial")(a)))
     rows = []
     for c in cases:
         known, spawned, said = tuple(c["known"]), (), []
         for op in c["ops"]:
             if op[0] == "s":
-                said.append("%d %d %d" % (len(spawned), fn("total_subs", spawned), fn("total_gaps", spawned)))
+                said.append("%d %d %d" % (len(spawned), fn("total_subs")(spawned), fn("total_gaps")(spawned)))
                 continue
             sp = tuple(tuple(s) for s in op[1])
-            a = fn("analyze", known, sp)
+            a = fn("analyze")(known, sp)
             if op[0] == "p":
-                nxt = fn("spawn", known, c["max"], spawned, sp)
+                nxt = fn("spawn")(known, c["max"], spawned, sp)
                 if nxt is None:
                     said.append("bad")
                     continue
@@ -181,31 +151,15 @@ def run_models(cases):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
     for c in cases:  # the drivers read the spec as text, as the code does
         c["texts"] = [spec_text(c, o[1]) if o[0] != "s" else "" for o in c["ops"]]
         c["names"] = known_names(c)
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "genesis_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "genesis_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    lean = lean_rows("GenesisDiff", [lean_line(c) for c in cases])
+    langs = {"python": run_python(cases), **other_languages("genesis", cases), **run_models(cases)}
     ops = sum(len(c["ops"]) for c in cases)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        note = "; given the words, not the text to cut" if lang.endswith("(model)") else ""
-        print("%-14s %d of %d cases agree with the Lean definition (%d operations%s)" % (lang, n - len(diffs), n, ops, note))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), lambda lang: "%d operations%s" % (ops, ("; given the words, not the text to cut" if lang.endswith("(model)") else ""))) else 0)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,11 @@
 name = "uncode"
 version = "0.1.0"
 description = "Small, proved models of software bricks, from compose and retry up to an approval gate, a queue, a worker, a log kept in a file and an agent's toolbox. No dependencies."
-defaultTargets = ["Uncode"]
+defaultTargets = ["Uncode", "DriverLines"]
 
 [[lean_lib]]
 name = "Uncode"
+
+[[lean_lib]]
+name = "DriverLines"
+srcDir = "diff"

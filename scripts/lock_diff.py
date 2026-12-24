@@ -9,68 +9,35 @@ killed at random, by scripts/mixed_writers.py. Added 30 Nov 2026.
 
     python3 scripts/lock_diff.py [cases] [seed]        needs lean on PATH; cargo when present
 """
-import importlib.util
-import os
-import random
 import shutil
-import subprocess
 import sys
 
-from diff_common import rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
-
-
-def run_lean(lines):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/LockDiff.lean"], cwd=LEAN, input="".join(l + "\n" for l in lines),
-                         capture_output=True, text=True, timeout=1800)
-    rows = [l for l in out.stdout.splitlines() if not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(lines):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [r.split(" ") if r else [] for r in rows]
-
-
-def run_rust(lines):
-    p_text = rust_example("uncode-level4", "lock_diff", "".join(l + "\n" for l in lines))
-    return [r.split(" ") if r else [] for r in p_text.split("\n")[:len(lines)]]
+from diff_common import arguments, lean_rows, lunna_model, report, rust_rows
 
 
 def run_lunna(lines):
-    spec = importlib.util.spec_from_file_location("lunna_ld", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env
-    step = {"a": lunna.lookup(env, "step_a", 0), "b": lunna.lookup(env, "step_b", 0)}
+    fn = lunna_model(4, "keeper")
+    step = {"a": fn("step_a"), "b": fn("step_b")}
     rows = []
     for line in lines:
-        d, row = lunna.call(lunna.lookup(env, "disk0", 0), []), []
+        d, row = fn("disk0")(), []
         for c in line:
-            lunna.STEPS[0] = 0
-            d = lunna.call(step[c], [d])
+            d = step[c](d)
             row.append("%d,%s,%d,%d,%d,%d" % (d["file"], d["lock"] or "-", d["a"], d["b"], d["copy_a"], d["copy_b"]))
         rows.append(row)
     return rows
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 500
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261130)
+    n, rng = arguments(500, 20261130)
     lines = ["".join(rng.choice("ab") for _ in range(rng.randint(1, 12))) for _ in range(n)]
-    lean = run_lean(lines)
+    split = lambda rows: [r.split(" ") if r else [] for r in rows]
+    lean = split(lean_rows("LockDiff", lines))
     langs = {"lunna (model)": run_lunna(lines)}
     if shutil.which("cargo"):
-        langs["rust (model)"] = run_rust(lines)
-    steps, bad = sum(len(l) for l in lines), 0
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d schedules agree with the Lean definition (%d steps)" % (lang, n - len(diffs), n, steps))
-        for i in diffs[:4]:
-            print("   schedule:", lines[i])
-            print("   lean:", " ".join(lean[i]))
-            print("   %s:" % lang, " ".join(got[i]))
-    sys.exit(1 if bad else 0)
+        langs["rust (model)"] = split(rust_rows(4, "lock", lines))
+    steps = sum(len(l) for l in lines)
+    sys.exit(1 if report(langs, lean, lambda i: lines[i], "%d steps" % steps, of="schedules", label="schedule:") else 0)
 
 
 if __name__ == "__main__":

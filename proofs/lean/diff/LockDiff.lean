@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level4
 /-!
 Runs the keeper's Lean definition of two writers and a lock (`Uncode.L4.kStepA`, `kStepB`) on
@@ -20,10 +21,4 @@ def runCase (line : String) : String :=
     let d := if c == 'a' then kStepA acc.1 else kStepB acc.1
     (d, acc.2 ++ [showDisk d])) (kDisk0, [])
   " ".intercalate out
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

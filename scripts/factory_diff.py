@@ -15,15 +15,10 @@ right: a check that they agree.
     python3 scripts/factory_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
 
 def some_case(rng):
@@ -44,10 +39,6 @@ def lean_line(c):
     return "%d %d ; %s ; %s ; %s" % (c["retries"], c["threshold"], lv, tr, " ".join(c["ops"]))
 
 
-def run_lean(cases):
-    return lean_rows("FactoryDiff", [lean_line(c) for c in cases])
-
-
 def try_of(c, p, k):
     """The k-th try of brick p: None when it fails, else its score in hundredths."""
     t = c["tries"][p]
@@ -56,13 +47,8 @@ def try_of(c, p, k):
     return None if t[k] == "e" else int(t[k])
 
 
-def run_python(cases, fm=None):
-    if fm is None:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("factory_for_diff", os.path.join(ROOT, "implementations", "python", "level-6", "factory", "__init__.py"))
-        fm = importlib.util.module_from_spec(spec)
-        sys.modules["factory_for_diff"] = fm
-        spec.loader.exec_module(fm)
+def run_python(cases):
+    fm = python_brick(6, "factory")
 
     async def one(c):
         n = len(c["tries"])
@@ -97,65 +83,36 @@ def run_python(cases, fm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def run_models(cases):
     """The Rust and lunna factories are models of the build loop: the tries of each brick are given
     as values (a failed try is `None` / `nothing`), where the other three are given builders."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level6", "factory_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_factory", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-6", "factory.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(6, "factory", [lean_line(c) for c in cases])
+    fn = lunna_model(6, "factory")
     rows = []
     for c in cases:
         n = len(c["tries"])
         cfg = {"levels": tuple(tuple(g) for g in c["levels"]), "retries": c["retries"], "threshold": c["threshold"],
                "tries": tuple(tuple(None if t == "e" else int(t) for t in ts) for ts in c["tries"])}
-        st = fn("start", n)
+        st = fn("start")(n)
         for op in c["ops"]:
-            st = fn("build_all", cfg, st) if op == "all" else fn("strip", fn("build", cfg, st, int(op[1:])))
+            st = fn("build_all")(cfg, st) if op == "all" else fn("strip")(fn("build")(cfg, st, int(op[1:])))
         rows.append(" ".join("%s:%d:%d" % (st["state"][p], st["attempts"][p], st["calls"][p]) for p in range(n)))
     out["lunna (model)"] = rows
     return out
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "factory_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "factory_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    lean = lean_rows("FactoryDiff", [lean_line(c) for c in cases])
+    langs = {"python": run_python(cases), **other_languages("factory", cases), **run_models(cases)}
     states = {}
     for r in lean:
         for s in r.split():
             states[s.split(":")[0]] = states.get(s.split(":")[0], 0) + 1
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        note = "; the tries given as values, no builder to call" if lang.endswith("(model)") else ""
-        print("%-14s %d of %d cases agree with the Lean definition (bricks: %s%s)" % (lang, n - len(diffs), n, ", ".join("%s %d" % kv for kv in sorted(states.items())), note))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), lambda lang: "bricks: %s%s" % (", ".join("%s %d" % kv for kv in sorted(states.items())), ("; the tries given as values, no builder to call" if lang.endswith("(model)") else ""))) else 0)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level8
 
 /-!
@@ -16,9 +17,6 @@ no or yes: its new status, or `refused`). Out: the answer of each op, `;` betwee
 -/
 
 open Uncode.L8
-
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
-def nums (s : String) : List Nat := if s = "-" then [] else (words s ".").filterMap String.toNat?
 
 def prim (s : String) : Option DsPrim :=
   match s.splitOn ":" with
@@ -74,11 +72,4 @@ def runCase (line : String) : String :=
     " ; ".intercalate out
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

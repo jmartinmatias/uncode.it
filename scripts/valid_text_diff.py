@@ -30,15 +30,12 @@ its own tests, run by lunna itself, hold the ones at 200.
     python3 scripts/valid_text_diff.py [cases] [seed]     needs lean on PATH; node, go and cargo when present
 """
 import codecs
-import importlib.util
 import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
+from diff_common import ROOT, arguments, lean_rows, lunna_model, python_brick, run_json, rust_example
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EDGES = [0, 0x41, 0x7A, 0x7F, 0x80, 0xE9, 0x7FF, 0x800, 0x4E2D, 0xD7FF, 0xE000, 0xFEFF, 0xFFFD, 0xFFFF, 0x10000, 0x1F600, 0x10FFFF]
 HIGH = [0xD800, 0xD83D, 0xDBFF]
 LOW = [0xDC00, 0xDE00, 0xDFFF]
@@ -92,28 +89,19 @@ def row(valid, points, raw):
     return "%d | %s | %s" % (1 if valid else 0, " ".join(str(c) for c in points), " ".join(str(b) for b in raw))
 
 
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
 def run_python(texts):
-    vt = load("valid_text_vd", os.path.join(ROOT, "implementations", "python", "level-0", "valid_text", "__init__.py"))
+    vt = python_brick(0, "valid_text")
     return [row(vt.valid(t), [ord(c) for c in vt.repaired(t)], vt.repaired(t).encode("utf-8", "surrogatepass")) for t in texts]
 
 
 def run_lunna(texts):
     """The lunna brick, run by the lunna interpreter. The bytes are those of lunna's built-in canonical,
     which is what its hash is taken over: "s", the byte count, ":", the bytes."""
-    lunna = load("lunna_vd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-0", "valid_text.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    fn = lunna_model(0, "valid_text")
     out = []
     for t in texts:
-        lunna.STEPS[0] = 0
-        raw = lunna.canonical(t)
+        fn.lunna.STEPS[0] = 0
+        raw = fn.lunna.canonical(t)
         out.append(row(fn("valid")(t), fn("repaired")(t), raw[raw.index(b":") + 1:]))
     return out
 
@@ -146,17 +134,14 @@ def value_row(too_deep, accepted):
 
 
 def run_python_values(cases):
-    vt = load("valid_text_vd", os.path.join(ROOT, "implementations", "python", "level-0", "valid_text", "__init__.py"))
+    vt = python_brick(0, "valid_text")
     return [value_row(vt.too_deep(built(c), c[0]), vt.valid_value(built(c), c[0])) for c in cases]
 
 
 def run_lunna_values(cases):
-    lunna = load("lunna_vd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-0", "valid_text.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    fn = lunna_model(0, "valid_text")
     out = []
     for c in cases:
-        lunna.STEPS[0] = 0
         v = built(c, tuple)
         out.append(value_row(fn("too_deep_within")(v, c[0]), fn("valid_value_within")(v, c[0])))
     return out
@@ -180,7 +165,7 @@ def reference_bytes(cases):
     return out
 
 
-def report(what, langs, n, show):
+def same(what, langs, n, show):
     names = list(langs)
     diffs = [i for i in range(n) if len({langs[l][i] for l in names}) > 1]
     print("%d of %d %s give the same answer in %s" % (n - len(diffs), n, what, ", ".join(names)))
@@ -192,9 +177,7 @@ def report(what, langs, n, show):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    n = int(args[0]) if args else 3000
-    rng = random.Random(int(args[1]) if len(args) > 1 else 20261207)
+    n, rng = arguments(3000, 20261207)
     cases = [rand_text(rng) for _ in range(n)]
     byte_cases = [rand_bytes(rng) for _ in range(n)]
     values = value_cases(rng, n)
@@ -215,27 +198,27 @@ def main():
                                + "".join(vline(c) + "\n" for c in values))
         rust = printed.splitlines()
         langs["rust"] = rust[:n]
-    bad += report("texts", langs, n, lambda i: line(cases[i]))
+    bad += same("texts", langs, n, lambda i: line(cases[i]))
     invalid = sum(r.startswith("0") for r in as_is)
 
     others = {}
     if shutil.which("node"):
         others["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "valid_text_diff_ts.ts")], ROOT,
                                         {"texts": texts, "values": values})
-        bad += report("texts with their pairs joined", {"lean": with_pairs_joined, "typescript": others["typescript"]["texts"]}, n,
+        bad += same("texts with their pairs joined", {"lean": with_pairs_joined, "typescript": others["typescript"]["texts"]}, n,
                       lambda i: line(cases[i]))
     go = None
     if shutil.which("go"):
         go = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "valid_text_diff_go"),
                       {"texts": texts, "bytes": [b.hex() for b in byte_cases], "values": values})
-        bad += report("texts read from JSON", {"lean": after_repair, "go": go["texts"]}, n, lambda i: line(cases[i]))
+        bad += same("texts read from JSON", {"lean": after_repair, "go": go["texts"]}, n, lambda i: line(cases[i]))
 
     by_bytes = {"reference": reference_bytes(byte_cases)}
     if go is not None:
         by_bytes["go"] = go["bytes"]
     if shutil.which("cargo"):
         by_bytes["rust"] = rust[n:2 * n]
-    bad += report("byte texts", by_bytes, n, lambda i: byte_cases[i].hex())
+    bad += same("byte texts", by_bytes, n, lambda i: byte_cases[i].hex())
 
     by_value = {"lean": lean_values, "python": run_python_values(values)}
     if "typescript" in others:
@@ -244,9 +227,9 @@ def main():
         by_value["go"] = go["values"]
     if shutil.which("cargo"):
         by_value["rust"] = rust[2 * n:]
-    bad += report("values", by_value, len(values), lambda i: vline(values[i]))
+    bad += same("values", by_value, len(values), lambda i: vline(values[i]))
     small = [i for i, c in enumerate(values) if c[1] <= 12]
-    bad += report("values up to 12 deep", {"lean": [lean_values[i] for i in small],
+    bad += same("values up to 12 deep", {"lean": [lean_values[i] for i in small],
                                            "lunna": run_lunna_values([values[i] for i in small])}, len(small), lambda i: vline(values[small[i]]))
     print("of the %d values %d are too deep, %d are accepted and %d are refused for their text alone" % (
         len(values), sum(r == "1 0" for r in lean_values), sum(r == "0 1" for r in lean_values), sum(r == "0 0" for r in lean_values)))

@@ -14,6 +14,8 @@ import os
 import re
 import subprocess
 
+from build_catalog import comparisons, runs_lean
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "taxonomy.html")
 
@@ -127,25 +129,11 @@ def faults():
     return rows, causes
 
 
-def diff_checks():
-    out = {}
-    names = {"gate": "gate", "keeper": "keeper", "machine": "kept-machine", "toolbox": "toolbox", "slips": "keeper",
-             "clock": "keeper", "queue": "queue", "worker": "worker", "cache": "cache", "store": "store",
-             "middleware": "middleware", "pipeline": "pipeline", "router": "router", "monitor": "monitor",
-             "api_client": "api-client", "task_engine": "task-engine", "event_bus": "event-bus", "auth": "auth-system",
-             "gateway": "api-gateway", "notification": "notification-system", "data_pipeline": "data-pipeline", "bug_detector": "bug-detector", "agent": "agent", "cli": "cli-tool", "web_service": "web-service", "council": "council", "factory": "factory", "evolver": "evolver", "registry": "registry", "federation": "federation", "genesis": "genesis", "observer": "observer", "governor": "governor"}
-    for f in sorted(os.listdir(os.path.join(ROOT, "scripts"))):
-        m = re.match(r"(.+)_diff\.py$", f)
-        if m and m.group(1) in names:
-            out.setdefault(names[m.group(1)], []).append(f)
-    return out
-
-
 def main():
     bs = bricks()
     lib, sections, proved_by = proofs()
     fs, causes = faults()
-    diffs = diff_checks()
+    diffs = comparisons()
     date = subprocess.run(["git", "log", "-1", "--format=%cs"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     l0 = level0_theorems()
@@ -159,7 +147,7 @@ def main():
             b["proved"] = bool(b["sections"])
             b["theorems"] = sum(len(s["theorems"]) for s in sections if s["id"] in b["sections"])
         b["faults"] = [f["n"] for f in fs if b["id"] in f["bricks"]]
-        b["diff"] = diffs.get(b["id"], [])
+        b["diff"] = list(dict.fromkeys(os.path.basename(s.split()[0]) for s, _ in diffs.get(b["id"], []) if runs_lean(s)))
     data = {"date": date, "branch": branch, "levels": [{"level": l, "name": n} for l, _, n in LEVELS],
             "bricks": bs, "sections": sections, "faults": fs, "causes": causes,
             "counts": lib["counts"], "langNames": LANG_NAME}

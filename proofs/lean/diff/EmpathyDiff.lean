@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level10
 
 /-!
@@ -24,7 +25,6 @@ and the users with a profile, seen last first.
 
 open Uncode.L10
 
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
 def parts (s : String) : List String := if s = "-" then [] else words s "/"
 def joined (sep : String) (xs : List String) : String := if xs.isEmpty then "-" else sep.intercalate xs
 
@@ -75,11 +75,4 @@ def runCase (line : String) : String :=
     | _ => "bad case"
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

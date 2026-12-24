@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level4
 
 /-!
@@ -23,8 +24,6 @@ def patOf (s : String) : List PSeg :=
 def subOf (w : String) : BSub :=
   if w.endsWith "!" then ⟨patOf (w.dropEnd 1).toString, true⟩ else ⟨patOf w, false⟩
 
-def words (s : String) : List String := (s.splitOn " ").filter (· ≠ "")
-
 def runCase (line : String) : String :=
   match line.splitOn ";" with
   | [head, subs, topics] =>
@@ -40,11 +39,4 @@ def runCase (line : String) : String :=
     | _ => "bad case"
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

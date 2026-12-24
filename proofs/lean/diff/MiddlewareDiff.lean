@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level3
 
 /-!
@@ -38,11 +39,4 @@ def runCase (line : String) : String :=
     (match r with | some v => "v" ++ toString v | none => "err") ++ "/" ++ ",".intercalate (marks.map mark)
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

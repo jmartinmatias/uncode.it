@@ -34,18 +34,13 @@ tell the same calls with the same endings. Python, TypeScript and Go are compare
 scripts/toolbox_diff_go, which looks at the keys of its carry record itself; TypeScript through
 scripts/toolbox_diff_ts.ts). The Rust and lunna models know no log in several files.
 """
-import json
 import os
-import random
 import shutil
-import subprocess
 import sys
 import tempfile
 
-from diff_common import rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"]}}
 
 
@@ -71,40 +66,13 @@ def blind_deaths(c, row):
     return [a.split("/")[0] + "/?" if e[0] == "k" else a for e, a in zip(c["events"], row)]
 
 
-def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/ToolboxDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
-    if out.returncode != 0 or len(lines) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [l.split(" ") for l in lines]
-
-
-def lunna_model(level, name):
-    """The lunna interpreter and a way to call the functions of one lunna model by name."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    sys.setrecursionlimit(100000)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
-
-    def fn(f):
-        def go(*args):
-            lunna.STEPS[0] = 0
-            return lunna.call(lunna.lookup(env, f, 0), list(args))
-        return go
-    return fn
-
-
 def run_models(cases):
     """The Rust and lunna toolboxes are the model of a whole call: no log file, no process to die. They
     say what a dying call tried too, so their rows are compared with Lean's whole answer."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level5", "toolbox_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = [l.split(" ") for l in text.split("\n")[:len(cases)]]
-    step = lunna_model("level-5", "toolbox")("t_step")
+        out["rust (model)"] = [l.split(" ") for l in rust_rows(5, "toolbox", [lean_line(c) for c in cases])]
+    step = lunna_model(5, "toolbox")("t_step")
     plain = {"a": {"kind": "approve"}, "d": {"kind": "deny"}, "R": {"kind": "retry"},
              "r+": {"kind": "resolve", "ok": True}, "r-": {"kind": "resolve", "ok": False}}
     rows = []
@@ -126,10 +94,7 @@ def run_models(cases):
 
 
 def run_python(cases, work, rolled=False):
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("toolbox_for_diff", os.path.join(ROOT, "implementations", "python", "level-5", "toolbox", "__init__.py"))
-    tb = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tb)
+    tb = python_brick(5, "toolbox")
     k = tb.keeper
     answers = []
     for n, c in enumerate(cases):
@@ -205,74 +170,31 @@ def keys_hold(tb, path):
     return True
 
 
-def run_python_roll(cases, work):
-    return run_python(cases, work, rolled=True)
-
-
-ROLLERS = {"python": run_python_roll}  # TypeScript and Go are added below when they are there
-
-
-def run_go_roll(cases, work):
-    """The same cases for the Go toolbox (scripts/toolbox_diff_go: a case with a "limit")."""
-    return run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "toolbox_diff_go"), work)
-
-
-if shutil.which("go"):
-    ROLLERS["go"] = run_go_roll
-
-
-def run_other(cases, cmd, cwd, work):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps({"work": work, "rules": RULES, "cases": cases}),
-                         capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
-
-
-# TypeScript on a log in several files (7 Dec 2026): the same runner, which runs a case that has a
-# "limit" on a log that rolls over and ends it with what run_python(rolled=True) ends it with.
-if shutil.which("node"):
-    ROLLERS["typescript"] = lambda cases, work: run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "toolbox_diff_ts.ts")], ROOT, work)
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 300
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129
-    rng = random.Random(seed)
+    n, rng = arguments(300, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    whole = run_lean(cases)
+    split = lambda rows: [r.split(" ") for r in rows]
+    whole = split(lean_rows("ToolboxDiff", [lean_line(c) for c in cases]))
     lean = [blind_deaths(c, r) for c, r in zip(cases, whole)]
     work = tempfile.mkdtemp(prefix="toolbox-diff-")
     try:
-        langs = {"python": run_python(cases, work)}
-        if shutil.which("node"):
-            langs["typescript"] = run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "toolbox_diff_ts.ts")], ROOT, work)
-        if shutil.which("go"):
-            langs["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "toolbox_diff_go"), work)
+        langs = {"python": run_python(cases, work), **other_languages("toolbox", {"work": work, "rules": RULES, "cases": cases})}
     finally:
         shutil.rmtree(work, ignore_errors=True)
     models = run_models(cases)
     langs.update(models)
     events = sum(len(c["events"]) for c in cases)
-    bad = 0
-    for lang, got in langs.items():
-        want = whole if lang in models else lean  # a model also says what a dying call tried
-        diffs = [i for i in range(n) if got[i] != want[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d events%s)" % (
-            lang, n - len(diffs), n, events, ", the tries of a dying call too" if lang in models else ""))
-        for i in diffs[:5]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", " ".join(want[i]))
-            print("   %s:" % lang, " ".join(got[i]))
+    want = lambda lang: whole if lang in models else lean  # a model also says what a dying call tried
+    note = lambda lang: "%d events%s" % (events, ", the tries of a dying call too" if lang in models else "")
+    bad = report(langs, want, lambda i: lean_line(cases[i]), note, first=5)
     # ---- a log in several files ----
     m = max(n // 3, 1)
     rolls = [dict(some_case(rng), limit=rng.randint(2, 5)) for _ in range(m)]
-    want = [blind_deaths(c, r) for c, r in zip(rolls, run_lean(rolls))]
+    want = [blind_deaths(c, r) for c, r in zip(rolls, split(lean_rows("ToolboxDiff", [lean_line(c) for c in rolls])))]
     work = tempfile.mkdtemp(prefix="toolbox-diff-roll-")
     try:
-        for lang, runner in ROLLERS.items():
-            got = runner(rolls, work)
+        # the same runners: a case with a "limit" is run on a log that rolls over, and ends with where its files stand
+        for lang, got in {"python": run_python(rolls, work, rolled=True), **other_languages("toolbox", {"work": work, "rules": RULES, "cases": rolls})}.items():
             tails = [row[-1] for row in got]
             diffs = [i for i in range(m) if got[i][:-1] != want[i] or not tails[i].startswith("|ok/")]
             bad += len(diffs)

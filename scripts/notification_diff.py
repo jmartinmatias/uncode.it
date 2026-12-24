@@ -14,18 +14,13 @@ right: a check that they agree.
     python3 scripts/notification_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
-import json
 import os
-import random
 import shutil
-import subprocess
 import sys
 import time
 
-from diff_common import lean_rows, rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 CHANNELS = ["email", "sms", "push", "webhook"]
 
 
@@ -59,25 +54,12 @@ def lean_line(c):
     return "%s | %s ; %s" % (q, p, ops)
 
 
-def run_lean(cases):
-    return lean_rows("NotificationDiff", [lean_line(c) for c in cases])
-
-
 def said(held, sent):
     return " ".join(["h%s@%d" % h for h in held] + ["%s/%d/%d" % s for s in sent]) or "none"
 
 
-def load_python():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("ns_for_diff", os.path.join(ROOT, "implementations", "python", "level-4", "notification-system", "__init__.py"))
-    nm = importlib.util.module_from_spec(spec)
-    sys.modules["ns_for_diff"] = nm
-    spec.loader.exec_module(nm)
-    return nm
-
-
-def run_python(cases, nm=None):
-    nm = nm or load_python()
+def run_python(cases):
+    nm = python_brick(4, "notification-system")
     os.environ["TZ"] = "UTC"
     time.tzset()
 
@@ -115,29 +97,12 @@ def run_python(cases, nm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
-def lunna_model(level, name):
-    """The lunna interpreter and a way to call the functions of one lunna model by name."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    sys.setrecursionlimit(100000)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
-
-    def fn(f):
-        def go(*args):
-            lunna.STEPS[0] = 0
-            return lunna.call(lunna.lookup(env, f, 0), list(args))
-        return go
-    return fn
-
-
 def run_models(cases):
     """The Rust and lunna notification systems are the model of the rules: no channels, the time passed in."""
     out = {}
     if shutil.which("cargo"):
-        out["rust (model)"] = rust_example("uncode-level4", "notification_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
-    fn = lunna_model("level-4", "notification_system")
+        out["rust (model)"] = rust_rows(4, "notification", [lean_line(c) for c in cases])
+    fn = lunna_model(4, "notification_system")
     send, tick, cancel, is_held, due_at = fn("send"), fn("tick"), fn("cancel"), fn("held"), fn("due_at")
     rows = []
     for c in cases:
@@ -163,36 +128,13 @@ def run_models(cases):
     return out
 
 
-def run_other(cmd, cwd, cases):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800,
-                         env={**os.environ, "TZ": "UTC"})
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "notification_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "notification_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    lean = lean_rows("NotificationDiff", [lean_line(c) for c in cases])
+    langs = {"python": run_python(cases), **other_languages("notification", cases, env={"TZ": "UTC"}), **run_models(cases)}
     held = sum(r.count("h") for r in lean)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d sends held by quiet hours)" % (lang, n - len(diffs), n, held))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), "%d sends held by quiet hours" % held) else 0)
 
 
 if __name__ == "__main__":

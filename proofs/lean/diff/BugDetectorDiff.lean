@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level4
 
 /-!
@@ -38,8 +39,6 @@ def ruleOf (s : String) : Option BRule :=
       | _, _ => none
     | _ => none
   | _ => none
-
-def words (s : String) : List String := (s.splitOn " ").filter (· ≠ "")
 
 def healthName : BHealth → String
   | .healthy => "healthy" | .degraded => "degraded" | .critical => "critical" | .dead => "dead"
@@ -83,11 +82,4 @@ def runCase (line : String) : String :=
     | _ => "bad case"
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

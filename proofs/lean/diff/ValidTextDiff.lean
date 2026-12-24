@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level0
 
 /-!
@@ -56,11 +57,4 @@ def runValue (nums : List Nat) : String :=
 def run (line : String) : String :=
   if line.startsWith "v" then runValue (((line.splitOn " ").filter (· ≠ "")).filterMap String.toNat?) else runCase line
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (run (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine run

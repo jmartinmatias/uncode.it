@@ -15,28 +15,16 @@ Not a proof that the code is right: a check that the code and the definition agr
 A case: up to twelve steps, each "write slip k" (k from 0 to 5; the same k is the same slip, so
 it may be written again before or after it was taken in) or "ingest".
 """
-import json
 import os
-import random
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from diff_common import rust_example
+from diff_common import ROOT, arguments, lean_rows, lunna_model, python_brick, report, run_json, run_ts, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 RULES = {"free": {"approval": False}}
 AT = "2026-11-29T10:00:00Z"
-
-
-def keeper():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("keeper_slips", os.path.join(ROOT, "implementations", "python", "level-4", "keeper", "__init__.py"))
-    k = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(k)
-    return k
 
 
 def run_models(lines, cases):
@@ -47,19 +35,13 @@ def run_models(lines, cases):
     def shaped(rows):
         return [row if "i" in c else [] for c, row in zip(cases, rows)]
     if shutil.which("cargo"):
-        p_text = rust_example("uncode-level4", "slips_diff", "".join(l + "\n" for l in lines))
-        out["rust (model)"] = shaped([l.split(" ") for l in p_text.split("\n")[:len(lines)]])
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_sl", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    k_ingest = lunna.lookup(lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env, "k_ingest", 0)
+        out["rust (model)"] = shaped([l.split(" ") for l in rust_rows(4, "slips", lines)])
+    k_ingest = lunna_model(4, "keeper")("k_ingest")
     rows = []
     for line in lines:
         log, row = (), []
         for batch in line.split("|"):
-            lunna.STEPS[0] = 0
-            log = lunna.call(k_ingest, [log, tuple(int(x) for x in batch.split())])
+            log = k_ingest(log, tuple(int(x) for x in batch.split()))
             row.append(",".join(str(int(x)) for x in log) or "-")
         rows.append(row)
     out["lunna (model)"] = shaped(rows)
@@ -87,15 +69,6 @@ def lean_inputs(case, name_of):
     return " | ".join(" ".join(map(str, b)) for b in batches)
 
 
-def run_lean(lines):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/SlipsDiff.lean"], cwd=LEAN,
-                         input="".join(l + "\n" for l in lines), capture_output=True, text=True, timeout=1800)
-    rows = [l for l in out.stdout.splitlines() if not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(lines):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [r.split(" ") if r else [] for r in rows]
-
-
 def taken(k, path, by_id):
     """The slips in the log, in order, as their numbers."""
     return ",".join(str(by_id[q["data"]["slip"]]) for q in k.requests(path, RULES)) or "-"
@@ -118,24 +91,15 @@ def run_python(k, cases, work, by_id):
     return answers
 
 
-def run_other(cmd, cwd, payload):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps(payload), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 300
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129
-    rng = random.Random(seed)
-    k = keeper()
+    n, rng = arguments(300, 20261129)
+    k = python_brick(4, "keeper")
     ids = {i: k._slip_id(slip_of(i)) for i in range(6)}
     by_id = {v: i for i, v in ids.items()}
     name_of = lambda i: ids[i][:16]
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean([lean_inputs(c, name_of) for c in cases])
-    lean = [row if "i" in c else [] for c, row in zip(cases, lean)]  # a case with no ingest has nothing to compare
+    lines = [lean_inputs(c, name_of) for c in cases]
+    lean = [row.split(" ") if "i" in c else [] for c, row in zip(cases, lean_rows("SlipsDiff", lines))]  # a case with no ingest has nothing to compare
     work = tempfile.mkdtemp(prefix="slips-diff-")
     problems = []
     try:
@@ -145,26 +109,20 @@ def main():
         if shutil.which("go"):
             gobin = os.path.join(work, "slips-go")
             subprocess.run(["go", "build", "-o", gobin, "."], cwd=os.path.join(ROOT, "scripts", "slips_diff_go"), check=True)
-            got = run_other([gobin], ROOT, payload)
+            got = run_json([gobin], ROOT, payload)
             langs["go"] = [[",".join(str(by_id[s]) for s in row) or "-" for row in c] for c in got["logs"]]
             if got["ids"] != [ids[i] for i in range(6)]:
                 problems.append("Go names slips differently from Python: %s" % got["ids"][:2])
         if shutil.which("node"):
-            got = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "slips_diff_ts.ts")], ROOT, payload)
+            got = run_ts("slips_diff", payload)
             langs["typescript"] = [[",".join(str(by_id[s]) for s in row) or "-" for row in c] for c in got["logs"]]
             if got["ids"] != [ids[i] for i in range(6)]:
                 problems.append("TypeScript names slips differently from Python: %s" % got["ids"][:2])
-        langs.update(run_models([lean_inputs(c, name_of) for c in cases], cases))
+        langs.update(run_models(lines, cases))
         events = sum(len(c) for c in cases)
-        for lang, rows in langs.items():
-            diffs = [i for i in range(n) if rows[i] != lean[i]]
-            print("%-14s %d of %d cases agree with the Lean definition (%d steps)" % (lang, n - len(diffs), n, events))
-            for i in diffs[:4]:
-                print("   case:", " ".join(cases[i]))
-                print("   lean:", " ".join(lean[i]))
-                print("   %s:" % lang, " ".join(rows[i]))
-            if diffs:
-                problems.append("%s disagrees on %d cases" % (lang, len(diffs)))
+        bad = report(langs, lean, lambda i: " ".join(cases[i]), "%d steps" % events)
+        if bad:
+            problems.append("%d answers are not the Lean definition's" % bad)
         # mixed: Python and Go take turns at random, on the same inbox and log
         if gobin:
             mixed, agree = cases[: min(60, n)], 0

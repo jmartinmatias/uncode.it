@@ -325,7 +325,7 @@ and `Timeline` read every file. Its tests are those of `test_toolbox_rollover.py
   stories, steps, state, timeline and verdict from it, and each key called or sent once more by
   either runs and writes nothing.
 
-`scripts/toolbox_diff.py` runs the rolled cases for Go too (`ROLLERS`): 100 cases in the test
+`scripts/toolbox_diff.py` runs the rolled cases for Go too: 100 cases in the test
 suite, 450 events, 726 roll-overs, every answer the one `tStep` gives, every log checking out
 and every carry record naming the calls of the key. Seven faults were planted one at a time in
 the Go toolbox and taken out again (the comparison run with 10 rolled cases); the tests caught
@@ -385,7 +385,7 @@ read from the newest file and its carry record; a story read from the file the p
 to the file that holds its start, its request or its denial; `history` and `timeline` over
 every file; the file at the name of the log read
 as the file before while a roll-over is under way; then the tests of
-`test_toolbox_rollover.py` in their style and a runner in `ROLLERS` of `toolbox_diff.py`. The
+`test_toolbox_rollover.py` in their style and the rolled cases of `toolbox_diff.py`. The
 models in Rust and lunna keep no file: they need `xIds`, `xNewest` and the two readings, to be
 compared with Lean if wanted.
 

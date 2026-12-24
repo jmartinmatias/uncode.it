@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level7
 
 /-!
@@ -18,9 +19,6 @@ the digits). An op is `p <name> <lang> <level> <deps> <tags>`
 -/
 
 open Uncode.L7
-
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
-def nums (s : String) : List Nat := if s = "-" then [] else (words s ".").filterMap String.toNat?
 
 /-- The characters of a word: its decimal digits. -/
 def digits (n : Nat) : List Nat := (Nat.toDigits 10 n).map Char.toNat
@@ -62,11 +60,4 @@ def runCase (line : String) : String :=
     " ; ".intercalate out
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase
