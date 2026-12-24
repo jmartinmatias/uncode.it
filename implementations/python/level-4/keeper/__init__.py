@@ -1049,13 +1049,15 @@ def _gate(call):
 
 
 # ---- writing ----
-def sign_request(log, who: str, what: str, rule: str, when: str, data: Any, secret: Optional[str]) -> Optional[str]:
+def sign_request(log, who: str, what: str, rule: str, when: str, data: Any, secret: Optional[str], rules=None) -> Optional[str]:
     """The asker's signature of a request about to be added to this log, or None without a key.
-    It is made for this place: the head of the log as it is now, inside the lock."""
+    It is made for this place: the head of the log as it is now, inside the lock.
+    rules: the rules the request is asked under; where its rule is stamped, the stamp is signed too."""
     if secret is None:
         return None
     try:
-        return _signature.sign(gate.request_message(_chain.head(log), who, what, rule, when, data), secret)
+        stamp = gate.stamp_for(rules, rule) if rules is not None else None
+        return _signature.sign(gate.request_message(_chain.head(log), who, what, rule, when, data, stamp), secret)
     except ValueError:
         raise KeeperError("keeper: that is not a signing key")
 
@@ -1068,7 +1070,7 @@ def request(path: str, rules, who: str, what: str, rule: str, data: Any = None, 
 
     def change(log):
         when = now(log, at)
-        sig = sign_request(log, who, what, rule, when, data, secret)
+        sig = sign_request(log, who, what, rule, when, data, secret, rules)
         return _gate(lambda: gate.request(rules, log, who, what, rule, when, data, sig))
 
     log = update(path, change, rules=rules)

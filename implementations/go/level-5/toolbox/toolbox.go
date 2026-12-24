@@ -127,7 +127,7 @@ func New(path string, rules gate.Rules, who string, tools map[string]Tool, secre
 // holds a key: for this place, the head of the log as it is now, inside the lock.
 func (b *Toolbox) request(log []chain.Link, tool, when string, data any) ([]chain.Link, error) {
 	rule := b.tools[tool].Rule
-	sig, err := keeper.SignRequest(log, b.who, tool, rule, when, data, b.secret)
+	sig, err := keeper.SignRequest(log, b.who, tool, rule, when, data, b.secret, b.rules)
 	if err != nil {
 		return nil, err
 	}

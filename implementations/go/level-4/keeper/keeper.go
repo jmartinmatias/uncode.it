@@ -1106,11 +1106,18 @@ func Request(path string, rules gate.Rules, who, what, rule string, data any, at
 // SignRequest is the asker's signature of a request about to be added to this log, as the list
 // gate.Request takes: empty without a key (secret ""). It is made for this place, the head of the
 // log as it is now, so it is called inside the lock, with the when the record gets (13 Dec 2026).
-func SignRequest(log []chain.Link, who, what, rule, when string, data any, secret string) ([]string, error) {
+// rules: the rules the request is asked under; where its rule is stamped, the stamp is signed too.
+func SignRequest(log []chain.Link, who, what, rule, when string, data any, secret string, rules ...gate.Rules) ([]string, error) {
 	if secret == "" {
 		return nil, nil
 	}
-	sig, err := signature.Sign(gate.RequestMessage(chain.Head(log), who, what, rule, when, data), secret)
+	var stamp any
+	if len(rules) > 0 {
+		if s := gate.StampFor(rules[0], rule); s != "" {
+			stamp = s
+		}
+	}
+	sig, err := signature.Sign(gate.RequestMessage(chain.Head(log), who, what, rule, when, data, stamp), secret)
 	if err != nil {
 		return nil, errors.New("keeper: that is not a signing key")
 	}
@@ -1126,7 +1133,7 @@ func RequestSigned(path string, rules gate.Rules, who, what, rule string, data a
 	}
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		when := Now(log, at...)
-		sig, err := SignRequest(log, who, what, rule, when, data, secret)
+		sig, err := SignRequest(log, who, what, rule, when, data, secret, rules)
 		if err != nil {
 			return nil, err
 		}
@@ -1680,7 +1687,7 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 }
 
 // ReadRules reads gate rules from a JSON file:
-// {rule: {approval, approvers, needs, keys, check, checkers, askers}}.
+// {rule: {approval, approvers, needs, keys, check, checkers, askers, stamped}}.
 // A rule whose askers is not a table of texts is refused, as the gates whose rules are not typed
 // refuse it ("rule is not well formed"): a list is not a table, even an empty one. No askers,
 // null and an empty table all mean no table.
@@ -1693,6 +1700,7 @@ func ReadRules(path string) (gate.Rules, error) {
 		Check     bool              `json:"check"`
 		Checkers  []string          `json:"checkers"`
 		Askers    json.RawMessage   `json:"askers"`
+		Stamped   bool              `json:"stamped"`
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &raw) != nil {
@@ -1704,7 +1712,7 @@ func ReadRules(path string) (gate.Rules, error) {
 		if !ok {
 			return nil, fmt.Errorf("keeper: cannot read rules from %s: rule %q is not well formed", path, name)
 		}
-		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers, Askers: askers}
+		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers, Askers: askers, Stamped: r.Stamped}
 	}
 	return rules, nil
 }

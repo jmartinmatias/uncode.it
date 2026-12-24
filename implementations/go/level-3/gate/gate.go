@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sort"
 
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-2/record"
@@ -31,14 +32,54 @@ type Rule struct {
 	// seal of the record before it. Whoever holds the asker's key may then not approve, deny or
 	// check that request under any name the rule lists a key for. Empty is the same as none.
 	Askers map[string]string
+	// Stamped (24 Dec 2026): every request under the rule carries the stamp of the rule, and is
+	// refused when that is not the stamp of the rule it is judged by. A request that carries a
+	// stamp is held to it under any rule.
+	Stamped bool
+}
+
+// RuleStamp is the stamp of a rule: the level 0 hash of what the gate reads of it, each part in
+// one form (a list as it is written, a table by its names, Needs as the count it means).
+func RuleStamp(rule Rule) string {
+	listed := func(xs []string) []any {
+		out := make([]any, 0, len(xs))
+		for _, x := range xs {
+			out = append(out, x)
+		}
+		return out
+	}
+	table := func(t map[string]string) map[string]any {
+		out := map[string]any{}
+		for k, v := range t {
+			out[k] = v
+		}
+		return out
+	}
+	stamp, _ := hash.Hash([]any{"uncode-gate", "rule", map[string]any{
+		"approval": rule.Approval, "approvers": listed(rule.Approvers), "askers": table(rule.Askers),
+		"check": rule.Check, "checkers": listed(rule.Checkers), "keys": table(rule.Keys),
+		"needs": rule.count(), "stamped": rule.Stamped}})
+	return stamp
+}
+
+// StampFor is the stamp a request under this rule must carry, or "" when the rule asks for none.
+func StampFor(rules Rules, rule string) string {
+	if r, known := rules[rule]; known && r.Stamped {
+		return RuleStamp(r)
+	}
+	return ""
 }
 
 // RequestMessage is what an asker signs: the place in the log the request is asked at (the seal
 // of the record before it), who they are, what they ask, under which rule, when, and the data of
 // the request. A signature made for one place is good at no other, so a signed request cannot be
-// copied.
-func RequestMessage(after, who, what, rule, when string, data any) []any {
-	return []any{"uncode-gate", "request", after, who, what, rule, when, data}
+// copied. stamp: the stamp of the rule, for a request that carries one; the asker then signs it too.
+func RequestMessage(after, who, what, rule, when string, data any, stamp ...any) []any {
+	message := []any{"uncode-gate", "request", after, who, what, rule, when, data}
+	if len(stamp) > 0 && stamp[0] != nil {
+		message = append(message, stamp[0])
+	}
+	return message
 }
 
 // ownKey says whether who, deciding on a request, holds the key its asker asked with.
@@ -115,13 +156,20 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 				return "rule asks for more approvers than it lists"
 			}
 		}
+		stamp := d["stamp"]
+		if stamp == nil && rule.Stamped {
+			return "no rule stamp"
+		}
+		if stamp != nil && stamp != any(RuleStamp(rule)) {
+			return "rule does not match its stamp"
+		}
 		if len(rule.Askers) > 0 {
 			key, listed := rule.Askers[r.Who]
 			if !listed {
 				return "no key for asker"
 			}
 			sig, _ := d["sig"].(string)
-			if !signature.Verify(RequestMessage(after, r.Who, r.What, r.Rule, r.When, d["data"]), sig, key) {
+			if !signature.Verify(RequestMessage(after, r.Who, r.What, r.Rule, r.When, d["data"], stamp), sig, key) {
 				return "bad signature"
 			}
 		}
@@ -474,9 +522,14 @@ func put(rules Rules, log []chain.Link, r record.Record, err error) ([]chain.Lin
 // Request asks to do something under a rule. The id of the request is the head of the log returned.
 // When the rule lists askers, pass the asker's signature of
 // RequestMessage(head of the log, who, what, rule, when, data) as sig. It is kept in the record;
-// under a rule without askers it is kept and not read.
+// under a rule without askers it is kept and not read. Under a stamped rule the request carries
+// the stamp of the rule, which Request puts there, and the signature is of the message with
+// StampFor(rules, rule).
 func Request(rules Rules, log []chain.Link, who, what, rule, when string, data any, sig ...string) ([]chain.Link, error) {
 	detail := map[string]any{"kind": "request", "data": data}
+	if stamp := StampFor(rules, rule); stamp != "" {
+		detail["stamp"] = stamp
+	}
 	if len(sig) > 0 {
 		detail["sig"] = sig[0]
 	}

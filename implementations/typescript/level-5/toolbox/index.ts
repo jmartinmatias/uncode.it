@@ -334,7 +334,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   /** File one request of this toolbox at the end of `log`, signed for that place when there is a secret. */
   const file = (log: Chain, tool: string, when: string, data: unknown): Chain => {
     const rule = kept.get(tool)!.rule;
-    return gate.request(rules, log, who, tool, rule, when, data, keeper.signRequest(log, who, tool, rule, when, data, secret));
+    return gate.request(rules, log, who, tool, rule, when, data, keeper.signRequest(log, who, tool, rule, when, data, secret, rules));
   };
   const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
   const all = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));

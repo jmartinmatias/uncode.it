@@ -278,7 +278,7 @@ export function keptMachine<C extends Context = Context>(
           throw new KeptMachineError('kept-machine: the payload and the context must be plain data');
         }
         const when = keeper.now(log, at);
-        let next = gate.request(rules, log, who, 'event', rule, when, data, keeper.signRequest(log, who, 'event', rule, when, data, secret));
+        let next = gate.request(rules, log, who, 'event', rule, when, data, keeper.signRequest(log, who, 'event', rule, when, data, secret, rules));
         const id = head(next);
         next = gate.start(rules, next, id, when);
         next = gate.done(rules, next, id, when, [snapshot]);

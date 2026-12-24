@@ -288,7 +288,7 @@ class KeptMachine:
             try:
                 when = keeper.now(log, at)
                 log = _gate.request(self._rules, log, self._who, "event", self._rule, when, data,
-                                    keeper.sign_request(log, self._who, "event", self._rule, when, data, self._secret))
+                                    keeper.sign_request(log, self._who, "event", self._rule, when, data, self._secret, self._rules))
                 rid = _chain.head(log)
                 log = _gate.start(self._rules, log, rid, when)
                 log = _gate.done(self._rules, log, rid, when, snapshot)

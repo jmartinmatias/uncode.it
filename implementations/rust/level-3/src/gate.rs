@@ -3,6 +3,7 @@
 //! (specs/level-3/gate/SPEC.md).
 
 use std::collections::BTreeMap;
+use uncode_level0::hash::hash;
 use uncode_level0::is_type::Value;
 use uncode_level1::chain::{self, Link};
 use uncode_level1::signature;
@@ -27,6 +28,10 @@ pub struct Rule {
     /// before it), and whoever holds the asker's key may not approve, deny or check that request
     /// under any name the rule lists a key for. Empty is the same as none.
     pub askers: BTreeMap<String, String>,
+    /// True (24 Dec 2026): every request under the rule carries the stamp of the rule, and is
+    /// refused when that is not the stamp of the rule it is judged by. A request that carries a
+    /// stamp is held to it under any rule.
+    pub stamped: bool,
 }
 
 /// What a checker signs: the request, who they are, when, whether it passed, and what they saw.
@@ -42,6 +47,43 @@ pub fn check_message(id: &str, who: &str, when: &str, passed: bool, evidence: &V
 pub fn request_message(after: &str, who: &str, what: &str, rule: &str, when: &str, data: &Value) -> Value {
     let s = |x: &str| Value::Str(x.to_string());
     Value::List(vec![s("uncode-gate"), s("request"), s(after), s(who), s(what), s(rule), s(when), data.clone()])
+}
+
+/// The same for a request that carries the stamp of its rule: the asker signs the stamp too.
+#[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
+pub fn request_message_stamped(after: &str, who: &str, what: &str, rule: &str, when: &str, data: &Value, stamp: &Value) -> Value {
+    match request_message(after, who, what, rule, when, data) {
+        Value::List(mut parts) => {
+            parts.push(stamp.clone());
+            Value::List(parts)
+        }
+        other => other,
+    }
+}
+
+/// The stamp of a rule: the level 0 hash of what the gate reads of it, each part in one form (a
+/// list as it is written, a table by its names, `needs` as the count it means).
+pub fn rule_stamp(rule: &Rule) -> String {
+    let s = |x: &str| Value::Str(x.to_string());
+    let listed = |xs: &[String]| Value::List(xs.iter().map(|x| s(x)).collect());
+    let table = |t: &BTreeMap<String, String>| Value::Object(t.iter().map(|(k, v)| (k.clone(), s(v))).collect());
+    let parts = BTreeMap::from([
+        ("approval".to_string(), Value::Bool(rule.approval)),
+        ("approvers".to_string(), listed(&rule.approvers)),
+        ("askers".to_string(), table(&rule.askers)),
+        ("check".to_string(), Value::Bool(rule.check)),
+        ("checkers".to_string(), listed(&rule.checkers)),
+        ("keys".to_string(), table(&rule.keys)),
+        ("needs".to_string(), Value::Number(rule.count() as f64)),
+        ("stamped".to_string(), Value::Bool(rule.stamped)),
+    ]);
+    // texts, truths and a small whole number always have a hash
+    hash(&Value::List(vec![s("uncode-gate"), s("rule"), Value::Object(parts)])).unwrap_or_default()
+}
+
+/// The stamp a request under this rule must carry, or None when the rule asks for none.
+pub fn stamp_for(rules: &Rules, rule: &str) -> Option<String> {
+    rules.get(rule).filter(|r| r.stamped).map(rule_stamp)
 }
 
 impl Rule {
@@ -105,11 +147,22 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
             return "rule asks for more approvers than it lists";
         }
+        let stamp = d.get("stamp").filter(|s| !matches!(s, Value::Nothing));
+        match stamp {
+            None if rule.stamped => return "no rule stamp",
+            Some(Value::Str(s)) if *s == rule_stamp(rule) => {}
+            Some(_) => return "rule does not match its stamp",
+            None => {}
+        }
         if !rule.askers.is_empty() {
             let Some(key) = rule.askers.get(&r.who) else { return "no key for asker" };
             let sig = if let Some(Value::Str(s)) = d.get("sig") { s.as_str() } else { "" };
             let data = d.get("data").cloned().unwrap_or(Value::Nothing);
-            if !signature::verify(&request_message(after, &r.who, &r.what, &r.rule, &r.when, &data), sig, key) {
+            let message = match stamp {
+                Some(stamp) => request_message_stamped(after, &r.who, &r.what, &r.rule, &r.when, &data, stamp),
+                None => request_message(after, &r.who, &r.what, &r.rule, &r.when, &data),
+            };
+            if !signature::verify(&message, sig, key) {
                 return "bad signature";
             }
         }
@@ -459,20 +512,32 @@ fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
 }
 
 /// Ask to do something under a rule. The id of the request is the head of the log returned.
+/// Under a stamped rule the request carries the stamp of the rule; the gate puts it there.
 pub fn request(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value) -> Result<Vec<Link>, String> {
-    put(rules, log, record::make(who, what, rule, when, detail("request", "data", data))?)
+    put(rules, log, record::make(who, what, rule, when, asked(rules, rule, data, None))?)
+}
+
+/// The detail of a request: its data, the stamp of its rule when the rule is stamped, its signature when it has one.
+fn asked(rules: &Rules, rule: &str, data: Value, sig: Option<&str>) -> Value {
+    let mut d = detail("request", "data", data);
+    if let Value::Object(m) = &mut d {
+        if let Some(stamp) = stamp_for(rules, rule) {
+            m.insert("stamp".to_string(), Value::Str(stamp));
+        }
+        if let Some(sig) = sig {
+            m.insert("sig".to_string(), Value::Str(sig.to_string()));
+        }
+    }
+    d
 }
 
 /// For a rule that lists askers: sig is the asker's signature of
 /// request_message(head of the log, who, what, rule, when, data). It is stored in the record's
-/// detail as `sig`. Under a rule without askers it is kept and not read.
+/// detail as `sig`. Under a rule without askers it is kept and not read. Under a stamped rule the
+/// signature is of request_message_stamped(..., the stamp of the rule).
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 pub fn request_signed(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value, sig: &str) -> Result<Vec<Link>, String> {
-    let mut d = detail("request", "data", data);
-    if let Value::Object(m) = &mut d {
-        m.insert("sig".to_string(), Value::Str(sig.to_string()));
-    }
-    put(rules, log, record::make(who, what, rule, when, d)?)
+    put(rules, log, record::make(who, what, rule, when, asked(rules, rule, data, Some(sig)))?)
 }
 
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
@@ -1413,5 +1478,116 @@ mod tests {
         let (mut swapped, log, _) = asked("money");
         swapped.get_mut("money").unwrap().askers = table(&[(ASKER, signature::public_key(SC).unwrap())]);
         assert_eq!(audit(&swapped, &log), found(0, "bad signature"));
+    }
+
+    // A request names the rule it was asked under (24 Dec 2026): the cases of the Python gate's
+    // test_gate_stamp.py. Proved in Lean on a model (gate_wrong_stamp_is_refused,
+    // gate_stamped_log_is_refused_under_another_rule).
+    fn money() -> Rule {
+        Rule { approval: true, approvers: vec![ANA.into()], stamped: true, ..Rule::default() }
+    }
+    fn stamp_rules(money: Rule) -> Rules {
+        Rules::from([("money".to_string(), money), ("free".to_string(), Rule::default())])
+    }
+    /// The detail of the first record of a log.
+    fn first_detail(log: &[Link]) -> Value {
+        Record::from_value(&log[0].entry).unwrap().detail
+    }
+    /// A log of one request with its seal right and this detail: only the rules can object.
+    fn one_request(rule: &str, stamp: Option<Value>) -> Vec<Link> {
+        let mut d = BTreeMap::from([("kind".to_string(), Value::Str("request".into())), ("data".to_string(), Value::Nothing)]);
+        if let Some(stamp) = stamp {
+            d.insert("stamp".to_string(), stamp);
+        }
+        record::add(&[], &record::make(ASKER, "pay", rule, D0, Value::Object(d)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_stamp_of_a_fixed_rule_is_the_same_in_every_language() {
+        let fixed = Rule {
+            approval: true,
+            approvers: vec!["person:ana".into(), "person:bo".into()],
+            needs: 2,
+            check: true,
+            checkers: vec!["person:cy".into()],
+            keys: table(&[("person:ana", "aa".to_string()), ("person:bo", "bb".to_string())]),
+            askers: table(&[("agent:a", "cc".to_string())]),
+            stamped: true,
+        };
+        assert_eq!(rule_stamp(&fixed), "76603c5a0483ce189063299550e8455425a2ab7d1ea288bb6584d2783fa674ae");
+        // needs 0 and 1 both mean one, and the stamp says so
+        assert_eq!(rule_stamp(&Rule { needs: 1, ..money() }), rule_stamp(&money()));
+    }
+
+    #[test]
+    fn a_request_under_a_stamped_rule_carries_the_stamp() {
+        let r = stamp_rules(money());
+        let log = request(&r, &[], ASKER, "pay", "money", D0, n(1.0)).unwrap();
+        let id = chain::head(&log);
+        let Value::Object(d) = first_detail(&log) else { panic!("a detail") };
+        assert!(matches!(d.get("stamp"), Some(Value::Str(x)) if *x == rule_stamp(&money())) && stamp_for(&r, "money") == Some(rule_stamp(&money())));
+        let log = approve(&r, &log, ANA, &id, D1).unwrap();
+        assert!(status(&r, &log, &id).unwrap() == Status::Allowed && audit(&r, &log).ok);
+        let free = request(&r, &[], ASKER, "look", "free", D0, Value::Nothing).unwrap();
+        let Value::Object(d) = first_detail(&free) else { panic!("a detail") };
+        assert!(!d.contains_key("stamp") && stamp_for(&r, "free").is_none() && audit(&r, &free).ok);
+    }
+
+    #[test]
+    fn the_same_log_is_refused_under_a_changed_rule() {
+        let log = request(&stamp_rules(money()), &[], ASKER, "pay", "money", D0, n(1.0)).unwrap();
+        let changed = [
+            Rule { approval: false, ..money() },
+            Rule { approvers: vec![ANA.into(), ASKER.into()], ..money() },
+            Rule { needs: 2, approvers: vec![ANA.into(), BO.into()], ..money() },
+            Rule { check: true, ..money() },
+            Rule { keys: table(&[(ANA, "aa".to_string())]), ..money() },
+            Rule { stamped: false, ..money() },
+        ];
+        for other in changed {
+            assert_eq!(audit(&stamp_rules(other), &log), found(0, "rule does not match its stamp"));
+        }
+        // a change to another rule leaves the log good
+        let mut other = stamp_rules(money());
+        other.get_mut("free").unwrap().approval = true;
+        other.insert("new".to_string(), Rule::default());
+        assert!(audit(&other, &log).ok);
+    }
+
+    #[test]
+    fn a_request_without_its_stamp_or_with_another_is_refused() {
+        let r = stamp_rules(money());
+        assert_eq!(audit(&r, &one_request("money", None)), found(0, "no rule stamp"));
+        assert_eq!(audit(&r, &one_request("money", Some(Value::Nothing))), found(0, "no rule stamp"));
+        assert_eq!(audit(&r, &one_request("money", Some(Value::Str("0".repeat(64))))), found(0, "rule does not match its stamp"));
+        assert_eq!(audit(&r, &one_request("money", Some(Value::Number(7.0)))), found(0, "rule does not match its stamp"));
+        // a stamp is held to even under a rule that asks for none
+        let good = one_request("free", Some(Value::Str(rule_stamp(&Rule::default()))));
+        assert!(audit(&r, &good).ok);
+        let mut other = stamp_rules(money());
+        other.get_mut("free").unwrap().approval = true;
+        assert_eq!(audit(&other, &good), found(0, "rule does not match its stamp"));
+    }
+
+    #[test]
+    fn with_askers_the_asker_signs_the_stamp_too() {
+        let (pa, pb) = (signature::public_key(SA).unwrap(), signature::public_key(SB).unwrap());
+        let rule = Rule { askers: table(&[(ASKER, pa)]), keys: table(&[(ANA, pb)]), ..money() };
+        let r = Rules::from([("money".to_string(), rule.clone())]);
+        let stamp = Value::Str(stamp_for(&r, "money").unwrap());
+        let zeros = chain::head(&[]);
+        let good = signature::sign(&request_message_stamped(&zeros, ASKER, "pay", "money", D0, &n(1.0), &stamp), SA).unwrap();
+        let without = signature::sign(&request_message(&zeros, ASKER, "pay", "money", D0, &n(1.0)), SA).unwrap();
+        assert_eq!(why(request_signed(&r, &[], ASKER, "pay", "money", D0, n(1.0), &without)), "gate: bad signature");
+        let log = request_signed(&r, &[], ASKER, "pay", "money", D0, n(1.0), &good).unwrap();
+        assert!(audit(&r, &log).ok);
+        // whoever holds the log cannot move it to a changed rule by writing the new stamp in: the asker signed the old one
+        let other = Rule { approvers: vec![ANA.into(), "person:eve".into()], ..rule };
+        let changed = Rules::from([("money".to_string(), other.clone())]);
+        assert_eq!(audit(&changed, &log), found(0, "rule does not match its stamp"));
+        let Value::Object(mut d) = first_detail(&log) else { panic!("a detail") };
+        d.insert("stamp".to_string(), Value::Str(rule_stamp(&other)));
+        let restamped = record::add(&[], &record::make(ASKER, "pay", "money", D0, Value::Object(d)).unwrap()).unwrap();
+        assert_eq!(audit(&changed, &restamped), found(0, "bad signature"));
     }
 }

@@ -1,7 +1,7 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, carried, carryState, Rules } from './index';
+import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, ruleStamp, stampFor, carried, carryState, Rules } from './index';
 import { hash } from '../../level-0/hash/index';
 import { publicKey, sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
@@ -346,6 +346,95 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     log = ask(log, { when: T1, data: { n: 2 } });
     const swapped = add(add(log.slice(0, 1), log[2].entry as ReturnType<typeof make>), log[1].entry as ReturnType<typeof make>); // the two signed requests in the other order
     return is(audit(R, log), -1, '') && audit(R, swapped).reason === 'bad signature';
+  });
+}
+
+// The cases of implementations/python/level-3/gate/test_gate_stamp.py, in TypeScript: a request
+// names the rule it was asked under (24 Dec 2026). The rules they follow are proved in Lean on a
+// model (gate_wrong_stamp_is_refused, gate_stamped_log_is_refused_under_another_rule).
+{
+  const SA = '11'.repeat(32), SB = '22'.repeat(32); // test keys, used nowhere else
+  const PA = publicKey(SA), PB = publicKey(SB);
+  const BOT = 'agent:a', ANA = 'person:ana', ZERO = '0'.repeat(64);
+  const T0 = '2026-12-24T00:00:00Z', T1 = '2026-12-24T00:00:01Z';
+  const MONEY = { approval: true, approvers: [ANA], stamped: true };
+  const R: Rules = { money: MONEY, free: { approval: false } };
+  const copy = <X>(x: X): X => JSON.parse(JSON.stringify(x)) as X;
+  const detail = (log: Chain, at: number): Record<string, unknown> => (log[at].entry as { detail: Record<string, unknown> }).detail;
+  const one = (d: Record<string, unknown>, rule = 'money', what = 'pay'): Chain => append([], make(BOT, what, rule, T0, d));
+  const loose = (r: unknown): Rules => ({ r } as unknown as Rules);
+
+  test('stamp: shared vector, the stamp of a fixed rule is the one the Python brick makes', () =>
+    ruleStamp({ approval: true, approvers: ['person:ana', 'person:bo'], needs: 2, check: true, checkers: ['person:cy'],
+      keys: { 'person:ana': 'aa', 'person:bo': 'bb' }, askers: { 'agent:a': 'cc' }, stamped: true })
+      === '76603c5a0483ce189063299550e8455425a2ab7d1ea288bb6584d2783fa674ae');
+  test('stamp: it is of what the gate reads, not of how the rule is written', () => {
+    const same = { stamped: true, approvers: [ANA], approval: true, needs: 1, check: false, checkers: [], keys: {}, askers: null, note: 'ignored' } as unknown as Rules[string];
+    const others = [{ ...MONEY, needs: 2 }, { ...MONEY, approvers: [ANA, 'person:bo'] }, { ...MONEY, approval: false }, { ...MONEY, check: true },
+      { ...MONEY, checkers: [ANA] }, { ...MONEY, keys: { [ANA]: PA } }, { ...MONEY, askers: { [BOT]: PA } }, { ...MONEY, stamped: false }];
+    return ruleStamp(MONEY) === ruleStamp(same) && others.every((o) => ruleStamp(o) !== ruleStamp(MONEY));
+  });
+  test('stamp: a request under a stamped rule carries the stamp and the log checks out', () => {
+    let log = request(R, [], BOT, 'pay', 'money', T0, { n: 1 });
+    const id = head(log);
+    const carries = detail(log, 0).stamp === ruleStamp(MONEY) && stampFor(R, 'money') === ruleStamp(MONEY);
+    log = approve(R, log, ANA, id, T1);
+    return carries && status(R, log, id) === 'allowed' && is(audit(R, log), -1, '');
+  });
+  test('stamp: a request under a rule without the flag carries none', () => {
+    const log = request(R, [], BOT, 'look', 'free', T0);
+    return !('stamp' in detail(log, 0)) && stampFor(R, 'free') === null && is(audit(R, log), -1, '');
+  });
+  test('stamp: the same log is refused under a changed rule', () => {
+    const log = request(R, [], BOT, 'pay', 'money', T0, { n: 1 });
+    const changes: ((r: Record<string, unknown>) => void)[] = [
+      (r) => { r.approval = false; }, (r) => { r.approvers = [ANA, BOT]; }, (r) => { r.needs = 2; r.approvers = [ANA, 'person:bo']; },
+      (r) => { r.check = true; }, (r) => { r.keys = { [ANA]: PA }; }, (r) => { delete r.stamped; }, (r) => { r.stamped = false; }];
+    return changes.every((change) => {
+      const other = copy(R) as unknown as Record<string, Record<string, unknown>>;
+      change(other.money);
+      return is(audit(other as unknown as Rules, log), 0, 'rule does not match its stamp');
+    });
+  });
+  test('stamp: a change to another rule, or to what the gate does not read, leaves the log good', () => {
+    const log = request(R, [], BOT, 'pay', 'money', T0, { n: 1 });
+    const other = copy(R) as unknown as Record<string, Record<string, unknown>>;
+    other.free.approval = true; other.fresh = { approval: false }; other.money.note = 'a remark';
+    return is(audit(other as unknown as Rules, log), -1, '');
+  });
+  test('stamp: a request without its stamp, or with another, is refused', () =>
+    is(audit(R, one({ kind: 'request', data: null })), 0, 'no rule stamp')
+      && is(audit(R, one({ kind: 'request', data: null, stamp: ZERO })), 0, 'rule does not match its stamp')
+      && is(audit(R, one({ kind: 'request', data: null, stamp: 7 })), 0, 'rule does not match its stamp'));
+  test('stamp: a stamp is held to even under a rule that asks for none', () => {
+    const free: Rules = { free: { approval: false } };
+    const good = one({ kind: 'request', data: null, stamp: ruleStamp(free.free) }, 'free', 'look');
+    return is(audit(free, good), -1, '') && audit({ free: { approval: true } }, good).reason === 'rule does not match its stamp';
+  });
+  test('stamp: a stamped rule is read strictly', () =>
+    [{ stamped: 1 }, { stamped: 'yes' }, { stamped: true, approvers: 'person:ana' }, { stamped: true, approvers: [1] },
+      { stamped: true, checkers: { a: 1 } }, { stamped: true, keys: [PA] }, { stamped: true, keys: { [ANA]: null } }]
+      .every((bad) => why(() => request(loose(bad), [], BOT, 'pay', 'r', T0)) === 'gate: rule is not well formed'));
+  test('stamp: with askers the asker signs the stamp too', () => {
+    const rules: Rules = { money: { ...MONEY, askers: { [BOT]: PA }, keys: { [ANA]: PB } } };
+    const stamp = stampFor(rules, 'money');
+    const good = sign(requestMessage(ZERO, BOT, 'pay', 'money', T0, { n: 1 }, stamp), SA);
+    const without = sign(requestMessage(ZERO, BOT, 'pay', 'money', T0, { n: 1 }), SA);
+    const log = request(rules, [], BOT, 'pay', 'money', T0, { n: 1 }, good);
+    // whoever holds the log cannot move it to a changed rule by writing the new stamp in: the asker signed the old one
+    const other: Rules = { money: { ...rules.money, approvers: [ANA, 'person:eve'] } };
+    const entry = copy(log[0].entry) as ReturnType<typeof make>;
+    (entry.detail as Record<string, unknown>).stamp = ruleStamp(other.money);
+    return why(() => request(rules, [], BOT, 'pay', 'money', T0, { n: 1 }, without)) === 'gate: bad signature'
+      && is(audit(rules, log), -1, '') && audit(other, log).reason === 'rule does not match its stamp' && is(audit(other, append([], entry)), 0, 'bad signature');
+  });
+  test('stamp: without askers the holder of the log can restamp, and only a pinned head tells', () => {
+    const log = request(R, [], BOT, 'pay', 'money', T0, { n: 1 });
+    const other: Rules = { ...R, money: { ...MONEY, approvers: [ANA, 'person:eve'] } };
+    const entry = copy(log[0].entry) as ReturnType<typeof make>;
+    (entry.detail as Record<string, unknown>).stamp = ruleStamp(other.money);
+    const forged = append([], entry);
+    return is(audit(other, forged), -1, '') && head(forged) !== head(log);
   });
 }
 

@@ -1111,11 +1111,12 @@ export function audit(path: string, rules: Rules): gate.Audit {
 }
 
 /** The asker's signature of a request about to be added to this log, or undefined without a key.
- *  It is made for this place: the head of the log as it is now, inside the lock. */
-export function signRequest(log: Chain, who: string, what: string, rule: string, when: string, data: unknown, secret?: string | null): string | undefined {
+ *  It is made for this place: the head of the log as it is now, inside the lock.
+ *  rules: the rules the request is asked under; where its rule is stamped, the stamp is signed too. */
+export function signRequest(log: Chain, who: string, what: string, rule: string, when: string, data: unknown, secret?: string | null, rules?: Rules): string | undefined {
   if (secret === undefined || secret === null) return undefined;
   try {
-    return sign(gate.requestMessage(head(log), who, what, rule, when, data ?? null), secret);
+    return sign(gate.requestMessage(head(log), who, what, rule, when, data ?? null, rules === undefined ? null : gate.stampFor(rules, rule)), secret);
   } catch {
     throw new KeeperError('keeper: that is not a signing key');
   }
@@ -1127,7 +1128,7 @@ export const request = (path: string, rules: Rules, who: string, what: string, r
   keep(data);
   return head(update(path, (log) => {
     const when = now(log, at);
-    return gate.request(rules, log, who, what, rule, when, data, signRequest(log, who, what, rule, when, data, secret));
+    return gate.request(rules, log, who, what, rule, when, data, signRequest(log, who, what, rule, when, data, secret, rules));
   }, undefined, rules));
 };
 

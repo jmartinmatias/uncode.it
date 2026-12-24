@@ -144,6 +144,57 @@ def signed_requests():
 
 signed_requests()
 
+
+# ---- a request names its rule (24 Dec 2026; specs/level-3/gate/SPEC.md) ----
+# Under a stamped rule every checker must refuse a log handed over with a changed rule, and a
+# stamp written in afterwards where the asker signed the old one.
+def stamped_rules():
+    keeper = brick(4, "keeper")
+    gate = keeper.gate
+    sign = gate._signature
+    sa, sb = "11" * 32, "22" * 32  # test keys, used nowhere else
+    pa, pb = sign.public_key(sa), sign.public_key(sb)
+    rules = {"money": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": pb}, "askers": {"agent:a": pa}, "stamped": True},
+             "notes": {"approval": False, "stamped": True}, "free": {"approval": False}}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "log.json")
+        keeper.init(path)
+        keeper.request(path, rules, "agent:z", "look", "free")
+        keeper.request(path, rules, "agent:z", "note", "notes")
+        rid = keeper.request(path, rules, "agent:a", "pay", "money", {"n": 1}, secret=sa)
+        keeper.answer(path, rules, "approve", rid, "person:ana", secret=sb)
+        keeper.act(path, rules, rid, lambda q: "paid")
+        with open(path) as fh:
+            good = json.load(fh)
+    entries = [link["entry"] for link in good["log"]]
+    note = next(i for i, e in enumerate(entries) if e["rule"] == "notes")
+    pay = next(i for i, e in enumerate(entries) if e["rule"] == "money" and e["detail"]["kind"] == "request")
+
+    def changed(change):
+        out = copy.deepcopy(rules)
+        change(out)
+        return out
+
+    run("stamped rules: a log asked under stamped rules is accepted", good, rules, True, head=good["head"])
+    run("stamped rules: another rule changed, and a rule added: still accepted", good, changed(lambda r: (r["free"].update(approval=True), r.update(new={"approval": False}))), True)
+    eve = changed(lambda r: (r["money"]["approvers"].append("person:eve"), r["money"]["keys"].update({"person:eve": pa})))
+    run("stamped rules: the same log against rules with an approver added", good, eve, False)
+    run("stamped rules: the same log against rules that ask for one approval less", good, changed(lambda r: r["money"].update(approval=False)), False)
+    run("stamped rules: the same log against rules that no longer ask for a stamp", good, changed(lambda r: r["notes"].pop("stamped")), False)
+    run("stamped rules: the same log against a rule that now wants approval", good, changed(lambda r: r["notes"].update(approval=True)), False)
+    run("stamped rules: a stamp removed, seals recomputed", resealed(edited(entries, note, lambda e: e["detail"].pop("stamp"))), rules, False)
+    run("stamped rules: a stamp altered, seals recomputed", resealed(edited(entries, note, lambda e: e["detail"].update(stamp=flip(e["detail"]["stamp"])))), rules, False)
+    run("stamped rules: the signed request restamped for the changed rules, seals recomputed",
+        resealed(edited(entries, pay, lambda e: e["detail"].update(stamp=gate.rule_stamp(eve["money"])))), eve, False)
+    # the known limit: an unsigned request can be restamped by whoever holds the log, and only a pinned head tells
+    wants = changed(lambda r: r["notes"].update(checkers=["person:ana"]))
+    restamped = resealed(edited(entries[:note + 1], note, lambda e: e["detail"].update(stamp=gate.rule_stamp(wants["notes"]))))
+    run("stamped rules: an unsigned request restamped and resealed: accepted without a pinned head (the known limit)", restamped, wants, True)
+    run("stamped rules: the same with the head pinned: refused", restamped, wants, False, head=good["head"])
+
+
+stamped_rules()
+
 # ---- a log in several files, by the Go checker (7 Dec 2026; verify/README.md) ----
 # The Python keeper rolls a log over into three files; the Go checker must give the verdict of
 # the Python checker on it, to the word, and refuse each forgery with the same reason.

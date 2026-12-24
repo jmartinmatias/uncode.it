@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message", "request_message",
+__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message", "request_message", "rule_stamp", "stamp_for",
            "carried", "carry_state"]
 
 _spec = importlib.util.spec_from_file_location(
@@ -36,6 +36,9 @@ _sspec.loader.exec_module(_signature)
 # every request is signed by its asker for its place in the log, the seal of the record before
 # it. Whoever holds the asker's key may then not approve, deny or check that request under any
 # name the rule lists a key for.
+# stamped: true (24 Dec 2026). Given: every request under the rule carries the stamp of the rule,
+# and is refused when that is not the stamp of the rule it is judged by. A request that carries a
+# stamp is held to it under any rule.
 Rules = Dict[str, dict]
 
 
@@ -44,11 +47,29 @@ def approval_message(kind: str, request_id: str, who: str, when: str) -> list:
     return ["uncode-gate", kind, request_id, who, when]
 
 
-def request_message(after: str, who: str, what: str, rule: str, when: str, data: Any) -> list:
+def request_message(after: str, who: str, what: str, rule: str, when: str, data: Any, stamp: Optional[str] = None) -> list:
     """What an asker signs: the place in the log the request is asked at (the seal of the record
     before it), who they are, what they ask, under which rule, when, and the data of the request.
-    A signature made for one place is good at no other, so a signed request cannot be copied."""
-    return ["uncode-gate", "request", after, who, what, rule, when, data]
+    A signature made for one place is good at no other, so a signed request cannot be copied.
+    stamp: the stamp of the rule, for a request that carries one; the asker then signs it too."""
+    return ["uncode-gate", "request", after, who, what, rule, when, data] + ([] if stamp is None else [stamp])
+
+
+def rule_stamp(rule: dict) -> str:
+    """The stamp of a rule: the level 0 hash of what the gate reads of it, each part in one form
+    (a list as it is written, a table by its names, `needs` as the count it means)."""
+    listed = lambda name: list(rule.get(name)) if isinstance(rule.get(name), (list, tuple)) else []
+    table = lambda name: dict(rule.get(name)) if isinstance(rule.get(name), dict) else {}
+    return _signature._hash.hash_value(["uncode-gate", "rule", {
+        "approval": rule.get("approval") is True, "approvers": listed("approvers"), "askers": table("askers"),
+        "check": rule.get("check") is True, "checkers": listed("checkers"), "keys": table("keys"),
+        "needs": _count({"r": rule}, "r"), "stamped": rule.get("stamped") is True}])
+
+
+def stamp_for(rules: Rules, rule: str) -> Optional[str]:
+    """The stamp a request under this rule must carry, or None when the rule asks for none."""
+    r = rules.get(rule) if isinstance(rules, dict) else None
+    return rule_stamp(r) if isinstance(r, dict) and r.get("stamped") is True and _well_formed(r) else None
 
 
 def _askers(rules: Rules, rule: str) -> dict:
@@ -96,7 +117,16 @@ def _well_formed(rule: Any) -> bool:
     askers = rule.get("askers")
     if askers is not None and not (isinstance(askers, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in askers.items())):
         return False
-    return all(isinstance(rule[flag], bool) for flag in ("approval", "check") if flag in rule)
+    if rule.get("stamped") is True:
+        # a stamped rule is read strictly: its lists and tables are lists and tables of texts
+        texts = lambda xs: all(isinstance(x, str) for x in xs)
+        for name in ("approvers", "checkers"):
+            if rule.get(name) is not None and not (isinstance(rule[name], (list, tuple)) and texts(rule[name])):
+                return False
+        keys = rule.get("keys")
+        if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
+            return False
+    return all(isinstance(rule[flag], bool) for flag in ("approval", "check", "stamped") if flag in rule)
 
 
 def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
@@ -112,11 +142,16 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
         listed = rules[r["rule"]].get("approvers") or []
         if _needs(rules, r["rule"]) and listed and _count(rules, r["rule"]) > len(set(listed) - {r["who"]}):
             return "rule asks for more approvers than it lists"
+        stamp = d.get("stamp")
+        if stamp is None and rules[r["rule"]].get("stamped") is True:
+            return "no rule stamp"
+        if stamp is not None and stamp != rule_stamp(rules[r["rule"]]):
+            return "rule does not match its stamp"
         askers = _askers(rules, r["rule"])
         if askers:
             if r["who"] not in askers:
                 return "no key for asker"
-            if not _signature.verify(request_message(after, r["who"], r["what"], r["rule"], r["when"], d.get("data")), d.get("sig"), askers[r["who"]]):
+            if not _signature.verify(request_message(after, r["who"], r["what"], r["rule"], r["when"], d.get("data"), stamp), d.get("sig"), askers[r["who"]]):
                 return "bad signature"
         held = _needs(rules, r["rule"]) or _checks(rules, r["rule"])
         state[seal] = [r["who"], r["rule"], "waiting" if held else "allowed", [], None]
@@ -299,8 +334,12 @@ def _put(rules: Rules, log, r: dict, state: Optional[dict] = None):
 def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: Any = None, sig: Optional[str] = None):
     """Ask to do something under a rule. The id of the request is the head of the log returned.
     sig: the asker's signature of request_message(head of the log, who, what, rule, when, data),
-    when the rule lists askers."""
+    when the rule lists askers; under a stamped rule, of that message with stamp_for(rules, rule).
+    Under a stamped rule the request carries the stamp of the rule; the gate puts it there."""
     detail = {"kind": "request", "data": data}
+    stamp = stamp_for(rules, rule)
+    if stamp is not None:
+        detail["stamp"] = stamp
     if sig is not None:
         detail["sig"] = sig
     return _put(rules, log, _record.make(who, what, rule, when, detail))

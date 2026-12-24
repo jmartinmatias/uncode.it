@@ -264,7 +264,7 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 		_, _, n, _ := m.carried(log) // the steps the files before hold, and those done in this one
 		n += steps.count[name{m.who, m.name}]
 		data := map[string]any{"machine": m.name, "n": n, "event": event, "payload": payload, "key": keyValue}
-		sig, err := keeper.SignRequest(log, m.who, "event", m.rule, when, data, m.secret)
+		sig, err := keeper.SignRequest(log, m.who, "event", m.rule, when, data, m.secret, m.rules)
 		if err != nil {
 			return nil, err
 		}

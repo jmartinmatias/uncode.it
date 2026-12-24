@@ -881,6 +881,109 @@ theorem gate_done_was_asked_and_approved_under_different_keys
 
 end signedRequests
 
+/-! ## gate: a request names the rule it was asked under (24 Dec 2026)
+
+Until now a log was judged by whatever rules the checker was handed, and nothing in a request
+said which rule was in force when it was asked. A request may now carry a **stamp of its rule**,
+and the gate takes it only when the stamp is the stamp of the rule it is being judged by.
+
+The model: a rule is a value of any type; `stampOf` gives its stamp; `opening` says how a rule
+opens a request. What a stamp gives is assumed, as for the chain (`hinj`): two different rules
+never have the same stamp. No real hash is like that, so these theorems say that judging a
+stamped log by another rule takes a collision, not that it cannot happen.
+-/
+
+section stampedRules
+
+variable {R T : Type} [DecidableEq T]
+
+/-- The gate takes a request that carries stamp `t` under rule `ρ` only when `t` is the stamp of `ρ`. -/
+def takeStamped (stampOf : R → T) (opening : R → A → Req A) (ρ : R) (who : A) (t : T) :
+    Option (Req A) :=
+  if stampOf ρ = t then some (opening ρ who) else none
+
+/-- A stamped request and its whole history, judged by rule `ρ`. -/
+def runStamped (stampOf : R → T) (opening : R → A → Req A) (ρ : R) (who : A) (t : T)
+    (es : List (Ev A)) : Option (Req A) :=
+  match takeStamped stampOf opening ρ who t with
+  | none => none
+  | some r => run r es
+
+omit [DecidableEq A] in
+/-- A request the gate took carries the stamp of the rule it is judged by, and is opened as that
+rule says. -/
+theorem gate_stamped_request_matches_its_rule (stampOf : R → T) (opening : R → A → Req A)
+    (ρ : R) (who : A) (t : T) (r : Req A)
+    (h : takeStamped stampOf opening ρ who t = some r) :
+    stampOf ρ = t ∧ r = opening ρ who := by
+  unfold takeStamped at h
+  split at h
+  · rename_i hs; exact ⟨hs, (Option.some.inj h).symm⟩
+  · cases h
+
+omit [DecidableEq A] in
+/-- A request stamped for another rule is refused. -/
+theorem gate_wrong_stamp_is_refused (stampOf : R → T) (opening : R → A → Req A)
+    (ρ : R) (who : A) (t : T) (h : stampOf ρ ≠ t) :
+    takeStamped stampOf opening ρ who t = none := by
+  simp [takeStamped, h]
+
+/-- And nothing that follows it is taken either: the whole log is refused. -/
+theorem gate_wrong_stamp_refuses_the_log (stampOf : R → T) (opening : R → A → Req A)
+    (ρ : R) (who : A) (t : T) (es : List (Ev A)) (h : stampOf ρ ≠ t) :
+    runStamped stampOf opening ρ who t es = none := by
+  simp [runStamped, gate_wrong_stamp_is_refused stampOf opening ρ who t h]
+
+omit [DecidableEq A] in
+/-- One stamp, one rule: if two rules both take the same stamped request, they are the same rule. -/
+theorem gate_one_stamp_one_rule (stampOf : R → T) (opening : R → A → Req A)
+    (hinj : ∀ a b, stampOf a = stampOf b → a = b)
+    (ρ ρ' : R) (who : A) (t : T) (r r' : Req A)
+    (h : takeStamped stampOf opening ρ who t = some r)
+    (h' : takeStamped stampOf opening ρ' who t = some r') : ρ = ρ' := by
+  have h1 := (gate_stamped_request_matches_its_rule stampOf opening ρ who t r h).1
+  have h2 := (gate_stamped_request_matches_its_rule stampOf opening ρ' who t r' h').1
+  exact hinj ρ ρ' (h1.trans h2.symm)
+
+/-- Two checkers that both accept a stamped log reach the same verdict, whatever rules each was
+handed: they were handed the same rule. -/
+theorem gate_stamped_log_has_one_verdict (stampOf : R → T) (opening : R → A → Req A)
+    (hinj : ∀ a b, stampOf a = stampOf b → a = b)
+    (ρ ρ' : R) (who : A) (t : T) (es : List (Ev A)) (r r' : Req A)
+    (h : runStamped stampOf opening ρ who t es = some r)
+    (h' : runStamped stampOf opening ρ' who t es = some r') : r = r' := by
+  unfold runStamped at h h'
+  cases ht : takeStamped stampOf opening ρ who t with
+  | none => simp [ht] at h
+  | some q =>
+    cases ht' : takeStamped stampOf opening ρ' who t with
+    | none => simp [ht'] at h'
+    | some q' =>
+      have hρ := gate_one_stamp_one_rule stampOf opening hinj ρ ρ' who t q q' ht ht'
+      subst hρ
+      rw [ht] at h h'
+      simp only at h h'
+      exact Option.some.inj (h.symm.trans h')
+
+/-- A log accepted under one rule is refused under every other: handing the checker a changed
+rule does not go unseen. -/
+theorem gate_stamped_log_is_refused_under_another_rule (stampOf : R → T) (opening : R → A → Req A)
+    (hinj : ∀ a b, stampOf a = stampOf b → a = b)
+    (ρ ρ' : R) (who : A) (t : T) (es : List (Ev A)) (r : Req A)
+    (hne : ρ ≠ ρ')
+    (h : runStamped stampOf opening ρ who t es = some r) :
+    runStamped stampOf opening ρ' who t es = none := by
+  unfold runStamped at h
+  cases ht : takeStamped stampOf opening ρ who t with
+  | none => simp [ht] at h
+  | some q =>
+    have h1 := (gate_stamped_request_matches_its_rule stampOf opening ρ who t q ht).1
+    apply gate_wrong_stamp_refuses_the_log
+    intro h2
+    exact hne (hinj ρ ρ' (h1.trans h2.symm))
+
+end stampedRules
+
 /-! ## state-machine: only the allowed moves happen
 
 A machine is in one state at a time and carries some data, its context. A table says, for each

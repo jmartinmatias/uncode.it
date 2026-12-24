@@ -261,7 +261,7 @@ class Toolbox:
         holds a key: for this place, the head of the log as it is now, inside the lock."""
         rule = self._tools[tool]["rule"]
         return _gate.request(self._rules, log, self._who, tool, rule, when, data,
-                             keeper.sign_request(log, self._who, tool, rule, when, data, self._secret))
+                             keeper.sign_request(log, self._who, tool, rule, when, data, self._secret, self._rules))
 
     # ---- asking ----
     def _refuse_unless_now(self, tool: str) -> None:
