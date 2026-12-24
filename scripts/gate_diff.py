@@ -7,9 +7,18 @@ alike and leaves the request in the same state. Not a proof that the code is rig
 the code and the definition the proofs are about agree, on every case tried.
 
     python3 scripts/gate_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
+    python3 scripts/gate_diff.py [cases] [seed] --keys the same with keys (13 Dec 2026, signed requests)
 
 A case: a rule (whether it needs approval, from how many, who may approve, whether it needs a
 passing check, who may check) and up to 10 events by actors 0 to 3; actor 0 asked.
+
+With --keys the rule also lists a key for the asker (`askers`) and for every actor (`keys`); one of
+three keys each, so some actors hold the asker's key. The request and every approval, denial and
+check carry the signature of their author, made here once and handed to every language. The Lean
+side is then `Uncode.L3.stepKeyed`, the definition the nine theorems of 13 Dec 2026 are about: a
+decision made with the asker's key is refused whatever name it comes under. What this does not
+try: a wrong or missing signature (the model has no signatures to be wrong; the tests of each
+language and verify/selftest.py do that).
 """
 import json
 import os
@@ -24,6 +33,43 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 ACTORS = [0, 1, 2, 3]
 LUNNA_CASES = int(os.environ.get("GATE_DIFF_LUNNA", "1000"))
+LUNNA_KEYED = int(os.environ.get("GATE_DIFF_LUNNA_KEYED", "8"))  # it checks each signature in its interpreter
+SECRETS = ["%02x" % n * 32 for n in (0x41, 0x42, 0x43)]  # test keys, used nowhere else
+KINDS = {"a": "approval", "d": "denial", "c": "check", "s": "start", "o": "done", "f": "failure"}
+GENESIS = "0" * 64
+
+
+def when(i):
+    return "2026-11-28T10:%02d:%02dZ" % (i // 60, i % 60)
+
+
+def python_brick(level, name):
+    import importlib.util
+    sys.path.insert(0, os.path.join(ROOT, "implementations", "python"))
+    spec = importlib.util.spec_from_file_location(name + "_for_gate_diff", os.path.join(ROOT, "implementations", "python", "level-%d" % level, name, "__init__.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def with_keys(c, rng, gate):
+    """Give every actor one of three keys and sign the request and each decision as its author."""
+    sign = gate._signature
+    c["key_of"] = [0] + [rng.randrange(3) for _ in ACTORS[1:]]
+    c["public"] = [sign.public_key(SECRETS[k]) for k in c["key_of"]]
+    secret = lambda a: SECRETS[c["key_of"][a]]
+    c["sig"] = sign.sign(gate.request_message(GENESIS, "p0", "act", "r", when(0), None), secret(0))
+    rid = gate._chain.head(gate.request(rules_of(c), (), "p0", "act", "r", when(0), None, c["sig"]))
+    c["sigs"] = []
+    for i, e in enumerate(c["events"], 1):
+        a = int(e[1:].rstrip("+-"))
+        if e[0] in "ad":
+            c["sigs"].append(sign.sign(gate.approval_message(KINDS[e[0]], rid, "p%d" % a, when(i)), secret(a)))
+        elif e[0] == "c":
+            c["sigs"].append(sign.sign(gate.check_message(rid, "p%d" % a, when(i), e.endswith("+"), None), secret(a)))
+        else:
+            c["sigs"].append(None)
+    return c
 
 
 def some_case(rng):
@@ -48,7 +94,15 @@ def some_case(rng):
 
 def lean_line(c):
     fmt = lambda xs: "*" if xs == "*" else ",".join(map(str, xs))
-    return "%d %d %d %s %s ; %s" % (c["needs"], c["need"], c["check"], fmt(c["may"]), fmt(c["may_check"]), " ".join(c["events"]))
+    keys = (" " + ",".join(c["public"])) if "public" in c else ""
+    return "%d %d %d %s %s%s ; %s" % (c["needs"], c["need"], c["check"], fmt(c["may"]), fmt(c["may_check"]), keys, " ".join(c["events"]))
+
+
+def rust_line(c):
+    """The Lean line, and for a case with keys the signatures after it: the request's, then one per event, "-" for none."""
+    if "public" not in c:
+        return lean_line(c)
+    return lean_line(c) + " ; " + " ".join([c["sig"]] + [s or "-" for s in c["sigs"]])
 
 
 def run_lean(cases):
@@ -67,21 +121,18 @@ def rules_of(c):
         rule["approvers"] = ["p%d" % a for a in c["may"]]
     if c["may_check"] != "*":
         rule["checkers"] = ["p%d" % a for a in c["may_check"]]
+    if "public" in c:
+        rule["askers"] = {"p0": c["public"][0]}
+        rule["keys"] = {"p%d" % a: c["public"][a] for a in ACTORS}
     return {"r": rule}
 
 
-def run_python(cases):
-    sys.path.insert(0, os.path.join(ROOT, "implementations", "python"))
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("gate_for_diff", os.path.join(ROOT, "implementations", "python", "level-3", "gate", "__init__.py"))
-    gate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gate)
-    kinds = {"a": "approval", "d": "denial", "c": "check", "s": "start", "o": "done", "f": "failure"}
+def run_python(cases, gate):
+    kinds = KINDS
     answers = []
     for c in cases:
         rules = rules_of(c)
-        when = lambda i: "2026-11-28T10:%02d:%02dZ" % (i // 60, i % 60)
-        log = gate.request(rules, (), "p0", "act", "r", when(0))
+        log = gate.request(rules, (), "p0", "act", "r", when(0), None, c.get("sig"))
         rid = gate._chain.head(log)
         out = []
         for i, e in enumerate(c["events"], 1):
@@ -89,6 +140,8 @@ def run_python(cases):
             actor = int(e[1:].rstrip("+-"))
             if e[0] == "c":
                 detail["passed"], detail["evidence"] = e.endswith("+"), None
+            if c.get("sigs") and c["sigs"][i - 1]:
+                detail["sig"] = c["sigs"][i - 1]
             try:
                 log = gate._put(rules, log, gate._record.make("p%d" % actor, e[0], "r", when(i), detail))
                 out.append("y:" + gate.status(rules, log, rid))
@@ -99,7 +152,7 @@ def run_python(cases):
 
 
 def run_rust(cases):
-    printed = rust_example("uncode-level3", "gate_diff", "".join(lean_line(c) + "\n" for c in cases))
+    printed = rust_example("uncode-level3", "gate_diff", "".join(rust_line(c) + "\n" for c in cases), release=any("public" in c for c in cases))
     return [l.split(" ") if l else [] for l in printed.split("\n")[:len(cases)]]
 
 
@@ -112,19 +165,23 @@ def run_lunna(cases):
     sys.setrecursionlimit(100000)
     env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "gate.lunna")).env
     fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
-    kinds = {"a": "approval", "d": "denial", "c": "check", "s": "start", "o": "done", "f": "failure"}
-    when = lambda i: "2026-11-28T10:%02d:%02dZ" % (i // 60, i % 60)
+    kinds = KINDS
     answers = []
     for c in cases:
         rules = {"r": {k: (tuple(v) if isinstance(v, list) else v) for k, v in rules_of(c)["r"].items()}}
         lunna.STEPS[0] = 0
-        log = fn("request")(rules, (), "p0", "act", "r", when(0), None)
+        if "sig" in c:
+            log = fn("request_signed")(rules, (), "p0", "act", "r", when(0), None, c["sig"])
+        else:
+            log = fn("request")(rules, (), "p0", "act", "r", when(0), None)
         rid = fn("head")(log)
         out = []
         for i, e in enumerate(c["events"], 1):
             detail = {"kind": kinds[e[0]], "ref": rid}
             if e[0] == "c":
                 detail["passed"], detail["evidence"] = e.endswith("+"), None
+            if c.get("sigs") and c["sigs"][i - 1]:
+                detail["sig"] = c["sigs"][i - 1]
             lunna.STEPS[0] = 0
             try:
                 nxt = fn("add")(log, fn("make")("p" + e[1:].rstrip("+-"), e[0], "r", when(i), detail))
@@ -140,7 +197,7 @@ def run_lunna(cases):
 
 
 def run_other(cases, cmd, cwd):
-    data = json.dumps([{"rules": rules_of(c), "events": c["events"]} for c in cases])
+    data = json.dumps([{"rules": rules_of(c), "events": c["events"], "sig": c.get("sig"), "sigs": c.get("sigs")} for c in cases])
     out = subprocess.run(cmd, cwd=cwd, input=data, capture_output=True, text=True, timeout=1800)
     if out.returncode != 0:
         sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
@@ -148,26 +205,31 @@ def run_other(cases, cmd, cwd):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261128
+    keyed = "--keys" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--keys"]
+    n = int(args[0]) if args else 3000
+    seed = int(args[1]) if len(args) > 1 else 20261128
     rng = random.Random(seed)
+    gate = python_brick(3, "gate")
     cases = [some_case(rng) for _ in range(n)]
+    if keyed:
+        cases = [with_keys(c, rng, gate) for c in cases]
     lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
+    langs = {"python": run_python(cases, gate)}
     if shutil.which("node"):
         langs["typescript"] = run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "gate_diff_ts.ts")], ROOT)
     if shutil.which("go"):
         langs["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "gate_diff_go"))
     if shutil.which("cargo"):
         langs["rust"] = run_rust(cases)
-    few = min(n, LUNNA_CASES)  # the lunna interpreter is slow: the first cases only
+    few = min(n, LUNNA_KEYED if keyed else LUNNA_CASES)  # the lunna interpreter is slow: the first cases only
     langs["lunna"] = run_lunna(cases[:few])
     bad = 0
     for lang, got in langs.items():
         m = len(got)
         diffs = [i for i in range(m) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d events)" % (lang, m - len(diffs), m, sum(len(c["events"]) for c in cases[:m])))
+        print("%-10s %d of %d cases%s agree with the Lean definition (%d events)" % (lang, m - len(diffs), m, " with keys" if keyed else "", sum(len(c["events"]) for c in cases[:m])))
         for i in diffs[:5]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", " ".join(lean[i]))

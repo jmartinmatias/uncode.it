@@ -77,7 +77,7 @@ Imports, in the TypeScript code: [chain](091-chain.md) (level 1), [signature](09
 | lunna | `implementations/lunna/level-3/gate.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-3/gate` |
 
-Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/gate_diff.py`, 3000 cases.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/gate_diff.py`, 3000 cases; `scripts/gate_diff.py`, 600 cases.
 
 ## Faults found
 
@@ -111,7 +111,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **No roles or thresholds by amount.** A rule says how many people, not "one from finance and one
   from legal", and it does not read the request's data. Use different rules for different sizes.
 
-- Still open: Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties; the comparison of the code with the Lean definition (`gate_diff.py`) does not yet make cases with askers.
+- Still open: Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties. The comparison of the code with the Lean definition makes cases with keys since 24 Dec 2026 (`gate_diff.py --keys`, 600 cases against `stepKeyed`); it does not make a wrong or missing signature, which the tests of each language and `verify/selftest.py` do.
 - Still open: Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Still open: Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 

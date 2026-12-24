@@ -20,11 +20,16 @@ type rule struct {
 	Approvers []string `json:"approvers"`
 	Check     bool     `json:"check"`
 	Checkers  []string `json:"checkers"`
+	// with keys (13 Dec 2026)
+	Keys   map[string]string `json:"keys"`
+	Askers map[string]string `json:"askers"`
 }
 
 type kase struct {
 	Rules  map[string]rule `json:"rules"`
 	Events []string        `json:"events"`
+	Sig    *string         `json:"sig"`  // the request's signature, in a case with keys
+	Sigs   []*string       `json:"sigs"` // one per event, null for none
 }
 
 func when(i int) string { return fmt.Sprintf("2026-11-28T10:%02d:%02dZ", i/60, i%60) }
@@ -39,9 +44,13 @@ func main() {
 	for n, c := range cases {
 		rules := gate.Rules{}
 		for name, r := range c.Rules {
-			rules[name] = gate.Rule{Approval: r.Approval, Needs: r.Needs, Approvers: r.Approvers, Check: r.Check, Checkers: r.Checkers}
+			rules[name] = gate.Rule{Approval: r.Approval, Needs: r.Needs, Approvers: r.Approvers, Check: r.Check, Checkers: r.Checkers, Keys: r.Keys, Askers: r.Askers}
 		}
-		log, err := gate.Request(rules, nil, "p0", "act", "r", when(0), nil)
+		sig := []string{}
+		if c.Sig != nil {
+			sig = append(sig, *c.Sig)
+		}
+		log, err := gate.Request(rules, nil, "p0", "act", "r", when(0), nil, sig...)
 		if err != nil {
 			panic(err)
 		}
@@ -51,6 +60,9 @@ func main() {
 			detail := map[string]any{"kind": kinds[e[0]], "ref": id}
 			if e[0] == 'c' {
 				detail["passed"], detail["evidence"] = strings.HasSuffix(e, "+"), nil
+			}
+			if i < len(c.Sigs) && c.Sigs[i] != nil {
+				detail["sig"] = *c.Sigs[i]
 			}
 			actor := strings.TrimRight(e[1:], "+-")
 			r, err := record.Make("p"+actor, e[:1], "r", when(i+1), detail)

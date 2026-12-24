@@ -31,13 +31,14 @@ def run_json(cmd, cwd, payload):
     return json.loads(out.stdout)
 
 
-def rust_example(crate, example, text):
-    """Build the example driver `example` of the Rust crate `crate` and run it on `text`; what it printed."""
-    build = subprocess.run(["cargo", "build", "-q", "--example", example, "-p", crate], cwd=RUST,
+def rust_example(crate, example, text, release=False):
+    """Build the example driver `example` of the Rust crate `crate` and run it on `text`; what it printed.
+    release: build it optimised, for a driver that checks signatures (about 2 s a case otherwise)."""
+    build = subprocess.run(["cargo", "build", "-q", "--example", example, "-p", crate] + (["--release"] if release else []), cwd=RUST,
                            capture_output=True, text=True, timeout=1800)
     if build.returncode != 0:
         sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
-    out = subprocess.run([os.path.join(RUST, "target", "debug", "examples", example)], input=text,
+    out = subprocess.run([os.path.join(RUST, "target", "release" if release else "debug", "examples", example)], input=text,
                          capture_output=True, text=True, timeout=1800)
     if out.returncode != 0:
         sys.exit("the Rust driver failed:\n" + out.stderr[-2000:])

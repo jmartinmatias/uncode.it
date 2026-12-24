@@ -11,6 +11,8 @@ A line: `needs need needsCheck may mayCheck ; event event ...`
 - needs, needsCheck: 0 or 1; need: a number; may, mayCheck: actors (numbers) joined by commas, or `*` for anyone.
 - The requester is actor 0. An event: `a3` approve, `d3` deny, `c3+` / `c3-` check passed or not,
   `s0` start, `o0` done, `f0` fail, each with its actor.
+- With keys (13 Dec 2026): a sixth word before the `;`, the key each actor holds, joined by commas
+  (actor 0 first). The case is then run by `stepKeyed`: a decision made with the asker's key is refused.
 Out, one line per case: for each event `y:<status>` when accepted or `n` when refused (a refused
 event changes nothing, as in the code, and the next one is tried on the same request).
 -/
@@ -43,6 +45,24 @@ def runCase (line : String) : String :=
   match line.splitOn ";" with
   | [head, evs] =>
     match (head.splitOn " ").filter (· ≠ "") with
+    | [needs, need, nc, may, mayCheck, keys] =>
+      let needs := needs == "1"
+      let need := need.toNat?.getD 1
+      let ks := keys.splitOn ","
+      -- an actor the case names no key for holds a key of its own
+      let keyOf : Nat → String := fun a => ks.getD a ("none " ++ toString a)
+      let r0 : Req Nat :=
+        if nc == "1" then openChecked 0 needs need (actors may) (actors mayCheck)
+        else openReq 0 needs need (actors may)
+      let words := (evs.splitOn " ").filter (· ≠ "")
+      let (_, out) := words.foldl (fun (acc : Req Nat × List String) w =>
+        let (r, out) := acc
+        match event w with
+        | none => (r, out ++ ["bad"])
+        | some e => match stepKeyed keyOf r e with
+          | none => (r, out ++ ["n"])
+          | some r' => (r', out ++ ["y:" ++ statusName r'.status])) (r0, [])
+      " ".intercalate out
     | [needs, need, nc, may, mayCheck] =>
       let needs := needs == "1"
       let need := need.toNat?.getD 1
