@@ -29,6 +29,9 @@ def run_json(cmd, cwd, payload):
     out = subprocess.run(cmd, cwd=cwd, input=json.dumps(payload), capture_output=True, text=True, timeout=1800)
     if out.returncode != 0:
         sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
+    for said in out.stderr.splitlines():
+        if said.startswith("diff_clock_go:"):  # how sure the Go clock is of its answers
+            print("   " + said)
     return json.loads(out.stdout)
 
 

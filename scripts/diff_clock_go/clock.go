@@ -1,8 +1,13 @@
 // Package clock plays the cases of a comparison script on the real clock, in short ticks, because a Go
 // brick's timers cannot be moved by hand before Go 1.25. All cases are played side by side, so the
-// time taken is that of the longest one. A case in which anything came half a tick late or more is not
-// judged: it is played again with a tick twice as long. When a case is late eight times the program
-// fails and says so, so a busy machine never looks like a disagreement, nor like an agreement.
+// time taken is that of the longest one.
+//
+// A busy machine must look neither like a disagreement nor like an agreement. Lateness of half a unit
+// is seen and the playing is thrown away; lateness of a whole unit or more can look like being in time.
+// So an answer counts only when two playings, with units of different length, gave the same one: a fault
+// in the brick answers alike each time, a stalled machine does not. Until then the case is played again,
+// with longer and longer units, and after ten playings the program fails and says so. How many cases
+// answered in two ways is written to standard error: with a quiet machine that is a race in the brick.
 //
 // A tick here is UNITS of the Lean model's ticks turned round: play the model's tick t at At(2*t) and
 // give the brick waits of 2*d-1 units (d > 0), and a timer that runs out at the instant of an event
@@ -12,6 +17,7 @@ package clock
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -59,40 +65,65 @@ func (p *Play) Ms(n int) int { return int(time.Duration(n) * p.Unit / time.Milli
 // All plays every case and gives the answers in the order of the cases.
 func All[C, A any](cases []C, one func(*Play, C) A) []A {
 	answers := make([]A, len(cases))
+	seen := make([][]A, len(cases)) // the answers of the playings that were not late
 	todo := make([]int, len(cases))
 	for i := range todo {
 		todo[i] = i
 	}
-	unit := 4 * time.Millisecond
+	units := []time.Duration{4, 5, 6, 8, 12, 16, 24, 32, 48, 64}
 	for round := 0; len(todo) > 0; round++ {
-		if round == 8 {
-			fmt.Fprintf(os.Stderr, "diff_clock_go: %d cases ran late 8 times; the machine is too busy to judge them\n", len(todo))
+		if round == len(units) {
+			fmt.Fprintf(os.Stderr, "diff_clock_go: %d cases gave no answer twice in %d playings; the machine is too busy, or the brick answers by chance\n", len(todo), round)
 			os.Exit(1)
 		}
-		late := make([]bool, len(cases))
 		var wg sync.WaitGroup
 		for _, i := range todo {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				p := &Play{Unit: unit, start: time.Now().Add(20 * time.Millisecond)}
-				answers[i] = one(p, cases[i])
+				p := &Play{Unit: units[round] * time.Millisecond, start: time.Now().Add(20 * time.Millisecond)}
+				a := one(p, cases[i])
 				p.mu.Lock()
-				late[i] = p.late
-				p.mu.Unlock()
+				defer p.mu.Unlock()
+				if !p.late {
+					seen[i] = append(seen[i], a)
+				}
 			}(i)
 		}
 		wg.Wait()
 		again := todo[:0:0]
 		for _, i := range todo {
-			if late[i] {
+			if a, ok := twice(seen[i]); ok {
+				answers[i] = a
+			} else {
 				again = append(again, i)
 			}
 		}
 		todo = again
-		if round > 0 { // the first round over again is short: a stall is usually over by then
-			unit *= 2
+	}
+	two := 0
+	for _, s := range seen {
+		if len(s) > 2 || len(s) == 2 && !reflect.DeepEqual(s[0], s[1]) {
+			two++
 		}
 	}
+	if two > 0 {
+		fmt.Fprintf(os.Stderr, "diff_clock_go: %d of %d cases gave more than one answer before one came twice\n", two, len(cases))
+	}
 	return answers
+}
+
+// twice gives the answer that the last playing and one before it agree on.
+func twice[A any](seen []A) (A, bool) {
+	var none A
+	if len(seen) == 0 {
+		return none, false
+	}
+	last := seen[len(seen)-1]
+	for _, a := range seen[:len(seen)-1] {
+		if reflect.DeepEqual(a, last) {
+			return last, true
+		}
+	}
+	return none, false
 }
