@@ -49,7 +49,7 @@ such a language. A wrong proof in Lean does not compile.
 
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
-- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1509 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1521 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 693 faults listed in `BUGS.md`: 314 failed the spec as it stood, 282 were choices where the spec was silent, 39 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 694 faults listed in `BUGS.md`: 315 failed the spec as it stood, 282 were choices where the spec was silent, 39 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go

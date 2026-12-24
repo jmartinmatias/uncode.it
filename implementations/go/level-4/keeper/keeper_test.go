@@ -535,10 +535,13 @@ func TestWhoeverAskedCannotResolveItsOwnRequest(t *testing.T) {
 }
 
 // Until 29 Nov 2026 a killed writer whose parent had not collected it (a zombie) counted as alive:
-// its lock was never cleared and every other writer waited for ever.
+// its lock was never cleared and every other writer waited for ever. Until 24 Dec 2026 this was so
+// still on a system without /proc (a Mac), and this test was skipped there.
 func TestALockLeftByAWriterKilledButNotYetCollectedIsDead(t *testing.T) {
 	if _, err := os.Stat("/proc/self/stat"); err != nil {
-		t.Skip("no /proc here")
+		if _, err := os.Stat("/bin/ps"); err != nil {
+			t.Skip("neither /proc nor ps here")
+		}
 	}
 	p := fresh(t)
 	c := exec.Command("sleep", "30")
@@ -552,6 +555,9 @@ func TestALockLeftByAWriterKilledButNotYetCollectedIsDead(t *testing.T) {
 	os.WriteFile(p+".lock", []byte(`{"pid":`+strconv.Itoa(c.Process.Pid)+`,"host":"`+host+`","at":"`+ts(0)+`"}`), 0o600)
 	if o := LockOwner(p); o == nil || o.Alive == nil || *o.Alive {
 		t.Fatalf("a zombie counted as alive: %+v", o)
+	}
+	if _, _, err := lockOf(p, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "no longer running") {
+		t.Fatalf("a writer that waits is not told: %v", err)
 	}
 	if !ClearDeadLock(p) {
 		t.Fatal("a zombie's lock was not cleared")

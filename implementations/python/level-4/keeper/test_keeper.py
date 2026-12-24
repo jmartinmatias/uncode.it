@@ -734,12 +734,13 @@ def test_whoever_asked_cannot_resolve_its_own_request(path):
 
 def test_a_lock_left_by_a_writer_killed_but_not_yet_collected_is_dead(path):
     """Until 29 Nov 2026 a killed writer whose parent had not collected it (a zombie) counted as alive:
-    its lock was never cleared and every other writer waited for ever."""
+    its lock was never cleared and every other writer waited for ever. Until 24 Dec 2026 this was so
+    still on a system without /proc (a Mac), and this test was skipped there."""
     import signal
     import socket
     import time
-    if not os.path.exists("/proc/self/stat"):
-        pytest.skip("no /proc here")
+    if not os.path.exists("/proc/self/stat") and not os.path.exists("/bin/ps"):
+        pytest.skip("neither /proc nor ps here")
     child = subprocess.Popen(["sleep", "30"])
     child.send_signal(signal.SIGKILL)
     time.sleep(0.2)  # ended, not collected: a zombie
@@ -747,6 +748,8 @@ def test_a_lock_left_by_a_writer_killed_but_not_yet_collected_is_dead(path):
         with open(path + ".lock", "w") as fh:
             json.dump({"pid": child.pid, "host": socket.gethostname(), "at": T[0]}, fh)
         assert k.lock_owner(path)["alive"] is False
+        with pytest.raises(k.KeeperError, match="no longer running"):  # a writer that waits is told so
+            k.update(path, lambda log: log, wait=0.1)
         assert k.clear_dead_lock(path) is True
     finally:
         child.wait()

@@ -38,10 +38,11 @@ A change here reaches 4 bricks in all. Beyond the ones above, through them: [kep
 
 ## Rules proved
 
-6 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+7 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `record_add_appends`: An accepted entry goes on as the newest (the head of the list, which keeps the newest first) and nothing before it changes.
 - `record_add_keeps_good`: Adding to a good log gives a good log: the step by which every log made only with `add`, from a good start, stays good.
+- `record_add_accepts`: A good record dated no earlier than the newest one always gets in, equal times included.
 - `record_add_refuses`: Something that is not a good record never gets in.
 - `record_add_refuses_the_past`: An entry dated before the newest one never gets in.
 - `record_newest_is_latest`: In an ordered log the newest entry carries the latest time of all.

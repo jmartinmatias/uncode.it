@@ -616,6 +616,22 @@ test('K4 (b): a live process whose first thread has ended is not dead', () => {
     child.kill('SIGKILL');
   }
 });
+test('a lock left by a writer killed but not yet collected is dead, also without /proc', () => {
+  // Until 24 Dec 2026 a zombie counted as alive on a system without /proc (a Mac), and every other
+  // writer waited for ever. Node collects its own children, so the parent here is a shell that
+  // becomes a sleep and never collects the child it started.
+  if (!existsSync('/proc/self/stat') && !existsSync('/bin/ps')) { console.log('   (skipped: neither /proc nor ps here)'); return true; }
+  const p = fresh(), told = p + '.pid';
+  const parent = spawn('/bin/sh', ['-c', `sleep 0.1 & echo $! > "${told}"; exec sleep 30`], { stdio: 'ignore' });
+  try {
+    spawnSync('sleep', ['1']);
+    otherOwner(p + '.lock', Number(readFileSync(told, 'utf8')));
+    return lockOwner(p)?.alive === false && why(() => update(p, (log) => log, 100)).includes('no longer running')
+      && clearDeadLock(p) && !existsSync(p + '.lock');
+  } finally {
+    parent.kill('SIGKILL');
+  }
+});
 test('K4 (c): a writer whose lock was taken away saves nothing and leaves the other lock', () => {
   // Until 6 Dec 2026 a writer whose lock had been cleared or deleted while it was alive still renamed
   // its file over the log, and its release removed the lock of the writer after it.

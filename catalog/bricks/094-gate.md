@@ -49,7 +49,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-22 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+28 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `gate_step_keeps_rule`: A step never changes who asked, what the rule demands, or who may approve.
 - `gate_past_needs_approval`: The point of the gate.
@@ -57,14 +57,20 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `gate_start_needs_approval`: And for one that has only begun: nothing touches the outside world before the approvals are in.
 - `gate_two_approvers`: With "two approvers": when a request is done, there are two different people other than the requester who are permitted to approve.
 - `gate_no_self_approval`: Nobody approves their own request.
+- `gate_deny_requester_refused`: Nobody denies their own request.
+- `gate_no_unpermitted_approval`: Someone who is not permitted cannot approve.
+- `gate_no_unpermitted_denial`: Someone who is not permitted cannot deny.
+- `gate_only_requester_starts`: Only the requester can start the action.
 - `gate_no_double_approval`: The same person cannot approve twice.
 - `gate_waiting_cannot_run`: A waiting request cannot be marked done.
 - `gate_final`: Denied, done and failed are final: nothing is accepted after them.
 - `gate_past_stays`: Once an action has started, every later event leaves it started, done or failed, and none of them is another start.
 - `gate_starts_at_most_once`: Whatever events arrive, in whatever order, an accepted history holds at most one start: the gate never lets the same action touch the outside world twice.
 - `gate_free_rule_runs`: A rule that needs no approval: the requester can run it at once.
+- `gate_two_approvals_allow`: The gate is not a wall: two different permitted approvers, neither of them the requester, open a request that needs two approvals.
 - `gate_open_needs_check`: Whatever events arrive, in whatever order: under a rule that wants a check, a request that is allowed, started, done or failed has a passing check behind it, made by someone other than the requester who was permitted to check.
 - `gate_no_self_check`: Nobody checks their own request.
+- `gate_passing_check_opens`: A rule that wants only a check: one passing check, by a permitted person other than the requester, opens the request.
 - `gate_no_approval_unchecked`: Under a rule that wants a check, no approval counts before a check has passed.
 
 ## How the code is held to the rules

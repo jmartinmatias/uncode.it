@@ -295,7 +295,10 @@ permitted to check), `gate_no_self_check`, `gate_no_approval_unchecked`,
 `gate_start_needs_approval` (nothing starts before the approvals are in),
 `gate_starts_at_most_once` (whatever events arrive, an accepted history holds at most one start),
 `gate_no_restart`, `gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`,
-`gate_final`, `gate_free_rule_runs`, and the lemmas they rest on: 22 theorems.
+`gate_final`, `gate_free_rule_runs`, `gate_deny_requester_refused`, `gate_no_unpermitted_approval`,
+`gate_no_unpermitted_denial`, `gate_only_requester_starts`, `gate_two_approvals_allow` and
+`gate_passing_check_opens` (the gate does open: for two permitted approvers, and for one passing
+check when the rule wants only a check), and the lemmas they rest on: 28 theorems.
 
 For signed requests (13 Dec 2026), on the same model with a key for each person: the keyed gate
 refuses a decision made with the asker's key and otherwise is the gate (`gate_keyed_step_is_a_step`,

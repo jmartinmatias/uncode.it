@@ -145,9 +145,14 @@ theorem map_distributes_over_compose (f : α → β) (g : β → γ) :
     map (compose f g) xs = map g (map f xs) := by simp [map, compose, List.map_map]
 theorem reduce_empty (f : β → α → β) (init : β) : reduce f init [] = init := rfl
 theorem reduce_singleton (f : β → α → β) (init : β) (x : α) : reduce f init [x] = f init x := rfl
+/-- reduce works from the first element to the last. -/
+theorem reduce_first_to_last (f : β → α → β) (init : β) (x : α) :
+    reduce f init (x :: xs) = reduce f (f init x) xs := rfl
 theorem merge_total : (merge xs ys).length = xs.length + ys.length := by simp [merge]
 theorem merge_empty_right : merge xs [] = xs := by simp [merge]
 theorem merge_empty_left : merge [] xs = xs := rfl
+/-- merge keeps the order: the first list, then the second. -/
+theorem merge_first_then_second (x : α) : merge (x :: xs) ys = x :: merge xs ys := rfl
 end sets
 
 /-! ## Relations: what equals and compare must be -/

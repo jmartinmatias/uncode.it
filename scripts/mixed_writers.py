@@ -116,6 +116,7 @@ def main():
         ids = {q["id"] for q in k.requests(log, RULES)}
         lost = [a for a in acked if a not in ids]
         verdict = k.audit(log, RULES)
+        k.clear_dead_lock(log)  # sweeps the files of their own that killed writers left; writers call it only when stuck
         left = sorted(f for f in os.listdir(work) if f not in ("log.json", "writer-go"))
         print("the log: %d requests, %d acknowledged, %d acknowledged but missing, audit %s, left beside it: %s" % (
             len(ids), len(acked), len(lost), "ok" if verdict["ok"] else verdict, left or "nothing"))

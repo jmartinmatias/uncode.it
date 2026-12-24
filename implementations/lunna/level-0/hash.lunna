@@ -30,7 +30,7 @@ test "shared vector: nested" = hash({k: [{x: 0.5}, []], "😀": "｡"}) == "ae58
 test "1 and 1.0, 0 and -0.0, key order" = same_content(1, 1.0) && same_content(0, -0.0) && same_content({a: 1, b: 2}, {a: 1, b: 2})
 test "true is not 1, text is not a number, a list is not an object" = !same_content(true, 1) && !same_content("1", 1) && !same_content([], {})
 test "a function has no fingerprint" = try(() => hash(x => x), msg => msg) == "hash: a function has no fingerprint"
-law deterministic(x: Any) = hash(x) == hash(x) proved "hash_deterministic"
+law deterministic(x: Any) = hash(x) == hash(x)
 law respects_equals(a: Any, b: Any) = !(a == b) || hash(a) == hash(b) proved "hash_respects_equals"
 law sixty_four_characters(x: Any) = len(hash(x)) == 64
 law different_values_differ(a: Any, b: Any) = a == b || hash(a) != hash(b)

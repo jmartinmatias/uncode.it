@@ -198,6 +198,14 @@ def isNothingType (v : Value) : Bool := isType v == "nothing"
 theorem isNumber_matches_isType (v : Value) : isNumber v = (isType v == "number") := rfl
 theorem isType_nothing : isType .nothing = "nothing" := rfl
 theorem isType_pair (a b : Value) : isType (.pair a b) = "pair" := rfl
+/-- Each kind of value gets its own name, as the spec lists them. -/
+theorem isType_names (n : Int) (s : String) (b : Bool) (x y : Value) (xs : List Value) :
+    isType (.number n) = "number" ∧ isType (.string s) = "string" ∧ isType (.boolean b) = "boolean" ∧
+    isType .function = "function" ∧ isType (.pair x y) = "pair" ∧ isType (.list xs) = "list" ∧
+    isType .nothing = "nothing" ∧ isType .object = "object" := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+/-- isNothingType is true of nothing, and of nothing else. -/
+theorem isNothingType_only_nothing (v : Value) : isNothingType v = true ↔ v = .nothing := by
+  cases v <;> simp [isNothingType, isType]
 theorem isType_one_of_eight (v : Value) :
     isType v ∈ ["number", "string", "boolean", "function", "pair", "list", "nothing", "object"] := by
   cases v <;> simp [isType]
@@ -296,10 +304,6 @@ theorem deepEq_extra_key (k : String) (v r : Json) : deepEq r (.field k v r) = f
     rw [← h] at this; omega
 
 /-! ### hash: any fingerprint taken from the value respects equals -/
-
-/-- Asking a hash twice for the same value gives the same answer. This cannot fail in Lean, where
-    every function is pure; `hash_respects_equals` is the guarantee with content. -/
-theorem hash_deterministic {H : Type} (h : Json → H) (a : Json) : h a = h a := rfl
 
 /-- Deep-equal values have equal hashes, for any hash that is a function of the value. Which values
     count as equal is decided by `deepEq` on this model's values. -/

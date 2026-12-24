@@ -87,6 +87,24 @@ theorem memo_keeps_cache_honest (f : α → β) (cache : List (α × β)) (h : H
     · rfl
     · exact h e he
 
+/-- After a call the answer is in the cache, so asking again does not compute again. -/
+theorem memo_remembers (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) :
+    lookup a (memoCall f cache a).2 = some (f a) := by
+  unfold memoCall
+  split
+  · rename_i b hl; rw [hl, lookup_honest f cache h a b hl]
+  · simp [lookup]
+
+/-- A call forgets nothing that was already in the cache. -/
+theorem memo_forgets_nothing (f : α → β) (cache : List (α × β)) (a k : α) (v : β)
+    (hk : lookup k cache = some v) : lookup k (memoCall f cache a).2 = some v := by
+  unfold memoCall
+  split
+  · exact hk
+  · rename_i hl
+    have hne : a ≠ k := fun e => by rw [e, hk] at hl; cases hl
+    simp [lookup, hne, hk]
+
 omit [DecidableEq α] in
 /-- Evicting entries (the spec's maxSize) keeps a cache honest. -/
 theorem evict_keeps_cache_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (n : Nat) :

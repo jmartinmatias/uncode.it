@@ -7,6 +7,7 @@ package keeper
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -572,13 +574,27 @@ func stateOf(file string) string {
 	return ""
 }
 
+// psState is the state letter `ps` gives a process, for a system without /proc (a Mac): "Z" for a
+// zombie, "" when it cannot be asked.
+func psState(pid int) string {
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	out, _ := exec.CommandContext(ctx, "/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	if s := strings.TrimSpace(string(out)); s != "" {
+		return s[:1]
+	}
+	return ""
+}
+
 // zombie says whether a process has ended but its parent has not collected it yet: it answers a
 // signal, but runs nothing and holds nothing. Until 29 Nov 2026 its lock counted as held by a live
-// writer, and every other writer waited for ever. Read from Linux /proc; elsewhere not known: false.
+// writer, and every other writer waited for ever. Read from /proc on Linux; on a system without it
+// `ps` is asked, unless ask is false (24 Dec 2026: there it was never known, so on a Mac the others
+// still waited for ever).
 // (6 Dec 2026: only the state of the first thread was read. A live process whose first thread has
 // ended shows Z there while its other threads run, so a live writer's lock was cleared. Now a
 // process is a zombie only when none of its threads is alive.)
-func zombie(pid int) bool {
+func zombie(pid int, ask bool) bool {
 	threads, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
 	seen := false
 	for _, t := range threads {
@@ -592,7 +608,11 @@ func zombie(pid int) bool {
 	if seen {
 		return true
 	}
-	return stateOf(fmt.Sprintf("/proc/%d/stat", pid)) == "Z"
+	state := stateOf(fmt.Sprintf("/proc/%d/stat", pid))
+	if _, err := os.Stat("/proc/self/stat"); state == "" && ask && err != nil {
+		state = psState(pid)
+	}
+	return state == "Z"
 }
 
 // LockOwner says who holds the lock of the log at path, or nil when there is no lock or it does not say.
@@ -648,7 +668,7 @@ func release(file, token string) {
 	}
 }
 
-func pidAlive(pid int) bool {
+func pidAlive(pid int, ask bool) bool {
 	p, err := os.FindProcess(pid)
 	if err == nil {
 		err = p.Signal(syscall.Signal(0))
@@ -656,7 +676,7 @@ func pidAlive(pid int) bool {
 	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
 	}
-	return !zombie(pid)
+	return !zombie(pid, ask)
 }
 
 func runningFile(path, id string) string {
@@ -719,7 +739,7 @@ func sweep(path string) {
 			if len(rest) != 3 || len(rest[1]) != 8 || rest[2] != mine || strings.Trim(rest[0], "0123456789") != "" {
 				continue
 			}
-			if pid, err := strconv.Atoi(rest[0]); err == nil && !pidAlive(pid) {
+			if pid, err := strconv.Atoi(rest[0]); err == nil && !pidAlive(pid, true) {
 				os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}
@@ -750,14 +770,17 @@ func seenOf(file string) *Owner {
 // in this pid namespace, nil when it is somewhere this process cannot look. An owner record with
 // no namespace (written by a keeper older than 6 Dec 2026, or on a system that has none) is judged
 // by host name and pid, as before.
-func ownerOf(file string) *Owner {
+func ownerOf(file string) *Owner { return ownerAsking(file, true) }
+
+// ownerAsking is ownerOf; ask: see zombie.
+func ownerAsking(file string, ask bool) *Owner {
 	owner := seenOf(file)
 	if owner == nil {
 		return nil
 	}
 	host, _ := os.Hostname()
 	if mine := namespace(); host == owner.Host && (owner.ns == "" || mine == "" || owner.ns == mine) {
-		alive := pidAlive(owner.Pid)
+		alive := pidAlive(owner.Pid, ask)
 		owner.Alive = &alive
 	}
 	return owner
@@ -841,10 +864,12 @@ func lockOf(path string, wait time.Duration) (string, string, error) {
 		if err != nil {
 			return "", "", fmt.Errorf("keeper: cannot take the lock for %s: %v", path, err)
 		}
-		if owner := ownerOf(lock); owner != nil && owner.Alive != nil && !*owner.Alive {
+		late := !clock().Before(deadline)
+		// starting `ps` at every try would slow a busy log: once, at the end
+		if owner := ownerAsking(lock, late); owner != nil && owner.Alive != nil && !*owner.Alive {
 			return "", "", &lockedError{fmt.Sprintf("keeper: %s is locked by another writer, process %d on this machine, which is no longer running; call ClearDeadLock or delete %s", path, owner.Pid, lock)}
 		}
-		if !clock().Before(deadline) {
+		if late {
 			return "", "", &lockedError{fmt.Sprintf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)}
 		}
 		sleep(50 * time.Millisecond)

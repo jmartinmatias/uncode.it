@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 928 definitions and 1509 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 928 definitions and 1521 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -75,7 +75,7 @@ Generated from the Lean files by `scripts/build_lean_index.py`. Do not edit belo
 
 ## Level −3: the mathematics under the bricks
 
-`import Uncode.LevelNeg3`, namespace `Uncode.LNeg3`. 5 definitions, 60 theorems.
+`import Uncode.LevelNeg3`, namespace `Uncode.LNeg3`. 5 definitions, 62 theorems.
 
 
 ### Boolean algebra, on level 0's not, and, or
@@ -130,6 +130,8 @@ Theorems:
 
 - `merge_contains_union`: Union: every element kept by p or q is in merge(filter p, filter q).
 - `filter_not_is_complement`: Complement: an element is kept by not(p) exactly when it is in A and not kept by p.
+- `reduce_first_to_last`: reduce works from the first element to the last.
+- `merge_first_then_second`: merge keeps the order: the first list, then the second.
 - Without a sentence (the name says it, or it is a helper step): `filter_and_is_intersection`, `filter_true_is_everything`, `filter_false_is_empty`, `filter_idempotent`, `map_cardinality`, `map_identity_on_sets`, `map_distributes_over_compose`, `reduce_empty`, `reduce_singleton`, `merge_total`, `merge_empty_right`, `merge_empty_left`
 
 ### Relations: what equals and compare must be
@@ -268,7 +270,7 @@ Theorems:
 
 ## Level 0: the 20 smallest bricks
 
-`import Uncode.Level0`, namespace `Uncode.L0`. 68 definitions, 133 theorems.
+`import Uncode.Level0`, namespace `Uncode.L0`. 68 definitions, 134 theorems.
 
 
 ### identity
@@ -437,6 +439,8 @@ Definitions:
 
 Theorems:
 
+- `isType_names`: Each kind of value gets its own name, as the spec lists them.
+- `isNothingType_only_nothing`: isNothingType is true of nothing, and of nothing else.
 - Without a sentence (the name says it, or it is a helper step): `isNumber_matches_isType`, `isType_nothing`, `isType_pair`, `isType_one_of_eight`
 
 ### equals and compare, on numbers that include NaN
@@ -463,7 +467,6 @@ Theorems:
 - `deepEq_iff_eq`: deepEquals is exactly "the same data": nothing more is equal, nothing less.
 - `deepEq_agrees_with_equals`: On single values deepEquals is equals: the two must never disagree.
 - `deepEq_extra_key`: A value with one more key in front is not deep-equal to the value without it.
-- `hash_deterministic`: Asking a hash twice for the same value gives the same answer.
 - `hash_respects_equals`: Deep-equal values have equal hashes, for any hash that is a function of the value.
 - `cmpInt_consistent`: On ordinary numbers, ordering is consistent: a is below b exactly when b is above a.
 - `spec_compare_inconsistent_with_nan`: THE GAP: read literally, the spec breaks its own consistency rule once NaN is in play.
@@ -543,7 +546,7 @@ Theorems:
 
 ## Level 1: 22 of 23 bricks
 
-`import Uncode.Level1`, namespace `Uncode.L1`. 76 definitions, 228 theorems.
+`import Uncode.Level1`, namespace `Uncode.L1`. 76 definitions, 230 theorems.
 
 
 ### tap: the side effect is recorded beside the value, the value passes through
@@ -572,6 +575,8 @@ Theorems:
 
 - `memo_answer_is_f`: The memoized answer is always `f a`, whatever is in an honest cache.
 - `memo_keeps_cache_honest`: After a call the cache is still honest, so the next call is right too.
+- `memo_remembers`: After a call the answer is in the cache, so asking again does not compute again.
+- `memo_forgets_nothing`: A call forgets nothing that was already in the cache.
 - `evict_keeps_cache_honest`: Evicting entries (the spec's maxSize) keeps a cache honest.
 - Without a sentence (the name says it, or it is a helper step): `lookup_honest`
 
@@ -996,7 +1001,7 @@ Theorems:
 
 ## Level 2: all 16 bricks
 
-`import Uncode.Level2`, namespace `Iter`. 104 definitions, 253 theorems.
+`import Uncode.Level2`, namespace `Iter`. 104 definitions, 254 theorems.
 
 
 ### record
@@ -1013,6 +1018,7 @@ Theorems:
 
 - `record_add_appends`: An accepted entry goes on as the newest (the head of the list, which keeps the newest first) and nothing before it changes.
 - `record_add_keeps_good`: Adding to a good log gives a good log: the step by which every log made only with `add`, from a good start, stays good.
+- `record_add_accepts`: A good record dated no earlier than the newest one always gets in, equal times included.
 - `record_add_refuses`: Something that is not a good record never gets in.
 - `record_add_refuses_the_past`: An entry dated before the newest one never gets in.
 - `record_newest_is_latest`: In an ordered log the newest entry carries the latest time of all.
@@ -1502,7 +1508,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 119 definitions, 148 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 119 definitions, 154 theorems.
 
 
 ### gate
@@ -1531,14 +1537,20 @@ Theorems:
 - `gate_start_needs_approval`: And for one that has only begun: nothing touches the outside world before the approvals are in.
 - `gate_two_approvers`: With "two approvers": when a request is done, there are two different people other than the requester who are permitted to approve.
 - `gate_no_self_approval`: Nobody approves their own request.
+- `gate_deny_requester_refused`: Nobody denies their own request.
+- `gate_no_unpermitted_approval`: Someone who is not permitted cannot approve.
+- `gate_no_unpermitted_denial`: Someone who is not permitted cannot deny.
+- `gate_only_requester_starts`: Only the requester can start the action.
 - `gate_no_double_approval`: The same person cannot approve twice.
 - `gate_waiting_cannot_run`: A waiting request cannot be marked done.
 - `gate_final`: Denied, done and failed are final: nothing is accepted after them.
 - `gate_past_stays`: Once an action has started, every later event leaves it started, done or failed, and none of them is another start.
 - `gate_starts_at_most_once`: Whatever events arrive, in whatever order, an accepted history holds at most one start: the gate never lets the same action touch the outside world twice.
 - `gate_free_rule_runs`: A rule that needs no approval: the requester can run it at once.
+- `gate_two_approvals_allow`: The gate is not a wall: two different permitted approvers, neither of them the requester, open a request that needs two approvals.
 - `gate_open_needs_check`: Whatever events arrive, in whatever order: under a rule that wants a check, a request that is allowed, started, done or failed has a passing check behind it, made by someone other than the requester who was permitted to check.
 - `gate_no_self_check`: Nobody checks their own request.
+- `gate_passing_check_opens`: A rule that wants only a check: one passing check, by a permitted person other than the requester, opens the request.
 - `gate_no_approval_unchecked`: Under a rule that wants a check, no approval counts before a check has passed.
 - Without a sentence (the name says it, or it is a helper step): `gate_open_backed`, `gate_step_keeps_backed`, `gate_run_keeps_backed`, `gate_no_restart`, `gate_open_checked`, `gate_step_keeps_checked`, `gate_run_keeps_checked`
 

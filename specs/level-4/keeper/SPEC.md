@@ -869,7 +869,10 @@ out, nothing left beside it. In the test suite a short run: 6 writers, 6 waves.
 It found a fault on the first long run: **a writer killed but not yet collected by its parent (a
 zombie) counted as alive**, so its lock was never cleared and every other writer waited for ever.
 All three keepers now read the process's state where Linux gives it (`/proc/<pid>/stat`): a
-zombie runs nothing and holds nothing. On a system without `/proc` the old answer stands.
+zombie runs nothing and holds nothing. On a system without `/proc` (a Mac) they ask `ps`, since
+24 Dec 2026; before, the old answer stood there and the other writers still waited for ever. A
+waiting writer asks `ps` once, at the end of its wait, so there such a lock is reported after the
+wait and not at once.
 A second, rarer gap, found when the release bot example failed once in about ten runs on a lock
 that said nobody: the lock was created empty and its owner written after, so a writer killed in
 between left a lock no program could clear; and the clearer's own file had no owner either. Both
