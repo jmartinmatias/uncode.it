@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-163 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 67 faults fixed, 47 behaviours chosen where the spec was silent,
-33 parts added, 16 spec statements corrected.
+167 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 70 faults fixed, 47 behaviours chosen where the spec was silent,
+33 parts added, 17 spec statements corrected.
 
 ### Not in this release
 
@@ -36,6 +36,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 ### Level 0
 
+**clone**
+- fixed (Go): A struct's private fields came out as zero unless the struct was reached through a pointer or a slice: [696]
+- fixed (Go): A slice that holds itself (`s[0] = s`) crashed the program with a stack overflow: pointers and maps already copied were remembered, slices were not. [697]
+- fixed (Go): A struct with a pointer to its own first field made `Clone` panic: what was already copied was remembered by address alone, and a struct has the address of its first field. [698]
+
 **hash**
 - added (scripts): No comparison with the Lean definition carried a deeply nested value for hash, so a planted fault (Python's limit off by one) passed every check. [659]
 - fixed (Python): Python's canonical form recursed, so a caller already some 580 frames deep got a bare RecursionError where a caller at the top got the answer or the too-deep TypeError. [667]
@@ -47,6 +52,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **is-type, list**
 - added (lunna): lunna's is-type had no `is_nothing_type`, and its list offered no map, filter, fold or length under the brick's names. [674]
+
+### Level 0 to 5
+
+**keeper, toolbox, gate, agent, cli-tool, hash, record, signature**
+- spec corrected (spec): Statements that were wrong: the keeper SPEC and `verify/README.md` said "Python only" of what all three keepers and checkers have done since 7 Dec 2026; the gate SPEC said signed requests are not compared with the model, one paragraph after describing that ... [699]
 
 ### Level 0
 

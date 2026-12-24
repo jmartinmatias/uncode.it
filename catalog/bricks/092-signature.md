@@ -46,7 +46,7 @@ Compared between Python, TypeScript, Go, Rust and lunna on random cases, not wit
 
 ## Faults found
 
-2 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 459, 693.
+3 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 459, 693, 699.
 
 ## Limits and open points
 
