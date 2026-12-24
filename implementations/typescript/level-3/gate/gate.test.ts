@@ -436,6 +436,24 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     const forged = append([], entry);
     return is(audit(other, forged), -1, '') && head(forged) !== head(log);
   });
+  // across a roll-over an open request keeps its stamp, and the new file alone is refused under a changed rule
+  const carryOf = (state: unknown) => append([], make('keeper', 'carry', 'carry', T0, { kind: 'carry', ...(state as object) }));
+  const waiting = request(R, request(R, [], BOT, 'pay', 'money', T0, { n: 1 }), BOT, 'look', 'free', T0);
+  test('stamp: a carried request keeps the stamp of its rule, and one under a rule without the flag has none', () => {
+    const open = carryState(R, waiting).open as unknown as Array<Record<string, unknown>>;
+    const next = carryOf(carryState(R, waiting));
+    return open[0].stamp === ruleStamp(MONEY) && !('stamp' in open[1]) && is(audit(R, next), -1, '')
+      && JSON.stringify(carryState(R, next).open) === JSON.stringify(open) && requests(R, next)[0].stamp === ruleStamp(MONEY);
+  });
+  test('stamp: the new file alone is refused under a changed rule, and without the stamp', () => {
+    const state = copy(carryState(R, waiting)) as unknown as { open: Array<Record<string, unknown>> };
+    const other: Rules = { ...R, money: { ...MONEY, approvers: [ANA, 'person:eve'] } };
+    const bare = copy(state); delete bare.open[0].stamp;
+    const none = copy(state); none.open[0].stamp = null;
+    const extra = copy(state); extra.open[1].stamp = ruleStamp(MONEY);
+    return is(audit(other, carryOf(state)), 0, 'rule does not match its stamp') && is(audit(R, carryOf(bare)), 0, 'no rule stamp')
+      && is(audit(R, carryOf(none)), 0, 'carry record is not well formed') && is(audit(R, carryOf(extra)), 0, 'rule does not match its stamp');
+  });
 }
 
 console.log(`\n${passed}/${passed + failed} tests passed`);

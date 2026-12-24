@@ -299,7 +299,7 @@ pub fn carried(log: &[Link]) -> Option<&BTreeMap<String, Value>> {
 /// something a request that is open cannot hold.
 fn open_row(row: &Value) -> Option<(&str, Req)> {
     let Value::Object(m) = row else { return None };
-    if m.len() != 9 || !m.contains_key("data") {
+    if m.len() != 9 + usize::from(m.contains_key("stamp")) || !m.contains_key("data") {
         return None;
     }
     let id = as_id(m.get("id")?)?;
@@ -375,6 +375,11 @@ fn machines_ok(machines: Option<&Value>, top: f64) -> bool {
     })
 }
 
+/// The stamp a carried row holds, when it holds one.
+fn row_stamp(row: &Value) -> Option<&Value> {
+    if let Value::Object(m) = row { m.get("stamp") } else { None }
+}
+
 /// Take the state from a carry record. Returns the reason it is refused, or "".
 /// `open` holds every request that is waiting, allowed or started, in full, oldest first.
 /// `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
@@ -382,7 +387,7 @@ fn machines_ok(machines: Option<&Value>, top: f64) -> bool {
 /// `keys` and `machines` (the second form) must have their shape; the gate reads nothing from
 /// them. A carry record with neither is the first form and is refused by that name, before
 /// anything else is asked of it, as the Python keeper does when it reads the file.
-fn seed(state: &mut State, r: &Record) -> &'static str {
+fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
     let Value::Object(d) = &r.detail else { return BAD_CARRY };
     if !d.contains_key("keys") && !d.contains_key("machines") {
         return FIRST_FORM;
@@ -399,6 +404,16 @@ fn seed(state: &mut State, r: &Record) -> &'static str {
         let Some((id, q)) = open_row(row) else { return BAD_CARRY };
         if state.contains_key(id) {
             return BAD_CARRY;
+        }
+        // An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+        // held to it as on the day it was asked: the carried request is judged by the same rule.
+        let judged = rules.get(&q.rule);
+        match row_stamp(row) {
+            Some(Value::Nothing) => return BAD_CARRY,
+            Some(Value::Str(s)) if judged.is_some_and(|rule| *s == rule_stamp(rule)) => {}
+            Some(_) => return "rule does not match its stamp",
+            None if judged.is_some_and(|rule| rule.stamped) => return "no rule stamp",
+            None => {}
         }
         state.insert(id.to_string(), q);
     }
@@ -469,7 +484,7 @@ fn replay(rules: &Rules, log: &[Link]) -> (State, usize, &'static str) {
     for (at, link) in log.iter().enumerate() {
         let Some(r) = Record::from_value(&link.entry) else { return (state, at, "not a record") };
         if at == 0 && carried(log).is_some() {
-            let reason = seed(&mut state, &r);
+            let reason = seed(&mut state, &r, rules);
             if !reason.is_empty() {
                 return (state, 0, reason);
             }
@@ -649,13 +664,15 @@ pub struct RequestInfo {
     pub approvals: Vec<String>,
     /// None when no check was recorded, else whether the last one passed.
     pub checked: Option<bool>,
+    /// The stamp of the rule the request was asked under, when it carries one.
+    pub stamp: Option<String>,
 }
 
 impl RequestInfo {
     /// The request as plain data.
     pub fn value(&self) -> Value {
         let s = |x: &str| Value::Str(x.to_string());
-        Value::Object(BTreeMap::from([
+        let mut out = BTreeMap::from([
             ("id".to_string(), s(&self.id)),
             ("who".to_string(), s(&self.who)),
             ("what".to_string(), s(&self.what)),
@@ -665,7 +682,11 @@ impl RequestInfo {
             ("status".to_string(), s(self.status.name())),
             ("approvals".to_string(), Value::List(self.approvals.iter().map(|a| s(a)).collect())),
             ("checked".to_string(), self.checked.map(Value::Bool).unwrap_or(Value::Nothing)),
-        ]))
+        ]);
+        if let Some(stamp) = &self.stamp {
+            out.insert("stamp".to_string(), s(stamp));
+        }
+        Value::Object(out)
     }
 }
 
@@ -681,7 +702,8 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
             let s = |key: &str| text(m.get(key)).unwrap_or_default().to_string();
             let Some(q) = state.get(&s("id")) else { continue };
             out.push(RequestInfo { id: s("id"), who: s("who"), what: s("what"), rule: s("rule"), when: s("when"),
-                data: m.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked });
+                data: m.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked,
+                stamp: text(m.get("stamp")).map(str::to_string) });
         }
     }
     for link in log {
@@ -692,7 +714,8 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
         }
         if let Some(q) = state.get(&link.seal) {
             out.push(RequestInfo { id: link.seal.clone(), who: r.who.clone(), what: r.what.clone(), rule: r.rule.clone(), when: r.when.clone(),
-                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked });
+                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked,
+                stamp: text(d.get("stamp")).map(str::to_string) });
         }
     }
     Ok(out)
@@ -1589,5 +1612,40 @@ mod tests {
         d.insert("stamp".to_string(), Value::Str(rule_stamp(&other)));
         let restamped = record::add(&[], &record::make(ASKER, "pay", "money", D0, Value::Object(d)).unwrap()).unwrap();
         assert_eq!(audit(&changed, &restamped), found(0, "bad signature"));
+    }
+
+    /// The carry record after a stamped request and a free one, its open rows changed by `change`.
+    fn stamped_carry(change: &dyn Fn(&mut Vec<Value>)) -> Vec<Link> {
+        let r = stamp_rules(money());
+        let log = request(&r, &[], ASKER, "pay", "money", D0, n(1.0)).unwrap();
+        let log = request(&r, &log, ASKER, "look", "free", D0, Value::Nothing).unwrap();
+        let next = carry_after(&r, &log, D1);
+        let Value::Object(mut d) = first_detail(&next) else { panic!("a detail") };
+        if let Some(Value::List(open)) = d.get_mut("open") {
+            change(open);
+        }
+        record::add(&[], &record::make("keeper", "carry", "carry", D1, Value::Object(d)).unwrap()).unwrap()
+    }
+    fn set(row: &mut Value, stamp: Option<Value>) {
+        let Value::Object(m) = row else { panic!("a row") };
+        match stamp {
+            Some(stamp) => m.insert("stamp".to_string(), stamp),
+            None => m.remove("stamp"),
+        };
+    }
+
+    #[test]
+    fn a_carried_request_keeps_the_stamp_of_its_rule() {
+        let r = stamp_rules(money());
+        let next = stamped_carry(&|_| {});
+        let rows = requests(&r, &next).unwrap();
+        assert!(audit(&r, &next).ok && rows[0].stamp == Some(rule_stamp(&money())) && rows[1].stamp.is_none());
+        // the new file alone is refused under a changed rule
+        let other = stamp_rules(Rule { approvers: vec![ANA.into(), "person:eve".into()], ..money() });
+        assert_eq!(audit(&other, &next), found(0, "rule does not match its stamp"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], None))), found(0, "no rule stamp"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Nothing)))), found(0, "carry record is not well formed"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Number(7.0))))), found(0, "rule does not match its stamp"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[1], Some(Value::Str(rule_stamp(&money())))))), found(0, "rule does not match its stamp"));
     }
 }

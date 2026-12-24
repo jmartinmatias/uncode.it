@@ -244,7 +244,7 @@ not run backwards across files. Its detail:
   "file": 2,                      the number of the file before this one: <log>.2
   "from": "<64 hex>",             the last stamp of that file: the link
   "records": 2000,                how many records the files before this one hold, carry records included
-  "open": [ { id, who, what, rule, when, data, status, approvals, checked }, ... ],
+  "open": [ { id, who, what, rule, when, data, status, approvals, checked, stamp? }, ... ],
   "finished": { "<rule>": { "done": [ids], "failed": [ids], "denied": [ids] } },
   "slips": [ids],
   "keys": { "<who>": { "<key>": [ ["<id>", 1], ["<id>", 2] ] } },

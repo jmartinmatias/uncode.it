@@ -197,16 +197,23 @@ export function carried(log: Chain): Carried | null {
  *  `open` holds every request that is waiting, allowed or started, in full, oldest first.
  *  `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
  *  finished request the gate reads only its rule and that it is finished. */
-function seed(state: State, r: DecisionRecord): string {
+function seed(state: State, r: DecisionRecord, rules: Rules): string {
   const d = r.detail as { open?: unknown; finished?: unknown };
   const rows = d.open, ended = d.finished;
   if (r.who !== 'keeper' || r.what !== 'carry' || r.rule !== 'carry' || !Array.isArray(rows) || !isObject(ended)) return BAD_CARRY;
   for (const row of rows) {
-    if (!isObject(row) || Object.keys(row).sort().join() !== ROW || !isId(row.id) || state.has(row.id)) return BAD_CARRY;
+    if (!isObject(row) || Object.keys(row).filter((k) => k !== 'stamp').sort().join() !== ROW || !isId(row.id) || state.has(row.id)) return BAD_CARRY;
     if (!isName(row.who) || !isName(row.what) || !isName(row.rule) || !isWhen(row.when)) return BAD_CARRY;
     const names = row.approvals;
     if (typeof row.status !== 'string' || !OPEN.includes(row.status) || !Array.isArray(names) || !names.every(isName)
       || new Set(names).size !== names.length || !(row.checked === null || typeof row.checked === 'boolean')) return BAD_CARRY;
+    // An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+    // held to it as on the day it was asked: the carried request is judged by the same rule.
+    const rule = has(rules, row.rule) && wellFormed(rules[row.rule]) ? rules[row.rule] : null;
+    if (Object.prototype.hasOwnProperty.call(row, 'stamp')) {
+      if (row.stamp === null || row.stamp === undefined) return BAD_CARRY;
+      if (rule === null || row.stamp !== ruleStamp(rule)) return 'rule does not match its stamp';
+    } else if (rule !== null && rule.stamped === true) return 'no rule stamp';
     state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked });
   }
   for (const [rule, by] of Object.entries(ended)) {
@@ -250,7 +257,7 @@ function replay(rules: Rules, log: Chain): { state: State; at: number; reason: s
   const state: State = new Map();
   for (let at = 0; at < log.length; at++) {
     if (at === 0 && carried(log) !== null) {
-      const refused = seed(state, log[0].entry as DecisionRecord);
+      const refused = seed(state, log[0].entry as DecisionRecord, rules);
       if (refused) return { state, at: 0, reason: refused };
       continue;
     }
@@ -334,24 +341,27 @@ export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(
 /** Who has approved the request so far, in order. */
 export const approvals = (rules: Rules, log: Chain, id: string): string[] => [...(stateOf(rules, log).get(id)?.approved ?? [])];
 
-export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[]; checked: boolean | null }
+export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[]; checked: boolean | null; stamp?: unknown }
 
 /** Every request in the log, oldest first, with where it stands and who has approved it.
  *  A log that starts with a carry record gives the open requests it carries first; the requests
- *  that finished in older files are not in it (the keeper's `requests` reads those files). */
+ *  that finished in older files are not in it (the keeper's `requests` reads those files).
+ *  A request that carries the stamp of its rule has it here too, as `stamp`. */
 export function requests(rules: Rules, log: Chain): RequestInfo[] {
   const state = stateOf(rules, log);
   const out: RequestInfo[] = [];
   for (const row of carried(log)?.open ?? []) {
     const q = state.get(row.id)!;
-    out.push({ id: row.id, who: row.who, what: row.what, rule: row.rule, when: row.when, data: row.data, status: q.status, approvals: [...q.approved], checked: q.checked });
+    out.push({ id: row.id, who: row.who, what: row.what, rule: row.rule, when: row.when, data: row.data, status: q.status, approvals: [...q.approved], checked: q.checked,
+      ...(Object.prototype.hasOwnProperty.call(row, 'stamp') ? { stamp: row.stamp } : {}) });
   }
   for (const link of log) {
     const e = link.entry as DecisionRecord;
     const d = e.detail as { kind?: unknown; data?: unknown; stamp?: unknown } | null;
     if (typeof d === 'object' && d !== null && d.kind === 'request') {
       const q = state.get(link.seal)!;
-      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, status: q.status, approvals: [...q.approved], checked: q.checked });
+      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, status: q.status, approvals: [...q.approved], checked: q.checked,
+        ...(d.stamp !== undefined && d.stamp !== null ? { stamp: d.stamp } : {}) });
     }
   }
   return out;

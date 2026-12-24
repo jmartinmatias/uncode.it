@@ -71,3 +71,52 @@ def test_stamped_requests_live_through_a_new_file(tmp_path):
     other = copy.deepcopy(RULES)
     other["money"]["needs"] = 2
     assert not k.audit(p, other)["ok"]
+
+
+# ---- across a roll-over: an open request keeps its stamp (24 Dec 2026) ----
+def rolled(tmp_path):
+    """A log of limit 4 with one waiting request under `money` carried into its second file."""
+    p = str(tmp_path / "rolled.json")
+    k.init(p, limit=4)
+    rid = k.request(p, RULES, BOT, "pay", "money", {"n": 1}, secret=SA)
+    for i in range(4):
+        k.request(p, RULES, BOT, "look %d" % i, "free")
+    row = next(row for row in k.gate.carried(k.load(p, rolled=True))["open"] if row["id"] == rid)
+    return p, rid, row
+
+
+def test_a_carried_request_keeps_the_stamp_of_its_rule(tmp_path):
+    p, rid, row = rolled(tmp_path)
+    assert row["stamp"] == g.rule_stamp(RULES["money"])
+    assert all("stamp" not in r for r in k.gate.carried(k.load(p, rolled=True))["open"] if r["rule"] == "free")
+    assert k.audit(p, RULES)["ok"]
+    k.answer(p, RULES, "approve", rid, ANA, secret=SB)
+    k.act(p, RULES, rid, lambda q: "paid")
+    assert k.find(p, RULES, rid)["status"] == "done" and k.audit(p, RULES)["ok"]
+
+
+def test_the_newest_file_alone_is_refused_under_a_changed_rule(tmp_path):
+    p, rid, _ = rolled(tmp_path)
+    changed = copy.deepcopy(RULES)
+    changed["money"]["approvers"].append("person:eve")
+    newest = k.load(p, rolled=True)
+    assert g.audit(RULES, newest)["ok"]
+    assert g.audit(changed, newest) == {"ok": False, "at": 0, "reason": "rule does not match its stamp"}
+    with pytest.raises(k.KeeperError, match="does not check out"):
+        k.answer(p, changed, "approve", rid, "person:eve", secret=SA)
+
+
+def test_a_carried_request_without_its_stamp_is_refused(tmp_path):
+    p, rid, row = rolled(tmp_path)
+    newest = [copy.deepcopy(link) for link in k.load(p, rolled=True)]
+    carry = newest[0]["entry"]
+    for r in carry["detail"]["open"]:
+        r.pop("stamp", None)
+    resealed = g._record.add((), carry)
+    assert g.audit(RULES, resealed) == {"ok": False, "at": 0, "reason": "no rule stamp"}
+    for bad in (None, 7):
+        for r in carry["detail"]["open"]:
+            if r["id"] == rid:
+                r["stamp"] = bad
+        out = g.audit(RULES, g._record.add((), carry))
+        assert not out["ok"] and out["at"] == 0

@@ -244,7 +244,7 @@ def carried(log) -> Optional[dict]:
     return detail if isinstance(detail, dict) and detail.get("kind") == "carry" else None
 
 
-def _seed(state: dict, r: dict) -> str:
+def _seed(state: dict, r: dict, rules: Rules) -> str:
     """Take the state from a carry record. Returns the reason it is refused, or "".
     `open` holds every request that is waiting, allowed or started, in full, oldest first.
     `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
@@ -254,7 +254,7 @@ def _seed(state: dict, r: dict) -> str:
     if (r["who"], r["what"], r["rule"]) != ("keeper", "carry", "carry") or not isinstance(rows, list) or not isinstance(ended, dict):
         return _BAD_CARRY
     for row in rows:
-        if not isinstance(row, dict) or tuple(sorted(row)) != _ROW or not _is_id(row["id"]) or row["id"] in state:
+        if not isinstance(row, dict) or tuple(sorted(k for k in row if k != "stamp")) != _ROW or not _is_id(row["id"]) or row["id"] in state:
             return _BAD_CARRY
         if not all(isinstance(row[key], str) and row[key] for key in ("who", "what", "rule")) or not _record.is_when(row["when"]):
             return _BAD_CARRY
@@ -262,6 +262,16 @@ def _seed(state: dict, r: dict) -> str:
         if row["status"] not in _OPEN or not isinstance(names, list) or not all(isinstance(a, str) and a for a in names) \
                 or len(set(names)) != len(names) or not (row["checked"] is None or isinstance(row["checked"], bool)):
             return _BAD_CARRY
+        # An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+        # held to it as on the day it was asked: the carried request is judged by the same rule.
+        rule = rules.get(row["rule"])
+        if "stamp" in row:
+            if row["stamp"] is None:
+                return _BAD_CARRY
+            if not _well_formed(rule) or row["stamp"] != rule_stamp(rule):
+                return "rule does not match its stamp"
+        elif _well_formed(rule) and rule.get("stamped") is True:
+            return "no rule stamp"
         state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"]]
     for rule, by in ended.items():
         if not rule or not isinstance(by, dict) or not by:
@@ -297,7 +307,7 @@ def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
     state: dict = {}
     for at, link in enumerate(log):
         if at == 0 and carried(log) is not None:
-            reason = _seed(state, link["entry"])
+            reason = _seed(state, link["entry"], rules)
             if reason:
                 return state, 0, reason
             continue
@@ -428,7 +438,8 @@ def approvals(rules: Rules, log, request_id: str) -> list:
 def requests(rules: Rules, log) -> list:
     """Every request in the log, oldest first, with where it stands and who has approved it.
     A log that starts with a carry record gives the open requests it carries first; the requests
-    that finished in older files are not in it (the keeper's `requests` reads those files)."""
+    that finished in older files are not in it (the keeper's `requests` reads those files).
+    A request that carries the stamp of its rule has it here too, as `stamp`."""
     state = _state(rules, log)
     out = []
     before = carried(log)
@@ -436,10 +447,14 @@ def requests(rules: Rules, log) -> list:
         q = state[row["id"]]
         out.append({"id": row["id"], "who": row["who"], "what": row["what"], "rule": row["rule"], "when": row["when"],
                     "data": row["data"], "status": q[2], "approvals": list(q[3]), "checked": q[4]})
+        if "stamp" in row:
+            out[-1]["stamp"] = row["stamp"]
     for link in log:
         e = link["entry"]
         if isinstance(e["detail"], dict) and e["detail"].get("kind") == "request":
             q = state[link["seal"]]
             out.append({"id": link["seal"], "who": e["who"], "what": e["what"], "rule": e["rule"], "when": e["when"],
                         "data": e["detail"].get("data"), "status": q[2], "approvals": list(q[3]), "checked": q[4]})
+            if e["detail"].get("stamp") is not None:
+                out[-1]["stamp"] = e["detail"]["stamp"]
     return out

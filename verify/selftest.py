@@ -299,9 +299,16 @@ def rolled_cases():
     keeper = brick(4, "keeper")
     rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
 
-    def make(tmp):
+    held = {"approval": True, "approvers": ["person:ana"], "stamped": True}
+
+    def make(tmp, stamped=False):
         log = os.path.join(tmp, "log.json")
         keeper.init(log, limit=4)
+        if stamped:  # a waiting request under a stamped rule, carried from file to file with its stamp
+            rules["held"] = held
+            keeper.request(log, rules, "agent:a", "hold 5", "held", {"amount": 5}, at="2026-12-07T10:00:00Z")
+        else:
+            rules.pop("held", None)
         keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
         # three finished requests, each in a file of its own: tool calls asked with a key (1 and 3) and
         # a step of a machine (2). The newest file holds the carry record, which names the three, and
@@ -379,13 +386,27 @@ def rolled_cases():
         ("the steps of a machine written 1e0, which seals as 1", respelled(r'"steps": 1\b', '"steps": 1e0'), False, "does not hold a log"),
         ("the file of a machine written 2.0, which seals as 2", respelled(r'("last": "[0-9a-f]{64}",\s+"file": 2)\b', r'\1.0'), False, "does not hold a log"),
     ]
+    # a carried request keeps the stamp of its rule (24 Dec 2026)
+    def held_row(d):
+        return next(row for row in d["open"] if row["rule"] == "held")
+
+    def rules_changed(log):
+        with open(os.path.join(os.path.dirname(log), "rules.json"), "w") as fh:
+            json.dump(dict(rules, held=dict(held, approvers=["person:ana", "person:eve"])), fh)
+
+    stamped_cases = [
+        ("a log in several files with a stamped request carried is accepted", lambda log: None, True),
+        ("the same log against rules with an approver added to the stamped rule", rules_changed, False, "rule does not match its stamp"),
+        ("the stamp of a carried request removed, seals recomputed", lambda log: forged(log, lambda d: held_row(d).pop("stamp")), False),
+        ("the stamp of a carried request altered, seals recomputed", lambda log: forged(log, lambda d: held_row(d).update(stamp="0" * 64)), False),
+    ]
     for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items():
         if not there():
             print(f"skip several files, {lang}: it cannot run here")
             continue
-        for name, change, expect_ok, *why in cases:
+        for name, change, expect_ok, *why in cases + stamped_cases:
             with tempfile.TemporaryDirectory() as tmp:
-                log = make(tmp)
+                log = make(tmp, stamped=(name, change, expect_ok, *why) in stamped_cases)
                 change(log)
                 got = []
                 for one in ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], cmd):

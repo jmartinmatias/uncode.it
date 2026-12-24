@@ -158,3 +158,60 @@ func TestWithAskersTheAskerSignsTheStampToo(t *testing.T) {
 		t.Fatalf("the log restamped for the changed rule: %v", got)
 	}
 }
+
+// Across a roll-over an open request keeps its stamp, and the new file alone is refused under a
+// changed rule (24 Dec 2026).
+func carriedLog(t *testing.T, rules Rules, change func(open []any)) []chain.Link {
+	t.Helper()
+	log := must(t)(Request(stampRules(), nil, asker, "pay", "money", s0, one))
+	log = must(t)(Request(stampRules(), log, asker, "look", "free", s0, nil))
+	state, err := CarryState(stampRules(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state["kind"] = "carry"
+	if change != nil {
+		change(state["open"].([]any))
+	}
+	return slip(t, nil, "keeper", "carry", "carry", s1, state)
+}
+
+func TestACarriedRequestKeepsTheStampOfItsRule(t *testing.T) {
+	next := carriedLog(t, stampRules(), func(open []any) {
+		if got := open[0].(map[string]any)["stamp"]; got != RuleStamp(money()) {
+			t.Errorf("carried stamp %v", got)
+		}
+		if _, has := open[1].(map[string]any)["stamp"]; has {
+			t.Error("a request under a rule without the flag carries a stamp")
+		}
+	})
+	if c := Audit(stampRules(), next); c != clean {
+		t.Fatalf("audit %+v", c)
+	}
+	rows, err := Requests(stampRules(), next)
+	if err != nil || rows[0].Stamp != RuleStamp(money()) || rows[1].Stamp != "" {
+		t.Errorf("requests %+v %v", rows, err)
+	}
+}
+
+func TestTheNewFileAloneIsRefusedUnderAChangedRule(t *testing.T) {
+	other := stampRules()
+	other["money"] = Rule{Approval: true, Approvers: []string{ana, "person:eve"}, Stamped: true}
+	row := func(open []any, i int) map[string]any { return open[i].(map[string]any) }
+	cases := []struct {
+		rules  Rules
+		change func(open []any)
+		reason string
+	}{
+		{other, nil, "rule does not match its stamp"},
+		{stampRules(), func(open []any) { delete(row(open, 0), "stamp") }, "no rule stamp"},
+		{stampRules(), func(open []any) { row(open, 0)["stamp"] = nil }, "carry record is not well formed"},
+		{stampRules(), func(open []any) { row(open, 0)["stamp"] = 7.0 }, "rule does not match its stamp"},
+		{stampRules(), func(open []any) { row(open, 1)["stamp"] = RuleStamp(money()) }, "rule does not match its stamp"},
+	}
+	for _, c := range cases {
+		if got := Audit(c.rules, carriedLog(t, c.rules, c.change)); got.Ok || got.At != 0 || got.Reason != c.reason {
+			t.Errorf("want %q, got %+v", c.reason, got)
+		}
+	}
+}

@@ -16,7 +16,7 @@ done(rules, log, id, when, result?)                → log    (the requester car
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
-requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked }
+requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp? }
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
@@ -159,6 +159,15 @@ rule:
 - **With `askers`, the asker signs the stamp too.** The signed message is the one of "Signed
   requests" with the stamp added at its end. Whoever holds the log then cannot move a request to
   a changed rule by writing the new stamp in: the signature no longer checks out.
+- **An open request keeps its stamp across a roll-over.** `requests` gives the stamp of a
+  request that carries one, as `stamp`, so the carry record a new file starts with holds it in
+  the row of each open request. The gate reads that record as it reads a request: a row whose
+  stamp is not the stamp of the rule it is judged by is refused ("rule does not match its
+  stamp"), and so is a row without a stamp under a stamped rule ("no rule stamp"). So the newest
+  file alone is refused under a changed rule, without reading the files before it. A request that
+  finished in an older file is carried by its id only and is not judged again. (The first build,
+  earlier the same day, carried no stamp; a log rolled over by it under a stamped rule is refused
+  with "no rule stamp".)
 - **A stamped rule is read strictly.** `stamped` that is not true or false, `approvers` or
   `checkers` that are not lists of texts, or `keys` that is not a table of texts: "rule is not
   well formed".
@@ -180,11 +189,6 @@ What this leaves open, on purpose:
 - **Without `askers`, the stamp is as good as the head.** Whoever holds the log can write another
   stamp into an unsigned request and seal the log again; only a head kept elsewhere tells
   (`verify/selftest.py` shows it). With `askers` the asker's signature covers the stamp.
-- **A request carried into a new file is not checked against its stamp again.** When a log is
-  rolled over, the carry record lists the open requests without their stamps. A checker handed
-  the new file and a changed rule judges those requests by the changed rule and does not object.
-  Checking the old file too shows the change. Closing this needs the stamp in the carry record,
-  which changes its format; it belongs with the second part of step 7.
 - **The stamp covers the rule the request names, not the whole table.** That is what decides the
   request. It says nothing about rules the request does not name.
 - **The proofs assume a stamp that never gives two rules the same value.** No real hash is like
@@ -207,7 +211,7 @@ because the gate alone replays a log and so the gate alone can start from a stat
   `{ kind: "carry", open, finished, ... }`. The keeper adds fields of its own, which the gate does
   not read.
 - `open` is a list of the requests that are waiting, allowed or started, oldest first, each
-  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`.
+  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`, with `stamp` when the request carries one.
 - `finished` holds every other request by its id alone: `{ <rule>: { "done" | "failed" | "denied":
   [ids in text order] } }`, with no empty list and no empty rule. Of a finished request the gate
   reads only its rule and that it is finished.

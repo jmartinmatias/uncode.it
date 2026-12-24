@@ -335,7 +335,7 @@ func Carried(log []chain.Link) map[string]any {
 // every request that is waiting, allowed or started, in full, oldest first. `finished` holds, by
 // rule and by how it ended, the ids of the others in text order: of a finished request the gate
 // reads only its rule and that it is finished.
-func seed(state map[string]*req, r record.Record) string {
+func seed(state map[string]*req, r record.Record, rules Rules) string {
 	d, _ := r.Detail.(map[string]any)
 	rows, isList := d["open"].([]any)
 	finished, isMap := d["finished"].(map[string]any)
@@ -344,7 +344,8 @@ func seed(state map[string]*req, r record.Record) string {
 	}
 	for _, item := range rows {
 		row, isRow := item.(map[string]any)
-		if !isRow || len(row) != len(rowKeys) {
+		stamp, stamped := row["stamp"]
+		if !isRow || len(row) != len(rowKeys) && !(stamped && len(row) == len(rowKeys)+1) {
 			return badCarry
 		}
 		for _, key := range rowKeys {
@@ -387,6 +388,19 @@ func seed(state map[string]*req, r record.Record) string {
 			q.checked = &passed
 		default:
 			return badCarry
+		}
+		// An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+		// held to it as on the day it was asked: the carried request is judged by the same rule.
+		judged, known := rules[rule]
+		if stamped {
+			if stamp == nil {
+				return badCarry
+			}
+			if text, isText := stamp.(string); !known || !isText || text != RuleStamp(judged) {
+				return "rule does not match its stamp"
+			}
+		} else if known && judged.Stamped {
+			return "no rule stamp"
 		}
 		state[id] = q
 	}
@@ -472,7 +486,7 @@ func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 	for at, link := range log {
 		r, _ := record.FromValue(link.Entry)
 		if at == 0 && starts {
-			if reason := seed(state, r); reason != "" {
+			if reason := seed(state, r, rules); reason != "" {
 				return state, 0, reason
 			}
 			continue
@@ -658,6 +672,8 @@ type RequestInfo struct {
 	Approvals                 []string
 	// Checked is nil when no check was recorded, else whether the last one passed.
 	Checked *bool
+	// Stamp is the stamp of the rule the request was asked under, "" when it carries none.
+	Stamp string
 }
 
 // Value is the request as plain data.
@@ -670,8 +686,12 @@ func (q RequestInfo) Value() map[string]any {
 	if q.Checked != nil {
 		checked = *q.Checked
 	}
-	return map[string]any{"id": q.ID, "who": q.Who, "what": q.What, "rule": q.Rule, "when": q.When, "data": q.Data,
+	out := map[string]any{"id": q.ID, "who": q.Who, "what": q.What, "rule": q.Rule, "when": q.When, "data": q.Data,
 		"status": q.Status, "approvals": approvals, "checked": checked}
+	if q.Stamp != "" {
+		out["stamp"] = q.Stamp
+	}
+	return out
 }
 
 // Requests lists every request in the log, oldest first. A log that starts with a carry record
@@ -693,8 +713,9 @@ func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 			rule, _ := row["rule"].(string)
 			when, _ := row["when"].(string)
 			q := state[id]
+			stamp, _ := row["stamp"].(string)
 			out = append(out, RequestInfo{ID: id, Who: who, What: what, Rule: rule, When: when, Data: row["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp})
 		}
 	}
 	for _, link := range log {
@@ -702,8 +723,9 @@ func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 		d, _ := r.Detail.(map[string]any)
 		if kind, _ := d["kind"].(string); kind == "request" {
 			q := state[link.Seal]
+			stamp, _ := d["stamp"].(string)
 			out = append(out, RequestInfo{ID: link.Seal, Who: r.Who, What: r.What, Rule: r.Rule, When: r.When, Data: d["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp})
 		}
 	}
 	return out, nil
