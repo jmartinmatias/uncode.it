@@ -6,7 +6,7 @@ Change one brick, and which others might notice? This page answers that: what ea
 |---|---|---|---|
 | [result](bricks/049-result.md) | 2 | none | api-client, middleware, monitor, pipeline, router, state-machine, worker, api-gateway, auth-system, bug-detector, data-pipeline, notification-system, task-engine, kept-machine |
 | [emitter](bricks/041-emitter.md) | 2 | none | cache, monitor, pipeline, queue, state-machine, worker, api-gateway, auth-system, bug-detector, data-pipeline, event-bus, notification-system, task-engine |
-| [hash](bricks/090-hash.md) | 0 | none | chain, signature, record, keeper, kept-machine, toolbox |
+| [hash](bricks/090-hash.md) | 0 | none | chain, signature, record, gate, keeper, kept-machine, toolbox |
 | [store](bricks/062-store.md) | 3 | lens | auth-system, event-bus, notification-system, task-engine, agent, cli-tool |
 | [chain](bricks/091-chain.md) | 1 | hash | record, gate, keeper, kept-machine, toolbox |
 | [cache](bricks/055-cache.md) | 3 | emitter, option | api-gateway, auth-system, data-pipeline, notification-system, agent |
@@ -17,7 +17,7 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [signature](bricks/092-signature.md) | 1 | hash | gate, keeper, kept-machine, toolbox |
 | [timeout](bricks/037-timeout.md) | 1 | none | fetcher, api-client, pipeline, worker |
 | [middleware](bricks/056-middleware.md) | 3 | result | api-gateway, auth-system, agent, cli-tool |
-| [gate](bricks/094-gate.md) | 3 | chain, signature, record | keeper, kept-machine, toolbox |
+| [gate](bricks/094-gate.md) | 3 | hash, chain, signature, record | keeper, kept-machine, toolbox |
 | [agent](bricks/071-agent.md) | 5 | cache, middleware, state-machine, store, event-bus, notification-system, task-engine | council, evolver, factory |
 | [record](bricks/093-record.md) | 2 | hash, valid-text, chain | gate, keeper |
 | [monitor](bricks/057-monitor.md) | 3 | emitter, result | api-gateway, bug-detector |

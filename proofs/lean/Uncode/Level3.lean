@@ -881,7 +881,7 @@ theorem gate_done_was_asked_and_approved_under_different_keys
 
 end signedRequests
 
-/-! ## gate: a request names the rule it was asked under (24 Dec 2026)
+/-! ## A request names its rule (24 Dec 2026): the stamp of the rule it was asked under
 
 Until now a log was judged by whatever rules the checker was handed, and nothing in a request
 said which rule was in force when it was asked. A request may now carry a **stamp of its rule**,

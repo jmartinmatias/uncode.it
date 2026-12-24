@@ -49,7 +49,7 @@ such a language. A wrong proof in Lean does not compile.
 
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
-- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1503 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1509 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
@@ -111,8 +111,9 @@ You hand over two files, the log and the rules, and one stamp. `verify/verify.sh
 again with three separate programs (Python, TypeScript, Go) that must agree, with no access to your
 machine, your keys or your code. A changed, removed or reordered entry shows.
 Stops at: it checks the records, not the outside world; it rests on nobody finding two records with
-the same SHA-256 stamp; the rules file and the stamp must reach the auditor by a route you do not
-control. [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
+the same SHA-256 stamp; the stamp must reach the auditor by a route you do not control, and so
+must the rules file, unless its rules are stamped (24 Dec 2026: each request then names the rule
+it was asked under). [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
 
 **4. A call to a model or an API that times out.**
 A model call fails or is rate limited. retry, timeout, fallback and circuit-breaker give stated

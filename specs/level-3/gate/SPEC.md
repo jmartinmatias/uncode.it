@@ -29,9 +29,10 @@ Where:
          signed by an approver whose key is listed
          askers (optional): { who: public key }. When given, only the people listed may ask under
          the rule, and a request counts only if it is signed by its asker for its place in the log
+         stamped (optional): true when every request under the rule must carry the stamp of the rule
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
     { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
@@ -135,6 +136,55 @@ What this leaves open, on purpose:
   holds its key in its own process. That proves the request came from the holder of that key; it
   does not stop that process from acting around the gate (`LEAN-FOR-AGENTS.md`, step 8).
 
+### A request names its rule (24 Dec 2026)
+Until now a log was judged by whatever rules the checker was handed, and nothing in a request
+said which rule was in force when it was asked. A rule may now say `stamped: true`. Under such a
+rule:
+
+- **Every request carries the stamp of its rule**, in the record's detail as `stamp`. `request`
+  puts it there; the caller passes nothing.
+- **The stamp of a rule** is the level 0 hash of
+  `["uncode-gate", "rule", { approval, approvers, askers, check, checkers, keys, needs, stamped }]`,
+  each part in one form: `approval`, `check` and `stamped` true or false; `approvers` and
+  `checkers` the list as it is written, empty when absent; `keys` and `askers` the table, empty
+  when absent; `needs` the count it means (1 when absent, 0 or 1). So the stamp is of what the
+  gate reads, not of how the rule is written: a remark added to a rule changes nothing, and the
+  order of a list does.
+- **A request whose stamp is not the stamp of the rule it is judged by is refused**: "rule does
+  not match its stamp". A request without a stamp under a stamped rule: "no rule stamp". `audit`
+  checks every request again, so a log handed to a checker with a changed rule is refused at the
+  first request under that rule. A change to another rule, or a rule added, leaves the log good.
+- **A request that carries a stamp is held to it under any rule**, stamped or not. So taking
+  `stamped` off a rule does not free the requests that were asked under it.
+- **With `askers`, the asker signs the stamp too.** The signed message is the one of "Signed
+  requests" with the stamp added at its end. Whoever holds the log then cannot move a request to
+  a changed rule by writing the new stamp in: the signature no longer checks out.
+- **A stamped rule is read strictly.** `stamped` that is not true or false, `approvers` or
+  `checkers` that are not lists of texts, or `keys` that is not a table of texts: "rule is not
+  well formed".
+
+A rule without `stamped` behaves exactly as before, and a log written before this date checks out
+as it did.
+
+In the languages: Python, TypeScript and Go carry it in the gate, and their keeper, toolbox and
+kept machine sign the stamp when they hold a key. Rust and lunna carry the rule in the gate of
+level 3. All five give the same stamp for the same rule (a fixed example is in the tests of each).
+The three checkers of `verify/` refuse seven forgeries of a stamped log (`verify/selftest.py`).
+
+What this leaves open, on purpose:
+
+- **A rule cannot change inside a log.** A log with requests under a stamped rule is tied to that
+  rule: change the rule and the log is refused. Changing it means starting a new log. A change of
+  rules as a record of its own, allowed by a rule for changing rules, is the second part of step 7
+  of `LEAN-FOR-AGENTS.md` and is not built.
+- **Without `askers`, the stamp is as good as the head.** Whoever holds the log can write another
+  stamp into an unsigned request and seal the log again; only a head kept elsewhere tells
+  (`verify/selftest.py` shows it). With `askers` the asker's signature covers the stamp.
+- **The stamp covers the rule the request names, not the whole table.** That is what decides the
+  request. It says nothing about rules the request does not name.
+- **The proofs assume a stamp that never gives two rules the same value.** No real hash is like
+  that; the theorems say that judging a stamped log by another rule takes a collision.
+
 ### A rule that cannot be read is refused (6 Dec 2026)
 A rule's `approval` and `check`, when given, must be true or false. Anything else (`1`, `"true"`,
 `"yes"`, nothing) used to be read as "no", so a rule meant to require an approval required none;
@@ -210,8 +260,10 @@ fields empty, and its hashes were made again by the Python keeper.
 - **Without keys, it does not prove who approved.** "person:ana" is then a claim in a record. List
   keys on the rule to require signatures. With keys, the proof is as good as the secrecy of ana's
   key and the protection of the place where her public key is listed.
-- **It does not version the rules.** The rules are an input. Keep them where the log's keeper
-  cannot change them, or log each change of rules as a record.
+- **It does not version the rules, unless a rule is `stamped`.** The rules are an input. Under a
+  stamped rule every request names the rule it was asked under, and a checker handed another is
+  refused ("A request names its rule", above). Under any other rule, keep the rules where the
+  log's keeper cannot change them. A change of rules inside a log is not built.
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.
@@ -251,6 +303,15 @@ which joins them: a request shown as done was signed by its asker for its place,
 enough different people, each permitted, each signing, none holding the asker's key. Nine
 theorems. They assume what the theorems on signed approvals assume: a signature that checks out
 under a key was made by its holder. Ed25519 is believed to give that; it is not proved here.
+
+**A request names its rule** (24 Dec 2026), on a model where a rule is any value, `stampOf` gives
+its stamp, and the gate takes a stamped request only when the stamp is that of the rule it is
+judged by: `gate_stamped_request_matches_its_rule`, `gate_wrong_stamp_is_refused`,
+`gate_wrong_stamp_refuses_the_log`, and, for a stamp that never gives two rules the same value,
+`gate_one_stamp_one_rule`, `gate_stamped_log_has_one_verdict` (two checkers that both accept a
+stamped log were handed the same rule and reach the same verdict) and
+`gate_stamped_log_is_refused_under_another_rule`. Six theorems. The model does not have the
+normal form of a rule or the hash; that the five languages compute the same stamp is tested.
 
 **The code against the definition itself** (28 Nov 2026). The theorems are about `Uncode.L3.step`.
 `scripts/gate_diff.py` runs that very definition, through Lean's interpreter

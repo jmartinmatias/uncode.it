@@ -124,7 +124,7 @@ keeper.parts(path) -> [log, ...]                # every file of a log in several
 keeper.load(path, rolled=False) -> log          # rolled=True: also the newest file of a log in several files
 keeper.update(path, change, wait=5.0, rules=None) -> log   # with rules: may be handed the newest file alone, and may roll over
 keeper.request(path, rules, who, what, rule, data=None, at=None, secret=None) -> str   # secret: the asker's key; the request is signed for the head it is added to
-keeper.sign_request(log, who, what, rule, when, data, secret) -> signature         # the same signature, for a caller that adds the record itself
+keeper.sign_request(log, who, what, rule, when, data, secret, rules=None) -> signature   # the same signature, for a caller that adds the record itself; with the rules, the stamp of a stamped rule is signed too
 keeper.answer(path, rules, kind, prefix, who, secret=None, at=None) -> dict       # kind: "approve" | "deny"
 keeper.act(path, rules, prefix, effect, at=None, attempts=1, wait_ms=0) -> dict   # {"ok": True, "result"} | {"ok": False, "reason"}
 keeper.resolve(path, rules, prefix, who, *, done=None, failed=None, at=None) -> dict

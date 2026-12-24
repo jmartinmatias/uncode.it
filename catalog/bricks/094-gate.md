@@ -31,16 +31,17 @@ Where:
          signed by an approver whose key is listed
          askers (optional): { who: public key }. When given, only the people listed may ask under
          the rule, and a request counts only if it is signed by its asker for its place in the log
+         stamped (optional): true when every request under the rule must carry the stamp of the rule
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
     { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
 
 ## Built from
 
-Imports, in the TypeScript code: [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2).
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2).
 
 ## Used by
 
@@ -94,8 +95,10 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **Without keys, it does not prove who approved.** "person:ana" is then a claim in a record. List
   keys on the rule to require signatures. With keys, the proof is as good as the secrecy of ana's
   key and the protection of the place where her public key is listed.
-- **It does not version the rules.** The rules are an input. Keep them where the log's keeper
-  cannot change them, or log each change of rules as a record.
+- **It does not version the rules, unless a rule is `stamped`.** The rules are an input. Under a
+  stamped rule every request names the rule it was asked under, and a checker handed another is
+  refused ("A request names its rule", above). Under any other rule, keep the rules where the
+  log's keeper cannot change them. A change of rules inside a log is not built.
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.

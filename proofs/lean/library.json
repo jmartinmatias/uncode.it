@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 107,
-  "theorems": 1503,
-  "definitions": 926,
-  "links_between_bricks": 81
+  "bricks": 108,
+  "theorems": 1509,
+  "definitions": 928,
+  "links_between_bricks": 82
  },
  "bricks": [
   {
@@ -11343,7 +11343,8 @@
    "used_by": [
     "L3/The gate on the chain",
     "L3/Signatures and records",
-    "L3/Signed requests"
+    "L3/Signed requests",
+    "L3/A request names its rule"
    ]
   },
   {
@@ -11686,6 +11687,114 @@
    "builds_on": [
     "L3/gate",
     "L3/Signatures and records"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L3/A request names its rule",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "A request names its rule",
+   "plain": "(24 Dec 2026): the stamp of the rule it was asked under",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "takeStamped",
+     "full": "Uncode.L3.takeStamped",
+     "says": "The gate takes a request that carries stamp `t` under rule `ρ` only when `t` is the stamp of `ρ`.",
+     "uses": [
+      "Uncode.L3.Req"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "runStamped",
+     "full": "Uncode.L3.runStamped",
+     "says": "A stamped request and its whole history, judged by rule `ρ`.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.run",
+      "Uncode.L3.takeStamped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_stamped_request_matches_its_rule",
+     "full": "Uncode.L3.gate_stamped_request_matches_its_rule",
+     "says": "A request the gate took carries the stamp of the rule it is judged by, and is opened as that rule says.",
+     "uses": [
+      "Uncode.L3.Req",
+      "Uncode.L3.takeStamped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_wrong_stamp_is_refused",
+     "full": "Uncode.L3.gate_wrong_stamp_is_refused",
+     "says": "A request stamped for another rule is refused.",
+     "uses": [
+      "Uncode.L3.Req",
+      "Uncode.L3.takeStamped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_wrong_stamp_refuses_the_log",
+     "full": "Uncode.L3.gate_wrong_stamp_refuses_the_log",
+     "says": "And nothing that follows it is taken either: the whole log is refused.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_wrong_stamp_is_refused",
+      "Uncode.L3.run",
+      "Uncode.L3.runStamped",
+      "Uncode.L3.takeStamped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_one_stamp_one_rule",
+     "full": "Uncode.L3.gate_one_stamp_one_rule",
+     "says": "One stamp, one rule: if two rules both take the same stamped request, they are the same rule.",
+     "uses": [
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_stamped_request_matches_its_rule",
+      "Uncode.L3.takeStamped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_stamped_log_has_one_verdict",
+     "full": "Uncode.L3.gate_stamped_log_has_one_verdict",
+     "says": "Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_one_stamp_one_rule",
+      "Uncode.L3.run",
+      "Uncode.L3.runStamped",
+      "Uncode.L3.takeStamped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_stamped_log_is_refused_under_another_rule",
+     "full": "Uncode.L3.gate_stamped_log_is_refused_under_another_rule",
+     "says": "A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_stamped_request_matches_its_rule",
+      "Uncode.L3.gate_wrong_stamp_refuses_the_log",
+      "Uncode.L3.run",
+      "Uncode.L3.runStamped",
+      "Uncode.L3.takeStamped"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L3/gate"
    ],
    "used_by": []
   },

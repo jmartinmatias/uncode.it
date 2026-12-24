@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 926 definitions and 1503 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 928 definitions and 1509 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1502,7 +1502,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 117 definitions, 142 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 119 definitions, 148 theorems.
 
 
 ### gate
@@ -1588,6 +1588,23 @@ Theorems:
 - `gate_request_was_signed_by_its_asker`: A request the gate took was signed by its asker, for the place it stands at.
 - `gate_a_request_is_signed_for_one_place`: A signature made for one place opens no other.
 - `gate_done_was_asked_and_approved_under_different_keys`: The trust column with keys on both sides.
+
+### A request names its rule (24 Dec 2026): the stamp of the rule it was asked under
+
+
+Definitions:
+
+- `takeStamped`: The gate takes a request that carries stamp `t` under rule `ρ` only when `t` is the stamp of `ρ`.
+- `runStamped`: A stamped request and its whole history, judged by rule `ρ`.
+
+Theorems:
+
+- `gate_stamped_request_matches_its_rule`: A request the gate took carries the stamp of the rule it is judged by, and is opened as that rule says.
+- `gate_wrong_stamp_is_refused`: A request stamped for another rule is refused.
+- `gate_wrong_stamp_refuses_the_log`: And nothing that follows it is taken either: the whole log is refused.
+- `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
+- `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
+- `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
 
 ### state-machine: only the allowed moves happen
 

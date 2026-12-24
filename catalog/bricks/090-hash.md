@@ -19,9 +19,7 @@ Imports no other brick.
 
 ## Used by
 
-[chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [keeper](095-keeper.md) (level 4), [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
-
-A change here reaches 7 bricks in all. Beyond the ones above, through them: [gate](094-gate.md) (level 3).
+[chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4), [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
 
 ## Rules proved
 
