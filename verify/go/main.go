@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
 )
@@ -24,9 +25,9 @@ func main() {
 		Rolled []struct {
 			Entry struct {
 				Detail struct {
-					Kind    string `json:"kind"`
-					File    int    `json:"file"`
-					Records int    `json:"records"`
+					Kind    string      `json:"kind"`
+					File    json.Number `json:"file"`
+					Records json.Number `json:"records"`
 				} `json:"detail"`
 			} `json:"entry"`
 		} `json:"rolled"`
@@ -38,7 +39,9 @@ func main() {
 			carry := stored.Rolled[0].Entry.Detail
 			out["records"] = len(stored.Rolled)
 			if carry.Kind == "carry" {
-				out["records"], out["files"] = len(stored.Rolled)+carry.Records, carry.File+1
+				before, _ := strconv.Atoi(string(carry.Records)) // a count written 8.0 is no count: the keeper refuses the log
+				file, _ := strconv.Atoi(string(carry.File))
+				out["records"], out["files"] = len(stored.Rolled)+before, file+1
 			}
 		}
 	}

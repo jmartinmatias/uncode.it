@@ -641,7 +641,7 @@ this section since phase 2. Go has it too (`rolled.go`).
   and each keeper goes on from a log the other rolled. Tested by letting the two take turns on one
   log, three calls each, and comparing every file with the files one keeper alone writes
   (`implementations/typescript/level-4/keeper/rollover.cases.ts`).
-- The TypeScript checker follows the links, computes every carry record again, and refuses what
+- The TypeScript checker, like the Python and the Go one, follows the links, computes every carry record again, and refuses what
   the Python checker refuses, in the same words; `verify/selftest.py` holds both to that.
 - **The second form of the carry record** (the same day, after Python and Go): the TypeScript
   keeper writes `keys` and `machines` as "The keys and the machines" says, refuses a carry

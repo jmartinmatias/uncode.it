@@ -17,7 +17,6 @@
  * The context must be plain data: it is written to the log after every accepted event.
  */
 import { hash } from '../../level-0/hash/index';
-import { lstatSync } from 'node:fs';
 import { Chain, head } from '../../level-1/chain/index';
 import { publicKey } from '../../level-1/signature/index';
 import { type Result, ok } from '../../level-2/result/index';
@@ -79,7 +78,6 @@ const at = (who: unknown, name: unknown): string => JSON.stringify([who, name]);
 type Held = { last: string; file: number; steps: number };
 type Carry = gate.Carried & { file: number; from: string; keys: Record<string, Record<string, [string, number][]>>; machines: Record<string, Record<string, Held>> };
 const carried = (log: Chain): Carry | null => gate.carried(log) as Carry | null;
-const there = (file: string): boolean => { try { lstatSync(file); return true; } catch { return false; } };
 const copy = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 
 interface Steps {
@@ -122,39 +120,13 @@ function stepsIn(links: Chain): Steps {
   return out;
 }
 
-/** The older file with this number. When the stamp it must end at is known (the file after it
- *  names it), it is checked. While a roll-over is under way (inside the keeper's update, or after
- *  a kill half way through one) the file before the new one still stands at the name of the log,
- *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
- *  the log is the one. */
-function olderFile(real: string, number: number, stamp: string | null): Chain {
-  const name = `${real}.${number}`;
-  for (const file of stamp !== null ? [name, real] : [name]) {
-    if (!there(file)) continue;
-    let part: Chain;
-    try {
-      part = keeper.load(file, true);
-    } catch (e) {
-      if (e instanceof keeper.KeeperError && file === name && stamp !== null) continue;
-      throw e;
-    }
-    if (stamp === null || head(part) === stamp) {
-      const earlier = carried(part);
-      if ((earlier ? earlier.file : 0) !== number - 1) throw new keeper.KeeperError(`keeper: ${file} is not file ${number} of the log`);
-      return part;
-    }
-  }
-  if (!there(name)) throw new keeper.KeeperError(`keeper: ${name} is missing: the log goes on from it`);
-  throw new keeper.KeeperError(`keeper: ${name} does not end at the stamp the file after it names: it was changed, cut or replaced`);
-}
-
 /** The step a finished request is, or null when it is no step of a machine: read from the older
  *  file the carry record of `log` says it ended in. Read once for each process: a finished
  *  request does not change. */
 function seen(path: string, log: Chain, id: string, number: number): Step | null {
   if (!SEEN.has(id)) {
     const before = carried(log)!;
-    const part = olderFile(keeper.real(path), number, before.file === number ? before.from : null);
+    const part = keeper.olderFile(keeper.real(path), number, before.file === number ? before.from : null);
     SEEN.set(id, stepsIn(part).done.get(id) ?? null);
   }
   return copy(SEEN.get(id)!);

@@ -152,10 +152,10 @@ var (
 	sleep      = time.Sleep
 )
 
-// realPath is the file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
+// RealPath is the file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
 // replaced by a regular file at the first save, and the file it pointed to was left behind with
 // the old log. Now the link is followed once, here, and the real file is the one locked and written.)
-func realPath(path string) string {
+func RealPath(path string) string {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		if r, err := filepath.EvalSymlinks(path); err == nil {
 			return r
@@ -535,7 +535,7 @@ func Save(path string, log []chain.Link, limit ...int) error {
 	if err != nil {
 		return err
 	}
-	return write(realPath(path), log, "", "", named)
+	return write(RealPath(path), log, "", "", named)
 }
 
 // Wait is how long Update waits for another writer before giving up.
@@ -616,7 +616,7 @@ func zombie(pid int, ask bool) bool {
 }
 
 // LockOwner says who holds the lock of the log at path, or nil when there is no lock or it does not say.
-func LockOwner(path string) *Owner { return ownerOf(realPath(path) + ".lock") }
+func LockOwner(path string) *Owner { return ownerOf(RealPath(path) + ".lock") }
 
 // take creates file holding who takes it ({pid, host, at, ns, token}), only if it is not there;
 // the token when this call made it, else "". The owner is written to a file of this writer's own
@@ -692,7 +692,7 @@ func runningFile(path, id string) string {
 // live program was running looked exactly like one left by a dead program.
 func Running(path, id string) *bool {
 	no := false
-	marker := runningFile(realPath(path), id)
+	marker := runningFile(RealPath(path), id)
 	owner := ownerOf(marker)
 	if owner == nil {
 		return &no
@@ -812,7 +812,7 @@ func steal(file string, judged *Owner) bool {
 // alone: one that does not say who took it, one taken on another machine or in another pid
 // namespace, one whose process is running.
 func ClearDeadLock(path string) bool {
-	path = realPath(path)
+	path = RealPath(path)
 	lock, clearing := path+".lock", path+".lock.clearing"
 	sweep(path)
 	token, err := take(clearing) // one clearer at a time
@@ -877,7 +877,7 @@ func lockOf(path string, wait time.Duration) (string, string, error) {
 }
 
 func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), wait time.Duration, rules gate.Rules, several bool) ([]chain.Link, error) {
-	path = realPath(path)
+	path = RealPath(path)
 	lock, token, err := lockOf(path, wait)
 	if err != nil {
 		return nil, err
@@ -1056,7 +1056,7 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	path = realPath(path)
+	path = RealPath(path)
 	q, older, err := findWhere(rules, log, prefix)
 	if err != nil || !older {
 		return q, err
@@ -1103,7 +1103,7 @@ func Audit(path string, rules gate.Rules) Verdict {
 		c := gate.Audit(rules, files[0])
 		return Verdict{c.Ok, c.At, c.Reason}
 	}
-	real := realPath(path)
+	real := RealPath(path)
 	for i, log := range files {
 		c := gate.Audit(rules, log)
 		if c.Ok && i > 0 {
@@ -1289,7 +1289,7 @@ func recordOutcome(path string, rules gate.Rules, change func([]chain.Link) ([]c
 // OutcomeWait. If it still cannot be saved, it returns an error that says the effect ran and its
 // outcome is not recorded, and the request stays started: resolve it.
 func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.RequestInfo) (any, error), tries Tries, at ...string) (Outcome, error) {
-	path = realPath(path)
+	path = RealPath(path)
 	var q gate.RequestInfo
 	// The marker says, while the effect runs, which process is carrying it out (see Running). It is
 	// made inside the update, before "start" is saved, so nobody can see the request started with no
@@ -1636,7 +1636,7 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 				// removed it, and nothing had ever synced the folder: a power cut could take the
 				// request with its slip already gone. Now the folder of the log is synced after
 				// the log was read and before the slip goes; when that fails the slip stays.)
-				if err := syncDir(filepath.Dir(realPath(path))); err != nil {
+				if err := syncDir(filepath.Dir(RealPath(path))); err != nil {
 					report.Skipped = append(report.Skipped, Refusal{item.File, fmt.Sprintf("the slip is in the log, but the folder of the log could not be synced (%v): its request is not known to survive a power cut, so the slip was left in place", err)})
 					continue
 				}

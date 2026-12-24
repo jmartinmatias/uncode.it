@@ -20,6 +20,10 @@ import sys
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_kit_spec = importlib.util.spec_from_file_location("rolled_kit", os.path.join(HERE, "test_rolled_kit.py"))
+kit = importlib.util.module_from_spec(_kit_spec)
+_kit_spec.loader.exec_module(kit)
+when = kit.when
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 _spec = importlib.util.spec_from_file_location("keeper_rollover", os.path.join(HERE, "__init__.py"))
 k = importlib.util.module_from_spec(_spec)
@@ -31,10 +35,6 @@ SK, PK = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d7
 RULES = {"notes": {"approval": False},
          "wires": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": PK}},
          "two": {"approval": True, "approvers": ["person:ana", "person:bo", "person:cy"], "needs": 2}}
-
-
-def when(n):
-    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
 
 
 def _bytes(file):
@@ -389,45 +389,12 @@ def _other(name):
 
 # ---- real kills at each moment of a roll-over ----
 # The child files requests named save-<n>, says TRY <n> before each and ACK <n> after. While it
-# files number `die`, which is the one that rolls the log over, it kills itself at `moment`:
-#   0 before the old file gets its second name      4 after the new file's temporary file is synced
-#   1 after that name is made, under a name of its own   5 after the new file is renamed over the log
-#   2 after it is renamed to <log>.<n>               6 after the folder is synced the second time
-#   3 after the folder is synced
-CHILD = r"""
-import importlib.util, os, signal, sys
-spec = importlib.util.spec_from_file_location("keeper_child", sys.argv[1])
-k = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(k)
+# files number `die`, which is the one that rolls the log over, it kills itself at `moment` (kit.DIE_AT).
+CHILD = kit.DIE_AT + r"""
+k = brick
 log, first, count, die, moment = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
-now, syncs = [first], [0]
-link, replace, fsync = os.link, os.replace, os.fsync
-
-def stop(at):
-    if now[0] == die and moment == at:
-        os.kill(os.getpid(), signal.SIGKILL)
-
-def my_link(src, dst, **kw):
-    if src == log:
-        stop(0)
-    link(src, dst, **kw)
-    if src == log:
-        stop(1)
-
-def my_replace(src, dst):
-    replace(src, dst)
-    if dst.startswith(log + ".") and dst[len(log) + 1:].isdigit():
-        stop(2)
-    if dst == log:
-        stop(5)
-
-def my_fsync(fd):
-    fsync(fd)
-    if now[0] == die:
-        syncs[0] += 1
-        stop({1: 3, 2: 4, 3: 6}.get(syncs[0], -1))
-
-k.os.link, k.os.replace, k.os.fsync = my_link, my_replace, my_fsync
+now = [first]
+die_at(k, log, moment, lambda roll: now[0] == die)
 for n in range(first, first + count):
     now[0] = n
     print("TRY", n, flush=True)

@@ -623,6 +623,32 @@ export function parts(path: string): Chain[] {
   return out.reverse();
 }
 
+/** The older file with this number. When the stamp it must end at is known (the file after it
+ *  names it), it is checked. While a roll-over is under way (inside the keeper's update, or after
+ *  a kill half way through one) the file before the new one still stands at the name of the log,
+ *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
+ *  the log is the one. For the toolbox and the kept machine. */
+export function olderFile(real: string, number: number, stamp: string | null): Chain {
+  const name = `${real}.${number}`;
+  for (const file of stamp !== null ? [name, real] : [name]) {
+    if (!there(file)) continue;
+    let part: Chain;
+    try {
+      part = load(file, true);
+    } catch (e) {
+      if (e instanceof KeeperError && file === name && stamp !== null) continue;
+      throw e;
+    }
+    if (stamp === null || head(part) === stamp) {
+      const earlier = carriedBy(part);
+      if ((earlier ? earlier.file : 0) !== number - 1) throw new KeeperError(`keeper: ${file} is not file ${number} of the log`);
+      return part;
+    }
+  }
+  if (!there(name)) throw new KeeperError(`keeper: ${name} is missing: the log goes on from it`);
+  throw new KeeperError(`keeper: ${name} does not end at the stamp the file after it names: it was changed, cut or replaced`);
+}
+
 /** Text order as Python has it, by character and not by half of a pair: only so that the checkers
  *  name the same request first when a carry record is wrong in several. */
 function byText(a: string, b: string): number {

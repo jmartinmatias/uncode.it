@@ -17,8 +17,6 @@ package toolbox
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -36,21 +34,6 @@ var (
 	askedData = map[string]any{}
 	askedMu   sync.Mutex
 )
-
-// realPath is the file a log path stands for, as the keeper has it: a symbolic link is followed once.
-func realPath(path string) string {
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		if r, err := filepath.EvalSymlinks(path); err == nil {
-			return r
-		}
-	}
-	return path
-}
-
-func exists(file string) bool {
-	_, err := os.Lstat(file)
-	return err == nil
-}
 
 // number reads a whole number of a carry record.
 func number(x any) int {
@@ -117,41 +100,6 @@ func endedIn(log []chain.Link, who, key string) []keyedCall {
 	return out
 }
 
-// olderFile is the older file with this number. When the stamp it must end at is known (the file
-// after it names it), it is checked. While a roll-over is under way (inside the keeper's update,
-// or after a kill half way through one) the file before the new one still stands at the name of
-// the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at the
-// name of the log is the one.
-func olderFile(real string, n int, stamp any) ([]chain.Link, error) {
-	name := fmt.Sprintf("%s.%d", real, n)
-	candidates := []string{name}
-	if stamp != nil {
-		candidates = append(candidates, real)
-	}
-	for _, file := range candidates {
-		if !exists(file) {
-			continue
-		}
-		part, err := loadFile(file)
-		if err != nil {
-			if file == name && stamp != nil {
-				continue
-			}
-			return nil, err
-		}
-		if stamp == nil || chain.Head(part) == stamp {
-			if fileBefore(part) != n-1 {
-				return nil, fmt.Errorf("keeper: %s is not file %d of the log", file, n)
-			}
-			return part, nil
-		}
-	}
-	if !exists(name) {
-		return nil, fmt.Errorf("keeper: %s is missing: the log goes on from it", name)
-	}
-	return nil, fmt.Errorf("keeper: %s does not end at the stamp the file after it names: it was changed, cut or replaced", name)
-}
-
 // fileOf is the older file with this number, of the log whose newest file is log. The file just
 // before the newest must end at the stamp the carry record names; an older one is read as the
 // keeper's Find reads it, by its name and its own head.
@@ -161,7 +109,7 @@ func fileOf(path string, log []chain.Link, n int) ([]chain.Link, error) {
 	if before != nil && number(before["file"]) == n {
 		stamp = before["from"]
 	}
-	return olderFile(realPath(path), n, stamp)
+	return keeper.OlderFile(path, n, stamp, loadFile)
 }
 
 // held is the data of the request with this id as one file holds it: from its request record, or
@@ -199,7 +147,7 @@ func asked(path string, log []chain.Link, id string, n int) (any, error) {
 	}
 	data, there := held(part, id)
 	if !there {
-		return nil, fmt.Errorf("keeper: %s.%d does not hold the request %s the carry record names under a key", realPath(path), n, short(id))
+		return nil, fmt.Errorf("keeper: %s.%d does not hold the request %s the carry record names under a key", keeper.RealPath(path), n, short(id))
 	}
 	askedMu.Lock()
 	askedData[id] = data
@@ -346,14 +294,13 @@ func filesOf(path string, rules gate.Rules, who, id, key string) ([][]chain.Link
 			}
 		}
 	}
-	real := realPath(path)
 	for n > 1 && !told(files[0], id) {
 		n--
 		before := gate.Carried(files[0])
 		if before == nil {
 			break
 		}
-		part, err := olderFile(real, n, before["from"])
+		part, err := keeper.OlderFile(path, n, before["from"], loadFile)
 		if err != nil {
 			return nil, err
 		}

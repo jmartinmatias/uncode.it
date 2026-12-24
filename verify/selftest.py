@@ -195,103 +195,13 @@ def stamped_rules():
 
 stamped_rules()
 
-# ---- a log in several files, by the Go checker (7 Dec 2026; verify/README.md) ----
-# The Python keeper rolls a log over into three files; the Go checker must give the verdict of
-# the Python checker on it, to the word, and refuse each forgery with the same reason.
-def go_rolled():
-    import shutil
-    if not shutil.which("go"):
-        return
-    keeper = brick(4, "keeper")
-    rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
-
-    def verdict(cmd, cwd, log, rules_path):
-        r = subprocess.run(cmd + [log, rules_path], cwd=cwd, capture_output=True, text=True)
-        out = json.loads(r.stdout.strip().splitlines()[-1])
-        out.pop("checker")
-        return r.returncode, out
-
-    def both(name, log, rules_path, expect_ok, why=None):
-        py = verdict([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT, log, rules_path)
-        go = verdict(["go", "run", "."], os.path.join(ROOT, "verify", "go"), log, rules_path)
-        good = go == py and go[1]["ok"] is expect_ok and go[0] == (0 if expect_ok else 1) and (why or "") in go[1]["reason"]
-        results.append(good)
-        print(("ok   " if good else "FAIL ") + name + "  [go, as python]" + ("" if good else "\n     go: %s\n     python: %s" % (go, py)))
-
-    def forged(log, change):
-        with open(log) as fh:
-            stored = json.load(fh)
-        entries = [link["entry"] for link in stored["rolled"]]
-        change(entries[0]["detail"])
-        links = chain.build(entries)
-        with open(log, "w") as fh:
-            json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
-
-    forgeries = [
-        ("a finished request the file before does not show", lambda d: d["finished"]["notes"]["done"].append("f" * 64), "claims a finished request"),
-        ("a finished request left out", lambda d: d["finished"]["notes"]["done"].pop(0), "leaves out a finished request"),
-        ("the waiting wire called done", lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]}), "claims a finished request"),
-        ("the waiting wire made allowed", lambda d: d["open"][0].update(status="allowed"), "alters an open request"),
-        ("the amount of the waiting wire changed", lambda d: d["open"][0]["data"].update(amount=9), "alters an open request"),
-        ("a slip claimed as taken", lambda d: d["slips"].append("a" * 64), "does not hold the slips"),
-        ("the count of records changed", lambda d: d.update(records=d["records"] + 1), "does not count the records"),
-        ("another stamp named for the file before", lambda d: d.update({"from": "c" * 64}), "does not end at the stamp"),
-        # the number of the file before made 1: the machine's last step is then said to be in a file after
-        # the one the record goes on from, which no carry record holds; with that put right too, the link fails
-        ("the second file skipped", lambda d: d.update(file=1), "does not hold a log"),
-        ("the second file skipped, and the machine's file with it", lambda d: (d.update(file=1), d["machines"]["agent:a"]["run"].update(file=1)), "does not end at the stamp"),
-        # the keys and the machines of the carry record (7 Dec 2026)
-        ("a call of a key moved to another file", lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2), "names another file than the one a request ended in"),
-        ("a key dropped", lambda d: d["keys"].clear(), "leaves out a request asked with a key"),
-        ("a call added under a key", lambda d: d["keys"]["agent:a"]["k"].append(["f" * 64, 2]), "names under a key a request the files before it do not show"),
-        ("the steps of a machine counted wrongly", lambda d: d["machines"]["agent:a"]["run"].update(steps=2), "does not count the steps of a machine rightly"),
-        ("another request named as the last step of a machine", lambda d: d["machines"]["agent:a"]["run"].update(last=d["keys"]["agent:a"]["k"][0][0]), "names a last step of a machine that is not its last"),
-        ("the last step of a machine put in another file", lambda d: d["machines"]["agent:a"]["run"].update(file=1), "names another file than the one the last step of a machine is in"),
-        ("a machine dropped", lambda d: d["machines"].clear(), "leaves out a machine of the files before it"),
-        ("the carry record in its first form, without keys and machines", lambda d: (d.pop("keys"), d.pop("machines")), "carry record of the first form"),
-    ]
-    for at in range(-1, len(forgeries) + 2):
-        with tempfile.TemporaryDirectory() as tmp:
-            log, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
-            with open(rules_path, "w") as fh:
-                json.dump(rules, fh)
-            keeper.init(log, limit=4)
-            keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
-            # two finished requests, each in a file of its own: a tool call asked with a key, and a step of a machine
-            asked = [{"tool": "t", "args": 0, "key": "k"}, {"machine": "run", "event": "GO", "payload": None, "key": None}]
-            for n in range(2):
-                rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", asked[n], at="2026-12-07T10:00:0%dZ" % n)
-                keeper.act(log, rules, rid, lambda q: {"state": "gone", "context": {}}, at="2026-12-07T10:00:0%dZ" % n)
-            # the newest file: the carry record and one request that refers to nothing, so that a
-            # forger can rewrite the carry record and seal the file again
-            keeper.request(log, rules, "agent:a", "last", "notes", at="2026-12-07T10:00:09Z")
-            if at < 0:
-                both("a log in three files is accepted, with its records and files counted", log, rules_path, True)
-            elif at < len(forgeries):
-                forged(log, forgeries[at][1])
-                both("a carry record forged and sealed again: " + forgeries[at][0], log, rules_path, False, forgeries[at][2])
-            elif at == len(forgeries):
-                os.remove(log + ".1")
-                both("an older file is missing", log, rules_path, False, "is missing")
-            else:
-                with open(log + ".2") as fh:
-                    stored = json.load(fh)
-                stored["rolled"][1]["entry"]["what"] = "wire 999"
-                with open(log + ".2", "w") as fh:
-                    json.dump(stored, fh)
-                both("a record changed inside an older file, seals untouched", log, rules_path, False, "broken link")
-
-
-go_rolled()
-
-
 # ---- a log in several files (7 Dec 2026) ----
-# verify.sh wants every checker to agree, and not every checker reads a log in several files yet.
-# So these cases call the checkers that do, one by one, beside the Python one: each must accept
-# the good log with the same records, files and last stamp, and refuse each forgery with the
-# reason the Python checker gives. To add a checker, add its command here.
+# The checkers of the other languages, one by one, beside the Python one: each must accept the good
+# log with the same records, files and last stamp, and refuse each forgery with the reason the
+# Python checker gives. To add a checker, add its command here.
 ROLLED_CHECKERS = {
     "typescript": (["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT, lambda: shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))),
+    "go": (["go", "run", "."], os.path.join(ROOT, "verify", "go"), lambda: shutil.which("go")),
 }
 
 
@@ -334,12 +244,14 @@ def rolled_cases():
         with open(log, "w") as fh:
             json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
 
-    def old_file_changed(log):
-        with open(log + ".1") as fh:
-            stored = json.load(fh)
-        stored["log"][0]["entry"]["detail"]["data"]["amount"] = 9
-        with open(log + ".1", "w") as fh:
-            json.dump(stored, fh)
+    def old_file_changed(number, change):
+        def edit(log):
+            with open(f"{log}.{number}") as fh:
+                stored = json.load(fh)
+            change(stored.get("log") or stored["rolled"])
+            with open(f"{log}.{number}", "w") as fh:
+                json.dump(stored, fh)
+        return edit
 
     def count_respelled(log):
         with open(log) as fh:
@@ -364,10 +276,22 @@ def rolled_cases():
         ("a log in several files is accepted", lambda log: None, True),
         ("the count of a carry record written 8.0, which seals as 8", count_respelled, False, "does not hold a log"),
         ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False, "claims a finished request"),
+        ("a finished request left out", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].pop(0)), False, "leaves out a finished request"),
+        ("the waiting wire called done", lambda log: forged(log, lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})), False, "claims a finished request"),
+        ("the waiting wire made allowed", lambda log: forged(log, lambda d: d["open"][0].update(status="allowed")), False, "alters an open request"),
+        ("a slip claimed as taken", lambda log: forged(log, lambda d: d["slips"].append("a" * 64)), False, "does not hold the slips"),
+        ("the count of records changed", lambda log: forged(log, lambda d: d.update(records=d["records"] + 1)), False, "does not count the records"),
+        ("another stamp named for the file before", lambda log: forged(log, lambda d: d.update({"from": "c" * 64})), False, "does not end at the stamp"),
+        # the number of the file before made one less: the last call of the key is then said to be in a
+        # file no carry record can name; with that put right too, the link fails
+        ("the file before skipped", lambda log: forged(log, lambda d: d.update(file=2)), False, "does not hold a log"),
+        ("the file before skipped, and the file of the key's last call with it", lambda log: forged(log, lambda d: (d.update(file=2), d["keys"]["agent:a"]["k"][1].__setitem__(1, 2))), False, "does not end at the stamp"),
         ("an open request dropped from a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"].clear()), False, "drops an open request"),
         ("the amount of an open request changed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"][0]["data"].update(amount=9)), False, "alters an open request"),
         ("an older file removed", lambda log: os.remove(log + ".2"), False, "is missing"),
-        ("an amount changed in an older file", old_file_changed, False, "broken link"),
+        ("the oldest file removed", lambda log: os.remove(log + ".1"), False, "is missing"),
+        ("an amount changed in an older file", old_file_changed(1, lambda links: links[0]["entry"]["detail"]["data"].update(amount=9)), False, "broken link"),
+        ("a name changed in an older file that itself starts with a carry record", old_file_changed(2, lambda links: links[1]["entry"].update(what="wire 999")), False, "broken link"),
         # the keys and the machines of the carry record (7 Dec 2026)
         ("a call of a key moved to another file", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2)), False, "names another file than the one a request ended in"),
         ("a key dropped", lambda log: forged(log, lambda d: d["keys"].clear()), False, "leaves out a request asked with a key"),
@@ -400,22 +324,26 @@ def rolled_cases():
         ("the stamp of a carried request removed, seals recomputed", lambda log: forged(log, lambda d: held_row(d).pop("stamp")), False),
         ("the stamp of a carried request altered, seals recomputed", lambda log: forged(log, lambda d: held_row(d).update(stamp="0" * 64)), False),
     ]
+    checkers = {"python": ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT)}
     for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items():
-        if not there():
+        if there():
+            checkers[lang] = (cmd, cwd)
+        else:
             print(f"skip several files, {lang}: it cannot run here")
-            continue
-        for name, change, expect_ok, *why in cases + stamped_cases:
-            with tempfile.TemporaryDirectory() as tmp:
-                log = make(tmp, stamped=(name, change, expect_ok, *why) in stamped_cases)
-                change(log)
-                got = []
-                for one in ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], cmd):
-                    r = subprocess.run(one + [log, os.path.join(tmp, "rules.json")], cwd=cwd, capture_output=True, text=True)
-                    lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
-                    got.append(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]})
-            py, other = got
-            agree = all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at"))
-            good = agree and py["ok"] is expect_ok and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
+    for case in cases + stamped_cases:
+        name, change, expect_ok, *why = case
+        got = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = make(tmp, stamped=case in stamped_cases)
+            change(log)
+            for lang, (cmd, cwd) in checkers.items():
+                r = subprocess.run(cmd + [log, os.path.join(tmp, "rules.json")], cwd=cwd, capture_output=True, text=True)
+                lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
+                got[lang] = dict(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]}, exit=r.returncode)
+        py = got.pop("python")
+        right = py["ok"] is expect_ok and py["exit"] == (0 if expect_ok else 1) and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
+        for lang, other in got.items():
+            good = right and all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at", "exit"))
             results.append(good)
             print(("ok   " if good else "FAIL ") + f"several files: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
 

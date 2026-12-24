@@ -10,6 +10,10 @@ import importlib.util
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_kit_spec = importlib.util.spec_from_file_location("rolled_kit", os.path.join(HERE, "..", "..", "level-4", "keeper", "test_rolled_kit.py"))
+kit = importlib.util.module_from_spec(_kit_spec)
+_kit_spec.loader.exec_module(kit)
+when = kit.when
 RULES = {"free": {"approval": False}}
 STATES = {"a": {"on": {"GO": "b"}}, "b": {"on": {"GO": "a"}}}
 
@@ -25,28 +29,12 @@ km = fresh("kept_machine_reads_module")
 k = km.keeper
 
 
-def when(n):
-    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
-
-
-def counted(monkeypatch, mod):
-    read, real = [], mod.keeper._read_file
-
-    def reading(path):
-        out = real(path)
-        read.append(os.path.basename(path))
-        return out
-
-    monkeypatch.setattr(mod.keeper, "_read_file", reading)
-    return read
-
-
 def test_a_step_reads_the_newest_file_once_wherever_the_log_stands(tmp_path, monkeypatch):
     path = str(tmp_path / "log.json")
     k.init(path, limit=4)
     m = km.kept_machine(path, RULES, "agent:a", "m", "a", STATES, context={}, rule="free")
     for n in range(9):  # 9 steps of 3 records on files of 4: every position, several roll-overs
-        read = counted(monkeypatch, km)
+        read, _ = kit.counted(monkeypatch, km.keeper)
         assert m.send("GO", key="k%d" % n, at=when(n))
         monkeypatch.undo()
         assert read.count("log.json") == 1 and len(read) <= 2, (n, read)
@@ -64,7 +52,7 @@ def test_a_new_process_reads_the_newest_file_once_and_at_most_the_one_older_file
     last = k.gate.carried(k.load(path, rolled=True))["machines"]["agent:a"]["m"]
     for at, look in enumerate((lambda c: c.state(), lambda c: c.send("GO", key="k0", at=when(40)), lambda c: c.send("GO", at=when(41)))):
         cold = fresh("kept_machine_reads_cold_%d" % at)
-        read = counted(monkeypatch, cold)
+        read, _ = kit.counted(monkeypatch, cold.keeper)
         assert look(cold.kept_machine(path, RULES, "agent:a", "m", "a", STATES, context={}, rule="free"))
         monkeypatch.undo()
         assert read.count("log.json") == 1 and len(read) == len(set(read)) and len(read) <= 3, (at, read)
@@ -73,7 +61,7 @@ def test_a_new_process_reads_the_newest_file_once_and_at_most_the_one_older_file
     # key, each once, also when they are one file (it was read twice)
     for n in range(9):
         cold = fresh("kept_machine_reads_cold_key_%d" % n)
-        read = counted(monkeypatch, cold)
+        read, _ = kit.counted(monkeypatch, cold.keeper)
         assert cold.kept_machine(path, RULES, "agent:a", "m", "a", STATES, context={}, rule="free").send("GO", key="k%d" % n, at=when(50))
         monkeypatch.undo()
         assert read.count("log.json") == 1 and len(read) == len(set(read)) and len(read) <= 3, (n, read)
@@ -93,7 +81,7 @@ def test_the_last_step_and_the_step_under_a_key_in_one_older_file_cost_one_read_
     assert carry["keys"]["agent:a"]["k0"][0][0] != carry["machines"]["agent:a"]["m"]["last"]
     held = sum(len(part) for part in k.parts(path))
     cold = fresh("kept_machine_reads_cold_two")
-    read = counted(monkeypatch, cold)
+    read, _ = kit.counted(monkeypatch, cold.keeper)
     again = cold.kept_machine(path, RULES, "agent:a", "m", "a", STATES, context={}, rule="free")
     assert again.send("GO", key="k0", at=when(9)) and again.state() == "a"
     monkeypatch.undo()

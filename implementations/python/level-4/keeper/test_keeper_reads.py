@@ -9,34 +9,16 @@ import importlib.util
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_kit_spec = importlib.util.spec_from_file_location("rolled_kit", os.path.join(HERE, "test_rolled_kit.py"))
+kit = importlib.util.module_from_spec(_kit_spec)
+_kit_spec.loader.exec_module(kit)
+when = kit.when
 _spec = importlib.util.spec_from_file_location("keeper_reads", os.path.join(HERE, "__init__.py"))
 k = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(k)
 
 RULES = {"notes": {"approval": False}, "wires": {"approval": True, "approvers": ["person:ana"]},
          "tested": {"approval": False, "check": True, "checkers": ["person:bo"]}}
-
-
-def when(n):
-    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
-
-
-def counted(monkeypatch):
-    read, checks = [], []
-    real, audit = k._read_file, k.gate.audit
-
-    def reading(path):
-        out = real(path)
-        read.append(os.path.basename(path))
-        return out
-
-    def checking(rules, log):
-        checks.append(len(log))
-        return audit(rules, log)
-
-    monkeypatch.setattr(k, "_read_file", reading)
-    monkeypatch.setattr(k.gate, "audit", checking)
-    return read, checks
 
 
 def rolled_log(tmp_path, limit=5):
@@ -51,7 +33,7 @@ def rolled_log(tmp_path, limit=5):
 
 def test_each_call_reads_the_newest_file_once_for_each_save_and_once_to_look(tmp_path, monkeypatch):
     path = rolled_log(tmp_path)
-    read, _ = counted(monkeypatch)
+    read, _ = kit.counted(monkeypatch, k)
 
     def reads(call):
         del read[:]
@@ -91,7 +73,7 @@ def test_the_effect_is_handed_the_request_as_the_log_holds_it_and_the_log_is_not
         rid = k.request(path, RULES, "agent:a", "wire", "wires", {"to": "bo", "n": [1, 2.5, None, True]}, at=when(3))
         k.answer(path, RULES, "approve", rid, "person:ana", at=when(4))
         got = []
-        read, checks = counted(monkeypatch)
+        read, checks = kit.counted(monkeypatch, k)
 
         def effect(q):
             seen = len(checks)

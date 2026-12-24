@@ -59,9 +59,8 @@ class KeeperError(Exception):
 
 
 # One KeeperError for every copy of this file that is loaded: the toolbox and the kept machine each
-# load the keeper by path, and until 29 Nov 2026 each copy had its own KeeperError, so
-# `except keeper.KeeperError` missed an error raised by another brick's copy (found by the fourth
-# outside user). The same is done for the result classes (BUGS row 198).
+# load the keeper by path, and `except keeper.KeeperError` must hold an error raised by another
+# brick's copy (BUGS row 207; the same is done for the result classes, row 198).
 import types as _types
 _shared = sys.modules.get("uncode_keeper_classes")
 if _shared is None:
@@ -73,10 +72,8 @@ else:
 
 
 # ---- what a log may hold ----
-# (6 Dec 2026: until this day Python wrote NaN, Infinity and whole numbers beyond 2^53 - 1 into the
-# log, which TypeScript and Go then could not read, and TypeScript and Go wrote data nested deeper
-# than Python can read. One such request made the log unreadable for the other keepers. Now the
-# three refuse the same values, with the same words, before anything is written.)
+# The three keepers refuse the same values with the same words, before anything is written: one of
+# them made the log unreadable in another language (BUGS row 517).
 MAX_WHOLE = 2 ** 53 - 1  # the largest whole number every language reads back as it was written
 MAX_DEPTH = 100          # how deep lists and objects may be nested in what a caller hands over
 MAX_SLIP_BYTES = 1024 * 1024
@@ -143,10 +140,8 @@ def _json_text(value, **kw) -> str:
 
 
 def _real(path: str) -> str:
-    """The file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
-    replaced by a regular file at the first save, and the file it pointed to was left behind
-    with the old log. Now the link is followed once, here, and the real file is the one locked
-    and written.)"""
+    """The file a log path stands for: a symbolic link is followed once, here, and the real file is
+    the one locked and written (BUGS row 521)."""
     return os.path.realpath(path) if os.path.islink(path) else path
 
 
@@ -168,9 +163,8 @@ def _tag() -> str:
 
 def _own(prefix: str) -> str:
     """The name of a file of this writer's own: <prefix><pid>.<8 hex>.<tag of host and namespace>.
-    (6 Dec 2026: the name was <prefix><pid>.<8 hex>, and the sweep judged it by the pid alone, so
-    it deleted the temporary file of a live writer on another machine whose pid was not in use
-    here. With the tag, a file is swept only by a keeper on the host and namespace that made it.)"""
+    The tag is there so that a file is swept only by a keeper on the host and namespace that made
+    it: a pid says nothing on another machine (BUGS row 519)."""
     return f"{prefix}{os.getpid()}.{uuid.uuid4().hex[:8]}.{_tag()}"
 
 
@@ -179,13 +173,10 @@ _NO_FOLDER_SYNC = {errno.EINVAL, errno.EBADF, errno.ENOTSUP, errno.EOPNOTSUPP}
 
 
 def _sync_dir(folder: str) -> None:
-    """Ask the system to put a rename on disk. (6 Dec 2026: only the file was synced, so after a
-    power cut the new name could be missing.)
-    (8 Dec 2026: every failure was dropped, so a save whose folder could not be put on disk
-    returned as done. Now a failure is raised, as an OSError, and nothing is done only where
-    the system cannot sync a folder at all, which is exactly: on Windows, the folder cannot be
-    opened for reading (a permission error); on any system, the sync itself answers EINVAL,
-    EBADF, ENOTSUP or EOPNOTSUPP. See specs/level-neg2/STORAGE.md.)"""
+    """Ask the system to put a rename on disk. A failure is raised, as an OSError (BUGS row 649).
+    Nothing is done only where the system cannot sync a folder at all, which is exactly: on
+    Windows, the folder cannot be opened for reading (a permission error); on any system, the
+    sync itself answers EINVAL, EBADF, ENOTSUP or EOPNOTSUPP. See specs/level-neg2/STORAGE.md."""
     try:
         fd = os.open(folder or ".", os.O_RDONLY)
     except PermissionError:
@@ -242,13 +233,9 @@ def _write_to(file: str, log, mode: Optional[int] = None, limit: Optional[int] =
 
 
 def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = None, limit: Optional[int] = None) -> None:
-    # Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
-    # (6 Dec 2026: four things were wrong here. A disk error came out as a bare OSError. The new
-    # file had the mode the system gives a new file, so a log its owner had made 0600 became 0644
-    # at the next save. The folder was not synced after the rename. And a writer whose lock had
-    # been cleared or deleted while it was alive still renamed its file over the log, over what
-    # the writer after it had saved: now it reads the lock again first, and gives up when the
-    # lock is not its own.)
+    # A new file of this writer's own, created exclusively: a link put at a fixed name was written
+    # through (BUGS row 461). It gets the mode of the log, and just before the rename the lock is read
+    # again: a writer whose lock was taken from it saves nothing (rows 518 and 521).
     tmp = _own(path + ".tmp.")
     try:
         try:
@@ -276,9 +263,7 @@ def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = No
 def _create(path: str, limit: Optional[int] = None) -> bool:
     """Put an empty log at path only if nothing is there. True when this call made it.
     The log appears whole or not at all, and a log that exists is never replaced, however many
-    programs start at the same moment. Until 25 Nov 2026 init checked and then wrote, through the
-    file the writers use: two programs starting together crashed, and a late init could replace a
-    log that already held records."""
+    programs start at the same moment (BUGS row 200)."""
     if limit is not None and not _limit_ok(limit):
         raise KeeperError("keeper: a limit is a whole number of records, at least 2, or 0 for a log that never rolls over")
     mine = _own(path + ".new.")
@@ -652,6 +637,46 @@ def _rolling(path: str, number: int) -> Optional[tuple]:
     return held[1] if held is not None and held[0] == number else None
 
 
+def _older_file(real: str, number: int, stamp: Optional[str], older: Optional[dict] = None) -> tuple:
+    """The older file with this number. When the stamp it must end at is known (the file after it
+    names it), it is checked. While a roll-over is under way (inside the keeper's update, or
+    after a kill half way through one) the file before the new one still stands at the name of
+    the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
+    the name of the log is the one. For the toolbox and the kept machine: `older` holds the files one of their
+    calls has read already, by number; one of them is given again when it ends at the stamp, and
+    what is read is put in."""
+    if older is not None and number in older and (stamp is None or _chain.head(older[number]) == stamp):
+        return older[number]
+    part = _read_older(real, number, stamp)
+    if older is not None:
+        older[number] = part
+    return part
+
+
+def _read_older(real: str, number: int, stamp: Optional[str]) -> tuple:
+    held = _rolling(real, number)  # inside a roll-over: the full file the keeper has just read and checked
+    if held is not None and stamp is not None and _chain.head(held) == stamp:
+        return held
+    name = f"{real}.{number}"
+    for file in ((name, real) if stamp is not None else (name,)):
+        if not os.path.lexists(file):
+            continue
+        try:
+            part = load(file, rolled=True)
+        except KeeperError:
+            if file == name and stamp is not None:
+                continue
+            raise
+        if stamp is None or _chain.head(part) == stamp:
+            earlier = gate.carried(part)
+            if (earlier["file"] if earlier else 0) != number - 1:
+                raise KeeperError(f"keeper: {file} is not file {number} of the log")
+            return part
+    if not os.path.lexists(name):
+        raise KeeperError(f"keeper: {name} is missing: the log goes on from it")
+    raise KeeperError(f"keeper: {name} does not end at the stamp the file after it names: it was changed, cut or replaced")
+
+
 def _lock(path: str, lock: str, wait: float) -> str:
     """Take the lock of the log at path, waiting up to `wait` seconds. Returns this holder's token."""
     deadline = time.monotonic() + wait
@@ -743,14 +768,10 @@ def _take(file: str) -> Optional[str]:
     """Create file holding who takes it ({pid, host, at, ns, token}), only if it is not there.
     Returns the token when this call made it, else None. The owner is written to a file of this
     writer's own first, which is then linked into place: the file appears with its owner in it,
-    or not at all. Until 29 Nov 2026 the lock was created empty and the owner written after, so a
-    writer killed in between left a lock that said nobody, which no program could tell from a
-    live one. A writer killed between the link and the removal of its own file leaves that file
-    (`<file>.<pid>.<hex>.<tag>`); clear_dead_lock removes it.
-    (6 Dec 2026: the owner was {pid, host, at}. Two containers that share a folder, with the same
-    host name, each took the other's live lock for a dead one, because the pid was not running
-    where they looked; and nothing told a writer that the lock at the name was no longer its
-    own. Now the record also holds the pid namespace, ns, and a random token of this holder.)"""
+    or not at all (BUGS row 205). A writer killed between the link and the removal of its own file
+    leaves that file (`<file>.<pid>.<hex>.<tag>`); clear_dead_lock removes it.
+    ns, the pid namespace, tells two containers with one host name apart; token, a random word of
+    this holder, tells a writer that the lock at the name is no longer its own (BUGS row 518)."""
     mine, token = _own(file + "."), uuid.uuid4().hex
     try:
         fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -808,13 +829,9 @@ def _ps_state(pid: int) -> str:
 
 def _zombie(pid: int, ask: bool = True) -> bool:
     """A process that has ended but whose parent has not collected it yet: it still answers a
-    signal, but it runs nothing and holds nothing. Until 29 Nov 2026 such a writer's lock counted as
-    held by a live one, and every other writer waited for ever (found by writers in three languages
-    killed on one log). Read from /proc on Linux; on a system without it `ps` is asked, unless ask
-    is False (24 Dec 2026: there it was never known, so on a Mac the others still waited for ever).
-    (6 Dec 2026: only the state of the first thread was read. A live process whose first thread
-    has ended shows Z there while its other threads run, so a live writer's lock was cleared.
-    Now a process is a zombie only when none of its threads is alive.)"""
+    signal, but it runs nothing and holds nothing (BUGS row 204). Read from /proc on Linux; on a
+    system without it `ps` is asked, unless ask is False (row 694). Only when none of its threads is
+    alive: a live process whose first thread has ended shows Z there (row 518)."""
     try:
         threads = os.listdir(f"/proc/{pid}/task")
     except OSError:
@@ -878,10 +895,8 @@ def _steal(file: str, judged: dict) -> bool:
     """Remove file, only if it is still the one that was judged. It is renamed to a name of this
     process's own first, which one process at most can do, and looked at again there; another
     one found in its place is put back. True when the judged file was removed.
-    (6 Dec 2026: a dead clearer's file, and the dead lock itself, were removed by name after
-    they were read. Two clearers could both read the dead clearer's file, and the second then
-    removed the file the first had just made in its place: both went on, and the second removed
-    the lock of a writer that had started after the first had cleared the dead one.)"""
+    Removed by name after it was read, it could be the file another clearer had just made in its
+    place (BUGS row 519)."""
     mine = _own(file + ".")
     try:
         os.rename(file, mine)
@@ -941,9 +956,8 @@ def _sweep(path: str) -> None:
     """Remove what killed writers left of their own files (`<log>.lock.<pid>.<hex>.<tag>`, and
     the same under .lock.clearing, .running.<id>, .tmp and .new), when the tag says they were
     made on this host and pid namespace and that process is gone. A live writer's own file, and
-    a file made somewhere else, is left alone. (6 Dec 2026: see _own. A file named in the old
-    way, without the tag, says nothing of where it was made and is left alone too; it is never
-    read and can be deleted by hand. Files left by a killed init, `<log>.new.*`, were not swept.)"""
+    a file made somewhere else, is left alone. So is a file named without the tag (keepers before
+    6 Dec 2026): it is never read and can be deleted by hand."""
     folder, base = os.path.split(os.path.abspath(path))
     try:
         names = os.listdir(folder)
@@ -1282,10 +1296,9 @@ def running(path: str, prefix: str, rules=None) -> Optional[bool]:
 
 
 def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> tuple:
-    """Save the outcome of an effect that has run. (6 Dec 2026: one wait of 5 seconds for the
-    lock, and when another writer held it longer the request stayed started with this process
-    alive, against "only a death leaves a request started". Now the save is tried again for
-    outcome_wait seconds, and when it still fails the error says so in plain words.)"""
+    """Save the outcome of an effect that has run. Tried again for outcome_wait seconds while
+    another writer holds the lock, so that only a death leaves a request started; when it still
+    fails the error says so in plain words (BUGS row 520)."""
     deadline = time.monotonic() + max(outcome_wait, 0.0)
     while True:
         try:
@@ -1343,8 +1356,7 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outco
 
 def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed: Optional[str] = None, at: Optional[str] = None) -> dict:
     """A person records how a started request ended, after checking the outside world.
-    Say which by name: done=<what you found> or failed=<why>. Until 25 Nov 2026 the outcome could
-    be given without its name, and resolve(..., "failed") then recorded the request as done."""
+    Say which by name: done=<what you found> or failed=<why>. (BUGS row 201)"""
     if (done is None) == (failed is None):
         raise KeeperError("keeper: say how it ended: done (what you found) or failed (why)")
     _keep(done)
@@ -1395,10 +1407,9 @@ def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Opt
 
 
 def _make_dirs(folder: str) -> None:
-    """Make folder, and the folders above it that are missing. (8 Dec 2026: a new inbox was not
-    put on disk: the folder above it was not synced, so a power cut could take a first slip
-    together with its inbox. Now the folder above each folder made here is synced, under the
-    rule of _sync_dir, before anything is written into the new one.)"""
+    """Make folder, and the folders above it that are missing. The folder above each folder made
+    here is synced, under the rule of _sync_dir, before anything is written into the new one
+    (BUGS row 652)."""
     made, at = [], folder
     while at and not os.path.lexists(at):
         made.append(at)
@@ -1417,10 +1428,8 @@ def _no_constant(name: str):
 
 def slips(inbox: str) -> list:
     """The slips waiting in the inbox, in name order: [{id, file, slip}] or [{file, problem}].
-    (6 Dec 2026: a slip holding NaN, or a whole number beyond 2^53 - 1, was taken in by Python
-    and made the log unreadable for TypeScript and Go; one nested deeper than Python reads was
-    taken in by those two. A slip of any size was read and taken. Now the three refuse the same
-    slips with the same words: see _unkept and MAX_SLIP_BYTES.)"""
+    The three keepers refuse the same slips with the same words: see _unkept and MAX_SLIP_BYTES
+    (BUGS rows 517 and 521)."""
     out = []
     if not os.path.isdir(inbox):
         return out
@@ -1453,8 +1462,9 @@ def slips(inbox: str) -> list:
 
 
 def _write_new(target: str, text: str) -> None:
-    """Write text to target without following what stands at its name. Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip.
-    (6 Dec 2026: when the rename failed, because a folder stood at the name, the new file was left behind on every run; and neither the file nor the folder was synced.)"""
+    """Write text to target without following what stands at its name: it goes to a new file of its
+    own, renamed into place, which replaces a link instead of following it (BUGS row 460).
+    When the rename fails, because a folder stands at the name, the new file is removed (row 520)."""
     tmp = f"{target}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -1483,8 +1493,8 @@ def _remove(file: str) -> None:
 def _has_slip(log, sid: str) -> bool:
     """Whether the log holds the request ingest made of this slip: a request whose data is
     {slip, asked_at, payload} and which, put back together as a slip, has this very id.
-    (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a
-    request could make somebody else's slip vanish as "known" before it was ever taken.)
+    Any other request that names a slip does not count: it could make somebody else's slip vanish
+    (BUGS row 521).
     (7 Dec 2026) In a file that goes on from an older one, the carry record says which slips the
     older files took: by id for a request that is finished, and in the open request itself."""
     before = gate.carried(log)
@@ -1534,11 +1544,9 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
     for item in slips(inbox):
         reason = item.get("problem")
         if reason is None and _has_slip(_newest(path), item["id"]):  # it came round again: drop it quietly, before judging it
-            # (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder
-            # sync failed, the error was raised once; the next ingest found the slip here and
-            # removed it, and nothing had ever synced the folder: a power cut could take the
-            # request with its slip already gone. Now the folder of the log is synced after the
-            # log was read and before the slip goes; when that fails the slip stays.)
+            # In the log is not yet safely stored: the save that put it there may have failed to sync
+            # its folder. So the folder is synced after the log was read and before the slip, the
+            # one other copy, goes; when that fails the slip stays (BUGS row 665).
             try:
                 _sync_dir(os.path.dirname(_real(path)))
             except OSError as err:
@@ -1571,10 +1579,8 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
             try:
                 log = update(path, change, rules=rules)
             except KeeperError:
-                # (6 Dec 2026: every error but three known sentences was taken as a reason to refuse
-                # the slip, so a full disk, or a lock that could not be made, refused a good slip
-                # for good. Now only what the gate says of the slip refuses it; anything else
-                # leaves the slip where it is and is raised.)
+                # Only what the gate says of the slip refuses it. Anything else (a full disk, a lock
+                # that could not be made) leaves the slip where it is and is raised (BUGS row 521).
                 if not refusal:
                     raise
                 reason = refusal[0]
@@ -1614,8 +1620,8 @@ def _sweep_keys(folder: str) -> None:
     when the tag says they were made on this host and pid namespace and that process is gone
     (the rule of _sweep). Such a file holds a secret key, or part of one. A file of a keygen that
     is still running, one made somewhere else, one named without a tag, and anything that is not
-    a regular file is left alone. No file is opened or read here. (7 Dec 2026: nothing removed
-    them. The same name is used by a new log, so what a killed init left in this folder goes too.)"""
+    a regular file is left alone. No file is opened or read here. The same name is used by a new
+    log, so what a killed init left in this folder goes too (BUGS row 666)."""
     try:
         names = os.listdir(folder or ".")
     except OSError:
@@ -1643,11 +1649,9 @@ def keygen(keyfile: str) -> str:
     if os.path.exists(keyfile):
         raise KeeperError(f"keeper: {keyfile} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()
-    # (8 Dec 2026: the key was written straight into the key file and not synced, so a power cut
-    # could leave a key file that was empty or cut. Now the four steps of a save: a new file of
-    # this writer's own, readable by its owner only from the moment it is made, synced, then
-    # linked to the name, which fails when the name is taken and so never replaces a key, then
-    # the folder synced.)
+    # The four steps of a save (BUGS row 650): a new file of this writer's own, readable by its owner
+    # only from the moment it is made, synced, then linked to the name, which fails when the name is
+    # taken and so never replaces a key, then the folder synced.
     mine = _own(keyfile + ".new.")
     try:
         fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

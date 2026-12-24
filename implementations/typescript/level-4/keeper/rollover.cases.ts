@@ -19,40 +19,16 @@ import { join } from 'node:path';
 import { Chain, GENESIS, append, build, head } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
 import { KeeperError, RequestInfo, Rules, act, answer, audit, clearDeadLock, count, find, ingest, init, load, openLog, parts, pending, request, requests, resolve, save, setLimit, submit, update } from './index';
+import { dieAt, when } from './rollover.kit';
 
 // The child of the kill tests: this file started again, with what to do in KEEPER_ROLL_CHILD. It
 // files requests named save-<n>, says TRY <n> before each and ACK <n> after. While it files number
-// `die`, which is the one that rolls the log over, it kills itself at `moment`:
-//   0 before the old file gets its second name      4 after the new file's temporary file is synced
-//   1 after that name is made, under a name of its own   5 after the new file is renamed over the log
-//   2 after it is renamed to <log>.<n>               6 after the folder is synced the second time
-//   3 after the folder is synced
+// `die`, which is the one that rolls the log over, it kills itself at `moment` (see dieAt).
 if (process.env.KEEPER_ROLL_CHILD) {
   const [log, first, many, die, moment] = JSON.parse(process.env.KEEPER_ROLL_CHILD) as [string, number, number, number, number];
-  const fs = require('node:fs'), link = fs.linkSync, rename = fs.renameSync, fsync = fs.fsyncSync;
-  let n = first, syncs = 0;
-  const stop = (at: number): void => {
-    if (n !== die || moment !== at) return;
-    process.kill(process.pid, 'SIGKILL');
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); // nothing more is done while the signal is on its way
-  };
-  fs.linkSync = (src: string, dst: string): void => {
-    if (src === log) stop(0);
-    link(src, dst);
-    if (src === log) stop(1);
-  };
-  fs.renameSync = (src: string, dst: string): void => {
-    rename(src, dst);
-    if (dst.startsWith(log + '.') && /^[0-9]+$/.test(dst.slice(log.length + 1))) stop(2);
-    if (dst === log) stop(5);
-  };
-  fs.fsyncSync = (fd: number): void => {
-    fsync(fd);
-    if (n === die) {
-      syncs++;
-      stop(({ 1: 3, 2: 4, 3: 6 } as Record<number, number>)[syncs] ?? -1);
-    }
-  };
+  const fs = require('node:fs');
+  let n = first;
+  dieAt(log, moment, () => n === die);
   for (; n < first + many; n++) {
     fs.writeSync(1, `TRY ${n}\n`);
     request(log, { notes: { approval: false } }, 'agent:a', `save-${n}`, 'notes', null);
@@ -71,8 +47,6 @@ const RULES: Rules = { notes: { approval: false },
 const NOTES: Rules = { notes: { approval: false } };
 const OK = '{"ok":true,"at":-1,"reason":""}';
 
-const two = (n: number): string => String(n).padStart(2, '0');
-const when = (n: number): string => `2026-12-07T${two(10 + Math.floor(n / 3600))}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}Z`;
 const dir = (): string => mkdtempSync(join(tmpdir(), 'keeper-roll-'));
 const bytes = (file: string): string => readFileSync(file).toString('latin1');
 const stored = (file: string): { log?: Chain; rolled?: Chain; head: string; limit?: number } => JSON.parse(readFileSync(file, 'utf8'));

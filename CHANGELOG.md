@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-167 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 70 faults fixed, 47 behaviours chosen where the spec was silent,
+168 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 71 faults fixed, 47 behaviours chosen where the spec was silent,
 33 parts added, 17 spec statements corrected.
 
 ### Not in this release
@@ -119,6 +119,13 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **gate, keeper, toolbox, kept-machine, verify**
 - spec corrected (spec): Sentences that were no longer true after the ports: the gate SPEC said TypeScript and Go do not know a carry record; the keeper SPEC and `verify/README.md` said they refuse a log in several files; the toolbox SPEC said the first keyed call reads every older ... [687]
+
+### Level 3, 4
+
+**verify**
+- fixed (Go): For a log in several files whose carry record writes a count as `8.0`, the Go checker refused the log with the right words and printed 0 records and an empty head, where the Python and TypeScript checkers print the count and the head: [700]
+
+### Level 3, 4, 5
 
 **verify, keeper, toolbox, gate**
 - spec corrected (spec): `verify/README.md` said a verified log shows "Nothing ran twice", and the README and two catalog pages said an effect is "done at most once" without condition. [690]
