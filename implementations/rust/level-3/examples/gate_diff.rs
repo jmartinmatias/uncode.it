@@ -44,7 +44,6 @@ fn main() {
             check: f[2] == "1",
             approvers: who_list(f[3]),
             checkers: who_list(f[4]),
-            ..Rule::default()
         };
         let rules: gate::Rules = BTreeMap::from([("r".to_string(), rule)]);
         let mut log = match sigs.first() {
