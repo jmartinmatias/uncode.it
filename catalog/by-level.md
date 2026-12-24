@@ -97,11 +97,11 @@ The same bricks, one level at a time, from the smallest up. A brick may import o
 
 ## Level 5: Organisms
 
-- [agent](bricks/071-agent.md) (071): An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
-- [cli-tool](bricks/072-cli-tool.md) (072): A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results. Composed entirely from lower levels.
+- [agent](bricks/071-agent.md) (071): An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results.
+- [cli-tool](bricks/072-cli-tool.md) (072): A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results.
 - [kept-machine](bricks/096-kept-machine.md) (096): A state machine that is where it was after a restart. Every accepted event is recorded in a keeper log, with the state and the context it led to. Nothing else holds the machine's state: a new process that opens the same log finds the machine where the last one left it.
 - [toolbox](bricks/097-toolbox.md) (097): An agent's tools, reachable only through the gate. A toolbox holds a set of tools for one asker on one keeper log. Every use of a tool is a request in that log, and the tool runs only inside the keeper's `act`: only when the gate allows it, and at most once. On top of the keeper (level 4) it adds the things two outside users each had to write by hand.
-- [web-service](bricks/073-web-service.md) (073): A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+- [web-service](bricks/073-web-service.md) (073): A complete web application, composed of six level 4 bricks.
 
 ## Level 6: Factory
 

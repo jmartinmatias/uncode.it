@@ -126,9 +126,9 @@ If you know the job you need done and not the name of the brick, start here. A f
 
 ## Programs
 
-- level 5, [agent](bricks/071-agent.md) (071): An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
-- level 5, [cli-tool](bricks/072-cli-tool.md) (072): A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results. Composed entirely from lower levels.
-- level 5, [web-service](bricks/073-web-service.md) (073): A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+- level 5, [agent](bricks/071-agent.md) (071): An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results.
+- level 5, [cli-tool](bricks/072-cli-tool.md) (072): A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results.
+- level 5, [web-service](bricks/073-web-service.md) (073): A complete web application, composed of six level 4 bricks.
 
 ## Self-building
 

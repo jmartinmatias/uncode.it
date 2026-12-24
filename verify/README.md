@@ -8,62 +8,26 @@ verify/verify.sh <log.json> <rules.json> --head <the last stamp you expect>
 ```
 
 - `log.json`: the keeper's file, `{"log": [...], "head": "..."}`.
-- `rules.json`: the gate rules in force, `{rule: {approval, approvers, needs, keys, check, checkers}}`. The public keys are in it.
+- `rules.json`: the gate rules in force, `{rule: {approval, approvers, needs, keys, check, checkers, askers, stamped}}`. The public keys are in it.
 - `--head`: the last stamp, kept somewhere the log's keeper cannot reach. Optional, but see the limits.
 
 It needs no access to the machine that wrote the log, no secret key, and none of that machine's code.
 
-## A log in several files (7 Dec 2026, the Python checker only)
+## A log in several files
 
-A keeper whose log was given a limit goes on in a new file when the log is long
-(`specs/level-4/keeper/SPEC.md`, "A log in several files"). What a checker is given then:
+A keeper whose log was given a limit goes on in a new file when the log is long. `<log>` is then the
+newest file, and `<log>.1`, `<log>.2`, ... stand beside it, oldest first.
 
-- `<log>` is the newest file: `{"rolled": [...], "head": "..."}`. The list is a chain of its own, as
-  under `log`, and its first record is a carry record. A file may also name a `limit`; no checker reads it.
-- `<log>.1`, `<log>.2`, ... stand beside it, oldest first. `<log>.1` is `{"log": [...], "head"}`; the
-  others are `{"rolled": [...], "head"}`. Copy them all together; you name only `<log>`.
-- A carry record is a record by `keeper`, what `carry`, rule `carry`, with in its detail
-  `{kind: "carry", file, from, records, open, finished, slips, keys, machines}`: the number of the
-  file before, that file's last stamp, how many records came before, every open request in full,
-  every finished request by its id under its rule and its ending, the ids of the slips taken, and
-  (since the afternoon of 7 Dec 2026) `keys: {who: {key: [[id, file], ...]}}`, the finished requests
-  asked with a text `data.key`, each with the number of the file it ended in, and
-  `machines: {who: {machine: {last, file, steps}}}`, for the requests that are done and have a text
-  `data.machine`: the id of the last, the number of its file, and how many there are.
-- `--head` is the last stamp of the newest file. It stands for all the files, because each first
-  stamp seals a carry record that holds the last stamp of the file before.
+- **Copy them all together** and name only `<log>`.
+- **`--head` is the last stamp of the newest file.** It stands for all the files, because the first
+  record of each file seals the last stamp of the file before.
+- All three checkers check every file as a log of its own, by the points below, and believe nothing
+  between the files: what a file says about the ones before it is computed again and compared.
+- The verdict counts the records of all files in `records` and adds `files`. It is "verified" only when
+  the three agree.
 
-The Python checker checks every file as a log of its own, by the seven points below, and between
-the files it believes nothing. It refuses:
-
-| What is wrong | The reason it gives |
-|---|---|
-| an older file is missing | `<log>.<n> is missing: the log goes on from it` |
-| an older file cannot be read, or does not end at its own head | `cannot read a log from <log>.<n>`, or the keeper's reason for that file |
-| a file does not end at the stamp the carry record after it names | `<log>.<n> does not end at the stamp the file after it names: it was changed, cut or replaced` |
-| the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
-| the count of records before is wrong | `the carry record does not count the records before it rightly` |
-| the carry record is not the one the file before gives, with the rules | `the carry record ...`: claims a finished request the file before does not show, leaves one out, drops an open request, alters one, holds one nobody asked, names slips that were not taken |
-| under a key: a request the files before do not show, one left out, one with another file than the one it ended in, the right ones under another asker or key or in another order | `the carry record names under a key a request the files before it do not show (<id>)`, `... leaves out a request asked with a key (<id>)`, `... names another file than the one a request ended in (<id>: <named> for <right>)`, `... does not hold the keys of the files before it` |
-| a machine: left out, with a last step that is not its last, with another file for it, with a wrong count of steps, or one that made no step | `the carry record leaves out a machine of the files before it (last step <id>)`, `... names a last step of a machine that is not its last (<named> for <right>)`, `... names another file than the one the last step of a machine is in (<id>: <named> for <right>)`, `... does not count the steps of a machine rightly (<id>: <named> for <right>)`, `... holds a machine the files before it do not (last step <id>)` |
-| a carry record without `keys` and `machines`: the form of the morning of 7 Dec 2026 | `<log> starts with a carry record of the first form, without "keys" and "machines": no released keeper wrote that form, and this keeper does not read it` |
-| `keys` or `machines` not well formed: an empty asker, key or list, a file number that is not a whole number from 1 to the number of the file before, files of one key that go down, a machine with other names than `last`, `file`, `steps` | `<log> does not hold a log` |
-| a carry record that is not first in its file | `not a gate record` |
-| anything inside any file | as for a log in one file, with the file named |
-
-Its verdict counts the records of all files in `records` and adds `files`.
-
-The Go checker gives the same verdicts in the same words for `keys` and `machines`, the first
-form and the shape: `verify/selftest.py` forges each of them in a log of three files, seals the
-file again, and wants the Go checker and the Python checker to refuse alike (9 cases). Both
-call the `audit` of their keeper, which computes the two fields again from the file before.
-
-The TypeScript checker does the same (7 Dec 2026): it calls the `audit` of the TypeScript keeper,
-which writes and reads the second form. `verify/selftest.py` forges the two fields in 16 ways,
-with the first form, a field left out, and a file or a count of steps written `1.0`, and wants the
-TypeScript and the Python checker to give the same verdict in the same words. So `verify.sh` on a
-log in several files runs three checkers, and says "verified" only when the three agree.
-(Until that day this paragraph said the TypeScript and Go checkers refuse such a log whole.)
+What the files hold, and every reason for a refusal in its exact words, is in
+`specs/level-4/keeper/SPEC.md` ("The carry record" and "Checking").
 
 ## Why three checkers
 
@@ -116,4 +80,4 @@ python3 verify/selftest.py
 It takes the sample log and forges it the way a tamperer would (a changed amount, an altered or
 borrowed signature, an approval moved before its request, a start recorded twice, time run
 backwards, a different key, a stricter rule, records cut off) with every stamp recomputed, and
-requires every checker to refuse each one. 13 checks. Then a log with signed requests (13 Dec 2026): it is accepted, and nine forgeries of it are refused by every checker (the request's signature removed or altered, the amount or the name changed under it, the request copied or moved to another place, and rules that do not list the asker, give the asker the approver's key, or hold a list where the table should be). Then a log under stamped rules (24 Dec 2026): it is accepted, also when another rule is changed or added, and seven forgeries are refused by every checker (the rule with an approver added, with one approval less, without its stamp flag or wanting approval where it did not; a stamp removed or altered; a signed request restamped for the changed rule). It also shows the known limit: an unsigned request restamped and sealed again is accepted unless the head is pinned. A log in several files whose carried request has a stamp is accepted, and refused against a changed rule or with the carried stamp removed or altered.
+requires every checker to refuse each one. 13 checks. Then a log with signed requests (13 Dec 2026): it is accepted, and nine forgeries of it are refused by every checker (the request's signature removed or altered, the amount or the name changed under it, the request copied or moved to another place, and rules that do not list the asker, give the asker the approver's key, or hold a list where the table should be). Then a log under stamped rules (24 Dec 2026): it is accepted, also when another rule is changed or added, and seven forgeries are refused by every checker (the rule with an approver added, with one approval less, without its stamp flag or wanting approval where it did not; a stamp removed or altered; a signed request restamped for the changed rule). It also shows the known limit: an unsigned request restamped and sealed again is accepted unless the head is pinned. A log in several files whose carried request has a stamp is accepted, and refused against a changed rule or with the carried stamp removed or altered. For a log in several files the fields `keys` and `machines` of a carry record are forged and the file sealed again: 16 ways for TypeScript and 9 for Go, each to be refused in the same words as Python.

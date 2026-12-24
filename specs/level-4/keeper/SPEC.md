@@ -163,7 +163,7 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   Go: `RequestSigned`).
 - **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
   several files" below; in Python, TypeScript and Go, and also for a log a toolbox or a kept machine uses).
-  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:
 
@@ -177,8 +177,8 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   It grows in a straight line with the log, about 30 µs (Python) or 15 µs (TypeScript, Go) per
   record per write. A tool call is three records (request, start, done), so an agent making one
   call a second reaches 50,000 records in under five hours, and a write then takes most of a
-  second, during which every other writer waits. Start a new log well before that: at a few
-  thousand records for a busy agent.
+  second, during which every other writer waits. Set a limit well before that: at a few thousand
+  records for a busy agent.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
   together. Keep a copy of the head elsewhere (a git history that is pushed does this).
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
@@ -561,11 +561,23 @@ morning; both read such a log since, so no test holds it now.)
   in the file is not that one, saying which: it claims a finished request the file before does
   not show, leaves one out, drops an open request, alters one, holds one nobody asked, names
   slips that were not taken, or counts the records wrongly;
-- then compare `keys` and `machines` with the ones computed, and say which is wrong, in these
-  words, the same in Python, Go and TypeScript, each followed by " (in <file>)":
+- while the files are read, a fault is told as "keeper: " and these words, which name the file:
 
 | What is wrong | The words |
 |---|---|
+| an older file is missing | `<log>.<n> is missing: the log goes on from it` |
+| an older file cannot be read | `cannot read a log from <log>.<n>` |
+| a file does not end at the stamp the carry record after it names | `<log>.<n> does not end at the stamp the file after it names: it was changed, cut or replaced` |
+| the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
+
+- then compare the carry record, and its `keys` and `machines`, with the ones computed, and say
+  which is wrong, in these words, the same in Python, Go and TypeScript, each followed by
+  " (in <file>)":
+
+| What is wrong | The words |
+|---|---|
+| a carry record that is not first in its file | `not a gate record` |
+| the count of the records before is wrong | `the carry record does not count the records before it rightly` |
 | a request named under a key that the files before do not show as finished with a key | `the carry record names under a key a request the files before it do not show (<id, 12 characters>)` |
 | a finished request asked with a key is not named | `the carry record leaves out a request asked with a key (<id>)` |
 | a request named with another file than the one it ended in | `the carry record names another file than the one a request ended in (<id>: <named> for <right>)` |

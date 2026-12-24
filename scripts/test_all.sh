@@ -45,11 +45,25 @@ t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_py
 t_verify() { "$PY" verify/selftest.py &&
     # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
     { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; }; }
+# Each comparison runs the Lean definitions a brick's theorems are about beside its code in every
+# language, on this many random cases: name, cases, options (28 Nov 2026 on; pure is one driver for 42
+# bricks of levels 0 to 2, 7 Dec 2026). They share no file, so they run COMPARE_JOBS at a time: every
+# processor (up to 4) when the group is named, one when the other groups run beside it (24 Dec 2026).
+COMPARISONS="
+    gate_diff 3000, gate_diff 600 --keys, keeper_diff 600, machine_diff 400, toolbox_diff 300, slips_diff
+    300, record_diff 400, hash_diff 3000, hash_diff 3000 7 --surrogates, valid_text_diff 3000,
+    signature_diff 600, lock_diff 500, clock_diff 300, queue_diff 400, worker_diff 400, cache_diff 600,
+    store_diff 600, middleware_diff 800, pipeline_diff 800, router_diff 1000, monitor_diff 800,
+    api_client_diff 600, task_engine_diff 600, event_bus_diff 800, auth_diff 800, gateway_diff 800,
+    notification_diff 800, data_pipeline_diff 800, bug_detector_diff 800, agent_diff 800, cli_diff 800,
+    web_service_diff 800, council_diff 800, factory_diff 800, evolver_diff 800, registry_diff 800,
+    federation_diff 800, genesis_diff 800, observer_diff 800, discoverer_diff 800, governor_diff 800,
+    philosopher_diff 800, synthesizer_diff 800, transcender_diff 800, mirror_diff 800, empathy_diff 800,
+    narrative_diff 800, pure_diff 300"
 t_lean() { "$PY" scripts/check_proofs.py &&
-    # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
-    "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/gate_diff.py 600 --keys && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300 && "$PY" scripts/slips_diff.py 300 && "$PY" scripts/record_diff.py 400 && "$PY" scripts/hash_diff.py 3000 && "$PY" scripts/hash_diff.py 3000 7 --surrogates && "$PY" scripts/valid_text_diff.py 3000 && "$PY" scripts/signature_diff.py 600 && "$PY" scripts/lock_diff.py 500 && "$PY" scripts/clock_diff.py 300 && "$PY" scripts/queue_diff.py 400 && "$PY" scripts/worker_diff.py 400 && "$PY" scripts/cache_diff.py 600 && "$PY" scripts/store_diff.py 600 && "$PY" scripts/middleware_diff.py 800 && "$PY" scripts/pipeline_diff.py 800 && "$PY" scripts/router_diff.py 1000 && "$PY" scripts/monitor_diff.py 800 && "$PY" scripts/api_client_diff.py 600 && "$PY" scripts/task_engine_diff.py 600 && "$PY" scripts/event_bus_diff.py 800 && "$PY" scripts/auth_diff.py 800 && "$PY" scripts/gateway_diff.py 800 && "$PY" scripts/notification_diff.py 800 && "$PY" scripts/data_pipeline_diff.py 800 && "$PY" scripts/bug_detector_diff.py 800 && "$PY" scripts/agent_diff.py 800 && "$PY" scripts/cli_diff.py 800 && "$PY" scripts/web_service_diff.py 800 && "$PY" scripts/council_diff.py 800 && "$PY" scripts/factory_diff.py 800 && "$PY" scripts/evolver_diff.py 800 && "$PY" scripts/registry_diff.py 800 && "$PY" scripts/federation_diff.py 800 && "$PY" scripts/genesis_diff.py 800 && "$PY" scripts/observer_diff.py 800 && "$PY" scripts/discoverer_diff.py 800 && "$PY" scripts/governor_diff.py 800 && "$PY" scripts/philosopher_diff.py 800 && "$PY" scripts/synthesizer_diff.py 800 && "$PY" scripts/transcender_diff.py 800 && "$PY" scripts/mirror_diff.py 800 && "$PY" scripts/empathy_diff.py 800 && "$PY" scripts/narrative_diff.py 800 &&
-    # The plain functions of levels 0 to 2, one driver for 42 bricks (7 Dec 2026).
-    "$PY" scripts/pure_diff.py 300; }
+    echo "$COMPARISONS" | tr ',\n' '\n ' | sed 's/^ *//; s/ *$//; /^$/d' |
+    PY="$PY" xargs -P "${COMPARE_JOBS:-1}" -I{} bash -c 'set -- $1; name=$1; shift
+        out=$("$PY" "scripts/$name.py" "$@" 2>&1) && echo "$out" || { echo "$out"; echo "FAILED $name $*"; exit 1; }' _ {}; }
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
@@ -66,7 +80,7 @@ named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
 # 9 on four processors (29 Nov 2026). Named groups, as CI runs them, run one after another as before.
 JOBS=${JOBS:-$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1) | head -1)}
 [ "$JOBS" -gt 4 ] 2>/dev/null && JOBS=4
-[ $named -eq 1 ] && JOBS=1
+[ $named -eq 1 ] && { COMPARE_JOBS=${COMPARE_JOBS:-$JOBS}; JOBS=1; }
 fail=0; summary=""; logs=$(mktemp -d)
 run_one() {  # group -> its log file and its result file
   if "t_$1" > "$logs/$1.log" 2>&1; then echo PASS > "$logs/$1.result"; else echo FAIL > "$logs/$1.result"; fi

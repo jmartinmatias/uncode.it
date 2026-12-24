@@ -1,20 +1,18 @@
 # SPEC: agent
 
 ## Purpose
-An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
+An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results.
 
-## Composed From (Level 4)
-- `task-engine`: plan execution as dependency graphs
-- `event-bus`: tool calls and observation routing
-- `data-pipeline`: input processing and context management
-- `api-gateway`: external API for receiving instructions
-- `notification-system`: result delivery
-
-## Composed From (Level 3)
-- `state-machine`: agent lifecycle (idle → planning → executing → reporting)
-- `store`: memory and context
-- `cache`: result and tool output caching
-- `middleware`: safety checks, logging, cost tracking
+## Composed From
+What the code imports. The Go version stands alone.
+- `task-engine`: the plan as a workflow, one step after another (Python and TypeScript)
+- `event-bus`: events of a run (Python and TypeScript)
+- `notification-system`: telling that a run ended (Python and TypeScript)
+- `state-machine`: the agent's lifecycle (TypeScript)
+- `store`: memory between runs (TypeScript)
+- `cache`: results of tools (TypeScript)
+- `middleware`: checks around a tool call (TypeScript)
+- `result`: success or an error, as a value (Python)
 
 ## Interface (pseudocode)
 ```
@@ -47,9 +45,6 @@ Events: 'plan', 'tool:call', 'tool:result', 'think', 'complete', 'error', 'cost'
 - Cost tracking: every LLM call and tool call has measured cost
 - Composable: agents can call other agents as tools (multi-agent)
 - This is the organism that, given specs, builds all other organisms.
-
-## The Meta-Layer
-This spec describes the thing that reads specs and builds implementations. The dark factory's soul. When this agent works, uncode.it works. Level 5 building Level 0-4.
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`agent_*` in `proofs/lean/Uncode/Level5.lean`) on a model of the guardrails: a

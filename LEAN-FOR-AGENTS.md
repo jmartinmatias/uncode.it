@@ -20,11 +20,11 @@ decides: the rule, the signature, the log, the check. You trust that small part,
 | chain | 1 | a log where an edit shows | proved |
 | signature | 1 | who stands behind a value | checked against the official examples; not provable |
 | record | 2 | who, what, under which rule, when | proved |
-| gate | 3 | allowed only by the rule, with real approval, once | proved (22 rules) |
+| gate | 3 | allowed only by the rule, with real approval, once | proved ([its rules](catalog/bricks/094-gate.md)) |
 
-About 370 lines in TypeScript, 500 in Python, 760 in Go. That is everything a checker runs.
-Around it, and not part of what must be trusted: the keeper (storage), nolo (the agents' language),
-the tools that use them.
+A checker runs six bricks: hash (with valid-text under it), chain, signature, record and gate, and
+the keeper's reading and audit on top. Around them, and not part of what must be trusted: the rest of
+the keeper (writing and locking), nolo (the agents' language), the tools that use them.
 
 ## What Lean has that this does not yet have
 
@@ -59,6 +59,6 @@ Choosing the rules, and reading the evidence, stays with people.
 
 - **The likeness to Lean is one idea, not the whole thing.** A small checker decides, not the proposer. Lean's checker decides whether a claim is true; this one decides whether named people signed and a check passed.
 - **The trust column is joined in one place.** Since 24 Nov 2026 four theorems derive properties of the gate from the theorems of the chain below it (`gate_done_on_a_pinned_log_was_approved` is the one to cite): given the head of the log, a log that verifies against it and shows an action as done is the true log, and the action was approved. With signatures on the log, `gate_done_was_approved_and_signed` adds that each approver signed their own approval, and `gate_on_a_record_log` states the guarantees for a dated log kept by the record brick. Two assumptions carry all of this and cannot be proved here: a seal that never collides and a signature nobody can forge. Both are ideals, stronger than what SHA-256 and Ed25519 offer: SHA-256 has colliding inputs and is only believed to make them infeasible to find. So "the true log" means: unless a collision was found or a signature forged. The theorems say nothing about SHA-256 or Ed25519 themselves. What is still not shown: that the code's log, keys and clock are the ones in the model.
-- **The proofs are about models, not the code.** See "What proved means here" in the README.
+- **The proofs are about models, not the code.** See [catalog/what-proved-means.md](catalog/what-proved-means.md).
 - **One user, one repository, one signed request.** That is the evidence of real use so far.
 - **The three checkers were written by one author**, and each calls its own language's keeper. See `verify/README.md`.

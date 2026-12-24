@@ -4,7 +4,7 @@ Level 5 (Organisms) · family: Programs · introduced 2026-03-03
 
 ## What it is
 
-A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results. Composed entirely from lower levels.
+A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results.
 
 ## Interface
 

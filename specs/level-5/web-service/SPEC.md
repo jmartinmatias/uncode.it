@@ -1,9 +1,10 @@
 # SPEC: web-service
 
 ## Purpose
-A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+A complete web application, composed of six level 4 bricks.
 
 ## Composed From (Level 4)
+Python and TypeScript import these six; the Go version stands alone.
 - `api-gateway`: HTTP interface, routing, middleware
 - `auth-system`: authentication and authorization
 - `data-pipeline`: background data processing
@@ -39,10 +40,6 @@ service.health()    → HealthReport  (per-organ health)
 - Every HTTP request: gateway → auth middleware → route handler → response
 - Background work: data pipelines and task engine run independently
 - Events flow through event-bus connecting all organs
-- This is Level 5: the organism. No new primitives. Only composition.
-
-## The Proof
-If this works: if a web service can be built entirely by composing locked, tested primitives from Levels 0-4: then uncode.it's thesis is validated. Software IS composition. The dark factory builds the primitives. Humans compose the application.
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`ws_*` in `proofs/lean/Uncode/Level5.lean`) on a model of the lifecycle: a service is
