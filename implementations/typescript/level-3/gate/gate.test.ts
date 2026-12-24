@@ -436,6 +436,13 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     const forged = append([], entry);
     return is(audit(other, forged), -1, '') && head(forged) !== head(log);
   });
+  // 24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript: this
+  // reader takes 2**53 + 1 for 2**53, so the two languages stamped the same rule differently.
+  test('stamp: a count above the largest safe whole number is refused, stamped or not', () =>
+    [2 ** 53, 1e20, 1e30].every((needs) => [true, false].every((stamped) =>
+      why(() => request(loose({ approval: true, needs, stamped }), [], BOT, 'pay', 'r', T0)) === 'gate: rule is not well formed'))
+    && is(audit(loose({ approval: true, needs: 2 ** 53 - 1 }), request(loose({ approval: true, needs: 2 ** 53 - 1 }), [], BOT, 'pay', 'r', T0)), -1, '')
+    && ruleStamp({ needs: 2.5 } as never) === ruleStamp({} as never) && ruleStamp({ needs: 2.0 } as never) !== ruleStamp({} as never));
   // across a roll-over an open request keeps its stamp, and the new file alone is refused under a changed rule
   const carryOf = (state: unknown) => append([], make('keeper', 'carry', 'carry', T0, { kind: 'carry', ...(state as object) }));
   const waiting = request(R, request(R, [], BOT, 'pay', 'money', T0, { n: 1 }), BOT, 'look', 'free', T0);

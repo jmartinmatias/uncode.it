@@ -168,6 +168,10 @@ rule:
   finished in an older file is carried by its id only and is not judged again. (The first build,
   earlier the same day, carried no stamp; a log rolled over by it under a stamped rule is refused
   with "no rule stamp".)
+- **A count no language reads alike is refused.** A rule whose `needs` is a whole number above
+  2**53 - 1 is not well formed, stamped or not. (Found the same day by comparing the stamps Python
+  and TypeScript give for 400 random rules: Python kept 2**53 + 1 as written, TypeScript read
+  2**53, and the same rule had two stamps.)
 - **A stamped rule is read strictly.** `stamped` that is not true or false, `approvers` or
   `checkers` that are not lists of texts, or `keys` that is not a table of texts: "rule is not
   well formed".

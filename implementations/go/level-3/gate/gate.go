@@ -38,6 +38,9 @@ type Rule struct {
 	Stamped bool
 }
 
+// maxCount is the largest whole number every language reads back as it was written.
+const maxCount = int64(1)<<53 - 1
+
 // RuleStamp is the stamp of a rule: the level 0 hash of what the gate reads of it, each part in
 // one form (a list as it is written, a table by its names, Needs as the count it means).
 func RuleStamp(rule Rule) string {
@@ -139,6 +142,11 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 		rule, known := rules[r.Rule]
 		if !known {
 			return "unknown rule"
+		}
+		// (24 Dec 2026) A count above the largest whole number every language reads back as
+		// written is refused: the stamp of such a rule differed between the languages.
+		if int64(rule.Needs) > maxCount {
+			return "rule is not well formed"
 		}
 		status := Allowed
 		if rule.Check {

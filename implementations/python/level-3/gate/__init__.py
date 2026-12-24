@@ -98,6 +98,9 @@ def check_message(request_id: str, who: str, when: str, passed: bool, evidence: 
     return ["uncode-gate", "check", request_id, who, when, passed, evidence]
 
 
+MAX_COUNT = 2 ** 53 - 1  # the largest whole number every language reads back as it was written
+
+
 def _whole(n: Any) -> bool:
     return not isinstance(n, bool) and isinstance(n, (int, float)) and n == n and n not in (float("inf"), float("-inf")) and n == int(n)
 
@@ -126,6 +129,11 @@ def _well_formed(rule: Any) -> bool:
         keys = rule.get("keys")
         if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
             return False
+    # (24 Dec 2026) A count above the largest whole number every language reads back as written
+    # is refused: Python kept 2**53 + 1 as it was and TypeScript read 2**53, so the two gave
+    # different stamps for the same rule.
+    if _whole(rule.get("needs")) and rule["needs"] > MAX_COUNT:
+        return False
     return all(isinstance(rule[flag], bool) for flag in ("approval", "check", "stamped") if flag in rule)
 
 

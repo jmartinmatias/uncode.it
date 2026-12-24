@@ -97,6 +97,9 @@ function wellFormed(rule: unknown): boolean {
     const keys = r.keys;
     if (keys !== null && keys !== undefined && !(typeof keys === 'object' && !Array.isArray(keys) && texts(Object.values(keys as object)))) return false;
   }
+  // (24 Dec 2026) A count above the largest whole number every language reads back as written is
+  // refused: this reader takes 2**53 + 1 for 2**53, so the stamp of the rule differed from Python's.
+  if (typeof r.needs === 'number' && Number.isInteger(r.needs) && r.needs > Number.MAX_SAFE_INTEGER) return false;
   return ['approval', 'check', 'stamped'].every((flag) => !(flag in r) || typeof r[flag] === 'boolean');
 }
 

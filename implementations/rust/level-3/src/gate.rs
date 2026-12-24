@@ -61,6 +61,9 @@ pub fn request_message_stamped(after: &str, who: &str, what: &str, rule: &str, w
     }
 }
 
+/// The largest whole number every language reads back as it was written.
+const MAX_COUNT: u64 = (1 << 53) - 1;
+
 /// The stamp of a rule: the level 0 hash of what the gate reads of it, each part in one form (a
 /// list as it is written, a table by its names, `needs` as the count it means).
 pub fn rule_stamp(rule: &Rule) -> String {
@@ -142,6 +145,11 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     let kind = if let Some(Value::Str(k)) = d.get("kind") { k.as_str() } else { "" };
     if kind == "request" {
         let Some(rule) = rules.get(&r.rule) else { return "unknown rule" };
+        // (24 Dec 2026) A count above the largest whole number every language reads back as
+        // written is refused: the stamp of such a rule differed between the languages.
+        if rule.needs as u64 > MAX_COUNT {
+            return "rule is not well formed";
+        }
         let status = if rule.approval || rule.check { Status::Waiting } else { Status::Allowed };
         let usable: std::collections::BTreeSet<&String> = rule.approvers.iter().filter(|a| **a != r.who).collect();
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
@@ -1647,5 +1655,17 @@ mod tests {
         assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Nothing)))), found(0, "carry record is not well formed"));
         assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Number(7.0))))), found(0, "rule does not match its stamp"));
         assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[1], Some(Value::Str(rule_stamp(&money())))))), found(0, "rule does not match its stamp"));
+    }
+
+    // 24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript: a
+    // count above the largest whole number every language reads alike gave the rule two stamps.
+    #[test]
+    fn a_count_above_the_largest_safe_whole_number_is_refused() {
+        for stamped in [true, false] {
+            let r = Rules::from([("r".to_string(), Rule { approval: true, needs: 1 << 53, stamped, ..Rule::default() })]);
+            assert_eq!(why(request(&r, &[], ASKER, "pay", "r", D0, Value::Nothing)), "gate: rule is not well formed");
+        }
+        let top = Rules::from([("r".to_string(), Rule { approval: true, needs: (1 << 53) - 1, ..Rule::default() })]);
+        assert!(audit(&top, &request(&top, &[], ASKER, "pay", "r", D0, Value::Nothing).unwrap()).ok);
     }
 }

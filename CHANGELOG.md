@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-162 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 66 faults fixed, 47 behaviours chosen where the spec was silent,
+163 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 67 faults fixed, 47 behaviours chosen where the spec was silent,
 33 parts added, 16 spec statements corrected.
 
 ### Not in this release
@@ -103,6 +103,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **gate**
 - chosen (Python): `start`, `done`, `fail`, `approve` and `deny` checked the whole log twice: once to find the request and once to add the record. [681]
 - chosen (Rust, lunna): Two choices where the spec was silent, written in the SPEC and left: a Rust number is a float, so the Rust gate takes a file number written `2.0` as 2 where lunna, Python and Go refuse it; and the Rust and lunna gates refuse a carry record of the first form ... [689]
+- fixed (Python, TypeScript, Go, Rust, lunna): The stamp of a rule (24 Dec 2026) was not the same in every language for a rule whose `needs` is a whole number above 2**53 - 1: [695]
 
 ### Level 3, 4, 5
 

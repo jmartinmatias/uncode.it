@@ -129,3 +129,17 @@ def test_without_askers_the_holder_of_the_log_can_restamp_and_only_a_pinned_head
     entry["detail"]["stamp"] = g.rule_stamp(other["money"])
     forged = stamped(other, [entry])
     assert g.audit(other, forged)["ok"] and g._chain.head(forged) != g._chain.head(log)
+
+
+# ---- a count no language reads alike (24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript) ----
+def test_a_count_above_the_largest_safe_whole_number_is_refused():
+    for needs in (2 ** 53, 2 ** 53 + 1, 1e20, 10 ** 30):
+        for stamped in (True, False):
+            rules = {"r": {"approval": True, "needs": needs, "stamped": stamped}}
+            with pytest.raises(ValueError, match="rule is not well formed"):
+                g.request(rules, (), "agent:a", "pay", "r", "2026-12-24T00:00:00Z", None)
+    top = {"r": {"approval": True, "needs": 2 ** 53 - 1}}
+    assert g.audit(top, g.request(top, (), "agent:a", "pay", "r", "2026-12-24T00:00:00Z", None))["ok"]
+    # what is not a whole number still means one, as before
+    assert g.rule_stamp({"needs": 2.5}) == g.rule_stamp({"needs": "2"}) == g.rule_stamp({}) != g.rule_stamp({"needs": 2.0})
+    assert g.rule_stamp({"needs": 2.0}) == g.rule_stamp({"needs": 2})

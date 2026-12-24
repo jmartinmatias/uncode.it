@@ -215,3 +215,18 @@ func TestTheNewFileAloneIsRefusedUnderAChangedRule(t *testing.T) {
 		}
 	}
 }
+
+// 24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript: a count
+// above the largest whole number every language reads alike gave the rule two stamps.
+func TestACountAboveTheLargestSafeWholeNumberIsRefused(t *testing.T) {
+	for _, stamped := range []bool{true, false} {
+		rules := Rules{"r": {Approval: true, Needs: 1 << 53, Stamped: stamped}}
+		if got := why(Request(rules, nil, asker, "pay", "r", s0, nil)); got != "gate: rule is not well formed" {
+			t.Errorf("stamped %v: %s", stamped, got)
+		}
+	}
+	top := Rules{"r": {Approval: true, Needs: 1<<53 - 1}}
+	if c := Audit(top, must(t)(Request(top, nil, asker, "pay", "r", s0, nil))); c != clean {
+		t.Errorf("the largest count: %+v", c)
+	}
+}
