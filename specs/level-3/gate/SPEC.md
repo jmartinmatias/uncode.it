@@ -263,6 +263,13 @@ up to ten approvals, denials, checks, starts, dones and failures by four people.
 accepted or refused alike, and leave the request in the same state. Every event goes through each
 language's own step, by adding it to the log as a record and asking the gate's audit, so even an
 event the public calls cannot make (a start by someone other than the requester) is compared.
+With `--keys` (24 Dec 2026) the same is done for signed requests, against `Uncode.L3.stepKeyed`:
+the rule lists a key for the asker and for each of the four people, one of three keys each, so
+some hold the asker's key; the request and every approval, denial and check are signed by their
+author. 600 cases, of which about one in five is decided by the key rule; Python, TypeScript, Go
+and Rust on all of them, lunna on the first 8 (it checks each signature in its interpreter). It
+does not try a wrong or missing signature: the model has none to be wrong, and the tests of each
+language and `verify/selftest.py` do that.
 It runs in the test suite on 3,000 cases (about 16,000 events): all three languages agree on every
 one. To see that it can fail, five faults were planted in the Python gate one at a time (self
 approval let through, one person approving twice, done without being allowed, a failed check

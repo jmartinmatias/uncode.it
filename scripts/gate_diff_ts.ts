@@ -8,13 +8,15 @@ import * as gate from '../implementations/typescript/level-3/gate/index';
 
 const kinds: Record<string, string> = { a: 'approval', d: 'denial', c: 'check', s: 'start', o: 'done', f: 'failure' };
 const when = (i: number): string => `2026-11-28T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`;
-const cases = JSON.parse(readFileSync(0, 'utf8')) as { rules: gate.Rules; events: string[] }[];
-const answers = cases.map(({ rules, events }) => {
-  let log = gate.request(rules, [], 'p0', 'act', 'r', when(0));
+// With keys (13 Dec 2026): `sig` is the request's signature and `sigs` one per event, null for none.
+const cases = JSON.parse(readFileSync(0, 'utf8')) as { rules: gate.Rules; events: string[]; sig?: string | null; sigs?: (string | null)[] | null }[];
+const answers = cases.map(({ rules, events, sig, sigs }) => {
+  let log = sig ? gate.request(rules, [], 'p0', 'act', 'r', when(0), null, sig) : gate.request(rules, [], 'p0', 'act', 'r', when(0));
   const id = head(log);
   return events.map((e, i) => {
     const detail: Record<string, unknown> = { kind: kinds[e[0]], ref: id };
     if (e[0] === 'c') { detail.passed = e.endsWith('+'); detail.evidence = null; }
+    if (sigs?.[i]) detail.sig = sigs[i];
     const actor = e.slice(1).replace(/[+-]$/, '');
     try {
       const next = add(log, make('p' + actor, e[0], 'r', when(i + 1), detail));

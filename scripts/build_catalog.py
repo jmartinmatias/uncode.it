@@ -182,9 +182,9 @@ def imports(level, name, known):
 def comparisons():
     """{brick name: [(script, cases)]} from the lean group of scripts/test_all.sh."""
     out = {}
-    for script, cases in re.findall(r"scripts/(\w+)_diff\.py (\d+)", read("scripts/test_all.sh")):
+    for script, cases, keys in re.findall(r"scripts/(\w+)_diff\.py (\d+)( --keys)?", read("scripts/test_all.sh")):
         for name in DIFFS_TWO.get(script, [DIFFS.get(script, script.replace("_", "-"))]):
-            entry = (f"scripts/{script}_diff.py", int(cases))
+            entry = (f"scripts/{script}_diff.py{keys}", int(cases))
             if entry not in out.setdefault(name, []):
                 out[name].append(entry)
     # One driver for the bricks of levels 0 to 2 that are plain functions (7 Dec 2026): its table
