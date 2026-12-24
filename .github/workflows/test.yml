@@ -1,5 +1,9 @@
 name: Test Suite
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'  # every Monday, so that a change outside the repository shows too
 jobs:
   typescript:
     runs-on: ubuntu-latest

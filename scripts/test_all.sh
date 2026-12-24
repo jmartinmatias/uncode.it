@@ -11,9 +11,11 @@ PY=$(command -v python3 || command -v python)
 # looking at its types, and nothing ran go vet, gofmt or clippy, so 35 type errors (a pipe that took
 # no typed function, a test whose option was dropped) and a dozen lint faults had gone unseen; and
 # for Python, ruff runs pyflakes' checks.
-t_typescript() { npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
+t_typescript() { local dir t; npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
     for dir in implementations/typescript/level-*/*/; do
-    if ls "$dir"*.test.ts >/dev/null 2>&1; then npx tsx "$dir"*.test.ts || return 1; fi; done; }
+    # one at a time: tsx runs the first file it is given and hands it the others as arguments, so
+    # until 24 Dec 2026 a second test file in a folder (signature has one) was skipped here
+    for t in "$dir"*.test.ts; do [ -e "$t" ] || continue; npx tsx "$t" || return 1; done; done; }
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
