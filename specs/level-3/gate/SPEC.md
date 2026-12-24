@@ -180,6 +180,11 @@ What this leaves open, on purpose:
 - **Without `askers`, the stamp is as good as the head.** Whoever holds the log can write another
   stamp into an unsigned request and seal the log again; only a head kept elsewhere tells
   (`verify/selftest.py` shows it). With `askers` the asker's signature covers the stamp.
+- **A request carried into a new file is not checked against its stamp again.** When a log is
+  rolled over, the carry record lists the open requests without their stamps. A checker handed
+  the new file and a changed rule judges those requests by the changed rule and does not object.
+  Checking the old file too shows the change. Closing this needs the stamp in the carry record,
+  which changes its format; it belongs with the second part of step 7.
 - **The stamp covers the rule the request names, not the whole table.** That is what decides the
   request. It says nothing about rules the request does not name.
 - **The proofs assume a stamp that never gives two rules the same value.** No real hash is like
