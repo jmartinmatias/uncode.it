@@ -58,7 +58,7 @@ A change here reaches 4 bricks in all. Beyond the ones above, through them: [kep
 | lunna | `implementations/lunna/level-2/record.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/record` |
 
-Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/record_diff.py`, 400 cases.
+Compared between Python, TypeScript, Go, Rust and lunna on random cases, not with a Lean definition: `scripts/record_diff.py`, 400 cases.
 
 ## Faults found
 

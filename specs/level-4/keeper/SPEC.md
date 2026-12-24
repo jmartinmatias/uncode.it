@@ -9,13 +9,13 @@ the clock and the key, and carries the pattern for acting on the outside world a
 ```
 init(path, limit?)                                     creates an empty log; refused when the file exists
 open_log(path, limit?)             → created?          makes sure a log is there: creates an empty one if missing, never replaces one
-set_limit(path, limit)                                 after how many records the log goes on in a new file (Python; see "A log in several files")
-parts(path)                        → list of logs      every file of the log, oldest first (Python)
+set_limit(path, limit)                                 after how many records the log goes on in a new file (see "A log in several files")
+parts(path)                        → list of logs      every file of the log, oldest first
 lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
 clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
-update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
+update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
@@ -188,14 +188,14 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
 
-## A log in several files (7 Dec 2026, phase 1: Python and its checker)
+## A log in several files (7 Dec 2026)
 
 Every call loads, checks and rewrites the whole file, so a call costs time that grows with the
 log (`reports/measurements/2026-12-07.md`: 0.38 s for one request at 10 000 records in Python).
 The owner decided on 7 Dec 2026 that a keeper goes on in a new file once its log is long. This
 section is that design. It is in the keepers, gates and checkers of Python, TypeScript and Go
-(all three since 7 Dec 2026; this paragraph first said Python alone). Rust and lunna have the
-gate and a model of the keeper that touches no file.
+(all three since 7 Dec 2026). Rust and lunna have the gate and a model of the keeper that touches
+no file.
 
 ### The limit, and where it is kept
 A log rolls over when its file names a limit and holds that many records. The limit is a third
@@ -212,8 +212,8 @@ name in the file of the log, beside `log` and `head`: `{"log": [...], "head": ".
   log would then start with a record no older keeper knows.
 - The limit is outside the stamps. It says when a writer rolls over and nothing else: a checker
   does not read it, and files of any length check out. Whoever can change it can change the log.
-- A TypeScript or Go keeper that saves the log writes `log` and `head` and drops the limit. The log
-  then stops rolling over until the limit is set again; nothing else follows.
+- A keeper from before 7 Dec 2026 that saves the log writes `log` and `head` and drops the limit.
+  The log then stops rolling over until the limit is set again; nothing else follows.
 
 **The default is not switched on.** The owner's default is 1 000 records. A log whose file names
 no limit never rolls over (`DEFAULT_LIMIT = None` in the Python keeper, 0 in TypeScript and Go).
@@ -470,9 +470,10 @@ The same history in one file with no limit (10 002 records; the log of the last 
 with a new key costs about a fifth less than it did and still more than before the fields.**
 The reason, with a profile of the call with a new key: the three reads from disk, the three writes and everything else are an eighth of its time; seven eighths (1.87 s of 2.13 s under the profiler) are the gate checking the newest file, 9 times where it was 12: once for the requests of the file as found, once as `request` adds the record, once for where the new request stands, once to find it under the lock, twice in `start`, twice in `done`, once for the story. Each check hashes the whole carry record (0.49 MB as hashed; 0.22 MB before the fields, which is why 12 checks then cost less than 9 now).
 What would bring it under the time before the fields, and was not done because it is not in
-the keeper, the toolbox or the kept machine: (1) the gate's `start`, `done` and `fail` check
-the log they are handed twice, once to find who asked and once to add the record; once would
-leave 7 checks. (2) The gate checks every stamp of a log it has itself just checked, or just
+the keeper, the toolbox or the kept machine: (1) the gate's `start`, `done` and `fail` checked
+the log they are handed twice when this was measured, once to find who asked and once to add the
+record; since later the same day they check it once, which leaves 7 checks (`BUGS.md`, row 681;
+not measured again). (2) The gate checks every stamp of a log it has itself just checked, or just
 extended by one record; a gate that is handed the state of the log it checked, or keeps it for
 the very list in memory, would check each file once for each read from disk: 3 checks for
 this call. (3) A carry record that does not hold every finished request, which is another
@@ -540,17 +541,17 @@ or in several.
 - `save(path, log, limit?)` writes one file, and names a limit only when one is given.
 
 ### A keeper from before this change
-A file that goes on from another has no `log`. The keeper of 0.1 and the TypeScript and Go
-keepers ask the file for `log` and `head`, find no `log`, and refuse the file whole: "cannot read
-a log from ...". They write nothing and take no slip. This is why the name is `rolled`: with the
+A file that goes on from another has no `log`. The keeper of 0.1 asks the file for `log` and
+`head`, finds no `log`, and refuses the file whole: "cannot read a log from ...". It writes
+nothing and takes no slip. This is why the name is `rolled`: with the
 links under `log`, an older keeper would have read the file, taken the carry record for a record
 that is not the gate's, and its `ingest` would have refused every good slip for it, with a note.
 The older files, and a log that names a limit and has not rolled over yet, are read by every
-keeper as before. Tested from Python by handing a rolled log to the TypeScript and Go keepers as
-they are.
+keeper as before. (The refusal was tested on 7 Dec 2026 with the TypeScript and Go keepers of that
+morning; both read such a log since, so no test holds it now.)
 
 ### Checking
-`audit`, and the Python checker in `verify/`, which calls it, for a log in several files:
+`audit`, and the checkers in `verify/`, which call it, for a log in several files:
 
 - read every file, oldest first, and check each as a log of its own: every stamp, every record,
   every rule, every signature;
@@ -618,8 +619,7 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
 
 ### TypeScript (phase 2, 7 Dec 2026)
 The TypeScript keeper, the TypeScript gate and the TypeScript checker (`verify/verify.ts`) have
-this section since phase 2. Where a sentence above says "Python only" or "TypeScript ... refuse",
-this paragraph is the newer one for TypeScript. Go has it too (`rolled.go`).
+this section since phase 2. Go has it too (`rolled.go`).
 
 - The names: `init(path, limit?)`, `openLog(path, limit?)`, `setLimit(path, limit)` (`null` takes
   it away), `parts(path)`, `load(path, rolled = false)`, `save(path, log, limit?)`,

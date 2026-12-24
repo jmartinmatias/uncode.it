@@ -7,7 +7,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 001 | [and](bricks/001-and.md) | 0 | Logic and comparison | 2026-03-03 | 11 | 6 | yes | 0 |
 | 002 | [apply](bricks/002-apply.md) | 0 | Functions | 2026-03-03 | 4 | 6 | yes | 0 |
 | 003 | [clone](bricks/003-clone.md) | 0 | Values | 2026-03-03 | 1 | 6 | yes | 0 |
-| 004 | [compare](bricks/004-compare.md) | 0 | Logic and comparison | 2026-03-03 | 35 | 6 | yes | 2 |
+| 004 | [compare](bricks/004-compare.md) | 0 | Logic and comparison | 2026-03-03 | 38 | 6 | yes | 2 |
 | 005 | [compose](bricks/005-compose.md) | 0 | Functions | 2026-03-03 | 8 | 6 | yes | 0 |
 | 006 | [constant](bricks/006-constant.md) | 0 | Functions | 2026-03-03 | 2 | 6 | yes | 0 |
 | 007 | [curry](bricks/007-curry.md) | 0 | Functions | 2026-03-03 | 6 | 6 | yes | 0 |
@@ -93,11 +93,11 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 087 | [mirror](bricks/087-mirror.md) | 10 | Reflection | 2026-03-19 | 35 | 6 | yes | 18 |
 | 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 21 |
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | yes | 0 |
-| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 1 | 6 | yes | 7 |
+| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 1 | 6 | no | 7 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 2 |
-| 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 2 |
-| 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 7 | 6 | yes | 10 |
-| 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 28 | 6 | yes | 9 |
+| 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 0 | 6 | no | 2 |
+| 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 7 | 6 | no | 10 |
+| 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 52 | 6 | yes | 9 |
 | 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 67 | 6 | yes | 40 |
 | 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 17 | 6 | yes | 6 |
 | 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 40 | 6 | yes | 11 |

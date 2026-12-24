@@ -36,8 +36,9 @@ definitions on random cases in five languages.
 **Start from.** `examples/agent-harness/`: a supervised agent written against the installed Python
 package by an outside user, with a list of what it still had to write itself.
 
-**Where it stops.** One writer at a time on a log, held by a lock file. The log is one file on one
-machine or a shared folder; there is no server. Who asked is proved only under a
+**Where it stops.** One writer at a time on a log, held by a lock file. The log is written on
+one machine; its lock is not meant for a folder shared over a network, and there is no server.
+Other machines write slips, which a rule that lists `askers` does not take. Who asked is proved only under a
 rule that lists a key for each asker: the asker then signs every request, and no holder of the
 asker's key can approve it (13 Dec 2026). Without that list the asker is a typed name. The start
 and the end of an action are not signed.
@@ -133,7 +134,8 @@ Better to read this here than to find it out with a real log.
 
 - **Throughput.** The keeper lets one writer in at a time and rewrites the log file on a save. It is
   built for approvals and effects, not for request traffic. A first measurement is in `reports/measurements/`: a request grows with the length of the log.
-- **Size.** One log, one file. See case 2.
+- **Size.** Without a limit a log is one file and every write reads it whole; with a limit it goes on
+  in new files. See case 2.
 - **Reach.** Nothing is on npm, PyPI or a Go proxy. You start from a checkout or a built package file.
 - **Levels 6 to 10.** They have code, specs, proved rules and tests, and no user. Their scores and
   similarity measures are heuristics, and their specs say so. Treat them as designs to try, not as

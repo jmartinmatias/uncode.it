@@ -2,15 +2,15 @@
 
 Looking for something to do? These lists are worked out from the repository, so nobody chose what to leave off them. The judgement about what matters is in [improving.md](improving.md). Written by `scripts/build_catalog.py`.
 
-## No section of proved rules under its own name (0)
+## No section of proved rules under its own name (1)
 
-None.
+[signature](bricks/092-signature.md)
 
-## No comparison with the Lean definitions (13)
+## No comparison with the Lean definitions (16)
 
-These are held by tests written by hand, not by random cases against the Lean definition.
+These are held by tests written by hand, not by random cases against the Lean definition. Hash, record and signature are also compared between the five languages on random cases.
 
-[debounce](bricks/018-debounce.md) (L1), [defer](bricks/019-defer.md) (L1), [race](bricks/030-race.md) (L1), [retry](bricks/032-retry.md) (L1), [throttle](bricks/036-throttle.md) (L1), [timeout](bricks/037-timeout.md) (L1), [circuit-breaker](bricks/040-circuit-breaker.md) (L2), [emitter](bricks/041-emitter.md) (L2), [fetcher](bricks/042-fetcher.md) (L2), [pool](bricks/048-pool.md) (L2), [scheduler](bricks/050-scheduler.md) (L2), [stream](bricks/051-stream.md) (L2), [chain](bricks/091-chain.md) (L1)
+[debounce](bricks/018-debounce.md) (L1), [defer](bricks/019-defer.md) (L1), [race](bricks/030-race.md) (L1), [retry](bricks/032-retry.md) (L1), [throttle](bricks/036-throttle.md) (L1), [timeout](bricks/037-timeout.md) (L1), [circuit-breaker](bricks/040-circuit-breaker.md) (L2), [emitter](bricks/041-emitter.md) (L2), [fetcher](bricks/042-fetcher.md) (L2), [pool](bricks/048-pool.md) (L2), [scheduler](bricks/050-scheduler.md) (L2), [stream](bricks/051-stream.md) (L2), [hash](bricks/090-hash.md) (L0), [chain](bricks/091-chain.md) (L1), [signature](bricks/092-signature.md) (L1), [record](bricks/093-record.md) (L2)
 
 ## Not in all six forms (0)
 
@@ -59,7 +59,7 @@ Where review has found the most; a high number means much was looked at, not tha
 - Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
+- Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 16 bricks are not compared with a Lean definition (three of them, hash, record and signature, are compared between the languages); retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.

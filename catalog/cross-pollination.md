@@ -16,8 +16,8 @@ worth making. The first list is a record; the second is a list of invitations.
 **Where it started.** The gate (level 3). Its Lean definition was run through Lean's interpreter
 beside the code in three languages on random cases, and every answer had to agree.
 
-**Where it went.** To 46 comparison scripts covering 85 bricks of levels 0 to 10, each in five
-languages. One of them, `scripts/pure_diff.py`, is a single driver with a table for 42 plain
+**Where it went.** To the comparison scripts, which cover most bricks of levels 0 to 10 in five languages
+([gaps.md](gaps.md) lists the rest). One of them, `scripts/pure_diff.py`, is a single driver with a table for 42 plain
 functions of levels 0 to 2 (7 Dec 2026).
 
 **What it found.** The comparison catches what a hand-written test does not think of: an order
@@ -122,7 +122,7 @@ of them at levels 0 to 2, where the bricks are small and the method is cheapest.
 
 **The move.** One generic driver for plain functions: a table gives each brick's Lean definition and
 its call in each language, and the driver makes the cases and compares. This one has now been made:
-`scripts/pure_diff.py` covers 42 bricks. [gaps.md](gaps.md) lists the 13 still without a
+`scripts/pure_diff.py` covers 42 bricks. [gaps.md](gaps.md) lists those still without a
 comparison; five of them take time from a real clock and need another way.
 
 ### Composition in the code, not only in the specs

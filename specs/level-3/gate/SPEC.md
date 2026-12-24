@@ -239,7 +239,7 @@ because the gate alone replays a log and so the gate alone can start from a stat
 The rules are proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`):
 with who asked and who approved forgotten for every finished request, every record is answered as
 before, with the same reason. The model has no checks, no signatures and no lists of approvers.
-The TypeScript and Go gates read a carry record too (7 Dec 2026, later the same day; this line said they did not).
+The TypeScript and Go gates read a carry record too (7 Dec 2026, later the same day).
 
 Rust and lunna (7 Dec 2026): both gates take their state from a carry record that stands first,
 refuse one that is not well formed or not first, give the carried open requests first in
@@ -331,8 +331,8 @@ normal form of a rule or the hash; that the five languages compute the same stam
 
 **The code against the definition itself** (28 Nov 2026). The theorems are about `Uncode.L3.step`.
 `scripts/gate_diff.py` runs that very definition, through Lean's interpreter
-(`proofs/lean/diff/GateDiff.lean`), and the gate in Python, TypeScript and Go on the same random
-cases: a rule (approval or not, from how many, who may approve, a check or not, who may check) and
+(`proofs/lean/diff/GateDiff.lean`), and the gate in Python, TypeScript, Go, Rust and lunna on the
+same random cases (lunna on the first 1,000, its interpreter is slow): a rule (approval or not, from how many, who may approve, a check or not, who may check) and
 up to ten approvals, denials, checks, starts, dones and failures by four people. Each event must be
 accepted or refused alike, and leave the request in the same state. Every event goes through each
 language's own step, by adding it to the log as a record and asking the gate's audit, so even an
@@ -344,13 +344,13 @@ author. 600 cases, of which about one in five is decided by the key rule; Python
 and Rust on all of them, lunna on the first 8 (it checks each signature in its interpreter). It
 does not try a wrong or missing signature: the model has none to be wrong, and the tests of each
 language and `verify/selftest.py` do that.
-It runs in the test suite on 3,000 cases (about 16,000 events): all three languages agree on every
+It runs in the test suite on 3,000 cases (about 16,000 events): all five languages agree on every
 one. To see that it can fail, five faults were planted in the Python gate one at a time (self
 approval let through, one person approving twice, done without being allowed, a failed check
 counted as passed, one approval taken as enough); each made between 63 and 413 of the 3,000 cases
 disagree. This is not a proof that the code is right: it shows the code and the definition the
-proofs are about agree on every case tried. Signatures and keys are not part of it (the model has
-no keys), nor are several requests in one log.
+proofs are about agree on every case tried. Several requests in one log are not part of it, nor is
+the stamp of a rule.
 
 ## Why It Exists
 A record says what happened. A gate decides what may happen, and leaves the proof in the same log.

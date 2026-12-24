@@ -33,7 +33,10 @@ DIFFS = {"auth": "auth-system", "gateway": "api-gateway", "event_bus": "event-bu
 DIFFS_TWO = {"machine": ["state-machine", "kept-machine"]}
 PY_NAMES = {"select": "select-pattern"}
 # Sections of the Lean library whose title is not the brick's name.
-SECTION_NAMES = {"memoize": "memo", "Signatures": "signature"}
+SECTION_NAMES = {"memoize": "memo"}
+# Sections whose title names a subject, not a brick: the brick their theorems are about.
+SECTION_OF = {"The gate on the chain": "gate", "Signatures and records": "gate", "Signed requests": "gate",
+              "A request names its rule": "gate", "compareBy and reverseCompare": "compare"}
 
 # The catalog is built on the library it describes (7 Dec 2026). The register of numbers is a
 # level 1 chain, so a number given to a brick cannot change or be reused without the chain
@@ -196,6 +199,11 @@ def comparisons():
     return out
 
 
+def runs_lean(script):
+    """Whether a comparison script runs a Lean definition; three only compare the languages with each other."""
+    return re.search(r'lean_rows|"lake"', read(script.split()[0])) is not None
+
+
 def proved(library):
     """{brick name: [(theorem, what it says)]}: a section of the Lean library belongs to the bricks
     its title names."""
@@ -203,13 +211,17 @@ def proved(library):
     for sec in library["bricks"]:
         if sec["id"].startswith("L-"):
             continue
-        names = [n.strip() for n in re.split(r",| and ", sec["title"]) if n.strip()]
+        names = [SECTION_OF[sec["title"]]] if sec["title"] in SECTION_OF else [n.strip() for n in re.split(r",| and ", sec["title"]) if n.strip()]
         rules = [(d["name"], d["says"]) for d in sec["decls"] if d["kind"] == "theorem" and d["says"]]
         count = sum(1 for d in sec["decls"] if d["kind"] == "theorem")
         for n in names:
             had = out.setdefault(SECTION_NAMES.get(n, n), {"rules": [], "count": 0, "file": sec["file"]})
             had["rules"] += rules
             had["count"] += count
+    known = {name for _, name in bricks()}
+    lost = sorted(set(out) - known)
+    if lost:  # until 24 Dec 2026 such theorems were credited to nobody, in silence
+        sys.exit(f"build_catalog: these sections of the Lean library name no brick; add them to SECTION_OF: {lost}")
     # a brick with no section of its own may have its rules inside another's: they carry its name
     every = [(d["name"], d["says"], sec["file"]) for sec in library["bricks"] for d in sec["decls"] if d["kind"] == "theorem"]
     for _, name in bricks():
@@ -305,6 +317,7 @@ def build():
         mine = rules.get(name, {"rules": [], "count": 0, "file": ""})
         where = places(level, name)
         checks = compared.get(name, [])
+        with_lean = [c for c in checks if runs_lean(c[0])]
         rows = found.get(name, [])
         by_class = {c: sum(1 for _, k in rows if k == c) for c in "ABCL"}
         opens = [line for line in open_lines if re.search(r"(?i)(?<![\w-])" + re.escape(name) + r"(?![\w-])", line.split(":")[0] + ":")]
@@ -334,7 +347,8 @@ def build():
         out += ["| Language | Where |", "|---|---|"] + [f"| {lang} | `{path}` |" for lang, path in where]
         out += [""]
         if checks:
-            out += ["Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): "
+            out += [("Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): " if with_lean
+                     else "Compared between Python, TypeScript, Go, Rust and lunna on random cases, not with a Lean definition: ")
                     + "; ".join(f"`{s}`, {n} cases" for s, n in checks) + ".", ""]
         else:
             out += ["No comparison with the Lean definitions runs for this brick; it is held by its tests alone.", ""]
@@ -353,7 +367,7 @@ def build():
                 out += [""]
         out += ["## Spec", "", f"`specs/level-{level}/{name}/SPEC.md`" + (f", `specs/level-{level}/{name}/SCENARIOS.md`" if exists(f"specs/level-{level}/{name}/SCENARIOS.md") else ""), ""]
         files[f"bricks/{number[b]:03d}-{name}.md"] = "\n".join(out).rstrip() + "\n"
-        table.append((b, purpose, mine["count"], len(where), bool(checks), len(rows)))
+        table.append((b, purpose, mine["count"], len(where), bool(with_lean), len(rows)))
 
     # the index of every sheet
     idx = ["# Every brick", "",
@@ -407,7 +421,7 @@ def build():
     gaps += [f"## No section of proved rules under its own name ({len(no_proof)})", "",
              ", ".join(link(b, "top") for b in no_proof) or "None.", "",
              f"## No comparison with the Lean definitions ({len(no_cmp)})", "",
-             "These are held by tests written by hand, not by random cases against the Lean definition.", "",
+             "These are held by tests written by hand, not by random cases against the Lean definition. Hash, record and signature are also compared between the five languages on random cases.", "",
              ", ".join(f"{link(b, 'top')} (L{b[0]})" for b in no_cmp) or "None.", "",
              f"## Not in all six forms ({len(few_lang)})", "",
              ", ".join(f"{link(t[0], 'top')} ({t[3]} of 6)" for t in few_lang) or "None.", "",

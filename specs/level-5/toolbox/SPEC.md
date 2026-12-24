@@ -341,7 +341,7 @@ Found on the way, on a log in one file too: **a key under which a kept machine o
 had recorded a step was taken for a new key by the Go toolbox**, and the call was asked and run;
 the Python toolbox refuses it ("was already used for a different call"), on one file and on
 several. This spec did not say which is right. Go now refuses it as Python does, and a test
-holds it. The TypeScript toolbox reads a key from tool calls only, as Go did.
+holds it. The TypeScript toolbox did as Go had, until its own change below.
 
 ### TypeScript (7 Dec 2026, later)
 The TypeScript toolbox reads and writes a log in several files as the Python toolbox does: the

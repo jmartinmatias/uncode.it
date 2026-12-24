@@ -99,7 +99,24 @@ def prose_counts(text):
             problems.append(f"BUGS.md's running figures do not add up: {n} items, but A+B+C+L is {a + b + c + l}")
         if tuple(map(int, said.groups())) != (n, a, b, l, c):
             problems.append(f"README says {said.groups()} (items, A, B, L, C); BUGS.md says {(n, a, b, l, c)}")
-    return problems
+    return problems + compared_counts(text)
+
+
+def compared_counts(text):
+    """How many bricks are compared with their Lean definition, and by how many scripts (added 24 Dec
+    2026: the README said 85 bricks and 46 scripts; three of those scripts run no Lean)."""
+    import build_catalog
+    compared = {name: [s for s, _ in runs if build_catalog.runs_lean(s)] for name, runs in build_catalog.comparisons().items()}
+    names = [name for _, name in build_catalog.bricks()]
+    with_lean = sum(1 for name in names if compared.get(name))
+    scripts = len({s.split()[0] for runs in compared.values() for s in runs})
+    said = re.search(r"for (\d+) bricks the Lean definition itself is run beside the code.*?\((\d+) scripts in the test suite.*?The other (\d+) are not compared with Lean", text, re.S)
+    left = re.search(r"^2\. (\d+) bricks have no comparison with their Lean definition", text, re.M)
+    if not said or not left:
+        return ["README's lines on what is compared with Lean are not in the form this check reads"]
+    real = (with_lean, scripts, len(names) - with_lean, len(names) - with_lean)
+    stated = tuple(map(int, said.groups() + left.groups()))
+    return [] if stated == real else [f"README says {stated} (bricks compared with Lean, scripts, bricks not, bricks not again); the scripts say {real}"]
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ That is less painful than it sounds, and you do not have to take this page's wor
 | TypeScript | levels 0 and 1 as one package file; any level by path | no package above level 1 |
 | Python | levels 0 to 5 as one package file; any level with the loader `bricks.py` | not on PyPI; never put a level folder on the path |
 | Go | `require` and `replace` to the brick's folder | every brick it builds on needs its own `replace` |
-| Rust | a path dependency on the level's crate | holds only the bricks whose rules are proved |
+| Rust | a path dependency on the level's crate | holds all 98 bricks; those that touch files, clocks or the network are models of their rules |
 | lunna | `use <brick>` in a file of your own, or one expression against a brick's file | it holds the rules only: no files, no clock |
 | nolo | run a `.nolo` file with the runner | a language of its own, for agents; see `specs/nolo/` |
 | Reasoning | read the brick's `pattern.md` | it is prose for a person or a model, not code |
@@ -100,7 +100,7 @@ Six `replace` lines for one brick looks like a lot. Here is why the keeper needs
 
 ## From Rust
 
-One crate per level, with one module per brick. Rust holds level 0 and the bricks whose rules are proved; at level 4 it holds the keeper's models, not the keeper, and the task engine's, event bus's, auth system's and api gateway's models.
+One crate per level, with one module per brick. Rust holds all 98 bricks. Those that touch files, clocks or the network are models of their rules: at level 4, for example, it holds the keeper's models, not the keeper.
 
 ```toml
 [dependencies]

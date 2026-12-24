@@ -38,7 +38,7 @@ Imports no other brick.
 | lunna | `implementations/lunna/level-0/hash.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-0/hash` |
 
-Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/hash_diff.py`, 3000 cases.
+Compared between Python, TypeScript, Go, Rust and lunna on random cases, not with a Lean definition: `scripts/hash_diff.py`, 3000 cases.
 
 ## Faults found
 

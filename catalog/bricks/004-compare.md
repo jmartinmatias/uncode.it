@@ -24,7 +24,7 @@ No other brick imports it.
 
 ## Rules proved
 
-35 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+38 theorems in `proofs/lean/Uncode/Level0.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `specEq_is_identity`: The spec's equality is exactly "is the same number".
 - `deepEq_iff_eq`: deepEquals is exactly "the same data": nothing more is equal, nothing less.

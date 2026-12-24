@@ -50,7 +50,7 @@ such a language. A wrong proof in Lean does not compile.
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
 - **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1521 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
-- **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
+- **What is compared:** for 82 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (43 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 16 are not compared with Lean: three (hash, record, signature) are compared between the languages, and 13 are held by tests written by hand, five of them because their code takes time from a real clock (timeout, race, debounce, throttle, defer).
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
 the rules by tests, and for most bricks by running it side by side with the proved definition and
@@ -103,7 +103,7 @@ A release bot has built and tested a version and is killed before it publishes. 
 the only state is the log, so a new process finds the job at the step where the last one left it,
 and a step that already had an effect is not repeated by itself.
 Start from `examples/release-bot/`, whose test kills the bot at random moments and runs two bots on
-one log. Stops at: one writer at a time, one file on one machine or a shared folder, no server.
+one log. Stops at: one writer at a time, on one machine, no server.
 [Use case 2](catalog/use-cases.md#2-a-workflow-that-is-where-it-was-after-a-restart).
 
 **3. An auditor who does not trust your program.**
@@ -323,7 +323,7 @@ scripts/test_all.sh python go
 `npm test` runs ten groups: typescript, python, go, rust, lunna, nolo, readme, package, verify,
 lean. Each language runs its static check first (tsc, ruff, gofmt and go vet, clippy); Go tests run
 under the race detector. A group whose tool is not installed is listed as SKIP, so read the last
-lines before trusting a run: without Lean on the PATH the proofs and the 46 comparisons do not run.
+lines before trusting a run: without Lean on the PATH the proofs and the comparisons do not run.
 
 The lean group fails on a skipped proof, an added axiom, a theorem that rests on anything but
 Lean's three standard axioms, or a count in the documents that differs from the files. The readme
@@ -341,7 +341,7 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. 13 bricks have no comparison with their Lean definition, and no proof reads the code of any.
+2. 16 bricks have no comparison with their Lean definition, and no proof reads the code of any.
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.

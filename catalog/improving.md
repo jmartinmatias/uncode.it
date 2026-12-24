@@ -26,15 +26,16 @@ useful work before it is a release script that refuses to run on a failing suite
 This is the gap that matters most to the project's own claim, so it gets the most steps.
 
 **Today.** Each proof is about a small model written by hand from the spec. No proof reads the
-TypeScript, Python, Go or Rust code. For 85 bricks the Lean definition is run beside the code on
-random cases; for the other 13 the link between model and code is tests written by hand.
+TypeScript, Python, Go or Rust code. For most bricks the Lean definition is run beside the code on
+random cases; for the others ([gaps.md](gaps.md)) the link between model and code is tests.
 [what-proved-means.md](what-proved-means.md) is exact about it.
 
 **Done when,** in steps:
 1. Every brick has a comparison with its Lean definition. One driver, `scripts/pure_diff.py`,
    closed 42 bricks of levels 0 to 2 on 7 Dec 2026. Left: timeout, race, debounce, throttle and
    defer, whose code takes time from a real clock where the model takes a timeline; and retry,
-   fetcher, circuit-breaker, scheduler, pool, stream, emitter and chain, not yet reached.
+   fetcher, circuit-breaker, scheduler, pool, stream, emitter and chain, not yet reached; and hash,
+   record and signature, compared between the languages only.
 2. Each comparison has its planted-fault check recorded: which faults were planted and that each
    was caught.
 3. For the audit trail only, code produced from the Lean definitions, or a proof about the code
@@ -134,7 +135,7 @@ bricks", with the imports to show it, or "stands alone".
 Small, and a good first change if you want one:
 
 - `council-scores/scores.json` has no entry for converge, hash, valid-text, chain, signature,
-  record, gate, keeper, or for any Rust or lunna version.
+  record, gate, keeper, toolbox, kept-machine, or for any Rust or lunna version.
 
 ## What is not on this list
 

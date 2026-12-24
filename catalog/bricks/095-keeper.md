@@ -11,13 +11,13 @@ Keep a gate's log in a file, so that programs and people can share one gate acro
 ```
 init(path, limit?)                                     creates an empty log; refused when the file exists
 open_log(path, limit?)             → created?          makes sure a log is there: creates an empty one if missing, never replaces one
-set_limit(path, limit)                                 after how many records the log goes on in a new file (Python; see "A log in several files")
-parts(path)                        → list of logs      every file of the log, oldest first (Python)
+set_limit(path, limit)                                 after how many records the log goes on in a new file (see "A log in several files")
+parts(path)                        → list of logs      every file of the log, oldest first
 lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
 clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
-update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
+update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
