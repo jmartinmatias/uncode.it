@@ -77,7 +77,7 @@ Imports, in the TypeScript code: [chain](091-chain.md) (level 1), [signature](09
 | lunna | `implementations/lunna/level-3/gate.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-3/gate` |
 
-Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/gate_diff.py`, 3000 cases; `scripts/gate_diff.py`, 600 cases.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/gate_diff.py`, 3000 cases; `scripts/gate_diff.py --keys`, 600 cases.
 
 ## Faults found
 
