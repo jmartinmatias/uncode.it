@@ -662,11 +662,12 @@ def _lock(path: str, lock: str, wait: float) -> str:
                 break
             raise FileExistsError
         except FileExistsError:
-            owner = lock_owner(path)
+            late = time.monotonic() >= deadline
+            owner = _owner(lock, ask=late)  # starting `ps` at every try would slow a busy log: once, at the end
             if owner is not None and owner["alive"] is False:
                 raise _locked(f"keeper: {path} is locked by another writer, process {owner['pid']} on this machine, "
                               f"which is no longer running; call clear_dead_lock or delete {lock}")
-            if time.monotonic() >= deadline:
+            if late:
                 raise _locked(f"keeper: {path} is locked by another writer; if none is running, delete {lock}")
             time.sleep(0.05)
         except OSError as err:
@@ -795,11 +796,22 @@ def _state(file: str) -> str:
         return ""
 
 
-def _zombie(pid: int) -> bool:
+def _ps_state(pid: int) -> str:
+    """The state letter `ps` gives a process, for a system without /proc (a Mac): "Z" for a zombie,
+    "" when it cannot be asked."""
+    import subprocess
+    try:
+        return subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()[:1]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def _zombie(pid: int, ask: bool = True) -> bool:
     """A process that has ended but whose parent has not collected it yet: it still answers a
     signal, but it runs nothing and holds nothing. Until 29 Nov 2026 such a writer's lock counted as
     held by a live one, and every other writer waited for ever (found by writers in three languages
-    killed on one log). Read where the system says it (Linux /proc); elsewhere, not known: False.
+    killed on one log). Read from /proc on Linux; on a system without it `ps` is asked, unless ask
+    is False (24 Dec 2026: there it was never known, so on a Mac the others still waited for ever).
     (6 Dec 2026: only the state of the first thread was read. A live process whose first thread
     has ended shows Z there while its other threads run, so a live writer's lock was cleared.
     Now a process is a zombie only when none of its threads is alive.)"""
@@ -810,7 +822,10 @@ def _zombie(pid: int) -> bool:
     states = [s for s in (_state(f"/proc/{pid}/task/{t}/stat") for t in threads) if s]
     if states:
         return all(s in ("Z", "X") for s in states)
-    return _state(f"/proc/{pid}/stat") == "Z"
+    state = _state(f"/proc/{pid}/stat")
+    if not state and ask and not os.path.exists("/proc/self/stat"):
+        state = _ps_state(pid)
+    return state == "Z"
 
 
 def lock_owner(path: str) -> Optional[dict]:
@@ -822,14 +837,14 @@ def lock_owner(path: str) -> Optional[dict]:
     return None if owner is None else {key: owner[key] for key in ("pid", "host", "at", "alive")}
 
 
-def _pid_alive(pid: int) -> bool:
+def _pid_alive(pid: int, ask: bool = True) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except OSError:
         pass  # it exists; we may not signal it
-    return not _zombie(pid)
+    return not _zombie(pid, ask)
 
 
 def _seen(file: str) -> Optional[dict]:
@@ -847,16 +862,16 @@ def _seen(file: str) -> Optional[dict]:
             "token": token if isinstance(token, str) else None}
 
 
-def _owner(file: str) -> Optional[dict]:
+def _owner(file: str, ask: bool = True) -> Optional[dict]:
     """_seen, and whether that process is alive: True or False when it is on this host and in
     this pid namespace, None when it is somewhere this process cannot look. An owner record with
     no namespace (written by a keeper older than 6 Dec 2026, or on a system that has none) is
-    judged by host name and pid, as before."""
+    judged by host name and pid, as before. ask: see _zombie."""
     seen = _seen(file)
     if seen is None:
         return None
     here = seen["host"] == socket.gethostname() and (not seen["ns"] or not _ns() or seen["ns"] == _ns())
-    return dict(seen, alive=_pid_alive(seen["pid"]) if here else None)
+    return dict(seen, alive=_pid_alive(seen["pid"], ask) if here else None)
 
 
 def _steal(file: str, judged: dict) -> bool:

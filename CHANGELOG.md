@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-161 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 65 faults fixed, 47 behaviours chosen where the spec was silent,
+162 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 66 faults fixed, 47 behaviours chosen where the spec was silent,
 33 parts added, 16 spec statements corrected.
 
 ### Not in this release
@@ -130,6 +130,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python, TypeScript, Go, Rust, lunna): The carry record of the first form did not say under which key a finished request was asked, nor where a kept machine stood, so the first keyed call or step of a new process read every older file. [679]
 - added (lunna): The lunna law `times_never_go_back` asked whether a clock had the type "int", a name lunna never gives (it says "number"), so every clock became 0 and the law ran on one case. [686]
 - chosen (TypeScript): A key, an asker or a machine whose name looks like a whole number stands first in a file TypeScript writes, where Python keeps the order of asking: the bytes of the two files differ, the stamps are equal and each reads the other's file. [688]
+- fixed (Python, TypeScript, Go): On a system without `/proc` (a Mac), a writer that was killed but not yet collected by its parent (a zombie) still counted as alive, so its lock could not be cleared and every other writer on the log waited for ever. [694]
 
 ### Level 4, 3
 

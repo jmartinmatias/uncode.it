@@ -8,6 +8,7 @@
  * and a file that goes on from an older one has "rolled" where this has "log" (7 Dec 2026).
  */
 import { closeSync, existsSync, fchmodSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -711,20 +712,29 @@ const stateOf = (file: string): string => {
   }
 };
 
+/** The state letter `ps` gives a process, for a system without /proc (a Mac): "Z" for a zombie, ""
+ *  when it cannot be asked. */
+const psState = (pid: number): string =>
+  (spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).stdout ?? '').trim().slice(0, 1);
+
 /** A process that has ended but whose parent has not collected it yet: it answers a signal, but runs
  *  nothing and holds nothing. Until 29 Nov 2026 its lock counted as held by a live writer, and every
- *  other writer waited for ever. Read from Linux /proc; elsewhere not known: false.
+ *  other writer waited for ever. Read from /proc on Linux; on a system without it `ps` is asked,
+ *  unless ask is false (24 Dec 2026: there it was never known, so on a Mac the others still waited
+ *  for ever).
  *  (6 Dec 2026: only the state of the first thread was read. A live process whose first thread has
  *  ended shows Z there while its other threads run, so a live writer's lock was cleared. Now a
  *  process is a zombie only when none of its threads is alive.) */
-function zombie(pid: number): boolean {
+function zombie(pid: number, ask: boolean): boolean {
   let threads: string[] = [];
   try {
     threads = readdirSync(`/proc/${pid}/task`);
   } catch { /* no /proc here, or the process is gone */ }
   const states = threads.map((t) => stateOf(`/proc/${pid}/task/${t}/stat`)).filter((s) => s);
   if (states.length) return states.every((s) => s === 'Z' || s === 'X');
-  return stateOf(`/proc/${pid}/stat`) === 'Z';
+  let state = stateOf(`/proc/${pid}/stat`);
+  if (!state && ask && !existsSync('/proc/self/stat')) state = psState(pid);
+  return state === 'Z';
 }
 
 export interface LockOwner { pid: number; host: string; at: string | null; alive: boolean | null }
@@ -739,13 +749,13 @@ export function lockOwner(path: string): LockOwner | null {
   return o && { pid: o.pid, host: o.host, at: o.at, alive: o.alive };
 }
 
-function pidAlive(pid: number): boolean {
+function pidAlive(pid: number, ask = true): boolean {
   try {
     process.kill(pid, 0);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ESRCH') return false; // otherwise it exists; we may not signal it
   }
-  return !zombie(pid);
+  return !zombie(pid, ask);
 }
 
 function seenOf(file: string): Seen | null {
@@ -762,13 +772,13 @@ function seenOf(file: string): Seen | null {
 /** seenOf, and whether that process is alive: true or false when it is on this host and in this pid
  *  namespace, null when it is somewhere this process cannot look. An owner record with no namespace
  *  (written by a keeper older than 6 Dec 2026, or on a system that has none) is judged by host name
- *  and pid, as before. */
-function ownerOf(file: string): (Seen & { alive: boolean | null }) | null {
+ *  and pid, as before. ask: see zombie. */
+function ownerOf(file: string, ask = true): (Seen & { alive: boolean | null }) | null {
   const seen = seenOf(file);
   if (!seen) return null;
   const mine = ns();
   const here = seen.host === hostname() && (!seen.ns || !mine || seen.ns === mine);
-  return { ...seen, alive: here ? pidAlive(seen.pid) : null };
+  return { ...seen, alive: here ? pidAlive(seen.pid, ask) : null };
 }
 
 const tokenOf = (file: string): string | null => seenOf(file)?.token ?? null;
@@ -928,9 +938,10 @@ function lockOf(path: string, lock: string, waitMs: number): string {
       throw new KeeperError(`keeper: cannot take the lock for ${path}: ${(e as Error).message}`);
     }
     if (token) return token;
-    const owner = lockOwner(path);
+    const late = Date.now() >= deadline;
+    const owner = ownerOf(lock, late); // starting `ps` at every try would slow a busy log: once, at the end
     if (owner && owner.alive === false) throw locked(`keeper: ${path} is locked by another writer, process ${owner.pid} on this machine, which is no longer running; call clearDeadLock or delete ${lock}`);
-    if (Date.now() >= deadline) throw locked(`keeper: ${path} is locked by another writer; if none is running, delete ${lock}`);
+    if (late) throw locked(`keeper: ${path} is locked by another writer; if none is running, delete ${lock}`);
     pause(50);
   }
 }
