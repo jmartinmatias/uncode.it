@@ -375,3 +375,25 @@ def test_a_rule_that_cannot_be_read_is_refused_not_guessed_at():
     l = g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
     rid = chain.head(l)
     assert g.status(r, g.approve(r, l, "person:p", rid, "2026-11-22T10:00:01Z"), rid) == "waiting"
+
+
+def test_every_call_checks_and_replays_the_log_once(monkeypatch):
+    # 24 Dec 2026: one check to see that the log is good and more for its state (BUGS.md, rows 681 and 701)
+    checking = {"x": {"approval": True, "approvers": [], "check": True}}
+    asked = g.request(checking, (), BOT, "w", "x", T)
+    rid, seen = chain.head(asked), []
+    check, replay = record.check, g._replay
+    monkeypatch.setattr(record, "check", lambda log: seen.append("check") or check(log))
+    monkeypatch.setattr(g, "_replay", lambda rules, log: seen.append("replay") or replay(rules, log))
+    started = g.start(RULES, A4, BIG, T)
+    for call in (lambda: g.audit(RULES, A4),
+                 lambda: g.request(RULES, A4, BOT, "w", "refunds-over-50", T),
+                 lambda: g.approve(RULES, A3, "person:ana", BIG, T),
+                 lambda: g.deny(RULES, A3, "person:ana", BIG, T),
+                 lambda: g.checked(checking, asked, "person:ana", rid, T, True),
+                 lambda: g.start(RULES, A4, BIG, T),
+                 lambda: g.done(RULES, started, BIG, T),
+                 lambda: g.fail(RULES, started, BIG, T, "no")):
+        seen.clear()
+        call()
+        assert seen == ["check", "replay"]

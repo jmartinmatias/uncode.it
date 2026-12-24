@@ -506,32 +506,46 @@ func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 	return state, len(log), ""
 }
 
-// Audit replays the whole log against the rules and reports the first entry that should not be there.
-func Audit(rules Rules, log []chain.Link) record.Check {
+// judge checks the log and replays it against the rules, once: the state, and the first entry that should not be there.
+func judge(rules Rules, log []chain.Link) (map[string]*req, record.Check) {
 	if c := record.Verify(log); !c.Ok {
-		return c
+		return nil, c
 	}
-	if _, at, reason := replay(rules, log); reason != "" {
-		return record.Check{Ok: false, At: at, Reason: reason}
+	state, at, reason := replay(rules, log)
+	if reason != "" {
+		return nil, record.Check{Ok: false, At: at, Reason: reason}
 	}
-	return record.Check{Ok: true, At: -1}
+	return state, record.Check{Ok: true, At: -1}
 }
 
-var errBadLog = errors.New("gate: the log does not check out")
+// Audit replays the whole log against the rules and reports the first entry that should not be there.
+func Audit(rules Rules, log []chain.Link) record.Check {
+	_, verdict := judge(rules, log)
+	return verdict
+}
 
 func stateOf(rules Rules, log []chain.Link) (map[string]*req, error) {
-	if !Audit(rules, log).Ok {
-		return nil, errBadLog
+	state, verdict := judge(rules, log)
+	if !verdict.Ok {
+		return nil, errors.New("gate: the log does not check out")
 	}
-	state, _, _ := replay(rules, log)
 	return state, nil
 }
 
-func put(rules Rules, log []chain.Link, r record.Record, err error) ([]chain.Link, error) {
-	if err != nil {
-		return nil, err
-	}
+// find gives the state of the log and the request with this id.
+func find(rules Rules, log []chain.Link, id string) (map[string]*req, *req, error) {
 	state, err := stateOf(rules, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	if q, found := state[id]; found {
+		return state, q, nil
+	}
+	return nil, nil, errors.New("gate: no such request")
+}
+
+// put adds one record, if the rules let it. state is that of this same log.
+func put(rules Rules, log []chain.Link, state map[string]*req, r record.Record, err error) ([]chain.Link, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -556,64 +570,46 @@ func Request(rules Rules, log []chain.Link, who, what, rule, when string, data a
 		detail["sig"] = sig[0]
 	}
 	r, err := record.Make(who, what, rule, when, detail)
-	return put(rules, log, r, err)
-}
-
-func answer(rules Rules, log []chain.Link, who, id, when, kind, what string, sig []string) ([]chain.Link, error) {
-	state, err := stateOf(rules, log)
 	if err != nil {
 		return nil, err
 	}
-	q, found := state[id]
-	if !found {
-		return nil, errors.New("gate: no such request")
+	state, err := stateOf(rules, log)
+	return put(rules, log, state, r, err)
+}
+
+func answer(rules Rules, log []chain.Link, who, id, when, what string, detail map[string]any, sig []string) ([]chain.Link, error) {
+	state, q, err := find(rules, log, id)
+	if err != nil {
+		return nil, err
 	}
-	detail := map[string]any{"kind": kind, "ref": id}
 	if len(sig) > 0 {
 		detail["sig"] = sig[0]
 	}
 	r, err := record.Make(who, what, q.rule, when, detail)
-	return put(rules, log, r, err)
+	return put(rules, log, state, r, err)
 }
 
 // Checked records that who ran the request's check and whether it passed, with what they saw.
 // When the rule lists keys, pass the checker's signature of CheckMessage(...) as sig.
 func Checked(rules Rules, log []chain.Link, who, id, when string, passed bool, evidence any, sig ...string) ([]chain.Link, error) {
-	state, err := stateOf(rules, log)
-	if err != nil {
-		return nil, err
-	}
-	q, found := state[id]
-	if !found {
-		return nil, errors.New("gate: no such request")
-	}
-	detail := map[string]any{"kind": "check", "ref": id, "passed": passed, "evidence": evidence}
-	if len(sig) > 0 {
-		detail["sig"] = sig[0]
-	}
-	r, err := record.Make(who, "check", q.rule, when, detail)
-	return put(rules, log, r, err)
+	return answer(rules, log, who, id, when, "check", map[string]any{"kind": "check", "ref": id, "passed": passed, "evidence": evidence}, sig)
 }
 
 // Approve records an approval of the request by who. When the rule lists keys, pass the
 // approver's signature of ApprovalMessage("approval", id, who, when) as sig.
 func Approve(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
-	return answer(rules, log, who, id, when, "approval", "approve", sig)
+	return answer(rules, log, who, id, when, "approve", map[string]any{"kind": "approval", "ref": id}, sig)
 }
 
 // Deny records a denial of the request by who. A denial is final.
 func Deny(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
-	return answer(rules, log, who, id, when, "denial", "deny", sig)
+	return answer(rules, log, who, id, when, "deny", map[string]any{"kind": "denial", "ref": id}, sig)
 }
 
 func own(rules Rules, log []chain.Link, id, when, what string, detail map[string]any) ([]chain.Link, error) {
-	state, err := stateOf(rules, log)
+	state, q, err := find(rules, log, id)
 	if err != nil {
 		return nil, err
-	}
-	q, found := state[id]
-	if !found {
-		return nil, errors.New("gate: no such request")
 	}
 	if q.ended {
 		// A request that finished in an older file: the carry record holds its rule and how it
@@ -624,7 +620,7 @@ func own(rules Rules, log []chain.Link, id, when, what string, detail map[string
 		return nil, errors.New("gate: not allowed")
 	}
 	r, err := record.Make(q.who, what, q.rule, when, detail)
-	return put(rules, log, r, err)
+	return put(rules, log, state, r, err)
 }
 
 // Start records that the requester is about to act on the outside world. Refused unless the

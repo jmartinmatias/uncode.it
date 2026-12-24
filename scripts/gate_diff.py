@@ -119,7 +119,7 @@ def run_python(cases, gate):
             if c.get("sigs") and c["sigs"][i - 1]:
                 detail["sig"] = c["sigs"][i - 1]
             try:
-                log = gate._put(rules, log, gate._record.make("p%d" % actor, e[0], "r", when(i), detail))
+                log = gate._put(rules, log, gate._state(rules, log), gate._record.make("p%d" % actor, e[0], "r", when(i), detail))
                 out.append("y:" + gate.status(rules, log, rid))
             except ValueError:
                 out.append("n")

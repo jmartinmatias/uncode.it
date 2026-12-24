@@ -325,25 +325,30 @@ def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
     return state, len(log), ""
 
 
-def audit(rules: Rules, log) -> dict:
-    """Replay the whole log against the rules: {ok, at, reason} for the first entry that should not be there."""
+def _judge(rules: Rules, log) -> Tuple[dict, dict]:
+    """The log checked and replayed, once: the state, and what audit says."""
     c = _record.check(log)
     if not c["ok"]:
-        return c
-    _, at, reason = _replay(rules, log)
-    return {"ok": False, "at": at, "reason": reason} if reason else {"ok": True, "at": -1, "reason": ""}
+        return {}, c
+    state, at, reason = _replay(rules, log)
+    return state, {"ok": False, "at": at, "reason": reason} if reason else {"ok": True, "at": -1, "reason": ""}
+
+
+def audit(rules: Rules, log) -> dict:
+    """Replay the whole log against the rules: {ok, at, reason} for the first entry that should not be there."""
+    return _judge(rules, log)[1]
 
 
 def _state(rules: Rules, log) -> dict:
-    if not audit(rules, log)["ok"]:
+    state, verdict = _judge(rules, log)
+    if not verdict["ok"]:
         raise ValueError("gate: the log does not check out")
-    return _replay(rules, log)[0]
+    return state
 
 
-def _put(rules: Rules, log, r: dict, state: Optional[dict] = None):
-    # `state` is the state of this same log, checked a moment ago by the caller in this same call:
-    # the log is then not checked a second time (7 Dec 2026, a check hashes every record).
-    reason = _step(rules, _state(rules, log) if state is None else state, r, "", _chain.head(log))
+def _put(rules: Rules, log, state: dict, r: dict):
+    """Add one record, if the rules let it. state: that of this same log."""
+    reason = _step(rules, state, r, "", _chain.head(log))
     if reason:
         raise ValueError("gate: " + reason)
     return _record.add(log, r)
@@ -360,55 +365,50 @@ def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: 
         detail["stamp"] = stamp
     if sig is not None:
         detail["sig"] = sig
-    return _put(rules, log, _record.make(who, what, rule, when, detail))
+    r = _record.make(who, what, rule, when, detail)
+    return _put(rules, log, _state(rules, log), r)
 
 
-def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str, sig: Optional[str]):
+def _find(rules: Rules, log, request_id: str) -> Tuple[dict, list]:
+    """The state of the log, and the request with this id in it."""
     state = _state(rules, log)
-    q = state.get(request_id)
-    if q is None:
+    if state.get(request_id) is None:
         raise ValueError("gate: no such request")
-    what = "approve" if kind == "approval" else "deny"
-    detail = {"kind": kind, "ref": request_id}
+    return state, state[request_id]
+
+
+def _answer(rules: Rules, log, who: str, request_id: str, when: str, what: str, detail: dict, sig: Optional[str]):
+    state, q = _find(rules, log, request_id)
     if sig is not None:
         detail["sig"] = sig
-    return _put(rules, log, _record.make(who, what, q[1], when, detail), state)
+    return _put(rules, log, state, _record.make(who, what, q[1], when, detail))
 
 
 def checked(rules: Rules, log, who: str, request_id: str, when: str, passed: bool, evidence: Any = None, sig: Optional[str] = None):
     """Record that who ran the request's check and whether it passed, with what they saw.
     sig: the checker's signature of check_message(...), when the rule lists keys."""
-    q = _state(rules, log).get(request_id)
-    if q is None:
-        raise ValueError("gate: no such request")
-    detail = {"kind": "check", "ref": request_id, "passed": passed, "evidence": evidence}
-    if sig is not None:
-        detail["sig"] = sig
-    return _put(rules, log, _record.make(who, "check", q[1], when, detail))
+    return _answer(rules, log, who, request_id, when, "check", {"kind": "check", "ref": request_id, "passed": passed, "evidence": evidence}, sig)
 
 
 def approve(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
     """sig: the approver's signature of approval_message("approval", request_id, who, when), when the rule lists keys."""
-    return _answer(rules, log, who, request_id, when, "approval", sig)
+    return _answer(rules, log, who, request_id, when, "approve", {"kind": "approval", "ref": request_id}, sig)
 
 
 def deny(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
-    return _answer(rules, log, who, request_id, when, "denial", sig)
+    return _answer(rules, log, who, request_id, when, "deny", {"kind": "denial", "ref": request_id}, sig)
 
 
 _NO_RESULT = object()
 
 
 def _own(rules: Rules, log, request_id: str, when: str, what: str, detail: dict):
-    state = _state(rules, log)
-    q = state.get(request_id)
-    if q is None:
-        raise ValueError("gate: no such request")
+    state, q = _find(rules, log, request_id)
     if q[0] is None:
         # A request that finished in an older file: the carry record holds its rule and how it
         # ended, not who asked. It is refused as it would be with the whole history in one file.
         raise ValueError("gate: " + ("not started" if detail["kind"] == "failure" else "not allowed"))
-    return _put(rules, log, _record.make(q[0], what, q[1], when, detail), state)
+    return _put(rules, log, state, _record.make(q[0], what, q[1], when, detail))
 
 
 def start(rules: Rules, log, request_id: str, when: str):

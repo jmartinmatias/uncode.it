@@ -506,27 +506,29 @@ fn replay(rules: &Rules, log: &[Link]) -> (State, usize, &'static str) {
     (state, log.len(), "")
 }
 
-/// Replay the whole log against the rules: the first entry that should not be there.
-pub fn audit(rules: &Rules, log: &[Link]) -> Check {
+/// The log checked and replayed, once: its state, or the first entry that should not be there.
+fn judge(rules: &Rules, log: &[Link]) -> Result<State, Check> {
     let c = record::check(log);
     if !c.ok {
-        return c;
+        return Err(c);
     }
     match replay(rules, log) {
-        (_, _, "") => Check { ok: true, at: None, reason: "" },
-        (_, at, reason) => Check { ok: false, at: Some(at), reason },
+        (state, _, "") => Ok(state),
+        (_, at, reason) => Err(Check { ok: false, at: Some(at), reason }),
     }
+}
+
+/// Replay the whole log against the rules: the first entry that should not be there.
+pub fn audit(rules: &Rules, log: &[Link]) -> Check {
+    judge(rules, log).err().unwrap_or(Check { ok: true, at: None, reason: "" })
 }
 
 fn state_of(rules: &Rules, log: &[Link]) -> Result<State, String> {
-    if !audit(rules, log).ok {
-        return Err("gate: the log does not check out".into());
-    }
-    Ok(replay(rules, log).0)
+    judge(rules, log).map_err(|_| "gate: the log does not check out".into())
 }
 
-fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
-    let mut state = state_of(rules, log)?;
+/// Add one record, if the rules let it. state: that of this same log.
+fn put(rules: &Rules, log: &[Link], mut state: State, r: Record) -> Result<Vec<Link>, String> {
     let reason = step(rules, &mut state, &r, "", &chain::head(log));
     if !reason.is_empty() {
         return Err(format!("gate: {reason}"));
@@ -537,7 +539,8 @@ fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
 /// Ask to do something under a rule. The id of the request is the head of the log returned.
 /// Under a stamped rule the request carries the stamp of the rule; the gate puts it there.
 pub fn request(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value) -> Result<Vec<Link>, String> {
-    put(rules, log, record::make(who, what, rule, when, asked(rules, rule, data, None))?)
+    let r = record::make(who, what, rule, when, asked(rules, rule, data, None))?;
+    put(rules, log, state_of(rules, log)?, r)
 }
 
 /// The detail of a request: its data, the stamp of its rule when the rule is stamped, its signature when it has one.
@@ -560,63 +563,65 @@ fn asked(rules: &Rules, rule: &str, data: Value, sig: Option<&str>) -> Value {
 /// signature is of request_message_stamped(..., the stamp of the rule).
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 pub fn request_signed(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value, sig: &str) -> Result<Vec<Link>, String> {
-    put(rules, log, record::make(who, what, rule, when, asked(rules, rule, data, Some(sig)))?)
+    let r = record::make(who, what, rule, when, asked(rules, rule, data, Some(sig)))?;
+    put(rules, log, state_of(rules, log)?, r)
 }
 
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
-fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &str, what: &str, sig: Option<&str>) -> Result<Vec<Link>, String> {
+fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, what: &str, mut d: Value, sig: Option<&str>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
-    let mut d = detail(kind, "ref", Value::Str(id.to_string()));
     if let (Value::Object(m), Some(sig)) = (&mut d, sig) {
         m.insert("sig".to_string(), Value::Str(sig.to_string()));
     }
-    put(rules, log, record::make(who, what, &q.rule, when, d)?)
+    let r = record::make(who, what, &q.rule, when, d)?;
+    put(rules, log, state, r)
+}
+
+/// The detail of a record about the request with this id.
+fn referring(kind: &str, id: &str) -> Value {
+    detail(kind, "ref", Value::Str(id.to_string()))
 }
 
 /// Record that who ran the request's check and whether it passed, with what they saw.
 /// sig: the checker's signature of check_message(...), when the rule lists keys.
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 pub fn checked(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, passed: bool, evidence: Value, sig: Option<&str>) -> Result<Vec<Link>, String> {
-    let state = state_of(rules, log)?;
-    let q = state.get(id).ok_or("gate: no such request")?;
     let s = |x: &str| Value::Str(x.to_string());
-    let mut m = BTreeMap::from([("kind".to_string(), s("check")), ("ref".to_string(), s(id)), ("passed".to_string(), Value::Bool(passed)), ("evidence".to_string(), evidence)]);
-    if let Some(sig) = sig {
-        m.insert("sig".to_string(), s(sig));
-    }
-    put(rules, log, record::make(who, "check", &q.rule, when, Value::Object(m))?)
+    let d = BTreeMap::from([("kind".to_string(), s("check")), ("ref".to_string(), s(id)), ("passed".to_string(), Value::Bool(passed)), ("evidence".to_string(), evidence)]);
+    answer(rules, log, who, id, when, "check", Value::Object(d), sig)
 }
 
 pub fn approve(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "approval", "approve", None)
+    answer(rules, log, who, id, when, "approve", referring("approval", id), None)
 }
 
 /// A denial is final.
 pub fn deny(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "denial", "deny", None)
+    answer(rules, log, who, id, when, "deny", referring("denial", id), None)
 }
 
 /// For a rule that lists keys: sig is the approver's signature of approval_message("approval", id, who, when).
 pub fn approve_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, sig: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "approval", "approve", Some(sig))
+    answer(rules, log, who, id, when, "approve", referring("approval", id), Some(sig))
 }
 
 pub fn deny_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, sig: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "denial", "deny", Some(sig))
+    answer(rules, log, who, id, when, "deny", referring("denial", id), Some(sig))
 }
 
 fn own(rules: &Rules, log: &[Link], id: &str, when: &str, kind: &str, what: &str, extra: Option<(&str, Value)>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
-    let mut d = detail(kind, "ref", Value::Str(id.to_string()));
+    let mut d = referring(kind, id);
     if let (Value::Object(m), Some((key, value))) = (&mut d, extra) {
         m.insert(key.to_string(), value);
     }
     // A request that finished in an older file: the carry record holds its rule and how it
     // ended, not who asked. It is refused as it would be with the whole history in one file.
     let Some(who) = &q.who else { return Err(format!("gate: {}", if kind == "failure" { "not started" } else { "not allowed" })) };
-    put(rules, log, record::make(who, what, &q.rule, when, d)?)
+    let r = record::make(who, what, &q.rule, when, d)?;
+    put(rules, log, state, r)
 }
 
 /// Record that the requester is about to act on the outside world. Refused unless the request is

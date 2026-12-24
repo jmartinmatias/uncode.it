@@ -270,21 +270,26 @@ function replay(rules: Rules, log: Chain): { state: State; at: number; reason: s
   return { state, at: log.length, reason: '' };
 }
 
-/** Replay the whole log against the rules: the first entry that should not be there. */
-export function audit(rules: Rules, log: Chain): Audit {
+/** The log checked and replayed, once: the state, and the first entry that should not be there. */
+function judge(rules: Rules, log: Chain): { state: State; verdict: Audit } {
   const c: Check = check(log);
-  if (!c.ok) return c;
-  const { at, reason } = replay(rules, log);
-  return reason ? { ok: false, at, reason } : { ok: true, at: -1, reason: '' };
+  if (!c.ok) return { state: new Map(), verdict: c };
+  const { state, at, reason } = replay(rules, log);
+  return { state, verdict: reason ? { ok: false, at, reason } : { ok: true, at: -1, reason: '' } };
 }
+
+/** Replay the whole log against the rules: the first entry that should not be there. */
+export const audit = (rules: Rules, log: Chain): Audit => judge(rules, log).verdict;
 
 function stateOf(rules: Rules, log: Chain): State {
-  if (!audit(rules, log).ok) throw new Error('gate: the log does not check out');
-  return replay(rules, log).state;
+  const { state, verdict } = judge(rules, log);
+  if (!verdict.ok) throw new Error('gate: the log does not check out');
+  return state;
 }
 
-function put(rules: Rules, log: Chain, r: DecisionRecord): Chain {
-  const reason = step(rules, stateOf(rules, log), r, '', head(log));
+/** Add one record, if the rules let it. state: that of this same log. */
+function put(rules: Rules, log: Chain, state: State, r: DecisionRecord): Chain {
+  const reason = step(rules, state, r, '', head(log));
   if (reason) throw new Error('gate: ' + reason);
   return add(log, r);
 }
@@ -295,35 +300,38 @@ function put(rules: Rules, log: Chain, r: DecisionRecord): Chain {
  *  Under a stamped rule the request carries the stamp of the rule; the gate puts it there. */
 export const request = (rules: Rules, log: Chain, who: string, what: string, rule: string, when: string, data: unknown = null, sig?: string | null): Chain => {
   const stamp = stampFor(rules, rule);
-  return put(rules, log, make(who, what, rule, when, { kind: 'request', data, ...(stamp === null ? {} : { stamp }), ...(sig === undefined || sig === null ? {} : { sig }) }));
+  const r = make(who, what, rule, when, { kind: 'request', data, ...(stamp === null ? {} : { stamp }), ...(sig === undefined || sig === null ? {} : { sig }) });
+  return put(rules, log, stateOf(rules, log), r);
 };
 
-function answer(rules: Rules, log: Chain, who: string, id: string, when: string, kind: 'approval' | 'denial', sig?: string): Chain {
-  const q = stateOf(rules, log).get(id);
+/** The state of the log, and the request with this id in it. */
+function find(rules: Rules, log: Chain, id: string): { state: State; q: Req } {
+  const state = stateOf(rules, log), q = state.get(id);
   if (!q) throw new Error('gate: no such request');
-  return put(rules, log, make(who, kind === 'approval' ? 'approve' : 'deny', q.rule, when, sig === undefined ? { kind, ref: id } : { kind, ref: id, sig }));
+  return { state, q };
 }
+
+function answer(rules: Rules, log: Chain, who: string, id: string, when: string, what: string, detail: Record<string, unknown>, sig?: string): Chain {
+  const { state, q } = find(rules, log, id);
+  return put(rules, log, state, make(who, what, q.rule, when, sig === undefined ? detail : { ...detail, sig }));
+}
+
 /** Record that who ran the request's check and whether it passed, with what they saw.
  *  sig: the checker's signature of checkMessage(...), when the rule lists keys. */
 export function checked(rules: Rules, log: Chain, who: string, id: string, when: string, passed: boolean, evidence: unknown = null, sig?: string): Chain {
-  const q = stateOf(rules, log).get(id);
-  if (!q) throw new Error('gate: no such request');
-  const detail: Record<string, unknown> = { kind: 'check', ref: id, passed, evidence };
-  if (sig !== undefined) detail.sig = sig;
-  return put(rules, log, make(who, 'check', q.rule, when, detail));
+  return answer(rules, log, who, id, when, 'check', { kind: 'check', ref: id, passed, evidence }, sig);
 }
 
 /** sig: the approver's signature of approvalMessage('approval', id, who, when), when the rule lists keys. */
-export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'approval', sig);
-export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'denial', sig);
+export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'approve', { kind: 'approval', ref: id }, sig);
+export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'deny', { kind: 'denial', ref: id }, sig);
 
 function own(rules: Rules, log: Chain, id: string, when: string, what: string, detail: Record<string, unknown>): Chain {
-  const q = stateOf(rules, log).get(id);
-  if (!q) throw new Error('gate: no such request');
+  const { state, q } = find(rules, log, id);
   // A request that finished in an older file: the carry record holds its rule and how it ended,
   // not who asked. It is refused as it would be with the whole history in one file.
   if (q.who === null) throw new Error('gate: ' + (detail.kind === 'failure' ? 'not started' : 'not allowed'));
-  return put(rules, log, make(q.who, what, q.rule, when, detail));
+  return put(rules, log, state, make(q.who, what, q.rule, when, detail));
 }
 
 /** Record that the requester is about to act on the outside world. Refused unless the request is

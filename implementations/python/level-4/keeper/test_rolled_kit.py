@@ -79,7 +79,7 @@ def counted(monkeypatch, keeper, sizes=False):
     """From now on, every read of a file of a log from disk (its name; with sizes, its name and how
     many records it holds) and every check of a file by the gate (how many records)."""
     read, checks = [], []
-    real, audit = keeper._read_file, keeper.gate.audit
+    real, judge = keeper._read_file, keeper.gate._judge
 
     def reading(path):
         links, limit = real(path)
@@ -89,8 +89,8 @@ def counted(monkeypatch, keeper, sizes=False):
 
     def checking(rules, log):
         checks.append(len(log))
-        return audit(rules, log)
+        return judge(rules, log)
 
     monkeypatch.setattr(keeper, "_read_file", reading)
-    monkeypatch.setattr(keeper.gate, "audit", checking)
+    monkeypatch.setattr(keeper.gate, "_judge", checking)
     return read, checks

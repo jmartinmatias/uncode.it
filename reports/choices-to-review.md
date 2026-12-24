@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-171 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+172 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -178,3 +178,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 681 | gate | Python | `start`, `done`, `fail`, `approve` and `deny` checked the whole log twice: once to find the request and once to add the record. The state found by the first check is now handed to the step that adds the record. Two tests of the same day that count checks changed with it (keeper 5 to 3, toolbox 9 to 7). | Two helpers each checked for themselves; nothing said how often a log is checked. |
 | 688 | keeper | TypeScript | A key, an asker or a machine whose name looks like a whole number stands first in a file TypeScript writes, where Python keeps the order of asking: the bytes of the two files differ, the stamps are equal and each reads the other's file. Left, tested and written in the SPEC. | A JavaScript object lists number-like names first; the SPEC said nothing of the order inside a file. |
 | 689 | gate | Rust, lunna | Two choices where the spec was silent, written in the SPEC and left: a Rust number is a float, so the Rust gate takes a file number written `2.0` as 2 where lunna, Python and Go refuse it; and the Rust and lunna gates refuse a carry record of the first form themselves, where in Python and Go the keeper does and the gate does not look. | The gate SPEC did not say who refuses the first form, nor how a count is written. |
+| 701 | gate | Python, TypeScript, Go, Rust | Every step of the gate replayed the whole log at least twice: once to see that it checks out and once more for its state. TypeScript, Go and Rust then did both again to add the record (row 681 had ended that for Python, except in `checked`). Each call now checks and replays the log once. The same calls are accepted and refused, with the same words in the same order. | The spec does not say how often a log is replayed. On 201 records without keys, `approve` went from 3.8 to 1.7 ms in TypeScript and from 1.7 to 0.7 ms in Go; in Python, on 25 records of which 12 are signed, from 120 to 62 ms, and without signatures it is about the same (7.1 and 6.6 ms). Best of 5 to 40 runs on one machine, 24 Dec 2026. Rust was not measured. |
