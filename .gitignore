@@ -55,3 +55,6 @@ mutation_sweep_go.json
 # coverage data, written by test runs
 .coverage
 .coverage.*
+
+# A downloaded Python package, never part of the repository (one was committed by mistake, 13 Dec 2026)
+*.whl
