@@ -40,6 +40,7 @@ MAX_A_MINUTE = 120        # messages of one agent in a minute
 MAX_OPEN = 50             # requests of one agent that wait for a person
 SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
+NOT_BEGUN = "the broker could not write down that it starts this, so the tool did not run"
 
 
 def brick(level, name):
@@ -223,9 +224,13 @@ def add_line(path, row, new=False):
             line = json.dumps(row(head)).encode() + b"\n"
             fh.seek(end)
             fh.truncate()
-            if fh.write(line) != len(line):
-                raise OSError(errno.ENOSPC, "the line was not written whole")
-            os.fsync(fh.fileno())
+            try:
+                if fh.write(line) != len(line):
+                    raise OSError(errno.ENOSPC, "the line was not written whole")
+                os.fsync(fh.fileno())
+            except OSError:
+                fh.truncate(end)  # the tool will not run, so its key may not stay
+                raise
             if new:
                 keeper._sync_dir(os.path.dirname(os.path.realpath(path)))
         finally:
@@ -243,20 +248,40 @@ def holds(path, log, head):
 
 
 def calls_in(path):
-    """The calls in a log, by asker and key, each as [who, key, tool, when]: those that were started,
-    and those of them that are done and not by a person's word. Read from the records as they are,
-    and not judged: a rule that only an older file used may be gone."""
-    asked, started, done = {}, {}, {}
-    for link in (link for part in (keeper.parts(path) if os.path.lexists(path) else []) for link in part):
+    """The calls in a log, by asker and key, each as [who, key, tool, when]: those that began, and
+    those of them that a tool ended, and not a person's word or a tool that could not begin. Read
+    from the records as they are, and not judged: a rule that only an older file used may be gone.
+    Older files may have been moved away: the carry record of the oldest one there names their calls."""
+    files, real = [keeper.load(path, rolled=True)] if os.path.lexists(path) else [], keeper._real(path)
+    while files and gate.carried(files[-1]) and os.path.lexists(f"{real}.{gate.carried(files[-1])['file']}"):
+        before = gate.carried(files[-1])
+        files.append(keeper._older_file(real, before["file"], before["from"]))
+    asked, began, ended = {}, {}, {}
+    moved = gate.carried(files[-1]) if files else None
+    if moved:
+        how = {rid: how for by in moved["finished"].values() for how, ids in by.items() for rid in ids}
+        for who, key, rid in ((who, key, rid) for who, by in moved["keys"].items() for key, calls in by.items() for rid, _ in calls):
+            for calls in {"done": (began, ended), "failed": (began,)}.get(how.get(rid), ()):
+                calls[who, key] = [who, key, "a tool", "in a file that is not there"]
+        for row in moved["open"]:
+            if isinstance(row["data"], dict) and isinstance(row["data"].get("key"), str):
+                asked[row["id"]] = [row["who"], row["data"]["key"], row["data"].get("tool")]
+                if row["status"] == "started":
+                    began[row["who"], row["data"]["key"]] = [*asked[row["id"]], row["when"]]
+    for link in (link for log in reversed(files) for link in log):
         entry, detail = link["entry"], link["entry"].get("detail") or {}
         kind, data, ref = detail.get("kind"), detail.get("data"), detail.get("ref")
         if kind == "request" and isinstance(data, dict) and isinstance(data.get("key"), str):
             asked[link["seal"]] = [entry["who"], data["key"], data.get("tool")]
-        elif kind == "start" and ref in asked:
-            started[tuple(asked[ref][:2])] = [*asked[ref], entry["when"]]
-        elif kind == "done" and ref in asked and not (isinstance(detail.get("result"), dict) and set(detail["result"]) == {"resolved_by", "found"}):
-            done[tuple(asked[ref][:2])] = [*asked[ref], entry["when"]]
-    return started, done
+        elif ref in asked and kind in ("start", "done", "failure"):
+            of, call = tuple(asked[ref][:2]), [*asked[ref], entry["when"]]
+            by_person = kind == "done" and isinstance(detail.get("result"), dict) and set(detail["result"]) == {"resolved_by", "found"}
+            if kind == "start":
+                began[of] = call
+            elif not by_person and not (kind == "failure" and str(detail.get("reason")).startswith(("resolved by ", box.LEFT_STARTED, NOT_BEGUN))):
+                ended[of] = call
+                began.setdefault(of, call)  # a copy put back while the tool worked has its end and not its start
+    return began, ended
 
 
 def noted_calls(rows):
@@ -277,46 +302,51 @@ def named(calls):
 def older(s):
     """Why the log cannot be the one this broker worked with last, or ''. A broker may run meanwhile:
     it writes a start to the log, then to the record, and then the outcome to the log. So the record
-    is read before the log to look for its last head, and after it to look for the calls that are done."""
+    is read before the log to look for its last head, and after it to look for the calls that ended."""
     rows, there = read_started(started_file(s)), os.path.lexists(s.LOG)
     has = holds(s.LOG, keeper.load(s.LOG, rolled=True) if there else (), rows[-1]["head"]) if rows else True
-    started, done = calls_in(s.LOG)
+    began, ended = calls_in(s.LOG)
     rows = read_started(started_file(s)) if rows else []
     noted = noted_calls(rows)
     if not has:
-        lost = [c for of, c in noted.items() if of not in started]
+        lost = [c for of, c in noted.items() if of not in began]
         return (f"the log is {'older than what this broker has started, as when a backup is put back' if there else 'gone'}. "
                 + (f"Calls that ran and are not in it ({len(lost)}): {named(lost)}. " if lost else "")
                 + "Put the newest log back; if there is none, use accept-log")
-    unknown = [c for of, c in (done if rows else started).items() if of not in noted]
+    unknown = [c for of, c in (ended if rows else began).items() if of not in noted]
     return (f"the broker's own record, {started_file(s)}, does not have calls that ran and are in the log ({len(unknown)}): {named(unknown)}. So it is gone or not of this log, "
             f"and nobody can tell whether this log is the newest. Compare its head, {chain.head(keeper.load(s.LOG, rolled=True))}, with the last one that copy gave you; "
             f"if it is the newest, use accept-log") if unknown else ""
 
 
 def in_the_way(s, again=True):
-    """Why the log could not go on in a new file later, or '': it takes the next number, and a file
-    with that number is there already, as when only the newest file was lost or a backup was copied
-    over the others. A file with another number, such as a date, is no concern of the log."""
+    """Why the log could not go on in a new file later, or '': it takes the next numbers, and files
+    with such numbers are there already, as when only the newest file was lost or a backup was
+    copied over the others. A number far from the next one, such as a date, is no concern of the log."""
     real = keeper._real(s.LOG)
     folder, name = os.path.split(real)
     files = set(os.listdir(folder or "."))  # before the log is read: it may go on in a new file meanwhile
     log = keeper.load(s.LOG, rolled=True) if os.path.lexists(s.LOG) else ()
-    first = last = (gate.carried(log) or {"file": 0})["file"] + 1
-    if f"{name}.{first}" not in files:
+    own = (gate.carried(log) or {"file": 0})["file"]
+    ahead = [n for n in range(own + 1, own + 1001) if f"{name}.{n}" in files]
+
+    def part(n):
+        try:
+            return keeper.load(f"{real}.{n}", rolled=True) if n in ahead else ()
+        except keeper.KeeperError:
+            return ()
+    newest, last = part(own + 1), own + 1
+    if newest and newest[:len(log)] == log:  # it has the whole log: how far do the files go on from there?
+        while (gate.carried(part(last + 1)) or {"from": ""})["from"] == chain.head(newest):
+            newest, last = part(last + 1), last + 1
+        if last > own + 1 or len(newest) > len(log):
+            return in_the_way(s, False) if again else (f"the newest file of the log was lost, or an older one was put in its place: "
+                                                       f"{name}.{last} is newer than {name}. Let it take that place")
+    if newest and newest == log[:len(newest)]:
+        ahead.remove(own + 1)  # left by a roll-over that was stopped half way, and the keeper goes on from it
+    if not ahead:
         return ""
-    while f"{name}.{last + 1}" in files:
-        last += 1
-    if log and first == last and (keeper._same_file(f"{real}.{first}", real) or keeper._stale_copy(f"{real}.{first}", log)):
-        return ""  # left by a roll-over that was stopped half way, and the keeper goes on from it
-    if again:
-        return in_the_way(s, False)
-    try:
-        newer = keeper.load(f"{real}.{first}", rolled=True)[:len(log)] == log
-    except keeper.KeeperError:
-        newer = False
-    return f"{name}.{first} is where the log would go on later, and it is there already: " + (
-        f"the newest file of the log was lost, or an older one was put in its place. Let {name}.{last} take the place of {name}" if newer else "it is not of this log, so move it away")
+    return in_the_way(s, False) if again else f"the log would go on later where files stand that are not of it: move away {', '.join(f'{name}.{n}' for n in ahead)}"
 
 
 def accept_log(s):
@@ -325,10 +355,10 @@ def accept_log(s):
     down too, so that they can be missed later: one line, written last, so that nothing is accepted
     when anything fails before."""
     keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
-    noted, started = noted_calls(read_started(started_file(s))), calls_in(s.LOG)[0]
-    row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in started.items() if of not in noted]}
+    noted, began = noted_calls(read_started(started_file(s))), calls_in(s.LOG)[0]
+    row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in began.items() if of not in noted]}
     add_line(started_file(s), lambda head: row, new=True)
-    return row["head"], [c for of, c in noted.items() if of not in started]
+    return row["head"], [c for of, c in noted.items() if of not in began]
 
 
 def problems(s, accepting=False):
@@ -485,7 +515,7 @@ class Broker:
 
         def row(head):
             self.learn()
-            if mark(who, key) in self.begun and self.s.TOOLS[tool].get("repeatable") is not True:
+            if mark(who, key) in self.begun and not self.repeatable(tool):
                 raise DoesNotRun("this call began before, as the broker's own record shows, so its tool does not run again: a person has to look at what came of it")
             log = self.newest(head)
             if not any(q["status"] == "started" and q["who"] == who and isinstance(q["data"], dict) and q["data"].get("key") == key
@@ -500,8 +530,9 @@ class Broker:
         def run(args):
             try:
                 self.note()
-            except (OSError, ValueError, KeyError, TypeError) as err:
-                raise RuntimeError(f"the broker could not write down that it starts this, so the tool did not run ({type(err).__name__})") from None
+            except Exception as err:
+                print(f"broker: {NOT_BEGUN}: {type(err).__name__}: {self.clean(str(err))}", file=sys.stderr, flush=True)
+                raise RuntimeError(f"{NOT_BEGUN} ({type(err).__name__})") from None
             try:
                 result = fn(args)
             except BaseException as err:  # SystemExit too: a library that calls sys.exit ends its call, and nothing else
@@ -525,7 +556,7 @@ class Broker:
         if sum(q["who"] == who and q["status"] == "waiting" for q in keeper.pending(self.s.LOG, self.s.RULES)) >= MAX_OPEN \
                 and not self.known(who, m["key"]):
             raise Refused(f"{MAX_OPEN} of your requests wait for a person already")
-        if mark(who, m["key"]) in self.begun and not (self.known(who, m["key"]) and self.boxes[who].story(m["key"])["started_at"]):
+        if mark(who, m["key"]) in self.begun and not self.repeatable(m.get("tool")) and self.standing(who, m["key"]) in (None, "waiting", "allowed"):
             raise Refused("this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look")
         self.here.call, self.here.unwritten = (who, m["key"], m.get("tool")), False
         try:
@@ -543,6 +574,19 @@ class Broker:
                 pass
             print(f"broker: key {m['key'][:60]!r} of {who}: {why}", file=sys.stderr, flush=True)
             raise Refused(why) from None
+
+    def repeatable(self, tool):
+        return isinstance(tool, str) and self.s.TOOLS.get(tool, {}).get("repeatable") is True
+
+    def standing(self, who, key):
+        """How the newest call with this key stands in the log, whatever its tool is called now; None when it has none."""
+        log = keeper.load(self.s.LOG, rolled=True)
+        rows = keeper._gate(lambda: gate.requests(self.s.RULES, log))
+        for q in reversed(rows):
+            if q["who"] == who and isinstance(q["data"], dict) and q["data"].get("key") == key:
+                return q["status"]
+        before = box._ended_in(log, who, key)
+        return box._standing(self.s.RULES, log, before[-1][0], rows) if before else None
 
     def known(self, who, key):
         """Whether the agent has a call with this very key. A story is also found by the start of an
@@ -817,7 +861,7 @@ def main(argv):
                     print("the broker had no record of its own yet, so if that is not the newest log, nobody can tell which calls ran after it")
                 if lost:
                     print("\n".join([f"calls that ran and are not in it ({len(lost)}):", *(plain("  " + named([c])) for c in lost),
-                                     "They are not run again under the same key. Look outside at what came of each"]))
+                                     "They are not run again under the same key, unless their tool is repeatable. Look outside at what came of each"]))
                 return 0
             Broker(s).serve(lambda: print(f"broker: listening at {s.SOCKET}", flush=True))
         elif what == "pending":

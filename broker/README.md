@@ -77,7 +77,8 @@ older than that file, `check` says so, with the last ten calls that ran and are 
 broker does not start then. One that runs refuses every call, until the newest log is back.
 
 A log goes on in new files: `log.json` is the newest, `log.json.1` the oldest. If only `log.json` is
-lost, let the file with the highest number take its place. That is the newest log there is.
+lost, let the file with the highest number take its place. That is the newest log there is. Leave the
+older files where they are: `pending` and `copy` read all of them, and `check` refuses one that was changed.
 
 If the newest log is lost for good, go on with the older one:
 
@@ -86,8 +87,9 @@ sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py accept-log /var/li
 ```
 
 It lists every call that is in the broker's file and not in that log: look outside at what came of
-each. The same key never runs them again. A log made by an earlier broker has no such file yet, so it
-needs `accept-log` once too. Do it while the log is the newest: what ran after an older one cannot be named then.
+each. The same key never runs them again, unless their tool is `repeatable`. A log made by an earlier
+broker has no such file yet, so it needs `accept-log` once too. Do it while the log is the newest: what
+ran after an older one cannot be named then.
 
 ## Change a rule or a tool
 

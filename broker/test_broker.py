@@ -627,12 +627,13 @@ def main():
             os.umask(0o077)
             def fresh(limit=1000):
                 s, where, ran = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r}), []
+                s.hooks = []
                 os.mkdir(where + "/a")
                 s.LOG, s.STARTED, s.LIMIT = where + "/a/log.json", where + "/started.txt", limit
-                s.TOOLS["rate"] = dict(s.TOOLS["rate"], fn=lambda args: ran.append(args["k"]) or 7)
+                s.TOOLS["rate"] = dict(s.TOOLS["rate"], fn=lambda args: (ran.append(args["k"]), [h() for h in s.hooks], 7)[-1])
                 return s, where, ran, broker.Broker(s)
-            def call(b, key):
-                try: return b.handle({AGENT}, json.dumps(dict(op="call", tool="rate", args=dict(k=key), key=key)).encode())["status"]
+            def call(b, key, tool="rate"):
+                try: return b.handle({AGENT}, json.dumps(dict(op="call", tool=tool, args=dict(k=key), key=key)).encode())["status"]
                 except BaseException as err: return str(err)
             keep = lambda where, name: shutil.copytree(where + "/a", where + "/" + name)
             def back(where, name): shutil.rmtree(where + "/a"); shutil.copytree(where + "/" + name, where + "/a")
@@ -657,7 +658,7 @@ def main():
 
             s, where, ran, b = fresh(6); call(b, "a"); keep(where, "older"); [call(b, str(i)) for i in range(5)]
             shutil.copytree(where + "/older", where + "/a", dirs_exist_ok=True)
-            print("[4]", ["is there already" in broker.problems(s, accepting=how)[0] for how in (False, True)])
+            print("[4]", ["Let it take that place" in broker.problems(s, accepting=how)[0] for how in (False, True)])
             newest = max((n for n in os.listdir(where + "/a") if n[9:].isdigit()), key=lambda n: int(n[9:]))
             os.replace(where + "/a/" + newest, s.LOG); print("[4b]", broker.problems(s, accepting=True))
 
@@ -706,7 +707,47 @@ def main():
             print("[13]", broker.problems(s), sorted(b.copy("person:ana", {{}})["files"])); signal.alarm(0)
 
             s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(5)]; got = b.copy("person:ana", {{}})["files"]; parts = len(broker.keeper.parts(s.LOG))
-            print("[14]", parts > 2, sorted(got) == ["log.json"] + [f"log.json.{{n}}" for n in range(1, parts)])""")
+            print("[14]", parts > 2, sorted(got) == ["log.json"] + [f"log.json.{{n}}" for n in range(1, parts)])
+
+            s, where, ran, b = fresh(); call(b, "a"); b.boxes["agent:payer"].ask("rate", dict(k="K"), "K"); keep(where, "asked")
+            s.hooks.append(lambda: back(where, "asked")); call(b, "K"); s.hooks.clear(); os.unlink(s.STARTED)  # its end is in the copy, and not its start
+            said = bool(broker.problems(s)); broker.accept_log(s)
+            print("[15]", said, broker.problems(s), call(broker.Broker(s), "K"), ran)
+
+            s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(5)]; os.rename(s.LOG + ".1", where + "/kept")
+            print("[16]", broker.problems(s), call(broker.Broker(s), "b")); os.unlink(s.STARTED)
+            print("[16b]", bool(broker.problems(s)), len(broker.accept_log(s)[1]), len(broker.noted_calls(broker.read_started(s.STARTED))), broker.problems(s))
+
+            s, where, ran, b = fresh(); secret = "11" * 32; s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}
+            s.TOOLS["again"] = dict(fn=lambda args: ran.append(args["k"]) or 7, rule="pay", repeatable=True); b = broker.Broker(s)
+            def yes(b):
+                rid, when = b.boxes["agent:payer"].story("R")["id"], broker.keeper.now(())
+                b.handle({ANA}, json.dumps(dict(op="answer", kind="approve", id=rid, when=when, sig=broker.signature.sign(broker.gate.approval_message("approval", rid, "person:ana", when), secret))).encode())
+            call(b, "R", "again"); yes(b); note = b.note
+            def killed(): note(); raise broker.DoesNotRun("the broker was killed here")
+            b.note = killed; call(b, "R", "again"); b = broker.Broker(s); said = [call(b, "R", "again")]; yes(b)
+            print("[17]", said, call(b, "R", "again"), ran)
+
+            s, where, ran, b = fresh(); s.TOOLS["rate"]["attempts"] = 3; b = broker.Broker(s); sync, bad = os.fsync, [1]
+            def once_bad(fd):
+                if bad and sys._getframe(1).f_code.co_name == "add_line": bad.pop(); raise OSError(5, "Input/output error")
+                sync(fd)
+            os.fsync = once_bad; said = call(b, "K"); os.fsync = sync
+            print("[18]", said, ran, bad)
+
+            s, where, ran, b = fresh(); call(b, "a"); s2, where2, ran2, b2 = fresh(); call(b2, "x")
+            for n in (1, 2, 3): shutil.copy(s2.LOG, s.LOG + f".{{n}}")
+            print("[19]", "move away log.json.1, log.json.2, log.json.3" in broker.problems(s)[0])
+
+            def bad_end(): raise OSError("the bank did not answer")
+            s, where, ran, b = fresh(); s.hooks.append(bad_end); call(b, "a"); s2, where2, ran2, b2 = fresh(); shutil.copy(s.LOG, s2.LOG)
+            print("[20]", bool(broker.problems(s2)), broker.problems(s))
+
+            s, where, ran, b = fresh(); add = broker.add_line; broker.add_line = full; said = call(b, "K"); broker.add_line = add
+            print("[21]", said, broker.problems(s), ran)
+
+            s, where, ran, b = fresh(); call(b, "a"); s.TOOLS["price"] = s.TOOLS.pop("rate")
+            print("[22]", call(broker.Broker(s), "a"))""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
@@ -717,7 +758,15 @@ def main():
                               (10, "a key in the broker's own record never begins again, whatever the log says", "DoesNotRun ['a', 'K']"),
                               (11, "a log with calls that ran, put beside a record that was begun without them, is not taken as the newest", "True"),
                               (12, "a log named without a folder", "[] done []"), (13, "a dated copy beside the log stops neither check nor copy", "[] ['log.json']"),
-                              (14, "a copy has every file of a log that goes on in new files", "True True")):
+                              (14, "a copy has every file of a log that goes on in new files", "True True"),
+                              (15, "accept-log on a log that has the end of a call and not its start: the broker starts, and says how it ended", "True [] done ['a', 'K']"),
+                              (16, "an older file that was moved away stops nothing", "[] done"), ("16b", "and its calls are still known to accept-log", "True 0 6 []"),
+                              (17, "a repeatable call that was cut short asks for a new yes, and runs with it", "['waiting'] done ['R']"),
+                              (18, "a line that did not reach the disk does not stay: the next try runs the tool, once", "done ['K'] []"),
+                              (19, "all files in the way are named at once", "True"),
+                              (20, "a log whose only call failed is not taken for a new one either", "True []"),
+                              (21, "a call that failed because its line could not be written is no reason to stop later", "failed [] []"),
+                              (22, "a call whose tool has another name now is told so", "toolbox: no tool 'rate'")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")
