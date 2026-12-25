@@ -32,14 +32,14 @@ Where review has found the most; a high number means much was looked at, not tha
 - [api-gateway](bricks/064-api-gateway.md) (L4): 21 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 21 rows
+- [emitter](bricks/041-emitter.md) (L2): 19 rows
 - [registry](bricks/079-registry.md) (L7): 19 rows
 - [empathy](bricks/086-empathy.md) (L10): 19 rows
 - [mirror](bricks/087-mirror.md) (L10): 19 rows
 - [gate](bricks/094-gate.md) (L3): 19 rows
 - [cli-tool](bricks/072-cli-tool.md) (L5): 18 rows
-- [emitter](bricks/041-emitter.md) (L2): 17 rows
+- [timeout](bricks/037-timeout.md) (L1): 17 rows
 - [governor](bricks/081-governor.md) (L8): 17 rows
-- [timeout](bricks/037-timeout.md) (L1): 16 rows
 - [scheduler](bricks/050-scheduler.md) (L2): 16 rows
 
 ## Still open, from the changelog
@@ -60,8 +60,8 @@ Where review has found the most; a high number means much was looked at, not tha
 - Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Comparison with the Lean definitions: 95 of the 98 bricks have one since 25 Dec 2026 (rows 769 to 804 are what the last 13 showed); hash, record and signature are compared between the languages. Three faults found then are not fixed, rows 773, 774 and 789: each is in its SPEC with the reason. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
+- Comparison with the Lean definitions: 95 of the 98 bricks have one since 25 Dec 2026 (rows 769 to 804 are what the last 13 showed); hash, record and signature are compared between the languages. The three faults found then and left open, rows 773, 774 and 789, were fixed later the same day (rows 844 to 846). Left: inside an event loop Python's `timeout_async` cannot limit a coroutine that blocks that loop; Go's `Off` takes out nobody when it is given a closure, or a method of a plain value or of an interface, that is made anew. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
-- Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
+- Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).

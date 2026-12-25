@@ -349,6 +349,17 @@ class TestTypedEmitter:
         
         assert handler.call_count == 3
 
+    def test_with_no_data_a_listener_is_called_as_emitter_calls_it(self):
+        """With no argument; it was given None until 25 Dec 2026 (BUGS.md row 773)."""
+        told = []
+        for evt in (Emitter(), TypedEmitter(), TypedEmitter({'ready': str})):
+            evt.on('ready', lambda *args: told.append(args))
+            evt.on_any(lambda what: told.append(what))
+            evt.emit('ready')
+            emit(evt, 'ready')
+            evt.emit('ready', None)  # a None that is given is passed on
+        assert told == 3 * (2 * [(), {'event': 'ready', 'data': None}] + [(None,), {'event': 'ready', 'data': None}])
+
 class TestAsyncEmitter:
     """Test async emitter functionality."""
     

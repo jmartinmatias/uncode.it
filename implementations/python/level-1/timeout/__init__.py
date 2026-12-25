@@ -20,10 +20,10 @@ import asyncio
 import inspect
 import threading
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from functools import wraps
-from typing import Any, Awaitable, Callable, Iterator, Optional, Tuple, TypeVar, Union
+from functools import partial, wraps
+from typing import Any, Awaitable, Callable, Iterator, Optional, Sequence, Tuple, TypeVar, Union
 
 __all__ = [
     "timeout",
@@ -223,6 +223,92 @@ def _open(outcome: Tuple[bool, Any]) -> Any:
 
 # -- sync timeout ------------------------------------------------------------
 
+def _first_to_end(operations: Sequence[Callable[[], Any]], ms: float) -> Optional[Tuple[bool, Any]]:
+    """Run the operations beside this thread, wait for the first to end, no longer than the limit, and
+    tell the others to stop. Gives how the first ended, or None when the limit passed before.
+
+    Each runs on a daemon thread of its own, but the coroutine functions of a race share one, with an
+    event loop: they may wait for each other. None runs on the caller's thread. (A thread pool used as a
+    context manager waits for the work on the way out, and until 25 Dec 2026 coroutine functions ran on
+    an event loop here, where one that blocks its loop blocked the caller too: the limit was no limit.)
+    """
+    ended: list = []  # in the order they end
+    one_ended = threading.Event()
+    stops = [_Stop() for _ in operations]
+
+    def _end(stop: _Stop, ok: bool, value: Any) -> None:
+        ended.append((stop, ok, value))
+        one_ended.set()
+
+    def _alone(operation: Callable[[], Any], stop: _Stop) -> None:
+        _STOP.set(stop)
+        try:
+            value = operation()
+            if inspect.isawaitable(value):  # also what a plain function hands back; over when its loop is closed
+                value = asyncio.run(_wait_for(value, stop))
+        except BaseException as err:  # noqa: BLE001 - handed to the caller, unchanged
+            _end(stop, False, err)
+        else:
+            _end(stop, True, value)
+
+    async def _on_the_shared_loop(operation: Callable[[], Awaitable[Any]], stop: _Stop) -> None:
+        _STOP.set(stop)  # in this task alone
+        try:
+            value = await _wait_for(operation(), stop)
+        except BaseException as err:  # noqa: BLE001 - as above; a SystemExit would end the loop for all
+            _end(stop, False, err)
+        else:
+            _end(stop, True, value)
+
+    async def _together() -> None:
+        await asyncio.gather(*(_on_the_shared_loop(operation, stop) for operation, stop in sharing))
+
+    works: list = []
+    sharing: list = []
+    here = copy_context().run  # coroutine functions see the caller's context variables, as on the caller's thread
+    for operation, stop in zip(operations, stops):
+        if not inspect.iscoroutinefunction(operation):
+            works.append(partial(_alone, operation, stop))
+        elif len(operations) == 1:
+            works.append(partial(here, _alone, operation, stop))
+        else:
+            sharing.append((operation, stop))
+    if sharing:
+        works.append(partial(here, lambda: asyncio.run(_together())))
+
+    def _tell_all(but: Optional[_Stop] = None) -> None:
+        for stop in stops:
+            if stop is not but:
+                stop.tell()
+
+    with _with_the_caller(_tell_all):
+        try:
+            for work in works:
+                threading.Thread(target=work, daemon=True).start()
+            # Beyond what a wait can hold (infinity too) wait() raises; such a limit is as good as none.
+            in_time = one_ended.wait(min(ms / 1000.0, threading.TIMEOUT_MAX))
+        except BaseException:  # Ctrl-C: nobody waits for the work any more
+            _tell_all()
+            raise
+    # Whether the limit passed is read from the wait, never from the kind of error, so the
+    # work's own TimeoutError (what sockets raise) comes out unchanged.
+    if not in_time:
+        _tell_all()
+        return None
+    winner, ok, value = ended[0]
+    _tell_all(but=winner)
+    return ok, value
+
+
+def _not_from_a_running_loop(name: str) -> None:
+    """A wait here would stop the event loop that runs the caller, and the work would run on another."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    raise RuntimeError(f"{name}() would stop the event loop that is running here: await timeout_async() instead")
+
+
 def timeout(
     operation: Union[Callable[[], T], Callable[[], Awaitable[T]]],
     ms: int,
@@ -230,11 +316,13 @@ def timeout(
 ) -> T:
     """Execute *operation* with a time limit (sync API).
 
-    When the limit passes the operation is told to stop. A plain function runs on a thread of its
-    own and can ask ``cancelled()``; async work that it hands back is cancelled. A coroutine function
-    runs on an event loop on this thread and is cancelled; what it blocks its loop with
-    (``time.sleep``), or gives to ``asyncio.to_thread``, cannot be interrupted, and the call lasts
-    as long as that does.
+    The operation runs on a daemon thread of its own, async work on an event loop there, so the limit
+    holds whatever it does, blocking that loop included. When the limit passes it is told to stop: a
+    coroutine is cancelled, and a plain function can ask ``cancelled()``.
+
+    A coroutine that must run on the caller's own thread, or whose cleaning up must be over before
+    this returns, takes ``asyncio.run(timeout_async(operation, ms))``. There, one that blocks its loop
+    is not limited.
 
     Args:
         operation: Sync or async callable.
@@ -252,48 +340,13 @@ def timeout(
         raise TimeoutError(
             options.message if options and options.message else "Immediate timeout (ms <= 0)"
         )
-
-    if asyncio.iscoroutinefunction(operation):
-        return asyncio.run(timeout_async(operation, ms, options))
-
-    # The work runs on a daemon thread and this call waits for it no longer than the limit.
-    # (A thread pool used as a context manager waits for the work on the way out, so the caller
-    # got its TimeoutError only once the work had finished: the limit was not a limit.)
-    # Whether the limit passed is read from the wait, never from the kind of error, so the
-    # work's own TimeoutError (what sockets raise) comes out unchanged.
-    box: list = []
-    finished = threading.Event()
-    stop = _Stop()
-
-    def _work() -> None:
-        _STOP.set(stop)
-        try:
-            value = operation()
-            if inspect.isawaitable(value):
-                # A plain function that hands back async work: the limit is on that work too.
-                value = asyncio.run(_wait_for(value, stop))
-            box.append((True, value))
-        except BaseException as err:  # noqa: BLE001 - handed to the caller below, unchanged
-            box.append((False, err))
-        finally:
-            finished.set()
-
-    threading.Thread(target=_work, daemon=True).start()
-    with _with_the_caller(stop.tell):
-        try:
-            # Beyond what a wait can hold (infinity too) wait() raises; such a limit is as good as none.
-            in_time = finished.wait(min(ms / 1000.0, threading.TIMEOUT_MAX))
-        except BaseException:  # Ctrl-C: nobody waits for the work any more
-            stop.tell()
-            raise
-    if not in_time:
-        stop.tell()
+    if inspect.iscoroutinefunction(operation):
+        _not_from_a_running_loop("timeout")
+    outcome = _first_to_end([operation], ms)
+    if outcome is None:
         _fire_cleanup(options)
         raise TimeoutError(_error_msg(ms, options))
-    ok, value = box[0]
-    if ok:
-        return value
-    raise value
+    return _open(outcome)
 
 
 # -- async timeout -----------------------------------------------------------
@@ -306,8 +359,9 @@ async def timeout_async(
     """Execute *operation* with a time limit (async API).
 
     When the limit passes, or this call is cancelled, the operation is told to stop. A plain function
-    runs on a thread of its own and can ask ``cancelled()``. A coroutine is cancelled; one that blocks
-    the event loop (``time.sleep``) cannot be interrupted.
+    runs on a thread of its own and can ask ``cancelled()``. A coroutine is cancelled. One that blocks
+    the event loop (``time.sleep``) holds up this call too, which waits on the same loop: no limit can
+    pass there. Hand the blocking part over as a plain function, or use ``timeout``.
 
     Args:
         operation: Sync or async callable.
@@ -417,7 +471,9 @@ def race_with_timeout(
     """Race multiple operations with a global timeout.
 
     Returns the result of whichever completes first within the timeout. The others are told to stop,
-    and all of them when the timeout passes.
+    and all of them when the timeout passes. A plain function runs on a thread of its own; the coroutine
+    functions share an event loop, on another, so one that blocks it holds up the other coroutines, but
+    neither the plain functions nor the limit.
 
     Args:
         *operations: Functions to race.
@@ -432,27 +488,10 @@ def race_with_timeout(
 
     if not ms > 0:  # also a limit that is not a number
         raise TimeoutError("Immediate timeout (ms <= 0)")
-
-    async def _race() -> T:
-        # In the order they end. `asyncio.wait` gives back a set, and two works that end one right after
-        # the other are both in it: which of them won was left to chance (until 25 Dec 2026).
-        ended: list = []
-
-        def _ended(task: asyncio.Task) -> None:
-            ended.append(task)
-            if not task.cancelled():
-                task.exception()  # read, so that asyncio does not report a loser's error as never retrieved
-
-        tasks = [asyncio.ensure_future(_to_the_end(op)) for op in operations]
-        for task in tasks:
-            task.add_done_callback(_ended)
-        # Whether the limit passed is read from the wait, never from the kind of error, as above.
-        with _with_the_caller(_canceller(*tasks)):
-            _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED, timeout=ms / 1000.0)
-        for task in pending:
-            task.cancel()
-        if ended:
-            return _open(ended[0].result())
+    if not operations:
+        raise ValueError("race_with_timeout() needs an operation")
+    _not_from_a_running_loop("race_with_timeout")
+    outcome = _first_to_end(operations, ms)
+    if outcome is None:
         raise TimeoutError(f"All operations timed out after {ms}ms")
-
-    return asyncio.run(_race())
+    return _open(outcome)

@@ -30,15 +30,23 @@ Where:
 ## Where it comes from in each language
 | Language | Ed25519 |
 |---|---|
-| TypeScript | Node's built-in `crypto` |
+| TypeScript | Node's built-in `crypto` signs. It is asked first when checking, and what it refuses the brick works out itself, from RFC 8032 (below) |
 | Go | the standard library, `crypto/ed25519` |
 | Python | not in the standard library; written out in the brick from RFC 8032 |
 | Rust | not in the standard library; written out in the brick, with SHA-512, on plain 256-bit arithmetic |
 | lunna | `verify_signature` is built in (it uses the Python brick); lunna cannot sign, because it holds no secrets |
 
 All five give the same public key and signatures for RFC 8032 test vectors 1 and 2 and for the
-shared vectors in SCENARIOS.md. The two hand-written ones are therefore checked against two
+shared vectors in SCENARIOS.md. The hand-written ones are therefore checked against two
 independent, widely used implementations.
+
+### The answer does not depend on the machine (25 Dec 2026)
+RFC 8032 decides which signatures are good, and Node's own check does not always follow it: Node 24
+from 24.19.0 on, and Node 26 from 26.5.0 on, refuse a signature whose first half is the neutral
+point, where the equation holds. (The version of OpenSSL inside is not what decides: 24.18.1 and
+24.19.0 both carry 3.5.7.) So in TypeScript a yes from Node is taken, and a no is worked out again in
+the brick. A good signature costs what it did, about 0.1 ms; one that is refused about 2 ms. No Node
+tried, 16 to 27, said yes where the RFC says no (1,357 signatures made for it).
 
 ## What it does not do
 - **The hand-written implementations are not constant time.** Checking a signature uses only

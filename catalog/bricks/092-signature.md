@@ -46,7 +46,7 @@ Compared between Python, TypeScript, Go, Rust and lunna on random cases, not wit
 
 ## Faults found
 
-3 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 459, 693, 699.
+4 rows in `BUGS.md`: 3 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 459, 693, 699, 843.
 
 ## Limits and open points
 
@@ -62,7 +62,7 @@ Compared between Python, TypeScript, Go, Rust and lunna on random cases, not wit
 - **No proof in Lean.** That Ed25519 cannot be forged is a cryptographic assumption, not a theorem
   that can be checked here. What is checked is that every implementation computes the same function.
 
-- Still open: Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
+- Still open: Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 
 ## Spec
 

@@ -60,3 +60,7 @@
 ## S16: A limit inside a limit
 - timeout(() => timeout(operation, 5000), 50), the operation as in S14
 - Expected: TimeoutError at 50ms, and the operation is told
+
+## S17: Work that blocks is limited too
+- operation: async work that blocks its thread for 1500ms (Python: `time.sleep` inside an `async def`), timeout: 50ms, called from plain code
+- Expected: TimeoutError, long before 1500ms (not from inside an event loop: see SPEC.md)

@@ -28,6 +28,9 @@ The keys below are the published test keys of RFC 8032, section 7.1. They are no
 ## S7: A bad secret is an error
 - sign("a", "abc") fails
 
+## S9: The same answer on every machine
+- each case of the list `edge` in the TypeScript test `small-order.test.ts` gets the answer written there, also when Node is not asked (TypeScript: `holds`)
+
 ## S8: Shared vectors (the same in every language), signed with secret 1
 | Value | signature |
 |---|---|

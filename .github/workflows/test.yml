@@ -109,7 +109,7 @@ jobs:
           python-version: '3.12'
       # The comparison scripts run the TypeScript bricks. Without this step the job took whatever
       # Node the runner had, and the TypeScript signature check then refused signatures the other
-      # four languages accept (BUGS.md row 693): its answer depends on the OpenSSL inside Node.
+      # four languages accept: its answer depended on the Node (BUGS.md rows 693 and 843).
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

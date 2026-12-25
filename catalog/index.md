@@ -40,11 +40,11 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 034 | [split](bricks/034-split.md) | 1 | Collections | 2026-03-03 | 10 | 6 | yes | 4 |
 | 035 | [tap](bricks/035-tap.md) | 1 | Observation | 2026-03-03 | 4 | 6 | yes | 0 |
 | 036 | [throttle](bricks/036-throttle.md) | 1 | Time | 2026-03-03 | 18 | 6 | yes | 15 |
-| 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 15 | 6 | yes | 16 |
+| 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 15 | 6 | yes | 17 |
 | 038 | [try-catch](bricks/038-try-catch.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
 | 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 7 |
 | 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | yes | 11 |
-| 041 | [emitter](bricks/041-emitter.md) | 2 | Observation | 2026-03-03 | 17 | 6 | yes | 17 |
+| 041 | [emitter](bricks/041-emitter.md) | 2 | Observation | 2026-03-03 | 17 | 6 | yes | 19 |
 | 042 | [fetcher](bricks/042-fetcher.md) | 2 | Outside world | 2026-03-03 | 12 | 6 | yes | 15 |
 | 043 | [iterator](bricks/043-iterator.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 8 |
 | 044 | [lens](bricks/044-lens.md) | 2 | Collections | 2026-03-03 | 13 | 6 | yes | 5 |
@@ -95,7 +95,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | yes | 0 |
 | 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 1 | 6 | no | 9 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 11 | 6 | yes | 5 |
-| 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 0 | 6 | no | 3 |
+| 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 0 | 6 | no | 4 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 7 | 6 | no | 11 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 62 | 6 | yes | 19 |
 | 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 82 | 6 | yes | 54 |
