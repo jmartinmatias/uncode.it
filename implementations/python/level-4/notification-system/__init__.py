@@ -244,6 +244,8 @@ class NotificationSystem:
                 try:
                     await asyncio.wait_for(stopped.wait(), interval_s)
                 except asyncio.TimeoutError:
+                    if stopped.is_set():  # stopped at the very moment the wait ran out
+                        return
                     try:
                         await self.process_scheduled()
                     except Exception:
