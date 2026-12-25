@@ -220,7 +220,9 @@ most once (`specs/level-4/keeper/SPEC.md`, "What one call reads", has the rule, 
 the measurements). So: a call with a new key that asks, starts and ends reads the newest file
 3 times (6 before); a call with a key whose call has ended reads it once, and the older file
 it ended in once (3 and 2 before); `run_allowed` of n requests reads it 2n + 2 times (4n + 1).
-Each run of a tool on a log in several files reads every file once more, first, to check it.
+Each run of a tool on a log in several files reads every file once more, first, to check it; an older
+file the process has checked before is only compared (`specs/level-4/keeper/SPEC.md`, "An older file is
+checked once").
 The gate checks the newest file 7 times for a call that asks, starts and ends (12 before; 9 until the gate stopped checking twice for a start and an outcome),
 once for each file read for a call that has ended. Counted in `test_toolbox_reads.py`, at every position in a
 file and across roll-overs.

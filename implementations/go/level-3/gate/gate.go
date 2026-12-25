@@ -496,11 +496,17 @@ func seed(state map[string]*req, r record.Record, rules Rules) string {
 // CarryState is what a carry record written after this log holds of the gate's state:
 // {open, finished}, as plain data. It is a function of the rules and the log alone, so whoever
 // checks a log in several files computes it again from the file before and compares. The log may
-// itself start with a carry record.
-func CarryState(rules Rules, log []chain.Link) (map[string]any, error) {
-	rows, err := Requests(rules, log)
-	if err != nil {
-		return nil, err
+// itself start with a carry record. have is what Requests gives for this very log, from a caller
+// that has it: the log is then not checked again.
+func CarryState(rules Rules, log []chain.Link, have ...[]RequestInfo) (map[string]any, error) {
+	var rows []RequestInfo
+	if len(have) > 0 {
+		rows = have[0]
+	} else {
+		var err error
+		if rows, err = Requests(rules, log); err != nil {
+			return nil, err
+		}
 	}
 	ended := map[string]map[string][]string{}
 	add := func(rule, how, id string) {

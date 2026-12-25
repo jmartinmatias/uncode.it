@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 947 definitions and 1554 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 951 definitions and 1557 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1938,7 +1938,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 159 definitions, 159 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 163 definitions, 162 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -2001,6 +2001,10 @@ Definitions:
 - `rAsks`: The request a record asks for.
 - `rEnds`: The request a record ends, when the gate accepts it: denied, done or failed.
 - `rKeyStep`: What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.
+- `rStart`: The state and the facts a file goes on from: those of its carry, or nothing in the first file.
+- `rFactsIn`
+- `rFits`: The file with the number `n` is accepted from its own carry and gives the carry `c`.
+- `rBack`: The older files, newest first, read back from a carry: each is one of the `known`, or fits.
 - `rEarned`: What a history holds for each request the gate read from it: the record that asked for it, and when its rule wants approvals and it got past waiting without being denied, that many of them, by different people, none the asker, each a record of this history.
 - `rAnswer`: What a call is told: nothing when its record was written, or the reason it was refused.
 - `rCall`: A keeper with one file: a call that is refused writes nothing.
@@ -2057,13 +2061,14 @@ Theorems:
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
 - `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
 - `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_roll_a_check_that_remembers_is_the_check`: The check from the newest file back, which asks nothing again of a file it knows, says yes exactly when the check of every file from the first on does: provided that each file it knows did fit, under the same number and the same carry record after it.
 - `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
 - `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
 - `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
-- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kRunDies_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rFacts_append`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rChecksFrom_snoc`, `rOn_earned`, `rStep_earned`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kRunDies_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rFacts_append`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rChecksFrom_snoc`, `rChecksFrom_snoc_iff`, `rChecks_snoc_iff`, `rOn_earned`, `rStep_earned`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
 
 ### task-engine: a workflow of steps that depend on each other, run in waves
 

@@ -406,7 +406,7 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | The call | Reads of the newest file | Before |
 |---|---|---|
 | `request`, `answer`, `resolve`, `pending`, `find`, `set_limit` | 1 | 1 |
-| `act` | 2: the start, the outcome. On a log in several files also every file once, first, to check the whole log ("Before anything runs", below) | 2 |
+| `act` | 2: the start, the outcome. On a log in several files also every file once, first, to check the whole log ("Before anything runs", below); an older file the process has checked before is only compared | 2 |
 | `check` | 2: the look that finds the request; then, after what it was handed has run outside the lock, the save | 2 |
 | `audit`, `requests`, `parts` | every file, each once | the same |
 | toolbox `call` with a new key (asks, starts, ends) | 3, and the check of the whole log | 6, and 7 for a repeatable tool |
@@ -417,7 +417,8 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | kept machine `send`, `state`, `context`, `can` | 1, and an older file at most once | 1; 2 where `send` met a full file; an older file twice when the last step and the step under the key lie in it |
 
 **How, and what was chosen.**
-- **No cache.** Nothing that was read is kept after the call. What one locked operation read
+- **No cache.** Nothing that was read is kept after the call, but for one thing: which older files
+  checked out ("An older file is checked once", below). What one locked operation read
   or wrote is handed on to the rest of the same call, by hand, as a value.
 - `act` hands its caller of level 5 the file as the save of the outcome left it (`_act`), and
   hands the effect the request it found under the lock, as started. Before, it found the
@@ -648,9 +649,47 @@ takes 0.6 s in TypeScript and 0.3 s in Go. In Python the first action of a proce
 later one 0.4 s: a program remembers the signatures it has checked, up to 65 536 of them, since whether
 one fits its message and its key never changes. The command line's `start` is a new process each time.
 
-So the cost of an action grows with the whole history again, about 0.1 s for each 1 000 records in
-Python, half of that in TypeScript and less in Go, while a request, an answer or a look stays as cheap
-as before. The tables above were made before this and hold for everything that does not run an action.
+So the first action of a process costs what the whole history costs to check, while a request, an answer
+or a look stays as cheap as before. The tables above were made before this and hold for everything that
+does not run an action.
+
+### An older file is checked once (25 Dec 2026, later the same day)
+Every action checked every file again, and each file's stamps three times in the course of it. On the log
+of an agent with 20 000 calls behind it one action took 34 s in Python, and it took them at every call
+(`BUGS.md`, row 839).
+
+- **Whether an older file checks out depends on three things:** the rules, the carry record of the file
+  after it, and its own bytes. A process that has checked a file keeps those three as fingerprints, with
+  the seal of the carry record the file itself starts with; no record is kept. At the next action every
+  file is read again, and one whose three are the same is not checked again.
+- **So nothing is believed that was not read this time.** One byte changed in an older file, a file put in
+  the place of another, a missing one, another carry record or another rule: the file is checked in full,
+  and refused in the words of the table under "Checking". The times and the size of a file are not asked.
+- **`audit` believes nothing:** it checks every file, each time. What it has checked, the next action of
+  the same process need not check again.
+- The files are read from the newest back, with one in hand at a time, and each is checked once.
+- At most 65 536 files are remembered; then the memory is emptied and begins again. It is in the process
+  and never on disk: a new process checks everything, and so does each `start` of the command line.
+- Python, TypeScript and Go. Proved in Lean on a model: a check from the newest file back that skips what
+  it knows says yes exactly when the check of every file does, provided that each file it knows did check
+  out (`keeper_roll_a_check_that_remembers_is_the_check`). Tested against the rules: files changed at
+  random and sealed again, 120 times, each judged the same with the memory and without it.
+
+One `act`, limit 1 000 (the median of 7, on the longer log of 5, smallest and largest in brackets; the
+figures under "before" and "first" are one run each):
+
+| The log | | Python | TypeScript | Go |
+|---|---|---|---|---|
+| 11 files, 10 310 records | before, each time | 1.4 s | 0.9 s | 0.7 s |
+| | the first of a process | 0.8 s | 0.5 s | 0.5 s |
+| | each later one | 0.20 s (0.16 to 0.25) | 0.13 s (0.13 to 0.14) | 0.16 s (0.15 to 0.17) |
+| 61 files, 59 860 records, 146 MB | before, each time | 34 s, 410 MB | 27 s, 450 MB | 18 s, 705 MB |
+| | the first of a process | 13 s, 61 MB | 10 s, 273 MB | 11 s, 69 MB |
+| | each later one | 0.97 s (0.93 to 1.00) | 0.97 s (0.93 to 1.05) | 0.98 s (0.95 to 0.99) |
+
+What is left at a later one is mostly the newest file, whose carry record names every finished request
+(4.5 MB on the longer log): it is read and checked three times. The older files cost their reading and
+one SHA-256 over their bytes.
 
 ### What it costs (Python, measured 7 Dec 2026 on the machine of the measurements)
 One request on a log of 10 000 records, by the method of `scripts/measure.py` (the file copied
@@ -694,7 +733,7 @@ this section since phase 2. Go has it too (`rolled.go`).
 - The names: `init(path, limit?)`, `openLog(path, limit?)`, `setLimit(path, limit)` (`null` takes
   it away), `parts(path)`, `load(path, rolled = false)`, `save(path, log, limit?)`,
   `update(path, change, waitMs?, rules?)`, `count(log)`; in the gate `carried(log)` and
-  `carryState(rules, log)`. `DEFAULT_LIMIT` is `null`: not switched on, as in Python.
+  `carryState(rules, log, rows?)`. `DEFAULT_LIMIT` is `null`: not switched on, as in Python.
 - The same steps at the same times give the same files in Python and TypeScript, byte for byte,
   and each keeper goes on from a log the other rolled. Tested by letting the two take turns on one
   log, three calls each, and comparing every file with the files one keeper alone writes
@@ -753,6 +792,11 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   tell one true history: each carry record what the whole history up to there gives, and the
   whole history accepted from nothing (`keeper_roll_files_check_iff_the_history_is_true`,
   `keeper_roll_checked_files_are_one_accepted_history`).
+- **A check that remembers says what the check says** (25 Dec 2026). Read from the newest file back, and
+  asking nothing again of a file it knows, it accepts exactly the files the check from the first on
+  accepts, provided that each file it knows did check out under the same number and the same carry record
+  after it (`keeper_roll_a_check_that_remembers_is_the_check`). Under another table of rules it knows
+  nothing. Not in the Rust and lunna models below.
 - **The last stamp of the newest file stands for every file** (25 Dec 2026). Two logs in several
   files that both check out and end at the same stamp are the same log, file for file: no other
   older file, no file fewer and no file more (`keeper_roll_the_newest_stamp_pins_every_file`).
@@ -777,7 +821,7 @@ and `implementations/lunna/level-4/keeper.lunna`), name for name with Lean: the 
 (`r_step`, `r_replay`), what a carry holds (`r_forget`), the limit and the roll (`r_rolled`,
 `r_write`, `r_writes`), the files of a log as a value, and the two readings of them (`r_checks`,
 which reads each file from its own carry computed again from the file before, and `r_true`,
-which replays the whole history). Each has one test or law for every theorem above, citing its
+which replays the whole history). Each has one test or law for every theorem above of that day, citing its
 name, tested against the rules; carry records forged in seven ways are refused by both
 readings. They touch no file, so the hard link, the folder sync and the kill moments are not in
 them, nor are checks, signatures and slips. `scripts/keeper_diff.py` runs their `r_write` on the

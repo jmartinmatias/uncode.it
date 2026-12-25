@@ -282,9 +282,9 @@ function seed(state: State, r: DecisionRecord, rules: Rules): string {
 
 /** What a carry record written after this log holds of the gate's state: { open, finished }.
  *  It is a function of the rules and the log alone, so whoever checks a log in several files
- *  computes it again from the file before and compares. The log may itself start with a carry. */
-export function carryState(rules: Rules, log: Chain): CarryState {
-  const rows = requests(rules, log);
+ *  computes it again from the file before and compares. The log may itself start with a carry.
+ *  rows: what `requests` gives for this very log, from a caller that has it: the log is then not checked again. */
+export function carryState(rules: Rules, log: Chain, rows: RequestInfo[] = requests(rules, log)): CarryState {
   const before = carried(log);
   // Kept in the order the names first came, as the Python gate keeps them: the files are the same.
   const ended = new Map<string, Map<string, string[]>>();

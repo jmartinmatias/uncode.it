@@ -383,9 +383,21 @@ def _read_file(path: str) -> tuple:
     """One file of a log, checked against its recorded head: (the links, the limit it names or None).
     The first file of a log is {"log": [...], "head"}; a file that goes on from an older one is
     {"rolled": [...], "head"} and starts with a carry record. Either may name a "limit"."""
+    return _links(path, _bytes_of(path))
+
+
+def _bytes_of(path: str) -> bytes:
     try:
-        with open(path, encoding="utf-8") as fh:
-            stored = json.load(fh, parse_constant=_no_constant)
+        with open(path, "rb") as fh:
+            return fh.read()
+    except (OSError, ValueError):
+        raise KeeperError(f"keeper: cannot read a log from {path}")
+
+
+def _links(path: str, data: bytes) -> tuple:
+    """_read_file, of the bytes that were read from path."""
+    try:
+        stored = json.loads(data.decode("utf-8"), parse_constant=_no_constant)
         rolled = "rolled" in stored
         if rolled == ("log" in stored):
             raise KeyError("log")
@@ -398,7 +410,7 @@ def _read_file(path: str) -> tuple:
             raise ValueError("limit")
     except RecursionError:
         raise KeeperError(f"keeper: {path}: {TOO_DEEP}") from None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise KeeperError(f"keeper: cannot read a log from {path}")
     for at, link in enumerate(log):
         reason = _unkept(link, _LINK_DEPTH)
@@ -461,7 +473,7 @@ def _carry(rules, old) -> tuple:
     asked in it."""
     before = gate.carried(old)
     rows = _gate(lambda: gate.requests(rules, old))
-    state = _gate(lambda: gate.carry_state(rules, old))
+    state = _gate(lambda: gate.carry_state(rules, old, rows))
     number = (before["file"] if before else 0) + 1
     taken = set(before["slips"]) if before else set()
     keys = {who: {key: [list(pair) for pair in ended] for key, ended in by.items()} for who, by in before["keys"].items()} if before else {}
@@ -1081,7 +1093,54 @@ def audit(path: str, rules) -> dict:
     For a log in several files: every file, oldest first, each as a log of its own; that each
     ends at the stamp the next one names; and that each carry record is exactly the one the file
     before it gives, computed again here. `at` is then the position in the file the reason names."""
+    if _all_check_out(_real(path), rules, anew=True) is not None:
+        return {"ok": True, "at": -1, "reason": ""}
     return _audited(path, rules)[0]
+
+
+# The older files that checked out while this process ran, for its next action: see _all_check_out.
+_CHECKED: dict = {}
+
+
+def _all_check_out(real: str, rules, anew: bool = False) -> Optional[str]:
+    """For a log in several files that checks out, every file of it: the seal of the carry record the
+    newest starts with. None for every other log; `_audited` then says what is wrong, if anything is.
+
+    From the newest file back, with one file in hand at a time. A file checks out when the gate
+    accepts it from its own carry record and the carry record it gives is the one after it, by its
+    seal: that covers its number, its last stamp and all it hands on. Whether it does depends on three
+    things: the rules, the seal of the carry record after the file, and the bytes of the file.
+    _CHECKED holds the three for each file that did, with the seal of its own carry record (None for
+    the first file). So a file is read every time, and checked again only when one of the three is
+    another. anew: every file is checked again, for audit, which believes nothing.
+    (25 Dec 2026: every action checked every file again, 32 seconds on a log of 20 000 calls.)"""
+    if not os.path.lexists(real + ".1"):
+        return None
+    try:
+        # sets have no hash of their own: their names are hashed beside the rules, each set as a list
+        sets = [[name, field] for name, rule in rules.items() for field, v in rule.items() if isinstance(v, (set, frozenset))]
+        law = gate._record._hash.hash_value([sorted(sets), {name: {field: sorted(v) if [name, field] in sets else v for field, v in rule.items()}
+                                                            for name, rule in rules.items()}])
+        log = _read_file(real)[0]
+        gate.requests(rules, log)
+        newest = seal = _carry_seal(log)
+        number = log[0]["entry"]["detail"]["file"] if seal else 0
+        while seal is not None:
+            file = f"{real}.{number}"
+            data = _bytes_of(file)
+            key = (law, seal, hashlib.sha256(data).digest())
+            own = "" if anew else _CHECKED.get(key, "")
+            if own == "":
+                log = _links(file, data)[0]
+                if _carry(rules, log)[0]["seal"] != seal:
+                    return None
+                if len(_CHECKED) >= 2 ** 16:
+                    _CHECKED.clear()
+                own = _CHECKED[key] = _carry_seal(log)
+            seal, number = own, number - 1
+        return newest
+    except (KeeperError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
+        return None
 
 
 def _audited(path: str, rules) -> tuple:
@@ -1122,8 +1181,12 @@ def _whole_log(path: str, rules) -> Callable[[tuple], None]:
     not for the reading. What it gives is called inside the change, with the log as it is under the
     lock. The gate judges every record of that file there, so all that is left is that its carry
     record is still the one checked. When another writer has rolled the log over since, the whole
-    log is checked again, under the lock. A log in one file has no carry record and costs nothing."""
+    log is checked again, under the lock. A log in one file has no carry record and costs nothing.
+    An older file this process has checked before is read and compared, not checked anew."""
     def check() -> Optional[str]:
+        seal = _all_check_out(path, rules)
+        if seal is not None:
+            return seal
         verdict, newest = _audited(path, rules)
         if not verdict["ok"]:
             reason = verdict["reason"]

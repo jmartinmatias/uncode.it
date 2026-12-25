@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -484,13 +485,21 @@ func halfPair(data []byte) bool {
 // from an older one is {"rolled": [...], "head"} and starts with a carry record. Either may name a
 // "limit".
 func readFile(path string) ([]chain.Link, *int, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("keeper: cannot read a log from %s", path)
+	}
+	return linksOf(path, data)
+}
+
+// linksOf is readFile, of the bytes that were read from path.
+func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
 	fail := func(err error) ([]chain.Link, *int, error) { return nil, nil, err }
 	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
-	data, err := os.ReadFile(path)
 	// (24 Dec 2026) Bytes that are not text are not JSON text. Go's reader puts U+FFFD in their place, as
 	// it does for half of a pair of \u escapes, so a file the other keepers refuse was read as a whole
 	// log. Half of a pair counts in a record only: beside the records it is a remark, here as there.
-	if err != nil || !utf8.Valid(data) {
+	if !utf8.Valid(data) {
 		return fail(bad)
 	}
 	torn := halfPair(data)
@@ -1222,8 +1231,76 @@ type Verdict struct {
 // one names; and that each carry record is exactly the one the file before it gives, computed
 // again here. At is then the position in the file the reason names.
 func Audit(path string, rules gate.Rules) Verdict {
+	if allCheckOut(RealPath(path), rules, true) != "" {
+		return Verdict{true, -1, ""}
+	}
 	verdict, _ := audited(path, rules)
 	return verdict
+}
+
+// checkedFiles are the older files that checked out while this process ran, for its next action: see
+// allCheckOut.
+var checkedFiles = struct {
+	sync.Mutex
+	own map[fileKey]string
+}{own: map[fileKey]string{}}
+
+type fileKey struct {
+	rules, next string
+	data        [sha256.Size]byte
+}
+
+// allCheckOut gives, for a log in several files that checks out, every file of it, the seal of the
+// carry record the newest starts with; "" for every other log: audited then says what is wrong, if
+// anything is.
+//
+// From the newest file back, with one file in hand at a time. A file checks out when the gate accepts
+// it from its own carry record and the carry record it gives is the one after it, by its seal: that
+// covers its number, its last stamp and all it hands on. Whether it does depends on three things: the
+// rules, the seal of the carry record after the file, and the bytes of the file. checkedFiles holds
+// the three for each file that did, with the seal of its own carry record ("" for the first file). So
+// a file is read every time, and checked again only when one of the three is another. anew: every
+// file is checked again, for Audit, which believes nothing. (25 Dec 2026: every action checked every
+// file again, 17 seconds on a log of 20 000 calls.)
+func allCheckOut(path string, rules gate.Rules, anew bool) string {
+	if _, err := os.Lstat(path + ".1"); err != nil {
+		return ""
+	}
+	log, _, err := readFile(path)
+	if err != nil || !gate.Audit(rules, log).Ok || gate.Carried(log) == nil {
+		return ""
+	}
+	first, law := carrySeal(log), fmt.Sprintf("%#v", rules)
+	number := whole(gate.Carried(log)["file"])
+	for seal := first; seal != ""; number-- {
+		file := fmt.Sprintf("%s.%d", path, number)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return ""
+		}
+		key := fileKey{law, seal, sha256.Sum256(data)}
+		checkedFiles.Lock()
+		own, known := checkedFiles.own[key]
+		checkedFiles.Unlock()
+		if anew || !known {
+			log, _, err := linksOf(file, data)
+			if err != nil {
+				return ""
+			}
+			if next, err := carry(rules, log); err != nil || next[0].Seal != seal {
+				return ""
+			}
+			own = carrySeal(log)
+			checkedFiles.Lock()
+			if len(checkedFiles.own) >= 1<<16 {
+				checkedFiles.own = map[fileKey]string{}
+			}
+			checkedFiles.own[key] = own
+			checkedFiles.Unlock()
+		}
+		seal = own
+	}
+	return first
 }
 
 // audited gives what Audit says, and the newest file it read (nil when the files could not be read).
@@ -1273,8 +1350,12 @@ func carrySeal(log []chain.Link) string {
 // lock. The gate judges every record of that file there, so all that is left is that its carry
 // record is still the one checked. When another writer has rolled the log over since, the whole
 // log is checked again, under the lock. A log in one file has no carry record and costs nothing.
+// An older file this process has checked before is read and compared, not checked again.
 func wholeLog(path string, rules gate.Rules) (func([]chain.Link) error, error) {
 	check := func() (string, error) {
+		if seal := allCheckOut(path, rules, false); seal != "" {
+			return seal, nil
+		}
 		verdict, newest := audited(path, rules)
 		if !verdict.Ok {
 			return "", fmt.Errorf("keeper: the log does not check out, and nothing was run: %s", strings.TrimPrefix(verdict.Reason, "keeper: "))

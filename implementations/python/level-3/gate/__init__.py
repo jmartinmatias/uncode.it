@@ -351,11 +351,13 @@ def _seed(state: dict, r: dict, rules: Rules) -> str:
     return ""
 
 
-def carry_state(rules: Rules, log) -> dict:
+def carry_state(rules: Rules, log, rows: Optional[list] = None) -> dict:
     """What a carry record written after this log holds of the gate's state: {open, finished}.
     It is a function of the rules and the log alone, so whoever checks a log in several files
-    computes it again from the file before and compares. The log may itself start with a carry."""
-    rows = requests(rules, log)
+    computes it again from the file before and compares. The log may itself start with a carry.
+    rows: what `requests` gives for this very log, from a caller that has it: the log is then not checked again."""
+    if rows is None:
+        rows = requests(rules, log)
     before = carried(log)
     ended = {rule: {how: list(ids) for how, ids in by.items()} for rule, by in before["finished"].items()} if before else {}
     for row in rows:

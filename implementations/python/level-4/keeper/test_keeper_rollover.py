@@ -1076,6 +1076,115 @@ def test_act_on_a_log_in_one_file_reads_it_no_more_than_before(tmp_path, monkeyp
     assert read == ["log.json"] * 2 and len(checks) == 3
 
 
+def test_an_older_file_is_checked_once_by_a_program_that_stays(tmp_path, monkeypatch):
+    """Every action reads every file, and checked every one anew: 32 seconds on a log of 20 000 calls.
+    What checked out is a function of the rules, the bytes and the carry record after them."""
+    log, rid = _allowed_over_files(tmp_path)
+    older = len(k.parts(log)) - 1
+    k._CHECKED.clear()
+    read, checks = kit.counted(monkeypatch, k)
+
+    def checked(call):
+        """How many times the gate checks a file; and every file is read, each older one once."""
+        del read[:], checks[:]
+        call()
+        assert sorted(set(read)) == sorted(["log.json"] + ["log.json.%d" % n for n in range(1, older + 1)])
+        assert len(read) - read.count("log.json") == older
+        return len(checks)
+
+    def one_more(n, rules=RULES):
+        q = k.request(log, RULES, "agent:a", "again", "notes", {"n": n}, at=when(20 + n))
+        return checked(lambda: k.act(log, rules, q, lambda q: n, at=when(20 + n)))
+
+    k.set_limit(log, 0)  # no roll-over from here on
+    first, few = checked(lambda: k.act(log, RULES, rid, lambda q: 1, at=when(10))), one_more(1)
+    assert first == few + older and one_more(2) == few
+    assert one_more(3, dict(RULES, more={"approval": False})) == few + older  # other rules
+    as_set = dict(RULES, wires=dict(RULES["wires"], approvers=set(RULES["wires"]["approvers"])))
+    assert one_more(7, as_set) == few + older and one_more(8, as_set) == few  # a set is not a list, and is remembered too
+    for _ in range(2):  # audit believes nothing that was checked before
+        assert checked(lambda: k.audit(log, RULES)) == 1 + older
+    k._CHECKED.clear()
+    k.audit(log, RULES)  # and what it has checked need not be checked again
+    assert one_more(4) == few
+    k.set_limit(log, 4)
+    k.request(log, RULES, "agent:a", "next", "notes", at=when(30))  # rolls over: one file more
+    k.set_limit(log, 0)
+    older += 1
+    assert one_more(5) == few + 1 and one_more(6) == few
+
+
+def test_a_file_that_was_checked_and_then_changed_stops_every_action(tmp_path):
+    """The same length, the same times, the same place on disk: only the bytes tell."""
+    log, rid = _allowed_over_files(tmp_path)
+    assert k.act(log, RULES, rid, lambda q: 1, at=when(10))["ok"]
+    for number in range(1, len(k.parts(log))):
+        rid = k.request(log, RULES, "agent:a", "again", "notes", {"n": number}, at=when(20 + number))
+        file, seen = f"{log}.{number}", os.stat(f"{log}.{number}")
+        good = _bytes(file)
+        with open(file, "r+b") as fh:
+            fh.write(good.replace(b"note-0", b"note-9") if number == 1 else good[:-70] + (b"a" if good[-70:-69] != b"a" else b"b") + good[-69:])
+        os.utime(file, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+        assert os.stat(file).st_size == seen.st_size and os.stat(file).st_ino == seen.st_ino and _bytes(file) != good
+        _refused_unrun(log, rid, "")
+        with open(file, "r+b") as fh:
+            fh.write(good)
+        assert k.act(log, RULES, rid, lambda q: number, at=when(30)) == {"ok": True, "result": number}
+
+
+def test_what_is_remembered_says_what_a_check_of_every_file_says(tmp_path, monkeypatch):
+    """Files changed at random and sealed again, so that each reads as a good file: with what was
+    checked before and without it, the answer is the one of the full check, in its words."""
+    import random
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=5)
+    for n in range(9):
+        rid = k.request(log, RULES, "agent:a", "note", "notes", {"key": "k%d" % n, "n": n}, at=when(n))
+        k.act(log, RULES, rid, lambda q: n, at=when(n))
+    files = [log] + [f"{log}.{n}" for n in range(1, len(k.parts(log)))]
+    good, dice, refused = {f: _bytes(f) for f in files}, random.Random(5), 0
+    assert k.audit(log, RULES)["ok"] and len(files) > 4
+
+    def change(links, at):
+        entry = json.loads(json.dumps(links[at]["entry"]))
+        d = entry["detail"]
+        if d["kind"] == "carry":
+            kind = dice.choice(["records", "finished", "keys", "from"])
+            if kind == "records":
+                d["records"] += 1
+            elif kind == "finished":
+                d["finished"]["notes"]["done"].pop()
+            elif kind == "keys":
+                d["keys"]["agent:a"].popitem()
+            else:
+                d["from"] = "a" * 64
+        elif dice.random() < 0.5:
+            entry["what"] += "!"
+        else:
+            entry["when"] = when(8)
+        return entry
+
+    for turn in range(120):
+        for f in dice.sample(files, dice.choice([1, 1, 2])):
+            links = list(k.load(f, rolled=True))
+            entries = [link["entry"] for link in links]
+            at = dice.randrange(len(links))
+            entries[at] = change(links, at)
+            try:
+                k.save(f, chain.build(entries))
+            except k.KeeperError:
+                pass  # not a file the keeper writes: it stays as it was
+        told = k._audited(log, RULES)[0]
+        assert told["ok"] == (k._all_check_out(log, RULES) is not None) == (k._all_check_out(log, RULES, anew=True) is not None), told
+        assert k.audit(log, RULES) == told
+        refused += not told["ok"]
+        for f in files:
+            with open(f, "wb") as fh:
+                fh.write(good[f])
+        assert k.audit(log, RULES)["ok"]
+    assert refused > 100
+
+
 def test_a_signature_is_checked_once_by_a_program_that_stays(tmp_path):
     """Before anything runs every file is checked, and in Python one signature takes 3 to 4 ms: with
     1,000 signed yeses in the log each action took 10 seconds. Whether a signature fits its message and

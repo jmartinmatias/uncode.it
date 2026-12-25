@@ -79,18 +79,21 @@ def counted(monkeypatch, keeper, sizes=False):
     """From now on, every read of a file of a log from disk (its name; with sizes, its name and how
     many records it holds) and every check of a file by the gate (how many records)."""
     read, checks = [], []
-    real, judge = keeper._read_file, keeper.gate._judge
+    real, judge = keeper._bytes_of, keeper.gate._judge
 
     def reading(path):
-        links, limit = real(path)
+        data = real(path)
         name = os.path.basename(path)
-        read.append((name, len(links)) if sizes else name)
-        return links, limit
+        if sizes:
+            stored = json.loads(data)
+            name = name, len(stored["rolled" if "rolled" in stored else "log"])
+        read.append(name)
+        return data
 
     def checking(rules, log):
         checks.append(len(log))
         return judge(rules, log)
 
-    monkeypatch.setattr(keeper, "_read_file", reading)
+    monkeypatch.setattr(keeper, "_bytes_of", reading)
     monkeypatch.setattr(keeper.gate, "_judge", checking)
     return read, checks

@@ -1266,6 +1266,75 @@ func TestActStillRunsWhenItsStartOrAnotherWriterRollsTheLogOver(t *testing.T) {
 	}
 }
 
+// An older file that was checked is read again before the next act and compared, not checked again.
+func TestAnOlderFileThatWasCheckedAndThenChangedStopsEveryAct(t *testing.T) {
+	log, one := rollLog(t, 5), func(gate.RequestInfo) (any, error) { return 1, nil }
+	for n := 0; n < 6; n++ {
+		note(t, log, n)
+	}
+	files := len(must(Parts(log))(t))
+	if _, err := Act(log, rollRules, ask(t, log, "first", "notes", nil, 9), one, when(9)); err != nil || files < 4 {
+		t.Fatal(files, err)
+	}
+	for number := 1; number < files; number++ {
+		id, file := ask(t, log, "again", "notes", number, 20+number), fmt.Sprintf("%s.%d", log, number)
+		good, seen := bytesOf(t, file), must(os.Stat(file))(t)
+		at := bytes.Index(good, []byte("note-"))
+		bad := append([]byte{}, good...)
+		bad[at+5] = '9' // the same length, and below the same times
+		if err := os.WriteFile(file, bad, 0o600); err != nil || os.Chtimes(file, seen.ModTime(), seen.ModTime()) != nil {
+			t.Fatal(err)
+		}
+		_, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { t.Error("it ran"); return nil, nil }, when(40))
+		refused(t, err, "keeper: the log does not check out, and nothing was run: ")
+		if Audit(log, rollRules).Ok {
+			t.Fatal("the changed file checks out")
+		}
+		os.Remove(file)
+		_, err = Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { t.Error("it ran"); return nil, nil }, when(40))
+		refused(t, err, file+" is missing")
+		if err := os.WriteFile(file, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := Act(log, rollRules, id, one, when(40)); err != nil || !out.Ok {
+			t.Fatal(out, err)
+		}
+	}
+	goodAudit(t, log, rollRules)
+}
+
+// Every file is good under the first rules. Under the second nobody named may approve what was paid.
+func TestWhatWasCheckedUnderOneSetOfRulesIsNotBelievedUnderAnother(t *testing.T) {
+	log, ran := rollLog(t, 5), 0
+	one := func(gate.RequestInfo) (any, error) { ran++; return 1, nil }
+	paid := ask(t, log, "pay", "two", nil, 0)
+	for _, who := range []string{"person:ana", "person:bo"} {
+		if _, err := Answer(log, rollRules, "approve", paid, who, "", when(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Act(log, rollRules, paid, one, when(2)); err != nil {
+		t.Fatal(err)
+	}
+	for n := 3; n < 8; n++ {
+		note(t, log, n)
+	}
+	other := gate.Rules{"notes": rollRules["notes"], "wires": rollRules["wires"], "two": {Approval: true, Approvers: []string{"person:zoe"}, Needs: 1}}
+	id := ask(t, log, "again", "notes", nil, 20)
+	if _, err := Act(log, rollRules, id, one, when(21)); err != nil || ran != 2 || len(must(Parts(log))(t)) < 4 {
+		t.Fatal(ran, err)
+	}
+	id = ask(t, log, "once more", "notes", nil, 22)
+	_, err := Act(log, other, id, one, when(23))
+	refused(t, err, "keeper: the log does not check out, and nothing was run: ")
+	if Audit(log, other).Ok || ran != 2 {
+		t.Fatal(ran)
+	}
+	if out, err := Act(log, rollRules, id, one, when(23)); err != nil || !out.Ok {
+		t.Fatal(out, err)
+	}
+}
+
 func TestAuditRefusesAMissingFile(t *testing.T) {
 	log, rulesFile, _ := rolled3(t)
 	os.Remove(log + ".1")

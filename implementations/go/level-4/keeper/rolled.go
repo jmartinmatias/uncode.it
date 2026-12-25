@@ -226,7 +226,7 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, err := gate.CarryState(rules, old)
+	state, err := gate.CarryState(rules, old, rows)
 	if err != nil {
 		return nil, err
 	}

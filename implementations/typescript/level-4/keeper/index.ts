@@ -441,10 +441,23 @@ const carriedBy = (log: Chain): Carry | null => gate.carried(log) as Carry | nul
  *  The first file of a log is {"log": [...], "head"}; a file that goes on from an older one is
  *  {"rolled": [...], "head"} and starts with a carry record. Either may name a "limit". */
 function readFile(path: string): { log: Chain; limit: number | null } {
+  return linksOf(path, bytesOf(path));
+}
+
+function bytesOf(path: string): Buffer {
+  try {
+    return readFileSync(path);
+  } catch {
+    throw new KeeperError(`keeper: cannot read a log from ${path}`);
+  }
+}
+
+/** readFile, of the bytes that were read from path. */
+function linksOf(path: string, data: Buffer): { log: Chain; limit: number | null } {
   let log: Chain, stored: string, rolled: boolean, limit: number | null;
   try {
     // (24 Dec 2026) bytes that are not text are refused, not read as U+FFFD: the other keepers refuse them
-    const got: unknown = parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)));
+    const got: unknown = parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
     if (!isObject(got)) throw new Error('shape');
     rolled = Object.prototype.hasOwnProperty.call(got, 'rolled');
     if (rolled === Object.prototype.hasOwnProperty.call(got, 'log')) throw new Error('shape');
@@ -520,7 +533,7 @@ function slipMade(who: unknown, what: unknown, rule: unknown, data: unknown): st
 function carry(rules: Rules, old: Chain): Chain {
   const before = carriedBy(old);
   const rows = wrap(() => gate.requests(rules, old));
-  const state = wrap(() => gate.carryState(rules, old));
+  const state = wrap(() => gate.carryState(rules, old, rows));
   const number = (before ? before.file : 0) + 1;
   const taken = new Set<string>(before ? before.slips : []);
   const under = <T>(by: Record<string, Record<string, T>> | undefined, copy: (x: T) => T): Map<string, Map<string, T>> =>
@@ -1167,7 +1180,47 @@ export function find(path: string, rules: Rules, prefix: string): RequestInfo {
  *  at the stamp the next one names; and that each carry record is exactly the one the file before
  *  it gives, computed again here. `at` is then the position in the file the reason names. */
 export function audit(path: string, rules: Rules): gate.Audit {
+  if (allCheckOut(real(path), rules, true) !== null) return { ok: true, at: -1, reason: '' };
   return audited(path, rules)[0];
+}
+
+/** The older files that checked out while this process ran, for its next action: see allCheckOut. */
+const CHECKED = new Map<string, string | null>();
+
+/** For a log in several files that checks out, every file of it: the seal of the carry record the
+ *  newest starts with. null for every other log; `audited` then says what is wrong, if anything is.
+ *
+ *  From the newest file back, with one file in hand at a time. A file checks out when the gate
+ *  accepts it from its own carry record and the carry record it gives is the one after it, by its
+ *  seal: that covers its number, its last stamp and all it hands on. Whether it does depends on three
+ *  things: the rules, the seal of the carry record after the file, and the bytes of the file.
+ *  CHECKED holds the three for each file that did, with the seal of its own carry record (null for the
+ *  first file). So a file is read every time, and checked again only when one of the three is another.
+ *  anew: every file is checked again, for audit, which believes nothing. (25 Dec 2026: every action
+ *  checked every file again, 27 seconds on a log of 20 000 calls.) */
+function allCheckOut(name: string, rules: Rules, anew = false): string | null {
+  if (!there(`${name}.1`)) return null;
+  try {
+    const law = hash(rules), newest = readFile(name).log;
+    gate.requests(rules, newest);
+    const first = carrySeal(newest);
+    let seal = first;
+    for (let number = carriedBy(newest)?.file ?? 0; seal !== null; number--) {
+      const file = `${name}.${number}`, data = bytesOf(file);
+      const key = `${law} ${seal} ${createHash('sha256').update(data).digest('hex')}`;
+      let own = anew ? undefined : CHECKED.get(key);
+      if (own === undefined) {
+        const log = linksOf(file, data).log;
+        if (carry(rules, log)[0].seal !== seal) return null;
+        if (CHECKED.size >= 2 ** 16) CHECKED.clear();
+        CHECKED.set(key, own = carrySeal(log));
+      }
+      seal = own;
+    }
+    return first;
+  } catch {
+    return null;
+  }
 }
 
 /** What audit says, and the newest file it read (null when the files could not be read). */
@@ -1207,9 +1260,12 @@ const carrySeal = (log: Chain): string | null => (gate.carried(log) === null ? n
  *  not for the reading. What it gives is called inside the change, with the log as it is under the
  *  lock. The gate judges every record of that file there, so all that is left is that its carry
  *  record is still the one checked. When another writer has rolled the log over since, the whole
- *  log is checked again, under the lock. A log in one file has no carry record and costs nothing. */
+ *  log is checked again, under the lock. A log in one file has no carry record and costs nothing.
+ *  An older file this process has checked before is read and compared, not checked again. */
 function wholeLog(path: string, rules: Rules): (log: Chain) => void {
   const check = (): string | null => {
+    const seal = allCheckOut(path, rules);
+    if (seal !== null) return seal;
     const [verdict, newest] = audited(path, rules);
     if (!verdict.ok) throw new KeeperError(`keeper: the log does not check out, and nothing was run: ${verdict.reason.replace(/^keeper: /, '')}`);
     return carrySeal(newest!);

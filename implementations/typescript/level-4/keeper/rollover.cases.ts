@@ -13,7 +13,7 @@
  * the same files, byte for byte, and go on from each other's.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Chain, GENESIS, append, build, head } from '../../level-1/chain/index';
@@ -667,6 +667,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     });
   }
 
+  const must = (ok: boolean, what: string): void => { if (!ok) throw new Error(what); };
   // Until 25 Dec 2026 act believed the carry record, and ran a request put there by hand.
   const FAKE = 'e'.repeat(64);
   const BY_HAND: [string, (d: Detail) => void, (wire: string) => string, string][] = [
@@ -695,6 +696,41 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     if (said !== `keeper: the log does not check out, and nothing was run: ${log}.1 is missing: the log goes on from it`) throw new Error(said);
     writeFileSync(log + '.1', first);
     return ran === 0 && same(act(log, RULES, id, () => ++ran, when(50)), { ok: true, result: 1 });
+  });
+
+  test('roll: an older file that was checked and then changed stops every action, whatever its times and its length', () => {
+    const { log } = rolled(), files = parts(log).length;
+    act(log, RULES, pending(log, RULES).find((q) => q.what === 'last')!.id, () => 0, when(10));
+    for (let number = 1; number < files; number++) {
+      const id = request(log, RULES, 'agent:a', 'again', 'notes', { number }, when(20 + number));
+      const file = `${log}.${number}`, good = readFileSync(file), seen = statSync(file);
+      const bad = Buffer.from(good.toString('latin1').replace(number === 1 ? 'note-1' : 'note-3', 'note-9'), 'latin1');
+      must(bad.length === good.length && !bad.equals(good), 'the file was not changed');
+      writeFileSync(file, bad);
+      utimesSync(file, seen.atime, seen.mtime);
+      let ran = 0;
+      const said = why(() => act(log, RULES, id, () => ++ran, when(30)));
+      if (ran || !said.startsWith('keeper: the log does not check out, and nothing was run: ')) throw new Error(`${ran} ${said}`);
+      writeFileSync(file, good);
+      must(same(act(log, RULES, id, () => ++ran, when(30)), { ok: true, result: 1 }), 'the good file is refused');
+    }
+    return JSON.stringify(audit(log, RULES)) === OK;
+  });
+
+  test('roll: what was checked before under one set of rules is not believed under another, nor by an audit', () => {
+    // Every file is good under the first rules. Under the second nobody named may approve wires.
+    const log = join(dir(), 'log.json'), two: Rules = { ...RULES, two: { approval: true, approvers: ['person:zoe'], needs: 1 } };
+    init(log, 5);
+    const paid = request(log, RULES, 'agent:a', 'pay', 'two', null, when(0));
+    answer(log, RULES, 'approve', paid, 'person:ana', undefined, when(1));
+    answer(log, RULES, 'approve', paid, 'person:bo', undefined, when(1));
+    act(log, RULES, paid, () => 1, when(2));
+    for (let n = 3; n < 8; n++) note(log, n);
+    const id = request(log, RULES, 'agent:a', 'again', 'notes', null, when(20));
+    must(parts(log).length > 3 && audit(log, RULES).ok && !audit(log, two).ok, 'the two sets of rules judge the log alike');
+    let ran = 0;
+    const said = why(() => act(log, two, id, () => ++ran, when(21)));
+    return ran === 0 && said.startsWith('keeper: the log does not check out') && same(act(log, RULES, id, () => ++ran, when(21)), { ok: true, result: 1 }) && !audit(log, two).ok;
   });
 
   test('roll: act runs at every place in a file, its own roll-over among them', () => {
@@ -868,7 +904,6 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     if (!act(log, RULES, id, () => ({ state: `s${n}`, context: {} }), when(n)).ok) throw new Error(`step ${n} was not carried out`);
     return id;
   };
-  const must = (ok: boolean, what: string): void => { if (!ok) throw new Error(what); };
 
   test('keys: the carry record names the keys and the machines with their files', () => {
     const log = join(dir(), 'log.json');

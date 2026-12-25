@@ -352,7 +352,9 @@ because the gate alone replays a log and so the gate alone can start from a stat
   and the status alone, before the gate asks who wrote the record, which is why the id, the rule
   and the status are enough.
 - `carry_state(rules, log)` gives `{ open, finished }` for a carry record written after `log`. It
-  is a function of the rules and the log alone, so a checker computes it again and compares.
+  is a function of the rules and the log alone, so a checker computes it again and compares. A
+  caller that already has what `requests` gives for this very log may hand it over as a third argument
+  (Python, TypeScript, Go; 25 Dec 2026): the log is then not checked again.
 - The gate believes the carry record it is given. Whether it is the one the file before it
   gives is the keeper's `audit` to check, which reads that file.
 

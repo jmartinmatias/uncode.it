@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 109,
-  "theorems": 1554,
-  "definitions": 947,
+  "theorems": 1557,
+  "definitions": 951,
   "links_between_bricks": 86
  },
  "bricks": [
@@ -16175,6 +16175,116 @@
       "Uncode.L4.RState",
       "Uncode.L4.rChecks",
       "Uncode.L4.rChecks_snoc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rStart",
+     "full": "Uncode.L4.rStart",
+     "says": "The state and the facts a file goes on from: those of its carry, or nothing in the first file.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEmpty"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rFactsIn",
+     "full": "Uncode.L4.rFactsIn",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rFits",
+     "full": "Uncode.L4.rFits",
+     "says": "The file with the number `n` is accepted from its own carry and gives the carry `c`.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rFactsIn",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStart"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rBack",
+     "full": "Uncode.L4.rBack",
+     "says": "The older files, newest first, read back from a carry: each is one of the `known`, or fits.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rChecksFrom_snoc_iff",
+     "full": "Uncode.L4.rChecksFrom_snoc_iff",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rFactsIn",
+      "Uncode.L4.rFits",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStart"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rChecks_snoc_iff",
+     "full": "Uncode.L4.rChecks_snoc_iff",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rChecksFrom_snoc_iff",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rFactsIn",
+      "Uncode.L4.rFits",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStart"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_a_check_that_remembers_is_the_check",
+     "full": "Uncode.L4.keeper_roll_a_check_that_remembers_is_the_check",
+     "says": "The check from the newest file back, which asks nothing again of a file it knows, says yes exactly when the check of every file from the first on does: provided that each file it knows did fit, under the same number and the same carry record after it.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rBack",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rChecks_snoc_iff",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rFactsIn",
+      "Uncode.L4.rFits",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStart"
      ]
     },
     {
