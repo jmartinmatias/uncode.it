@@ -68,7 +68,7 @@ Found on 25 Dec 2026, while running the Lean definition beside the code (`script
 
 ### Choices made where this spec was silent
 - **TypeScript drops a listener's error unless `onError` is given.** Python writes it to the log; Go drops it.
-- **A listener may be async (TypeScript, Python); `emit` does not wait for it** (25 Dec 2026). Its error goes where any listener's error goes. Until then, in TypeScript, an async listener that rejected ended the whole program, and in Python it never ran. In Python it needs a running event loop; without one the log says it did not run. `emit_async` waits. The bricks that keep a list of listeners of their own (the store, and most of levels 5 to 10) drop the error of an async listener too in TypeScript; in Python a listener of those must be a plain function, an async one does not run.
+- **A listener may be async (TypeScript, Python); `emit` does not wait for it** (25 Dec 2026). Its error goes where any listener's error goes. Until then, in TypeScript, an async listener that rejected ended the whole program, and in Python it never ran. In Python it needs a running event loop; without one the log says it did not run. `emit_async` waits. The bricks that keep a list of listeners of their own (the store, and twelve of levels 7 to 10) do the same in both languages: in TypeScript they drop the error, in Python they log it. In Python these ran no async listener until later the same day; `implementations/python/test_async_listeners.py` tries each of them.
 - **An emit tells those who were subscribed when it started.** A listener removed by an earlier listener during the same emit is still told that once; a listener added during an emit is told from the next one. All three languages did this, except Python's `on_any` until 25 Dec 2026.
 
 ### Still different between languages, not changed
@@ -76,6 +76,5 @@ Found on 25 Dec 2026, while running the Lean definition beside the code (`script
 - **TypeScript has no `listeners` and its `off` needs a handler; Go's `Once` returns no unsubscribe function.**
 - **Emitting with no data:** Python calls the listener with no argument, except `TypedEmitter`, which passes None; TypeScript and Go pass an empty value.
 - **Go's `Off` with a handler can take out other listeners:** Go cannot tell apart functions made by one piece of code (closures of a loop, one method of two objects). Use the function `On` gives back.
-- **TypeScript: an async listener that fails is not caught**; `onError` hears only of a listener that throws at once.
 
 Rust and lunna hold the model. In Rust `emit` gives back the numbers of the listeners to call, in order, and the caller runs them.

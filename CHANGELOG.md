@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-300 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 153 faults fixed, 69 behaviours chosen where the spec was silent,
-40 parts added, 31 spec statements corrected, 7 found and not fixed.
+302 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 153 faults fixed, 70 behaviours chosen where the spec was silent,
+40 parts added, 32 spec statements corrected, 7 found and not fixed.
 
 ### Not in this release
 
@@ -171,6 +171,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): `emit` with no data gave an `on_any` listener the private marker for "no data"; `emit_async` gave None. [772]
 - found, not fixed (Python): `TypedEmitter.emit` with no data calls the listener with None. **Not fixed:** listeners of one argument that get None today would then fail. [773]
 - found, not fixed (Go): `Off` with a handler takes out other listeners made by the same code: a method of another object, or all closures of a loop. **Not fixed:** Go cannot compare functions. [774]
+- spec corrected (documents): The SPEC still said that in TypeScript the error of an async listener is not caught, a few lines below the rule that says where it goes. [834]
 
 **fetcher**
 - fixed (TypeScript): With `attemptTimeout`, a `TimeoutError` of the request itself was called "Attempt timed out". [797]
@@ -253,6 +254,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **queue**
 - chosen (Python): Reading the queue with `async for` gave a copy and left the message in the line. [831]
 - fixed (Python): A push or a close from another thread did not wake a loop that waited in `async for`: it slept until something else woke the event loop. [832]
+
+### Level 3, 7, 8, 9, 10
+
+**store, registry, federation, genesis, discoverer, governor, observer, philosopher, synthesizer, transcender, mirror, empathy, narrative**
+- chosen (Python): An async listener never ran, and nothing said so: these 13 bricks call their listeners themselves and dropped what an async one gave back. [833]
 
 ### Level 3, 4, 5
 

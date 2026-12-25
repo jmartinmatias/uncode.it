@@ -44,7 +44,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 038 | [try-catch](bricks/038-try-catch.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
 | 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 7 |
 | 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | yes | 11 |
-| 041 | [emitter](bricks/041-emitter.md) | 2 | Observation | 2026-03-03 | 17 | 6 | yes | 16 |
+| 041 | [emitter](bricks/041-emitter.md) | 2 | Observation | 2026-03-03 | 17 | 6 | yes | 17 |
 | 042 | [fetcher](bricks/042-fetcher.md) | 2 | Outside world | 2026-03-03 | 12 | 6 | yes | 15 |
 | 043 | [iterator](bricks/043-iterator.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 8 |
 | 044 | [lens](bricks/044-lens.md) | 2 | Collections | 2026-03-03 | 13 | 6 | yes | 5 |
@@ -65,7 +65,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 059 | [queue](bricks/059-queue.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 16 |
 | 060 | [router](bricks/060-router.md) | 3 | Flow of work | 2026-03-03 | 10 | 6 | yes | 8 |
 | 061 | [state-machine](bricks/061-state-machine.md) | 3 | State | 2026-03-03 | 12 | 6 | yes | 9 |
-| 062 | [store](bricks/062-store.md) | 3 | State | 2026-03-03 | 7 | 6 | yes | 8 |
+| 062 | [store](bricks/062-store.md) | 3 | State | 2026-03-03 | 7 | 6 | yes | 9 |
 | 063 | [worker](bricks/063-worker.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 16 |
 | 064 | [api-gateway](bricks/064-api-gateway.md) | 4 | Systems | 2026-03-03 | 7 | 6 | yes | 20 |
 | 065 | [auth-system](bricks/065-auth-system.md) | 4 | Systems | 2026-03-03 | 11 | 6 | yes | 27 |
@@ -80,18 +80,18 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 074 | [council](bricks/074-council.md) | 6 | Self-building | 2026-03-19 | 8 | 6 | yes | 11 |
 | 075 | [evolver](bricks/075-evolver.md) | 6 | Self-building | 2026-03-19 | 4 | 6 | yes | 7 |
 | 076 | [factory](bricks/076-factory.md) | 6 | Self-building | 2026-03-19 | 10 | 6 | yes | 13 |
-| 077 | [federation](bricks/077-federation.md) | 7 | Self-building | 2026-03-19 | 14 | 6 | yes | 13 |
-| 078 | [genesis](bricks/078-genesis.md) | 7 | Self-building | 2026-03-19 | 8 | 6 | yes | 12 |
-| 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 25 | 6 | yes | 18 |
-| 080 | [discoverer](bricks/080-discoverer.md) | 8 | Reflection | 2026-03-19 | 17 | 6 | yes | 10 |
-| 081 | [governor](bricks/081-governor.md) | 8 | Reflection | 2026-03-19 | 39 | 6 | yes | 15 |
-| 082 | [observer](bricks/082-observer.md) | 8 | Reflection | 2026-03-19 | 15 | 6 | yes | 15 |
-| 083 | [philosopher](bricks/083-philosopher.md) | 9 | Reflection | 2026-03-19 | 41 | 6 | yes | 20 |
-| 084 | [synthesizer](bricks/084-synthesizer.md) | 9 | Reflection | 2026-03-19 | 37 | 6 | yes | 15 |
-| 085 | [transcender](bricks/085-transcender.md) | 9 | Reflection | 2026-03-19 | 53 | 6 | yes | 14 |
-| 086 | [empathy](bricks/086-empathy.md) | 10 | Reflection | 2026-03-19 | 63 | 6 | yes | 18 |
-| 087 | [mirror](bricks/087-mirror.md) | 10 | Reflection | 2026-03-19 | 35 | 6 | yes | 18 |
-| 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 21 |
+| 077 | [federation](bricks/077-federation.md) | 7 | Self-building | 2026-03-19 | 14 | 6 | yes | 14 |
+| 078 | [genesis](bricks/078-genesis.md) | 7 | Self-building | 2026-03-19 | 8 | 6 | yes | 13 |
+| 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 25 | 6 | yes | 19 |
+| 080 | [discoverer](bricks/080-discoverer.md) | 8 | Reflection | 2026-03-19 | 17 | 6 | yes | 11 |
+| 081 | [governor](bricks/081-governor.md) | 8 | Reflection | 2026-03-19 | 39 | 6 | yes | 16 |
+| 082 | [observer](bricks/082-observer.md) | 8 | Reflection | 2026-03-19 | 15 | 6 | yes | 16 |
+| 083 | [philosopher](bricks/083-philosopher.md) | 9 | Reflection | 2026-03-19 | 41 | 6 | yes | 21 |
+| 084 | [synthesizer](bricks/084-synthesizer.md) | 9 | Reflection | 2026-03-19 | 37 | 6 | yes | 16 |
+| 085 | [transcender](bricks/085-transcender.md) | 9 | Reflection | 2026-03-19 | 53 | 6 | yes | 15 |
+| 086 | [empathy](bricks/086-empathy.md) | 10 | Reflection | 2026-03-19 | 63 | 6 | yes | 19 |
+| 087 | [mirror](bricks/087-mirror.md) | 10 | Reflection | 2026-03-19 | 35 | 6 | yes | 19 |
+| 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 22 |
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | yes | 0 |
 | 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 1 | 6 | no | 9 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 11 | 6 | yes | 5 |
