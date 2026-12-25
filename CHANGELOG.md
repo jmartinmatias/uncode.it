@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-298 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 152 faults fixed, 68 behaviours chosen where the spec was silent,
+300 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 153 faults fixed, 69 behaviours chosen where the spec was silent,
 40 parts added, 31 spec statements corrected, 7 found and not fixed.
 
 ### Not in this release
@@ -247,6 +247,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **keeper**
 - fixed (Go): A rules file with `null` for a whole rule, or for its `approval`, was read as a rule that needs no approval, so the action ran with nobody asked; and an `"Approval": false` behind `"approval": true` opened the rule. [703]
+
+### Level 3
+
+**queue**
+- chosen (Python): Reading the queue with `async for` gave a copy and left the message in the line. [831]
+- fixed (Python): A push or a close from another thread did not wake a loop that waited in `async for`: it slept until something else woke the event loop. [832]
 
 ### Level 3, 4, 5
 

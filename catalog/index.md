@@ -62,7 +62,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 056 | [middleware](bricks/056-middleware.md) | 3 | Flow of work | 2026-03-03 | 4 | 6 | yes | 1 |
 | 057 | [monitor](bricks/057-monitor.md) | 3 | Observation | 2026-03-03 | 9 | 6 | yes | 12 |
 | 058 | [pipeline](bricks/058-pipeline.md) | 3 | Flow of work | 2026-03-03 | 5 | 6 | yes | 9 |
-| 059 | [queue](bricks/059-queue.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 14 |
+| 059 | [queue](bricks/059-queue.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 16 |
 | 060 | [router](bricks/060-router.md) | 3 | Flow of work | 2026-03-03 | 10 | 6 | yes | 8 |
 | 061 | [state-machine](bricks/061-state-machine.md) | 3 | State | 2026-03-03 | 12 | 6 | yes | 9 |
 | 062 | [store](bricks/062-store.md) | 3 | State | 2026-03-03 | 7 | 6 | yes | 8 |

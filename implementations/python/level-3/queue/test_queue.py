@@ -4,6 +4,8 @@ Test suite for queue primitive — Level 3
 
 import pytest
 import asyncio
+import threading
+import time
 from queue import queue, QueueOptions
 
 
@@ -452,3 +454,115 @@ class TestProvedRules:
         q.resume()
         await asyncio.wait_for(q.drain(), 5)
         assert got == [7, 8] and q.dead_letter() == []
+
+
+class TestAsyncFor:
+    """Reading the queue with `async for`. Without a consumer the loop is the consumer (25 Dec 2026)."""
+
+    @staticmethod
+    def reader(q):
+        got = []
+
+        async def read():
+            async for message in q:
+                got.append(message)
+
+        return got, asyncio.ensure_future(read())
+
+    @pytest.mark.asyncio
+    async def test_what_was_read_makes_room_under_a_limit(self):
+        # the third push was refused, though the first two had been read
+        q = queue(QueueOptions(max_size=2))
+        got, reading = self.reader(q)
+        for i in range(6):
+            q.push(i)
+            await asyncio.sleep(0.002)
+        assert got == [0, 1, 2, 3, 4, 5] and q.size() == 0 and q.peek() is None
+        q.close()
+        await asyncio.wait_for(reading, 2)
+
+    @pytest.mark.asyncio
+    async def test_drain_comes_back_and_each_message_is_reported_once(self):
+        q = queue()
+        consumed = []
+        q.on('consume', consumed.append)
+        got, reading = self.reader(q)
+        q.push_batch([1, 2, 3])
+        await asyncio.wait_for(q.drain(), 2)
+        assert got == [1, 2, 3] and consumed == [1, 2, 3]
+        q.close()
+        await asyncio.wait_for(reading, 2)
+
+    @pytest.mark.asyncio
+    async def test_what_was_pushed_before_the_loop_began_is_read_first(self):
+        q = queue()
+        q.push_batch(['a', 'b'])
+        q.close()
+        got, reading = self.reader(q)
+        await asyncio.wait_for(reading, 2)
+        assert got == ['a', 'b'] and q.size() == 0
+
+    @pytest.mark.asyncio
+    async def test_a_loop_begun_again_goes_on_where_the_first_stopped(self):
+        q = queue()
+        q.push_batch([1, 2, 3])
+        async for message in q:
+            assert message == 1
+            break
+        assert q.size() == 2
+        q.close()
+        assert [message async for message in q] == [2, 3]
+
+    @pytest.mark.asyncio
+    async def test_cleared_messages_are_not_read(self):
+        q = queue()
+        got, reading = self.reader(q)
+        await asyncio.sleep(0)
+        q.push_batch([1, 2])
+        q.clear()
+        q.push(3)
+        q.close()
+        await asyncio.wait_for(reading, 2)
+        assert got == [3]
+
+    @pytest.mark.asyncio
+    async def test_pause_holds_the_loop_back(self):
+        q = queue()
+        got, reading = self.reader(q)
+        await asyncio.sleep(0)
+        q.pause()
+        q.push(1)
+        await asyncio.sleep(0.01)
+        assert got == [] and q.size() == 1
+        q.resume()
+        await asyncio.sleep(0.01)
+        assert got == [1]
+        q.close()
+        await asyncio.wait_for(reading, 2)
+
+    @pytest.mark.asyncio
+    async def test_a_push_from_another_thread_wakes_the_loop(self):
+        q = queue()
+        got, reading = self.reader(q)
+        await asyncio.sleep(0.01)
+        t = threading.Thread(target=lambda: (time.sleep(0.1), q.push(1), q.close()))  # the event loop sleeps by then
+        t.start()
+        # nothing else wakes the event loop before the 5 s are over: it used to sleep until then
+        began = asyncio.get_running_loop().time()
+        await asyncio.wait_for(reading, 5)
+        t.join()
+        assert got == [1] and asyncio.get_running_loop().time() - began < 2
+
+    @pytest.mark.asyncio
+    async def test_beside_a_consumer_the_loop_gets_a_copy(self):
+        q = queue(QueueOptions(max_size=3))
+        handled = []
+        q.consume(handled.append)
+        got, reading = self.reader(q)
+        await asyncio.sleep(0)
+        for i in range(5):
+            q.push(i)
+            await asyncio.sleep(0.002)
+        q.close()
+        await asyncio.wait_for(reading, 2)
+        assert handled == got == [0, 1, 2, 3, 4]

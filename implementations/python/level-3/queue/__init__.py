@@ -60,11 +60,12 @@ class QueueOptions:
 
 class _Entry:
     """Internal queue entry tracking retries."""
-    __slots__ = ('message', 'attempts')
+    __slots__ = ('message', 'attempts', 'cleared')
 
     def __init__(self, message: Any, attempts: int = 0) -> None:
         self.message = message
         self.attempts = attempts
+        self.cleared = False  # thrown away by clear(): `async for` skips it
 
 
 def _being_cancelled(e: BaseException) -> bool:
@@ -83,6 +84,9 @@ class Queue:
     Supports async iteration:
         async for msg in queue:
             process(msg)
+
+    Without a consumer the loop is the consumer: a message it is given is consumed, and is not
+    tried again. Beside a consumer the loop gets a copy of what the consumer gets.
     """
 
     def __init__(self, options: Optional[QueueOptions] = None):
@@ -108,7 +112,7 @@ class Queue:
         self._busy: bool = False
         # Goes up on every clear(): a message taken before a clear is dropped when it comes back.
         self._epoch: int = 0
-        # Messages are kept for `async for` only once someone has started iterating. Keeping
+        # Entries are kept for `async for` only once someone has started iterating. Keeping
         # them from the start would hold every message ever pushed, for ever.
         self._iterating: bool = False
 
@@ -123,28 +127,54 @@ class Queue:
     # ── Async iteration protocol ──────────────────────────────────────────
 
     def __aiter__(self):
-        """Support `async for msg in queue:` syntax. Messages pushed from now on are kept for it."""
-        self._iterating = True
+        """Support `async for msg in queue:` syntax: what waits in the line, then what is pushed."""
+        with self._push_lock:
+            if not self._iterating:
+                self._iterating = True
+                self._feed_iterator(self._items)
         return self
 
     async def __anext__(self):
         """Yield the next message from the queue.
 
         Blocks until a message is available. Raises StopAsyncIteration
-        when the queue is closed and empty.
+        when the queue is closed and everything was read.
         """
+        self.__aiter__()
+        self._loop = asyncio.get_running_loop()  # so that a push from another thread wakes this
         while True:
-            try:
-                msg = self._iter_queue.get_nowait()
-                if msg is _STOP_SENTINEL:
-                    raise StopAsyncIteration
-                return msg
-            except asyncio.QueueEmpty:
-                if self._closed and self._iter_queue.empty():
-                    raise StopAsyncIteration
-                # Wait for signal instead of busy-polling
-                self._iter_event.clear()
-                await self._iter_event.wait()
+            # Without a consumer the loop is the one that consumes, so pause() holds it back.
+            held = self._paused and not self._consumers and not self._closed
+            if not held and not self._iter_queue.empty():
+                entry = self._iter_queue.get_nowait()
+                if entry.cleared:
+                    continue
+                self._consumed_by_iterator(entry)
+                return entry.message
+            if self._closed:
+                raise StopAsyncIteration
+            # Wait for signal instead of busy-polling
+            self._iter_event.clear()
+            await self._iter_event.wait()
+
+    def _feed_iterator(self, entries) -> None:
+        """Keep these entries for `async for`, once there is one. Called with the lock held."""
+        if self._iterating:
+            for entry in entries:
+                self._iter_queue.put_nowait(entry)
+
+    def _consumed_by_iterator(self, entry: _Entry) -> None:
+        """Take a message out of the line that `async for` was given, when nobody else consumes.
+        Until 25 Dec 2026 it stayed there: a queue with a limit was full for ever after `max_size`
+        messages, though all were read, and drain() never came back."""
+        if self._consumers:
+            return
+        with self._push_lock:
+            if entry not in self._items:
+                return  # a consumer that has left since had it
+            self._items.remove(entry)
+        self._emitter.emit('consume', entry.message)
+        self._notify_drain_if_empty()
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -153,15 +183,10 @@ class Queue:
         with self._push_lock:
             if self._max_size is not None and len(self._items) >= self._max_size:
                 raise OverflowError(f'Queue is full (max_size={self._max_size})')
-            self._items.append(_Entry(message=message))
+            entry = _Entry(message=message)
+            self._items.append(entry)
+            self._feed_iterator([entry])
         self._emitter.emit('push', message)
-        # Feed the async iterator, once there is one
-        if self._iterating:
-            try:
-                self._iter_queue.put_nowait(message)
-                self._iter_event.set()
-            except Exception:
-                pass
         self._schedule_process()
 
     def push_batch(self, messages: List[Any]) -> None:
@@ -170,15 +195,11 @@ class Queue:
         with self._push_lock:
             if self._max_size is not None and len(self._items) + len(messages) > self._max_size:
                 raise OverflowError(f'Queue is full (max_size={self._max_size})')
-            self._items.extend(_Entry(message=msg) for msg in messages)
+            entries = [_Entry(message=msg) for msg in messages]
+            self._items.extend(entries)
+            self._feed_iterator(entries)
         for msg in messages:
             self._emitter.emit('push', msg)
-            if self._iterating:
-                try:
-                    self._iter_queue.put_nowait(msg)
-                except Exception:
-                    pass
-        self._iter_event.set()
         self._schedule_process()
 
     def consume(self, handler: MessageHandler) -> Callable:
@@ -223,6 +244,8 @@ class Queue:
     def clear(self) -> None:
         """Clear all pending messages. A message that is out being handled, or waiting to be
         tried again, is dropped when it comes back."""
+        for entry in self._items:
+            entry.cleared = True
         self._items.clear()
         self._epoch += 1
         waiting = getattr(self, '_waiting', None)
@@ -231,13 +254,9 @@ class Queue:
         self._notify_drain_if_empty()
 
     def close(self) -> None:
-        """Close the queue, stopping async iteration."""
+        """Close the queue: `async for` ends once it has read what is left."""
         self._closed = True
-        try:
-            self._iter_queue.put_nowait(_STOP_SENTINEL)
-            self._iter_event.set()
-        except Exception:
-            pass
+        self._schedule_process()
 
     async def drain(self) -> None:
         """Wait until the queue is empty: nothing waiting and nothing out. A message being
@@ -266,7 +285,7 @@ class Queue:
     # ── Internal ───────────────────────────────────────────────────────────
 
     def _schedule_process(self) -> None:
-        """Schedule async processing on the event loop if available.
+        """Schedule async processing on the event loop if available, and wake `async for`.
 
         From another thread (SPEC: "Thread-safe: concurrent push/consume"), the loop the queue
         last ran on is asked to schedule it, safely. Until 29 Nov 2026 a push from another thread
@@ -277,6 +296,7 @@ class Queue:
             loop = None
         if loop is not None:
             self._loop = loop
+            self._iter_event.set()
             loop.create_task(self._process())
             return
         home = self._loop
@@ -365,10 +385,6 @@ class Queue:
             self._processing = False
             self._notify_drain_if_empty()
 
-
-# ─── Sentinel for stopping async iteration ─────────────────────────────────
-
-_STOP_SENTINEL = object()
 
 # ─── Public factory ───────────────────────────────────────────────────────────
 
