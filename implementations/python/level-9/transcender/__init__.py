@@ -17,11 +17,38 @@ This code is tested against them and compared with the Lean definitions; it is n
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 import math
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_beside: set = set()  # async listeners that run now: the event loop itself holds a task only weakly
+
+
+def _run_beside(event: str, out: Any) -> None:
+    """What an async listener gave back runs on the event loop, beside the call that emitted, and its
+    error is logged like any listener's, as in the emitter (level 2). Until 25 Dec 2026 it never ran."""
+    log = logging.getLogger(__name__)
+
+    async def run() -> None:
+        try:
+            await out
+        except Exception as exc:
+            log.warning("Error in event listener for '%s': %s", event, exc)
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        if inspect.iscoroutine(out):
+            out.close()
+        log.warning("Async listener for '%s' did not run: no event loop is running", event)
+        return
+    task = loop.create_task(run())
+    _beside.add(task)
+    task.add_done_callback(_beside.discard)
 
 
 # -- Types -------------------------------------------------------------------
@@ -260,7 +287,9 @@ class Transcender:
         # one skipped.
         for fn in list(self._handlers.get(event, [])):
             try:
-                fn(data)
+                out = fn(data)
+                if inspect.isawaitable(out):
+                    _run_beside(event, out)
             except Exception as exc:
                 logging.getLogger(__name__).warning("Error in event listener for '%s': %s", event, exc)
 

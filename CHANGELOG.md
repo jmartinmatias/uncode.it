@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-302 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 155 faults fixed, 71 behaviours chosen where the spec was silent,
-41 parts added, 31 spec statements corrected, 4 found and not fixed.
+304 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 155 faults fixed, 72 behaviours chosen where the spec was silent,
+41 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
 
@@ -145,8 +145,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python): Past the limit a plain function ran on and could not know, where a coroutine was cancelled. [788]
 - found, not fixed (Python): A coroutine that blocks its event loop is not limited: 1.0 s under a limit of 50 ms. [789]
 - fixed (Go): `TimeoutWithContext`: when the machine stalls at the wrong moment, work that watches its context can hand back "context deadline exceeded" in place of TimeoutError. [790]
-- chosen (Python): A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. [833]
-- added (Python, TypeScript, Rust): At the limit nothing told a plain function to stop. [834]
+- chosen (Python): A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. [835]
+- added (Python, TypeScript, Rust): At the limit nothing told a plain function to stop. [836]
 
 ### Level 1 to 8
 
@@ -173,6 +173,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): `emit` with no data gave an `on_any` listener the private marker for "no data"; `emit_async` gave None. [772]
 - found, not fixed (Python): `TypedEmitter.emit` with no data calls the listener with None. **Not fixed:** listeners of one argument that get None today would then fail. [773]
 - found, not fixed (Go): `Off` with a handler takes out other listeners made by the same code: a method of another object, or all closures of a loop. **Not fixed:** Go cannot compare functions. [774]
+- spec corrected (documents): The SPEC still said that in TypeScript the error of an async listener is not caught, a few lines below the rule that says where it goes. [834]
 
 **fetcher**
 - fixed (TypeScript): With `attemptTimeout`, a `TimeoutError` of the request itself was called "Attempt timed out". [797]
@@ -255,6 +256,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **queue**
 - chosen (Python): Reading the queue with `async for` gave a copy and left the message in the line. [831]
 - fixed (Python): A push or a close from another thread did not wake a loop that waited in `async for`: it slept until something else woke the event loop. [832]
+
+### Level 3, 7, 8, 9, 10
+
+**store, registry, federation, genesis, discoverer, governor, observer, philosopher, synthesizer, transcender, mirror, empathy, narrative**
+- chosen (Python): An async listener never ran, and nothing said so: these 13 bricks call their listeners themselves and dropped what an async one gave back. [833]
 
 ### Level 3, 4, 5
 

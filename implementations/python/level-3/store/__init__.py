@@ -16,6 +16,7 @@ Composes from:
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 import sys
@@ -162,7 +163,9 @@ class DerivedStream:
             self._last_value = new_value
             for fn in list(self._subscribers):
                 try:
-                    fn(new_value)
+                    out = fn(new_value)
+                    if inspect.isawaitable(out):
+                        _emitter_mod._run_beside('change', out)  # an async subscriber runs too, beside the change
                 except Exception as exc:  # as in _notify
                     logging.getLogger(__name__).warning("Error in store subscriber: %s", exc)
 
@@ -218,7 +221,9 @@ class Store:
         # was made, and the subscribers after it were not told.
         for fn in list(self._subscribers):
             try:
-                fn(self._state)
+                out = fn(self._state)
+                if inspect.isawaitable(out):
+                    _emitter_mod._run_beside('change', out)  # an async subscriber runs too, beside the change
             except Exception as exc:
                 logging.getLogger(__name__).warning("Error in store subscriber: %s", exc)
 
