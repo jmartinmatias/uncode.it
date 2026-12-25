@@ -17,8 +17,8 @@ there) is "not verified", exit code 2 (25 Dec 2026; before, an empty stamp and a
 were passed over, and the log was "verified").
 
 The TypeScript checker needs `npm ci` in this checkout first, and the Go one needs Go. A checker that
-did not run is named, with the reason. The exit code is 0 for "verified", 1 for "refused" and 2 when
-the command itself cannot be read or too few checkers ran.
+did not run is named, with the reason. The exit code is 0 for "verified"; 1 for "refused", and
+when fewer than two checkers ran or one of them gave no verdict; 2 when the command cannot be read.
 
 Check a copy of a log that is still being written. The checkers read it one after the other: when a
 record is added in between they disagree, and a good log is refused. And whoever writes the log could
