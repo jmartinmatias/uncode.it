@@ -674,11 +674,10 @@ def main():
             print("[6]", repr(said), ran)
 
             s, where, ran, b = fresh(); call(b, "a"); kids = []
-            def forks(head):
+            def forks():
                 kids.append(os.fork())
                 if not kids[0]: time.sleep(30); os._exit(0)
-                return {{"head": head, "when": ""}}
-            broker.add_line(s.STARTED, forks) if broker.add_line.__defaults__ == (False,) else broker.add_line(s.STARTED, lambda: forks(""))
+            with broker.locked(s.STARTED): forks()
             signal.alarm(20); at = time.monotonic(); said = call(b, "b"); signal.alarm(0); os.kill(kids[0], 9)
             print("[7]", said, time.monotonic() - at < 5)
 
@@ -777,13 +776,61 @@ def main():
                     return self.fh.truncate()
                 def __getattr__(self, name): return getattr(self.fh, name)
             @contextlib.contextmanager
-            def stuck(*a):
-                with lock(*a) as fh: yield Stuck(fh)
+            def stuck(*a, **k):
+                with lock(*a, **k) as fh: yield Stuck(fh)
             def no_sync(fd):
                 if sys._getframe(1).f_code.co_name == "add_line": raise OSError(5, "Input/output error")
                 sync(fd)
             os.fsync, broker.locked = no_sync, stuck; said = call(b, "K"); os.fsync, broker.locked = sync, lock
-            print("[26]", "it did not run the tool" in said, ran, b.boxes["agent:payer"].story("K")["status"])""")
+            print("[26]", "it did not run the tool" in said, ran, b.boxes["agent:payer"].story("K")["status"])
+
+            def meanwhile(does, wait=1):  # another process, for as long as it is not held up
+                t = threading.Thread(target=does); t.start(); t.join(wait); return t
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); call(b, "K"); os.unlink(s.STARTED); got = []  # a log that has no record yet
+            def starts():
+                got.append(broker.problems(s))
+                try: got.append(broker.Broker(s))
+                except broker.Refused as err: got.append("refused")
+            def slow_and_bad(fd):
+                if sys._getframe(1).f_code.co_name != "add_line": return sync(fd)
+                os.fsync = sync; got.append(meanwhile(starts)); raise OSError(5, "Input/output error")
+            os.fsync = slow_and_bad
+            try: said = broker.accept_log(s)
+            except OSError: said = "failed"
+            os.fsync = sync; next(t for t in got if isinstance(t, threading.Thread)).join(20)
+            if got[-1] != "refused": back(where, "older"); call(got[-1], "K")
+            print("[27]", said, "refused" in got, bool(broker.problems(s)), ran)
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); now, got = broker.keeper.now, []
+            def late(*of):
+                if sys._getframe(1).f_code.co_name == "accept_log": got.append(meanwhile(lambda: call(b, "K")))
+                return now(*of)
+            broker.keeper.now = late; broker.accept_log(s); broker.keeper.now = now; got[0].join(20); back(where, "older")
+            print("[28]", ran, "key 'K'" in " ".join(broker.problems(s)))
+
+            s, where, ran, b = fresh(); os.unlink(s.STARTED); keep(where, "empty"); reads, got = broker.read_started, []
+            def other(): a = broker.Broker(s); call(a, "K"); back(where, "empty")
+            def first(path):
+                rows = reads(path)
+                if sys._getframe(1).f_code.co_name == "__init__" and not got: got.append(None); got[0] = meanwhile(other)
+                return rows
+            broker.read_started = first; broker.Broker(s); broker.read_started = reads; got[0].join(20)
+            print("[29]", ran, "key 'K'" in " ".join(broker.problems(s)))
+
+            s, where, ran, b = fresh(); s.TOOLS["rate"]["attempts"] = 3; b = broker.Broker(s); bad = [1]
+            @contextlib.contextmanager
+            def no_handle(path, new=False):
+                with lock(path, new) as fh:
+                    if bad: bad.pop(); broker.add_line(fh, dict(head=broker.last_line(fh)[0], when="", who="agent:payer", key="K", tool="rate")); raise OSError(24, "Too many open files")
+                    yield fh
+            broker.locked = no_handle; said = call(b, "K"); broker.locked = lock  # the other ask with this key ran, and then a copy was put back
+            print("[30]", "this call began before" in said, ran)
+
+            s, where, ran, b = fresh(); broker.MAX_WAIT, most = 0.2, broker.MAX_WAIT
+            with broker.locked(s.STARTED):
+                try: broker.Broker(s)
+                except broker.Refused as err: print("[31]", "another broker has held" in str(err))
+            broker.MAX_WAIT = most""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
@@ -806,7 +853,12 @@ def main():
                               (23, "a second broker that starts while a line is saved and cut off again misses no line after it: one run", "['failed', 'done'] ['a', 'K', 'c']"),
                               (24, "the last start is in a file that was moved away: accept-log is named, and is the way out", "True [] [] done ['a', 'z']"),
                               (25, "files of the log beside a lost one are not called files that are not of it", "True True"),
-                              (26, "a line that can be neither saved nor cut off: the tool does not run, and that is what is said", "True [] started")):
+                              (26, "a line that can be neither saved nor cut off: the tool does not run, and that is what is said", "True [] started"),
+                              (27, "a broker that starts while accept-log fails does not go by the line that is cut off again", "failed True True ['a', 'K']"),
+                              (28, "a call that begins while accept-log works is missed when a copy from before it comes back", "['a', 'K'] True"),
+                              (29, "and so is one that begins while another broker starts for the first time", "['K'] True"),
+                              (30, "a call that another ask ran is not said to have not run", "True []"),
+                              (31, "a start that waits too long for the record says for what", "True")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")

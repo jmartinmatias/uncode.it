@@ -64,6 +64,10 @@ class Refused(Exception):
     """The caller is told why."""
 
 
+class LineStays(OSError):
+    """A line could neither be saved nor be cut off again. It counts, though its tool did not begin."""
+
+
 class DoesNotRun(BaseException):
     """The start of a call is in the log, and its tool may not begin: the call began before, or a
     copy of the log was put back meanwhile. No Exception, so that the keeper does not write it down
@@ -208,9 +212,10 @@ def last_line(fh):
 
 @contextlib.contextmanager
 def locked(path, new=False):
-    """The record, open for one thread at a time. Whoever keeps what it read holds this lock while it
-    reads: a line whose save fails is cut off again before the lock is given back. It is given back by
-    name: a tool that forks hands its child this open file, and the lock would last as long as the child."""
+    """The record, open for one writer at a time. Every decision that outlasts the moment is made
+    in here: read, decide and write, and then give the lock back. A line whose save fails is cut off
+    again before that, so what was read outside may be gone. The lock is given back by name: a tool
+    that forks hands its child this open file, and the lock would last as long as the child."""
     with open(os.open(path, os.O_RDWR | (os.O_CREAT if new else 0), 0o600), "r+b", buffering=0) as fh:
         until = time.monotonic() + MAX_WAIT
         while True:
@@ -219,30 +224,31 @@ def locked(path, new=False):
                 break
             except BlockingIOError:
                 if time.monotonic() > until:
-                    raise
+                    raise Refused(f"another broker has held the broker's own record {path} for {MAX_WAIT:.0f} seconds: try again") from None
                 time.sleep(0.01)
         try:
+            if new:
+                keeper._sync_dir(os.path.dirname(os.path.realpath(path)))
             yield fh
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def add_line(path, row, new=False):
-    """One line more, on disk before this returns. row gets the last head, and the lock makes it the newest."""
-    with locked(path, new) as fh:
-        head, end = last_line(fh)
-        line = json.dumps(row(head)).encode() + b"\n"
-        fh.seek(end)
-        fh.truncate()
+def add_line(fh, row):
+    """One line more in the record, which the caller holds locked: on disk before this returns, or not there."""
+    line, end = json.dumps(row).encode() + b"\n", last_line(fh)[1]
+    fh.seek(end)
+    fh.truncate()
+    try:
+        if fh.write(line) != len(line):
+            raise OSError(errno.ENOSPC, "the line was not written whole")
+        os.fsync(fh.fileno())
+    except OSError as err:
         try:
-            if fh.write(line) != len(line):
-                raise OSError(errno.ENOSPC, "the line was not written whole")
-            os.fsync(fh.fileno())
-        except OSError:
             fh.truncate(end)  # the tool will not run, so its key may not stay
-            raise
-        if new:
-            keeper._sync_dir(os.path.dirname(os.path.realpath(path)))
+        except OSError:
+            raise LineStays(err.errno, err.strerror) from None
+        raise
 
 
 def file_before(path, log):
@@ -375,9 +381,10 @@ def accept_log(s):
     down too, so that they can be missed later: one line, written last, so that nothing is accepted
     when anything fails before."""
     keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
-    noted, began = noted_calls(read_started(started_file(s))), calls_in(s.LOG)[0]
-    row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in began.items() if of not in noted]}
-    add_line(started_file(s), lambda head: row, new=True)
+    with locked(started_file(s), new=True) as fh:
+        noted, began = noted_calls(read_started(started_file(s))), calls_in(s.LOG)[0]
+        row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in began.items() if of not in noted]}
+        add_line(fh, row)
     return row["head"], [c for of, c in noted.items() if of not in began]
 
 
@@ -481,10 +488,13 @@ class Broker:
         self.now_open, self.recent = collections.Counter(), collections.defaultdict(collections.deque)
         keeper.clear_dead_lock(s.LOG)  # left by a broker that was stopped while it wrote; what it had not finished is not in the log
         keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
-        if not read_started(started_file(s)):  # nothing was started yet: problems has seen to that
-            add_line(started_file(s), lambda head: {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(())}, new=True)
         self.begun, self.read_to = set(), 0  # the marks of every call in the record, and how far it was read
-        with locked(started_file(s)):
+        with locked(started_file(s), new=True) as fh:
+            why = older(s)  # problems asked too, without the lock
+            if why:
+                raise Refused(why)
+            if not read_started(started_file(s)):  # nothing was started yet
+                add_line(fh, {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(())})
             self.learn()
         self.here = threading.local()  # the call this thread carries out, until its line is in the broker's own record
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
@@ -532,21 +542,23 @@ class Broker:
         if self.here.call is None:
             return  # one more try within the same start
         who, key, tool = self.here.call
-        tried, self.here.unwritten = self.here.unwritten, True
-
-        def row(head):
+        self.here.unwritten = True
+        with locked(started_file(self.s)) as fh:
             self.learn()
             if mark(who, key) in self.begun and not self.repeatable(tool):
-                if tried:  # the line of the try before could not be cut off again
-                    raise DoesNotRun("the broker tried to write down that it starts this and failed, so it did not run the tool: a person has to look, and can resolve the call as failed")
-                raise DoesNotRun("this call began before, as the broker's own record shows, so its tool does not run again: a person has to look at what came of it")
-            log = self.newest(head)
+                raise DoesNotRun("the broker tried to write down that it starts this and failed, so it did not run the tool: a person has to look, and can resolve the call as failed"
+                                 if self.here.stays else
+                                 "this call began before, as the broker's own record shows, so its tool does not run again: a person has to look at what came of it")
+            log = self.newest(last_line(fh)[0])
             if not any(q["status"] == "started" and q["who"] == who and isinstance(q["data"], dict) and q["data"].get("key") == key
                        for q in keeper._gate(lambda: gate.requests(self.s.RULES, log))):
                 raise DoesNotRun("the log was put back while this call began, so its tool did not run: ask again with the same key")
             keeper._sync_dir(os.path.dirname(keeper._real(self.s.LOG)))  # that head may be of another call, whose save is not on disk yet
-            return {"head": chain.head(log), "when": keeper.now(()), "who": who, "key": key, "tool": tool}
-        add_line(started_file(self.s), row)
+            try:
+                add_line(fh, {"head": chain.head(log), "when": keeper.now(()), "who": who, "key": key, "tool": tool})
+            except LineStays:
+                self.here.stays = True  # so one more try finds this line, and not that of a call that ran
+                raise
         self.here.call, self.here.unwritten = None, False
 
     def guarded(self, fn):
@@ -581,7 +593,7 @@ class Broker:
             raise Refused(f"{MAX_OPEN} of your requests wait for a person already")
         if mark(who, m["key"]) in self.begun and not self.repeatable(m.get("tool")) and self.standing(who, m["key"]) in (None, "waiting", "allowed"):
             raise Refused("this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look")
-        self.here.call, self.here.unwritten = (who, m["key"], m.get("tool")), False
+        self.here.call, self.here.unwritten, self.here.stays = (who, m["key"], m.get("tool")), False, False
         try:
             return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
         except DoesNotRun as err:
