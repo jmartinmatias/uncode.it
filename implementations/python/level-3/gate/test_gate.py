@@ -431,8 +431,8 @@ def test_every_call_checks_and_replays_the_log_once(monkeypatch):
     asked = g.request(checking, (), BOT, "w", "x", T)
     rid, seen = chain.head(asked), []
     check, replay = record.check, g._replay
-    monkeypatch.setattr(record, "check", lambda log: seen.append("check") or check(log))
-    monkeypatch.setattr(g, "_replay", lambda rules, log: seen.append("replay") or replay(rules, log))
+    monkeypatch.setattr(record, "check", lambda *a: seen.append("check") or check(*a))
+    monkeypatch.setattr(g, "_replay", lambda *a: seen.append("replay") or replay(*a))
     started = g.start(RULES, A4, BIG, T)
     for call in (lambda: g.audit(RULES, A4),
                  lambda: g.request(RULES, A4, BOT, "w", "refunds-over-50", T),
@@ -445,3 +445,15 @@ def test_every_call_checks_and_replays_the_log_once(monkeypatch):
         seen.clear()
         call()
         assert seen == ["check", "replay"]
+
+
+def test_a_carry_record_the_caller_worked_out_is_taken_as_it_is_and_the_rest_is_checked():
+    # 25 Dec 2026: the keeper works out the carry record a file must start with, compares, and hands on its own
+    log = record.add((), record.make("keeper", "carry", "carry", T, {"kind": "carry", **g.carry_state(RULES, A3)}))
+    log = g.request(RULES, g.approve(RULES, log, "person:ana", BIG, T), BOT, "w", "refunds-under-50", T)
+    assert len(log) == 3 and [row["status"] for row in g.requests(RULES, log)] == ["allowed", "allowed"]
+    assert g.requests(RULES, log, 1) == g.requests(RULES, log)
+    changed = log[:2] + ({**log[2], "entry": log[1]["entry"]},)
+    not_allowed = chain.append(log, record.make(BOT, "start", "refunds-under-50", T, {"kind": "start", "ref": "0" * 64}))
+    for wrong in (changed, not_allowed):
+        assert why(lambda: g.requests(RULES, wrong, 1)) == why(lambda: g.requests(RULES, wrong))

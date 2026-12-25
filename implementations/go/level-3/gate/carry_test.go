@@ -180,3 +180,29 @@ func TestACarryRecordIsRefusedAnywhereButFirstAndWhenItIsNotWellFormed(t *testin
 		}
 	}
 }
+
+// 25 Dec 2026: the keeper works out the carry record a file must start with, compares, and hands on its own.
+func TestACarryRecordTheCallerWorkedOutIsTakenAsItIsAndTheRestIsChecked(t *testing.T) {
+	_, fresh, ids := carriedLogs(t)
+	m, at := must(t), "2026-12-07T11:00:00Z"
+	log := m(Request(rules, m(Approve(rules, fresh, "person:ana", ids["waiting"], at)), bot, "w", "refunds-under-50", at, nil))
+	all, err := Requests(rules, log)
+	if err != nil || len(log) != 3 || len(all) != 4 {
+		t.Fatal(len(log), len(all), err)
+	}
+	if rows, err := Requests(rules, log, 1); err != nil || !reflect.DeepEqual(rows, all) {
+		t.Fatal(rows, err)
+	}
+	r, err := record.Make(bot, "start", "refunds-under-50", at, map[string]any{"kind": "start", "ref": strings.Repeat("0", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := append([]chain.Link{}, log...)
+	changed[2].Entry = log[1].Entry
+	for _, wrong := range [][]chain.Link{changed, m(chain.Append(log, r.Value()))} {
+		_, full := Requests(rules, wrong)
+		if _, err := Requests(rules, wrong, 1); full == nil || err == nil || err.Error() != full.Error() {
+			t.Fatal(err, full)
+		}
+	}
+}

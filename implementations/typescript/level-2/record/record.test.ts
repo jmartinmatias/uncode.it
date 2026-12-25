@@ -2,7 +2,7 @@
  * record — Holdout Scenario Tests
  */
 import { make, add, check, by, receipt, isWhen, isRecord, MAX_DETAIL_DEPTH } from './index';
-import { append, head, GENESIS, Chain } from '../../level-1/chain/index';
+import { append, build, entries, head, GENESIS, Chain } from '../../level-1/chain/index';
 import { hash } from '../../level-0/hash/index';
 
 let passed = 0;
@@ -140,6 +140,16 @@ test('detail that holds itself is refused', () => {
   loop.push(loop);
   return refused(() => make('a', 'x', 'r', T5, loop), 'nested deeper than 198') &&
     !isRecord({ who: 'a', what: 'x', rule: 'r', when: T5, detail: loop });
+});
+
+// 25 Dec 2026
+test('records the caller has checked are not checked again', () => {
+  const say = (log: Chain, known?: number) => JSON.stringify(check(log, known));
+  const early = append(DEMO, { ...(entries(DEMO)[0] as object) });
+  return [0, 1, 2, 3].every((known) => say(DEMO, known) === say(DEMO) && [0, 1, 2].every((at) => {
+    const worse = build(entries(DEMO).map((e, i) => (i === at ? { ...(e as object), more: 1 } : e))), found = check(worse, known);
+    return at >= known ? !found.ok && found.at === at && found.reason === 'not a record' : found.ok;
+  })) && say(early, 3) === say(early) && check(early).reason === 'time goes backwards'; // the time goes on from them
 });
 
 console.log(`\n${passed}/${passed + failed} tests passed`);

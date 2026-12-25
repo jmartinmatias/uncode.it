@@ -26,7 +26,7 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 54 rows
+- [keeper](bricks/095-keeper.md) (L4): 55 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
 - [narrative](bricks/088-narrative.md) (L10): 22 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 21 rows

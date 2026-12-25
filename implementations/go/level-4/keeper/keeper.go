@@ -468,9 +468,11 @@ func halfPair(data []byte) bool {
 		return err == nil && n&0xFC00 == low
 	}
 	for i := 0; i < len(data); i++ {
-		if data[i] != '\\' {
-			continue
+		next := bytes.IndexByte(data[i:], '\\')
+		if next < 0 {
+			return false
 		}
+		i += next
 		if half(i, 0xDC00) || half(i, 0xD800) && !half(i+6, 0xDC00) {
 			return true
 		}
@@ -491,12 +493,15 @@ func readFile(path string) ([]chain.Link, *int, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("keeper: cannot read a log from %s", path)
 	}
-	return linksOf(path, data)
+	log, _, limit, err := linksOf(path, data, nil)
+	return log, limit, err
 }
 
-// linksOf is readFile, of the bytes that were read from path.
-func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
-	fail := func(err error) ([]chain.Link, *int, error) { return nil, nil, err }
+// linksOf is readFile, of the bytes that were read from path. given is the carry record the file before
+// this one gives, worked out by the caller, or nil. A file that starts with that very record has it as
+// its first link, and it is not looked through again: isGiven says so.
+func linksOf(path string, data []byte, given *chain.Link) (log []chain.Link, isGiven bool, limit *int, err error) {
+	fail := func(err error) ([]chain.Link, bool, *int, error) { return nil, false, nil, err }
 	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
 	// (24 Dec 2026) Bytes that are not text are not JSON text. Go's reader puts U+FFFD in their place, as
 	// it does for half of a pair of \u escapes, so a file the other keepers refuse was read as a whole
@@ -518,9 +523,7 @@ func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
 		s, isText := tok.(string)
 		return s, err == nil && isText
 	}
-	var log []chain.Link
 	var head *string
-	var limit *int
 	var first json.RawMessage // the first record as it is written, for the numbers of a carry record
 	hasLog, hasRolled := false, false
 	if !opens('{') {
@@ -537,7 +540,7 @@ func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
 			if !opens('[') {
 				return fail(bad)
 			}
-			log = []chain.Link{}
+			log, isGiven = []chain.Link{}, false
 			for dec.More() {
 				var l chain.Link
 				if !opens('{') {
@@ -568,7 +571,15 @@ func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
 					if dec.Decode(into) != nil {
 						return fail(bad)
 					}
-					if asWritten && (halfPair(skipped) || json.Unmarshal(skipped, &l.Entry) != nil) {
+					if asWritten && halfPair(skipped) {
+						return fail(bad)
+					}
+					if asWritten && len(log) == 0 {
+						isGiven = given != nil && saysCarry(skipped, given.Entry)
+					}
+					if asWritten && len(log) == 0 && isGiven {
+						l.Entry = given.Entry
+					} else if asWritten && json.Unmarshal(skipped, &l.Entry) != nil {
 						return fail(bad)
 					}
 					if asWritten && len(log) == 0 {
@@ -578,7 +589,12 @@ func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
 				if !opens('}') {
 					return fail(bad)
 				}
-				if reason := unkept(l.Entry, linkDepth-1); reason != "" {
+				if len(log) == 0 {
+					isGiven = isGiven && l.Prev == given.Prev && l.Seal == given.Seal
+				}
+				if len(log) == 0 && isGiven {
+					// looked through by saysCarry
+				} else if reason := unkept(l.Entry, linkDepth-1); reason != "" {
 					return fail(fmt.Errorf("keeper: %s: record %d: %s", path, len(log), reason))
 				}
 				log = append(log, l)
@@ -626,10 +642,10 @@ func linksOf(path string, data []byte) ([]chain.Link, *int, error) {
 		// the form of that morning was never in a release: it is refused, by name.
 		return fail(fmt.Errorf("keeper: %s %s", path, FirstForm))
 	}
-	if hasRolled != (before != nil) || (before != nil && !carryOK(before, first)) {
+	if hasRolled != (before != nil) || (before != nil && !isGiven && !carryOK(before, first)) {
 		return fail(fmt.Errorf("keeper: %s does not hold a log", path))
 	}
-	return log, limit, nil
+	return log, isGiven, limit, nil
 }
 
 // Save writes a whole log to path, as one file, with its head. The file names a limit only when
@@ -1244,13 +1260,14 @@ func Audit(path string, rules gate.Rules) Verdict {
 // allCheckOut.
 var checkedFiles = struct {
 	sync.Mutex
-	own map[fileKey]string
-}{own: map[fileKey]string{}}
+	seals map[fileKey]fileSeals
+}{seals: map[fileKey]fileSeals{}}
 
-type fileKey struct {
-	rules, data [sha256.Size]byte
-	next        string
-}
+type fileKey struct{ rules, data [sha256.Size]byte }
+
+// fileSeals are the seal of the carry record a file starts with ("" for the first file) and the seal of
+// the one it gives.
+type fileSeals struct{ starts, gives string }
 
 // copyRules gives rules that share nothing with the ones it is handed.
 func copyRules(rules gate.Rules) gate.Rules {
@@ -1267,15 +1284,22 @@ func copyRules(rules gate.Rules) gate.Rules {
 // carry record the newest starts with; "" for every other log: audited then says what is wrong, if
 // anything is.
 //
-// From the newest file back, with one file in hand at a time. A file checks out when the gate accepts
-// it from its own carry record and the carry record it gives is the one after it, by its seal: that
-// covers its number, its last stamp and all it hands on. Whether it does depends on three things: the
-// rules, the seal of the carry record after the file, and the bytes of the file. checkedFiles holds
-// the three for each file that did, with the seal of its own carry record ("" for the first file). So
-// a file is read every time, and checked again only when one of the three is another. anew: every
-// file is checked again, for Audit, which believes nothing. The files are judged by a copy of the
-// rules, the one the key is made of: another goroutine may change the caller's meanwhile. (25 Dec 2026: every action checked every
-// file again, 17 seconds on a log of 20 000 calls.)
+// From the oldest file on, with one file in hand at a time. A file checks out when the gate accepts it
+// from its own carry record; the log does when each file starts with the carry record the file before it
+// gives, by its seal: that covers its number, its last stamp and all it hands on.
+//
+// A carry record names every request before it, so on a long log they are most of what the files hold.
+// Each is worked out here, from the file before, and sealed once. The file that follows must start with
+// that very record: it is compared with it (linksOf), and what is read after that is the one worked out,
+// not the one in the file. (25 Dec 2026, evening: each was sealed twice and looked through six times
+// more; the first action on a log of 20 000 calls took 15 seconds.)
+//
+// What a file gives depends on the rules and on its bytes alone. checkedFiles holds, by those two, the
+// seals of the carry record each file that checked out starts with and of the one it gives. So a file is
+// read every time, and checked again only when one of the two is another. anew: every file is checked
+// again, for Audit, which believes nothing. The files are judged by a copy of the rules, the one the key
+// is made of: another goroutine may change the caller's meanwhile. (25 Dec 2026: every action checked
+// every file again, 17 seconds on a log of 20 000 calls.)
 func allCheckOut(path string, rules gate.Rules, anew bool) string {
 	if _, err := os.Lstat(path + ".1"); err != nil {
 		return ""
@@ -1285,37 +1309,52 @@ func allCheckOut(path string, rules gate.Rules, anew bool) string {
 	if err != nil || !gate.Audit(rules, log).Ok || gate.Carried(log) == nil {
 		return ""
 	}
-	first, law := carrySeal(log), sha256.Sum256([]byte(fmt.Sprintf("%#v", rules)))
-	number := whole(gate.Carried(log)["file"])
-	for seal := first; seal != ""; number-- {
+	law := sha256.Sum256([]byte(fmt.Sprintf("%#v", rules)))
+	seal := ""            // of the carry record the file before gives
+	var given *chain.Link // and that record, when it was just worked out
+	for number := 1; number <= whole(gate.Carried(log)["file"]); number++ {
 		file := fmt.Sprintf("%s.%d", path, number)
 		data, err := os.ReadFile(file)
 		if err != nil {
 			return ""
 		}
-		key := fileKey{law, sha256.Sum256(data), seal}
+		key := fileKey{law, sha256.Sum256(data)}
 		checkedFiles.Lock()
-		own, known := checkedFiles.own[key]
+		seals, known := checkedFiles.seals[key]
 		checkedFiles.Unlock()
 		if anew || !known {
-			log, _, err := linksOf(file, data)
+			part, isGiven, _, err := linksOf(file, data, given)
 			if err != nil {
 				return ""
 			}
-			if next, err := carry(rules, log); err != nil || next[0].Seal != seal {
+			entry, err := handedOn(rules, part, isGiven)
+			if err != nil {
 				return ""
 			}
-			own = carrySeal(log)
-			checkedFiles.Lock()
-			if len(checkedFiles.own) >= 1<<16 {
-				checkedFiles.own = map[fileKey]string{}
+			next, err := chain.Append(chain.Empty(), entry)
+			if err != nil {
+				return ""
 			}
-			checkedFiles.own[key] = own
+			given = &next[0]
+			seals = fileSeals{carrySeal(part), given.Seal}
+			checkedFiles.Lock()
+			if len(checkedFiles.seals) >= 1<<16 {
+				checkedFiles.seals = map[fileKey]fileSeals{}
+			}
+			checkedFiles.seals[key] = seals
 			checkedFiles.Unlock()
+		} else {
+			given = nil
 		}
-		seal = own
+		if seals.starts != seal {
+			return ""
+		}
+		seal = seals.gives
 	}
-	return first
+	if carrySeal(log) != seal {
+		return ""
+	}
+	return seal
 }
 
 // audited gives what Audit says, and the newest file it read (nil when the files could not be read).

@@ -62,5 +62,12 @@ test('order matters and heads differ', () =>
   new Set([['a', 'b'], ['b', 'a'], ['a'], ['a', 'b', 'b'], []].map((x) => head(build(x)))).size === 5);
 test('a function cannot be logged', () => { try { append(empty(), (x: number) => x); return false; } catch { return true; } });
 
+// 25 Dec 2026: the keeper works out the first record of a file itself, and it can be megabytes
+test('links the caller has checked are not hashed again', () => {
+  const c = build(['a', 'b', 'c', 'd']);
+  return [0, 1, 2, 3, 4].every((known) => firstBroken(c, known) === -1 && c.every((_, at) => firstBroken(tamper(c, at, 'x'), known) === (at >= known ? at : -1)))
+    && firstBroken([c[0], c[1], c[3]], 2) === 2; // the link after them must still follow them
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -34,11 +34,12 @@ export const build = (items: readonly unknown[]): Chain => items.reduce<Chain>(a
 
 export const entries = (chain: Chain): unknown[] => chain.map((link) => link.entry);
 
-/** The position of the first link that does not check out, or -1 when every link does. */
-export function firstBroken(chain: unknown): number {
+/** The position of the first link that does not check out, or -1 when every link does.
+ *  known: how many links at the start the caller has checked already; they are not hashed again. */
+export function firstBroken(chain: unknown, known = 0): number {
   if (!Array.isArray(chain)) return 0;
-  let prev = GENESIS;
-  for (let i = 0; i < chain.length; i++) {
+  let prev = known > 0 ? (chain[known - 1] as Link).seal : GENESIS;
+  for (let i = known; i < chain.length; i++) {
     const link = chain[i] as Link | null;
     let ok = false;
     try {

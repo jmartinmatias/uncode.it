@@ -186,6 +186,125 @@ func firstForm(d map[string]any) bool {
 	return !keys && !machines
 }
 
+// saysCarry says whether a record as it is written in a file is this carry record, and one the file may
+// hold: the numbers of the keeper's own fields must be whole numbers as written (carryOK).
+func saysCarry(text []byte, given any) bool {
+	rest, same := says(text, given, 0)
+	entry, _ := given.(map[string]any)
+	detail, _ := entry["detail"].(map[string]any)
+	return same && len(bytes.TrimLeft(rest, space)) == 0 &&
+		unkept(map[string]any{"detail": map[string]any{"open": detail["open"]}}, linkDepth-1) == ""
+}
+
+const (
+	space = " \t\r\n"
+	asked = -1 // where says stands inside `open`, which holds what callers asked: any number may stand there
+)
+
+// says reads one value of JSON, known to be well formed, and gives what follows it and whether it is v. Its
+// text is walked along v, so nothing is built of it. at is how many lists and objects of the carry
+// record it lies in, or asked.
+func says(text []byte, v any, at int) (rest []byte, same bool) {
+	text = bytes.TrimLeft(text, space)
+	// sign takes one sign, or a word, off what is left
+	sign := func(w string) bool {
+		text = bytes.TrimLeft(text, space)
+		if !bytes.HasPrefix(text, []byte(w)) {
+			return false
+		}
+		text = text[len(w):]
+		return true
+	}
+	inside := func(name string) int {
+		if at == asked || at == 1 && name == "open" {
+			return asked
+		}
+		return at + 1
+	}
+	switch x := v.(type) {
+	case nil:
+		same = sign("null")
+		return text, same
+	case bool:
+		same = sign(strconv.FormatBool(x))
+		return text, same
+	case float64:
+		n := 0
+		for n < len(text) && strings.IndexByte("0123456789-+.eE", text[n]) >= 0 {
+			n++
+		}
+		if whole, err := strconv.ParseInt(string(text[:n]), 10, 64); err == nil {
+			return text[n:], float64(whole) == x
+		}
+		f, err := strconv.ParseFloat(string(text[:n]), 64)
+		return text[n:], err == nil && at == asked && f == x
+	case string:
+		s, rest := jsonText(text)
+		return rest, rest != nil && string(s) == x
+	case []any:
+		if !sign("[") {
+			return nil, false
+		}
+		for i, item := range x {
+			if i > 0 && !sign(",") {
+				return nil, false
+			}
+			if text, same = says(text, item, inside("")); !same {
+				return nil, false
+			}
+		}
+		same = sign("]")
+		return text, same
+	case map[string]any:
+		if !sign("{") {
+			return nil, false
+		}
+		seen := make(map[string]bool, len(x))
+		for i := range len(x) {
+			if i > 0 && !sign(",") {
+				return nil, false
+			}
+			name, rest := jsonText(bytes.TrimLeft(text, space))
+			item, has := x[string(name)]
+			if text = rest; rest == nil || !has || seen[string(name)] || !sign(":") {
+				return nil, false
+			}
+			seen[string(name)] = true
+			if text, same = says(text, item, inside(string(name))); !same {
+				return nil, false
+			}
+		}
+		same = sign("}")
+		return text, same
+	}
+	return nil, false
+}
+
+// jsonText reads the JSON text that stands first in text: what it says, and what follows it. rest is nil
+// when no text stands there.
+func jsonText(text []byte) (s, rest []byte) {
+	if len(text) == 0 || text[0] != '"' {
+		return nil, nil
+	}
+	end, escaped := 1, false
+	for ; end < len(text) && text[end] != '"'; end++ {
+		if text[end] == '\\' {
+			end, escaped = end+1, true
+		}
+	}
+	if end >= len(text) {
+		return nil, nil
+	}
+	if !escaped {
+		return text[1:end], text[end+1:]
+	}
+	var read string
+	if json.Unmarshal(text[:end+1], &read) != nil {
+		return nil, nil
+	}
+	return []byte(read), text[end+1:]
+}
+
 // slipMade is the id of the slip that Ingest made this request of, or "" when it made it of none:
 // the data is exactly {slip, asked_at, payload} and, put back together as a slip, has that very id.
 func slipMade(who, what, rule, data any) string {
@@ -202,8 +321,21 @@ func slipMade(who, what, rule, data any) string {
 	return id
 }
 
-// carry is the file that goes on from old, before anything is added to it: one carry record. It
-// holds what a call reads from the history and would no longer find: the number of the file before
+// carry is the file that goes on from old, before anything is added to it: one carry record.
+func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
+	e, err := handedOn(rules, old, false)
+	if err != nil {
+		return nil, err
+	}
+	when, _ := e["when"].(string)
+	r, err := record.Make("keeper", "carry", "carry", when, e["detail"])
+	if err != nil {
+		return nil, err
+	}
+	return chain.Append(chain.Empty(), r.Value())
+}
+
+// handedOn is what the carry record after old says. It holds what a call reads from the history and would no longer find: the number of the file before
 // and its last stamp; how many records all the files before hold; every open request in full; of
 // every finished request its id, under its rule and how it ended; and the ids of the slips whose
 // requests are finished. Its time is the time of the last record before it. It is a function of
@@ -221,8 +353,14 @@ func slipMade(who, what, rule, data any) string {
 //
 // Both are what the carry record of old held, and what the requests that ended in old add, taken
 // in the order gate.Requests gives them: those carried into old first, then those asked in it.
-func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
-	rows, err := gate.Requests(rules, old)
+//
+// known: the carry record old starts with is one this function gave, not one read from a file.
+func handedOn(rules gate.Rules, old []chain.Link, known bool) (map[string]any, error) {
+	checked := 0
+	if known {
+		checked = 1
+	}
+	rows, err := gate.Requests(rules, old, checked)
 	if err != nil {
 		return nil, err
 	}
@@ -240,14 +378,14 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 				taken[id] = true
 			}
 		}
-		// what the file before carried, copied: nothing of old is written to
+		// what the file before carried: nothing of old is written to
 		held, _ := before["keys"].(map[string]any)
 		for who, item := range held {
 			by, _ := item.(map[string]any)
 			mine := map[string]any{}
 			for key, item := range by {
 				ended, _ := item.([]any)
-				mine[key] = append([]any{}, ended...)
+				mine[key] = ended[:len(ended):len(ended)] // with no room behind it: what is added goes to a new list
 			}
 			keys[who] = mine
 		}
@@ -308,11 +446,7 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 	}
 	detail := map[string]any{"kind": "carry", "file": number, "from": chain.Head(old), "records": float64(records + len(old)),
 		"open": state["open"], "finished": state["finished"], "slips": slips, "keys": keys, "machines": machines}
-	r, err := record.Make("keeper", "carry", "carry", when, detail)
-	if err != nil {
-		return nil, err
-	}
-	return chain.Append(chain.Empty(), r.Value())
+	return map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": when, "detail": detail}, nil
 }
 
 func sameFile(a, b string) bool {

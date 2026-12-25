@@ -70,16 +70,20 @@ def valid_value(x: Any, limit: int = MAX_DEPTH) -> bool:
     any depth (valid_text_value_checked_cannot_miss). One walk, the same as too_deep's."""
     entered = {}
     todo = [(x, 0)]
+    texts = []  # looked at together at the end: two halves of a pair, side by side, are still two halves
     while todo:
         v, depth = todo.pop()
         if isinstance(v, str):
-            if not valid(v):
-                return False
+            texts.append(v)
         elif isinstance(v, (dict, list, tuple)):
             if depth >= limit:
                 return False
             if entered.get(id(v), -1) >= depth:
                 continue
             entered[id(v)] = depth
-            todo.extend((item, depth + 1) for item in _inside(v))
-    return True
+            for item in _inside(v):
+                if type(item) is str:
+                    texts.append(item)
+                elif item is not None:
+                    todo.append((item, depth + 1))
+    return valid("".join(texts))

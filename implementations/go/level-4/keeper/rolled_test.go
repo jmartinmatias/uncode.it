@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1386,6 +1387,244 @@ func TestRulesChangedDuringACheckAreNotRememberedAsWhatTheyWere(t *testing.T) {
 	}
 	_, err := Act(log, rules, id, func(gate.RequestInfo) (any, error) { t.Error("it ran"); return nil, nil }, when(21))
 	refused(t, err, "not an approver")
+}
+
+// The carry record a file starts with is compared with the one the file before gives, not looked
+// through again. The text of one is changed here by hand and no stamp is: what says the same passes, and
+// what no log may hold is refused though it compares equal.
+func TestACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t *testing.T) {
+	log := rollLog(t, 4)
+	ask(t, log, "pay", "two", map[string]any{"n": 1, "f": 0.5}, 0)
+	for n := range 8 {
+		id := ask(t, log, "note", "notes", map[string]any{"key": fmt.Sprint("k", n), "machine": "m"}, n)
+		if _, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { return n, nil }, when(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := log + ".3"
+	good := string(bytesOf(t, file))
+	judged := func(name, text string, want bool) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil || (text == good) != (name == "as it was") {
+			t.Fatal(name, err)
+		}
+		if told, _ := audited(log, rollRules); told.Ok != want {
+			t.Errorf("%s: the full check says %+v", name, told)
+		}
+		for turn := range 3 { // and with what was remembered of the others, and of this one
+			if turn == 0 {
+				checkedFiles.Lock()
+				clear(checkedFiles.seals)
+				checkedFiles.Unlock()
+			}
+			if (allCheckOut(log, rollRules, false) != "") != want {
+				t.Errorf("%s, turn %d: not as the full check", name, turn)
+			}
+		}
+		if Audit(log, rollRules).Ok != want {
+			t.Errorf("%s: Audit", name)
+		}
+	}
+	put := func(want bool, pattern, text string) {
+		t.Helper()
+		at := regexp.MustCompile(pattern).FindStringSubmatchIndex(good)
+		if at == nil {
+			t.Fatal(pattern)
+		}
+		into := regexp.MustCompile(pattern).ExpandString(nil, text, good, at)
+		judged(text, good[:at[0]]+string(into)+good[at[1]:], want)
+	}
+	const records, number = `"records": (\d+)`, `(",\s+)(\d+)(\s+\])` // number: the file a request with a key ended in
+	judged("as it was", good, true)
+	put(true, records, "\"records\":\n${1} ")
+	put(true, records, `"r\u0065cords": ${1}`)
+	put(true, records, `"records": 7, "records": ${1}`)
+	put(true, `"n": 1`, `"n": 1.0`)
+	put(true, `"n": 1`, `"n": 1e0`)
+	put(true, `"f": 0.5`, `"f": 5e-1`)
+	put(false, records, `"records": ${1}.0`)
+	put(false, records, `"records": ${1}e0`)
+	put(false, records, `"records": "${1}"`)
+	put(false, records, `"records": ${1}, "records": 7`)
+	put(false, records, `"records": ${1}, "more": null`)
+	put(false, `"records": \d+,`, ``)
+	put(false, `"file": 2`, `"file": 2.0`)
+	put(false, number, `${1}${2}.0${3}`)
+	put(false, number, `${1}${2}, 1${3}`)
+	put(false, `"steps": (\d+)`, `"steps": ${1}.0`)
+	put(false, `"n": 1`, `"n": true`)
+	put(false, `"n": 1`, `"n": 2`)
+	put(false, `"n": 1`, `"n": 1, "\ud800": 1`)
+	put(false, `"checked": null`, `"checked": false`)
+	var small bytes.Buffer
+	if err := json.Compact(&small, []byte(good)); err != nil {
+		t.Fatal(err)
+	}
+	judged("small", small.String(), true)
+	// the names in an order that is not that of the alphabet
+	put(true, `("records": \d+),(\s+)("slips": \[\])`, `${3},${2}${1}`)
+	for _, field := range []string{"prev", "seal"} {
+		put(false, `"`+field+`": "[0-9a-f]{64}"`, `"`+field+`": "`+strings.Repeat("a", 64)+`"`)
+	}
+}
+
+// What was asked lies one level deeper in a carry record than in its own. No keeper takes data as deep as
+// this; a forger can write it, and every stamp with it. The request ends in the second file: the carry
+// record of the third holds nothing of it.
+func TestACarryRecordThatHoldsWhatNoLogMayHoldIsRefusedThoughItFollows(t *testing.T) {
+	for deep := 105; deep < 108; deep++ {
+		var data any = 1.0
+		for range deep {
+			data = []any{data}
+		}
+		log := filepath.Join(t.TempDir(), "log.json")
+		save := func(name string, links []chain.Link) { // without the look that Save takes first
+			if err := writeTo(name, links, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asked := map[string]any{"who": "agent:a", "what": "note", "rule": "notes", "when": when(0), "detail": map[string]any{"kind": "request", "data": data}}
+		first := must(chain.Build([]any{asked}))(t)
+		id := first[0].Seal
+		second := must(carry(rollRules, first))(t)
+		second = must(gate.Start(rollRules, second, id, when(1)))(t)
+		second = must(gate.Finish(rollRules, second, id, when(1)))(t)
+		save(log+".1", first)
+		save(log+".2", second)
+		save(log, must(carry(rollRules, second))(t))
+		told, _ := audited(log, rollRules)
+		if fits := deep == 105; told.Ok != fits || (allCheckOut(log, rollRules, true) != "") != fits || Audit(log, rollRules).Ok != fits {
+			t.Fatal(deep, told)
+		}
+	}
+}
+
+// The new record takes over the lists of the one before. A key used in both files adds to one.
+func TestWorkingOutACarryRecordChangesNothingOfTheOldFile(t *testing.T) {
+	log := rollLog(t, 4)
+	for n := range 4 {
+		id := ask(t, log, "note", "notes", map[string]any{"key": "one", "machine": "m"}, n)
+		if _, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { return n, nil }, when(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, old := range must(Parts(log))(t)[1:] {
+		ended := gate.Carried(old)["keys"].(map[string]any)["agent:a"].(map[string]any)
+		ended["one"] = append(make([]any, 0, 100), ended["one"].([]any)...) // with room behind it
+		room := ended["one"].([]any)[:100]
+		before := fmt.Sprintf("%#v %v", old, room)
+		if a, b := must(carry(rollRules, old))(t), must(carry(rollRules, old))(t); !reflect.DeepEqual(a, b) || fmt.Sprintf("%#v %v", old, room) != before {
+			t.Fatal("the old file was changed")
+		}
+	}
+}
+
+// Each file is good by itself, and the newest is the one that follows from the file before it.
+func TestAFileInTheMiddleThatWasChangedAndSealedAgainStopsEveryAct(t *testing.T) {
+	log := rollLog(t, 4)
+	note(t, log, 0)
+	var id string
+	for n := range 14 {
+		id = ask(t, log, "asked", "notes", n, n) // no record names another of its file: it can be sealed again
+	}
+	file := log + ".3"
+	good := bytesOf(t, file)
+	goodAudit(t, log, rollRules)
+	for turn, change := range []func(map[string]any){
+		func(d map[string]any) { d["records"] = d["records"].(float64) + 1 },
+		func(d map[string]any) { d["from"] = strings.Repeat("a", 64) },
+		func(d map[string]any) {
+			d["finished"].(map[string]any)["notes"].(map[string]any)["done"] = []any{strings.Repeat("a", 64)}
+		},
+	} {
+		forge(t, file, change)
+		if changed, _, err := readFile(file); err != nil || !gate.Audit(rollRules, changed).Ok {
+			t.Fatal(turn, "the changed file is not good by itself", err)
+		}
+		if told, _ := audited(log, rollRules); told.Ok || allCheckOut(log, rollRules, turn == 1) != "" {
+			t.Fatal(turn, told)
+		}
+		_, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { t.Error("it ran"); return nil, nil }, when(40))
+		refused(t, err, "keeper: the log does not check out, and nothing was run: ")
+		if err := os.WriteFile(file, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goodAudit(t, log, rollRules)
+}
+
+// saysCarry walks a text along a value. It may say no where the two are the same, and never yes where
+// they are not: here against the decoder, on random values written in every way.
+func TestATextThatSaysAValueHoldsThatValue(t *testing.T) {
+	dice := rand.New(rand.NewSource(8))
+	texts := []string{"", "a", "b", "open", "é", "\"", "\\", "\U0001F600", "\u2028", "<", "1"}
+	var value func(room int) any
+	value = func(room int) any {
+		switch n := dice.Intn(9); {
+		case n < 2:
+			return texts[dice.Intn(len(texts))]
+		case n < 4:
+			return []float64{0, 1, 2, -1, 0.5, 1e21, 1e-7, 12, 1 << 53}[dice.Intn(9)]
+		case n == 4:
+			return []any{true, false, nil}[dice.Intn(3)]
+		case room == 0:
+			return "end"
+		case n < 7:
+			list := make([]any, dice.Intn(4))
+			for i := range list {
+				list[i] = value(room - 1)
+			}
+			return list
+		}
+		m := map[string]any{}
+		for range dice.Intn(4) {
+			m[texts[dice.Intn(len(texts))]] = value(room - 1)
+		}
+		return m
+	}
+	for text, v := range map[string]any{
+		`{"a": 1, "a": 1}`: map[string]any{"a": 1.0, "b": 1.0}, `{"a": 1}`: map[string]any{"a": 1.0, "b": 1.0},
+		`{"a": 1, "b": 1}`: map[string]any{"a": 1.0}, `[1, 1]`: []any{1.0}, `[1]`: []any{1.0, 1.0}, `[true]`: []any{1.0},
+		`["1"]`: []any{1.0}, `[2]`: []any{"2"}, `[]`: map[string]any{}, `{}`: []any{}, `null`: false, `""`: nil,
+	} {
+		if _, same := says([]byte(text), v, asked); same {
+			t.Errorf("%s is taken for %#v", text, v)
+		}
+	}
+	yes, no := 0, 0
+	for range 60000 {
+		v := value(3)
+		text := must(json.Marshal(v))(t)
+		if dice.Intn(3) > 0 { // one byte changed, put in or taken out
+			at, with := dice.Intn(len(text)+1), []byte("0123456789.eE+-\",:[]{}\\ntf \n")
+			one := with[dice.Intn(len(with))]
+			switch rest := append([]byte{}, text[at:]...); {
+			case dice.Intn(3) == 0 || len(rest) == 0:
+				text = append(append(text[:at:at], one), rest...)
+			case dice.Intn(2) == 0:
+				text = append(text[:at:at], rest[1:]...)
+			default:
+				text = append(append(text[:at:at], one), rest[1:]...)
+			}
+		}
+		var read any
+		if json.Unmarshal(text, &read) != nil { // linksOf hands over what the decoder has read as JSON
+			continue
+		}
+		rest, same := says(text, v, asked)
+		same = same && len(bytes.TrimLeft(rest, space)) == 0
+		if same && !reflect.DeepEqual(read, v) {
+			t.Fatalf("%s is not %#v", text, v)
+		}
+		if same {
+			yes++
+		} else {
+			no++
+		}
+	}
+	if yes < 20000 || no < 5000 {
+		t.Fatal(yes, no)
+	}
 }
 
 // A list or a map that a rule gains one day must be copied too, and nothing in it may be a pointer.

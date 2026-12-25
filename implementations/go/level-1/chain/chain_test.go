@@ -122,3 +122,25 @@ func TestAFunctionCannotBeLogged(t *testing.T) {
 		t.Fatal("a link holding a function must not verify")
 	}
 }
+
+// 25 Dec 2026: the keeper works out the first record of a file itself, and it can be megabytes.
+func TestLinksTheCallerHasCheckedAreNotHashedAgain(t *testing.T) {
+	c := must(t, "a", "b", "c", "d")
+	for known := range 5 {
+		if FirstBroken(c, known) != -1 {
+			t.Fatal(known)
+		}
+		for at := range c {
+			want := -1
+			if at >= known {
+				want = at
+			}
+			if got := FirstBroken(tamper(c, at, "x"), known); got != want {
+				t.Fatalf("known %d, changed %d: %d", known, at, got)
+			}
+		}
+	}
+	if FirstBroken([]Link{c[0], c[1], c[3]}, 2) != 2 {
+		t.Fatal("the link after them must still follow them")
+	}
+}

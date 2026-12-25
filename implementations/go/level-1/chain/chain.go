@@ -71,9 +71,16 @@ func Entries(chain []Link) []any {
 }
 
 // FirstBroken is the position of the first link that does not check out, or -1 when every link does.
-func FirstBroken(chain []Link) int {
-	prev := Genesis
-	for i, l := range chain {
+// known, when given, is how many links at the start the caller has checked already; they are not hashed
+// again.
+func FirstBroken(chain []Link, known ...int) int {
+	prev, from := Genesis, 0
+	if len(known) > 0 && known[0] > 0 {
+		from = known[0]
+		prev = chain[from-1].Seal
+	}
+	for i := from; i < len(chain); i++ {
+		l := chain[i]
 		seal, err := SealOf(l.Prev, l.Entry)
 		if err != nil || l.Prev != prev || l.Seal != seal {
 			return i

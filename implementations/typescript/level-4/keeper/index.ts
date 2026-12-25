@@ -14,7 +14,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
 import { repaired, validValue } from '../../level-0/valid-text/index';
-import { Chain, append, head } from '../../level-1/chain/index';
+import { Chain, Link, append, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
 import { make } from '../../level-2/record/index';
 import * as gate from '../../level-3/gate/index';
@@ -452,8 +452,10 @@ function bytesOf(path: string): Buffer {
   }
 }
 
-/** readFile, of the bytes that were read from path. */
-function linksOf(path: string, data: Buffer): { log: Chain; limit: number | null } {
+/** readFile, of the bytes that were read from path. given: the carry record the file before this one
+ *  gives, worked out by the caller. A file that starts with that very record has it as its first link,
+ *  `given` itself, and it is not looked through again. */
+function linksOf(path: string, data: Buffer, given: Link | null = null): { log: Chain; limit: number | null } {
   let log: Chain, stored: string, rolled: boolean, limit: number | null;
   try {
     // (24 Dec 2026) bytes that are not text are refused, not read as U+FFFD: the other keepers refuse them
@@ -470,7 +472,9 @@ function linksOf(path: string, data: Buffer): { log: Chain; limit: number | null
   } catch {
     throw new KeeperError(`keeper: cannot read a log from ${path}`);
   }
-  for (let at = 0; at < log.length; at++) {
+  const known = given !== null && log.length > 0 && isGiven(log[0], given);
+  if (known) log = [given, ...log.slice(1)];
+  for (let at = known ? 1 : 0; at < log.length; at++) {
     const reason = unkept(log[at], LINK_DEPTH);
     if (reason) throw new KeeperError(`keeper: ${path}: record ${at}: ${reason}`);
   }
@@ -486,8 +490,30 @@ function linksOf(path: string, data: Buffer): { log: Chain; limit: number | null
   // (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over by
   // the form of that morning was never in a release: it is refused, by name.
   if (rolled && before !== null && !has('keys') && !has('machines')) throw new KeeperError(`keeper: ${path} ${FIRST_FORM}`);
-  if (rolled !== (before !== null) || (before !== null && !carryOk(before))) throw new KeeperError(`keeper: ${path} does not hold a log`);
+  if (rolled !== (before !== null) || (before !== null && !known && !carryOk(before))) throw new KeeperError(`keeper: ${path} does not hold a log`);
   return { log, limit };
+}
+
+/** Whether a link read from a file is this carry record, and one the file may hold: the numbers of the
+ *  keeper's own fields must be whole numbers as written (`carryOk`). */
+function isGiven(link: unknown, given: Link): boolean {
+  if (!alike(link, given)) return false;
+  const d = (link as { entry: { detail: Carry } }).entry.detail;
+  return whole(d as unknown as Record<string, unknown>, 'file') && whole(d as unknown as Record<string, unknown>, 'records')
+    && Object.values(d.keys).every((by) => Object.values(by).every((ended) => ended.every((pair) => whole(pair, '1'))))
+    && Object.values(d.machines).every((by) => Object.values(by).every((m) => whole(m as unknown as Record<string, unknown>, 'file') && whole(m as unknown as Record<string, unknown>, 'steps')))
+    && unkept({ entry: { detail: { open: d.open } } }, LINK_DEPTH) === null;
+}
+
+/** Whether two values of JSON hold the same: the same names with the same values, the same items in the
+ *  same order. It goes no deeper than b does. */
+function alike(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((item, i) => alike(item, (b as unknown[])[i]));
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length
+    && names.every((name) => Object.prototype.hasOwnProperty.call(b, name) && alike((a as Record<string, unknown>)[name], (b as Record<string, unknown>)[name]));
 }
 
 /** Write a whole log to path, as one file. The file names a limit only when one is given. */
@@ -510,8 +536,13 @@ function slipMade(who: unknown, what: unknown, rule: unknown, data: unknown): st
   }
 }
 
-/** The file that goes on from `old`, before anything is added to it: one carry record.
- *  It holds what a call reads from the history and would no longer find: the number of the file
+/** The file that goes on from `old`, before anything is added to it: one carry record. */
+function carry(rules: Rules, old: Chain): Chain {
+  const e = handedOn(rules, old);
+  return append([], wrap(() => make(e.who, e.what, e.rule, e.when, e.detail)));
+}
+
+/** What the carry record after `old` says. It holds what a call reads from the history and would no longer find: the number of the file
  *  before and its last stamp; how many records all the files before hold; every open request in
  *  full; of every finished request its id, under its rule and how it ended; and the ids of the
  *  slips whose requests are finished. Its time is the time of the last record before it. It is a
@@ -529,16 +560,18 @@ function slipMade(who: unknown, what: unknown, rule: unknown, data: unknown): st
  *  Both are what the carry record of `old` held, and what the requests that ended in `old` add,
  *  taken in the order gate.requests gives them: those carried into `old` first, then those
  *  asked in it. They are built in maps, so that an asker or a key named like a part of every
- *  object ("__proto__") is a name like any other. */
-function carry(rules: Rules, old: Chain): Chain {
+ *  object ("__proto__") is a name like any other.
+ *
+ *  known: the carry record `old` starts with is one this function gave, not one read from a file. */
+function handedOn(rules: Rules, old: Chain, known = false): { who: string; what: string; rule: string; when: string; detail: Carry } {
   const before = carriedBy(old);
-  const rows = wrap(() => gate.requests(rules, old));
+  const rows = wrap(() => gate.requests(rules, old, known ? 1 : 0));
   const state = wrap(() => gate.carryState(rules, old, rows));
   const number = (before ? before.file : 0) + 1;
   const taken = new Set<string>(before ? before.slips : []);
   const under = <T>(by: Record<string, Record<string, T>> | undefined, copy: (x: T) => T): Map<string, Map<string, T>> =>
     new Map(Object.entries(by ?? {}).map(([who, names]) => [who, new Map(Object.entries(names).map(([name, x]) => [name, copy(x)]))]));
-  const keys = under(before?.keys, (ended) => ended.map((pair) => [pair[0], pair[1]] as [string, number]));
+  const keys = under(before?.keys, (ended) => ended), added = new Set<[string, number][]>();
   const machines = under(before?.machines, (m) => ({ ...m }));
   const at = <T>(all: Map<string, Map<string, T>>, who: string, name: string, fresh: () => T): T => {
     if (!all.has(who)) all.set(who, new Map());
@@ -554,7 +587,14 @@ function carry(rules: Rules, old: Chain): Chain {
     if (!isObject(data)) continue;
     const own = (name: string): unknown => Object.prototype.hasOwnProperty.call(data, name) ? data[name] : undefined;
     const key = own('key'), machine = own('machine'), who = row.who as string;
-    if (typeof key === 'string') at(keys, who, key, () => []).push([row.id, number]);
+    if (typeof key === 'string') {
+      let ended = at(keys, who, key, () => []);
+      if (!added.has(ended)) { // the first of this file: a list of its own, for nothing of old is written to
+        keys.get(who)!.set(key, ended = [...ended]);
+        added.add(ended);
+      }
+      ended.push([row.id, number]);
+    }
     if (row.status === 'done' && typeof machine === 'string') {
       const m = at(machines, who, machine, () => ({ steps: 0, last: '', file: 0 })); // the names in the order the Python keeper writes them
       m.last = row.id; m.file = number; m.steps += 1;
@@ -564,8 +604,7 @@ function carry(rules: Rules, old: Chain): Chain {
   const detail: Carry = { kind: 'carry', file: number, from: head(old),
     records: (before ? before.records : 0) + old.length, open: state.open, finished: state.finished, slips: [...taken].sort(),
     keys: plain(keys), machines: plain(machines) };
-  const entry = wrap(() => make('keeper', 'carry', 'carry', (old[old.length - 1].entry as { when: string }).when, detail));
-  return append([], entry);
+  return { who: 'keeper', what: 'carry', rule: 'carry', when: (old[old.length - 1].entry as { when: string }).when, detail };
 }
 
 /** An object of these names, each a name of its own ("__proto__" too, which a plain assignment would lose). */
@@ -1185,7 +1224,7 @@ export function audit(path: string, rules: Rules): gate.Audit {
 }
 
 /** The older files that checked out while this process ran, for its next action: see allCheckOut. */
-const CHECKED = new Map<string, string | null>();
+const CHECKED = new Map<string, [starts: string | null, gives: string]>();
 
 /** Rules as a text that tells them from any others. Throws for what is not plain data. (The hash of
  *  level 0 will not do: it reads half a character as U+FFFD and 2n as 2, and the gate does not, so two
@@ -1208,35 +1247,44 @@ function exactly(value: unknown): string {
 /** For a log in several files that checks out, every file of it: the seal of the carry record the
  *  newest starts with. null for every other log; `audited` then says what is wrong, if anything is.
  *
- *  From the newest file back, with one file in hand at a time. A file checks out when the gate
- *  accepts it from its own carry record and the carry record it gives is the one after it, by its
- *  seal: that covers its number, its last stamp and all it hands on. Whether it does depends on three
- *  things: the rules, the seal of the carry record after the file, and the bytes of the file.
- *  CHECKED holds the three for each file that did, with the seal of its own carry record (null for the
- *  first file). So a file is read every time, and checked again only when one of the three is another.
+ *  From the oldest file on, with one file in hand at a time. A file checks out when the gate accepts it
+ *  from its own carry record; the log does when each file starts with the carry record the file before it
+ *  gives, by its seal: that covers its number, its last stamp and all it hands on.
+ *
+ *  A carry record names every request before it, so on a long log they are most of what the files hold.
+ *  Each is worked out here, from the file before, and sealed once. The file that follows must start with
+ *  that very record: it is compared with it (`linksOf`), and what is read after that is the one worked
+ *  out, not the one in the file. (25 Dec 2026, evening: each was sealed twice and looked through four
+ *  times more; the first action on a log of 20 000 calls took 13 seconds.)
+ *
+ *  What a file gives depends on the rules and on its bytes alone. CHECKED holds, by those two, the seal of
+ *  the carry record each file that checked out starts with (null for the first file) and the seal of the
+ *  one it gives. So a file is read every time, and checked again only when one of the two is another.
  *  anew: every file is checked again, for audit, which believes nothing. Rules that are not plain data
- *  are not remembered. (25 Dec 2026: every action
- *  checked every file again, 27 seconds on a log of 20 000 calls.) */
+ *  are not remembered. (25 Dec 2026: every action checked every file again, 27 seconds on a log of
+ *  20 000 calls.) */
 function allCheckOut(name: string, rules: Rules, anew = false): string | null {
   if (!there(`${name}.1`)) return null;
   try {
-    const law = createHash('sha256').update(exactly(rules)).digest('hex'), newest = readFile(name).log;
-    gate.requests(rules, newest);
-    const first = carrySeal(newest);
-    let seal = first;
-    for (let number = carriedBy(newest)?.file ?? 0; seal !== null; number--) {
+    const law = createHash('sha256').update(exactly(rules)).digest('hex'), log = readFile(name).log;
+    gate.requests(rules, log);
+    const newest = carrySeal(log), last = carriedBy(log)?.file ?? 0;
+    let seal: string | null = null; // of the carry record the file before gives
+    let given: Link | null = null; // and that record, when it was just worked out
+    for (let number = 1; number <= last; number++) {
       const file = `${name}.${number}`, data = bytesOf(file);
-      const key = `${law} ${seal} ${createHash('sha256').update(data).digest('hex')}`;
-      let own = anew ? undefined : CHECKED.get(key);
-      if (own === undefined) {
-        const log = linksOf(file, data).log;
-        if (carry(rules, log)[0].seal !== seal) return null;
+      const key = `${law} ${createHash('sha256').update(data).digest('hex')}`;
+      let seals = anew ? undefined : CHECKED.get(key);
+      if (seals === undefined) {
+        const part: Chain = linksOf(file, data, given).log;
+        given = append([], handedOn(rules, part, part[0] === given))[0];
         if (CHECKED.size >= 2 ** 16) CHECKED.clear();
-        CHECKED.set(key, own = carrySeal(log));
-      }
-      seal = own;
+        CHECKED.set(key, seals = [carrySeal(part), given.seal]);
+      } else given = null;
+      if (seals[0] !== seal) return null;
+      seal = seals[1];
     }
-    return first;
+    return newest === seal ? newest : null;
   } catch {
     return null;
   }

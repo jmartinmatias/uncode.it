@@ -78,6 +78,10 @@ Where:
   another of any of them. `audit` checks every signature again, so someone who rewrites the whole
   log and recomputes every seal still cannot add an approval.
 - A request under a rule that is not in `rules` is refused ("unknown rule").
+- `requests(rules, log, known)` (Python, TypeScript and Go, 25 Dec 2026): `known` is 1 when the log starts
+  with a carry record that the caller has worked out itself, from the file before. That record is then
+  not sealed again, and its finished requests are not looked at one by one; everything after it is
+  checked as always. The keeper alone uses it.
 - Errors read "gate: " followed by the reason. Errors from the record below pass through
   (for example "record: time goes backwards").
 - Every function replays the log first and refuses to build on one that does not pass `audit`

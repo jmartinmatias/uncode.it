@@ -54,12 +54,12 @@ def older(read):
 
 def checked_first(read):
     """The reads of the check of the whole log that comes before a tool runs: the newest file and
-    then every older one, down to the first; none while the log is in one file."""
+    then every older one, from the first on; none while the log is in one file."""
     if "log.json.1" not in read:
         return []
-    end = read.index("log.json.1") + 1
-    start = next(i for i in range(end - 1, -1, -1) if read[i] == "log.json")
-    assert read[start:end] == ["log.json"] + ["log.json.%d" % n for n in range(end - start - 1, 0, -1)], read
+    start = read.index("log.json.1") - 1
+    end = next(i for i in range(start + 1, len(read) + 1) if read[i:i + 1] != ["log.json.%d" % (i - start)])
+    assert read[start] == "log.json", read
     return read[start:end]
 
 

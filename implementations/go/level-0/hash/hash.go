@@ -14,19 +14,28 @@ import (
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext"
 )
 
-func floatBytes(x float64) []byte {
+func appendFloat(out []byte, x float64) []byte {
 	switch {
 	case math.IsNaN(x):
-		return []byte("dnan")
+		return append(out, "dnan"...)
 	case math.IsInf(x, 1):
-		return []byte("dinf")
+		return append(out, "dinf"...)
 	case math.IsInf(x, -1):
-		return []byte("d-inf")
+		return append(out, "d-inf"...)
 	case x == math.Floor(x):
+		if math.Abs(x) < 1<<53 {
+			return strconv.AppendInt(append(out, "di"...), int64(x), 10)
+		}
 		whole, _ := new(big.Float).SetFloat64(x).Int(nil)
-		return []byte("di" + whole.String())
+		return append(append(out, "di"...), whole.String()...)
 	}
-	return []byte(fmt.Sprintf("dx%016x", math.Float64bits(x)))
+	return fmt.Appendf(out, "dx%016x", math.Float64bits(x))
+}
+
+func appendText(out []byte, s string) []byte {
+	s = validText(s)
+	out = strconv.AppendInt(append(out, 's'), int64(len(s)), 10)
+	return append(append(out, ':'), s...)
 }
 
 // validText is the text as Go's JSON writer stores it: each byte that is not part of valid UTF-8
@@ -45,88 +54,99 @@ var ErrTooDeep = fmt.Errorf("hash: a value nested deeper than %d lists and objec
 // It accepts nil, booleans, every integer and float type, strings, []any and map[string]any,
 // nested no deeper than validtext.MaxDepth.
 func Canonical(v any) ([]byte, error) {
-	return canonical(v, validtext.MaxDepth)
+	return appendTo(nil, v, validtext.MaxDepth)
 }
 
+// appendTo writes the encoding of v after what is there already. (25 Dec 2026: every value was written
+// to bytes of its own, and copied once for each list and object it lies in.)
+//
 // room is how many more lists and objects may lie inside one another from here down. (7 Dec 2026:
 // there was no count, so a value that holds itself ended the process with a stack overflow, which
 // nothing can catch, and Python stopped with a RecursionError about 490 levels down.)
-func canonical(v any, room int) ([]byte, error) {
+func appendTo(out []byte, v any, room int) ([]byte, error) {
 	switch x := v.(type) {
 	case nil:
-		return []byte("n"), nil
+		return append(out, 'n'), nil
 	case bool:
 		if x {
-			return []byte("t"), nil
+			return append(out, 't'), nil
 		}
-		return []byte("f"), nil
+		return append(out, 'f'), nil
 	case int:
-		return []byte("di" + strconv.FormatInt(int64(x), 10)), nil
+		return strconv.AppendInt(append(out, "di"...), int64(x), 10), nil
 	case int8:
-		return []byte("di" + strconv.FormatInt(int64(x), 10)), nil
+		return strconv.AppendInt(append(out, "di"...), int64(x), 10), nil
 	case int16:
-		return []byte("di" + strconv.FormatInt(int64(x), 10)), nil
+		return strconv.AppendInt(append(out, "di"...), int64(x), 10), nil
 	case int32:
-		return []byte("di" + strconv.FormatInt(int64(x), 10)), nil
+		return strconv.AppendInt(append(out, "di"...), int64(x), 10), nil
 	case int64:
-		return []byte("di" + strconv.FormatInt(x, 10)), nil
+		return strconv.AppendInt(append(out, "di"...), int64(x), 10), nil
 	case uint:
-		return []byte("di" + strconv.FormatUint(uint64(x), 10)), nil
+		return strconv.AppendUint(append(out, "di"...), uint64(x), 10), nil
 	case uint8:
-		return []byte("di" + strconv.FormatUint(uint64(x), 10)), nil
+		return strconv.AppendUint(append(out, "di"...), uint64(x), 10), nil
 	case uint16:
-		return []byte("di" + strconv.FormatUint(uint64(x), 10)), nil
+		return strconv.AppendUint(append(out, "di"...), uint64(x), 10), nil
 	case uint32:
-		return []byte("di" + strconv.FormatUint(uint64(x), 10)), nil
+		return strconv.AppendUint(append(out, "di"...), uint64(x), 10), nil
 	case uint64:
-		return []byte("di" + strconv.FormatUint(x, 10)), nil
+		return strconv.AppendUint(append(out, "di"...), uint64(x), 10), nil
 	case float32:
-		return floatBytes(float64(x)), nil
+		return appendFloat(out, float64(x)), nil
 	case float64:
-		return floatBytes(x), nil
+		return appendFloat(out, x), nil
 	case string:
-		x = validText(x)
-		return append([]byte("s"+strconv.Itoa(len(x))+":"), x...), nil
+		return appendText(out, x), nil
 	case []any:
 		if room <= 0 {
 			return nil, ErrTooDeep
 		}
-		out := []byte("l" + strconv.Itoa(len(x)) + ":")
+		out = append(strconv.AppendInt(append(out, 'l'), int64(len(x)), 10), ':')
+		var err error
 		for _, item := range x {
-			b, err := canonical(item, room-1)
-			if err != nil {
+			if out, err = appendTo(out, item, room-1); err != nil {
 				return nil, err
 			}
-			out = append(out, b...)
 		}
 		return out, nil
 	case map[string]any:
 		if room <= 0 {
 			return nil, ErrTooDeep
 		}
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
+		keys, err := inOrder(x)
+		if err != nil {
+			return nil, err
 		}
-		sort.Slice(keys, func(i, j int) bool { return validText(keys[i]) < validText(keys[j]) })
-		for i := 1; i < len(keys); i++ {
-			if validText(keys[i-1]) == validText(keys[i]) {
-				// two keys that differ only in bytes that are not UTF-8 would be written as the same bytes twice (30 Nov 2026)
-				return nil, fmt.Errorf("hash: two keys of an object are the same text once a byte that is not UTF-8 is read as U+FFFD")
-			}
-		}
-		out := []byte("o" + strconv.Itoa(len(x)) + ":")
+		out = append(strconv.AppendInt(append(out, 'o'), int64(len(x)), 10), ':')
 		for _, k := range keys {
-			kb, _ := canonical(k, room)
-			vb, err := canonical(x[k], room-1)
-			if err != nil {
+			if out, err = appendTo(appendText(out, k), x[k], room-1); err != nil {
 				return nil, err
 			}
-			out = append(append(out, kb...), vb...)
 		}
 		return out, nil
 	}
 	return nil, fmt.Errorf("hash: a %T has no canonical encoding", v)
+}
+
+// inOrder is the names of an object in the order of their bytes, each read as validText reads it.
+func inOrder(x map[string]any) ([]string, error) {
+	keys, valid := make([]string, 0, len(x)), true
+	for k := range x {
+		keys, valid = append(keys, k), valid && validtext.Valid(k)
+	}
+	if valid {
+		sort.Strings(keys)
+		return keys, nil
+	}
+	sort.Slice(keys, func(i, j int) bool { return validText(keys[i]) < validText(keys[j]) })
+	for i := 1; i < len(keys); i++ {
+		if validText(keys[i-1]) == validText(keys[i]) {
+			// two keys that differ only in bytes that are not UTF-8 would be written as the same bytes twice (30 Nov 2026)
+			return nil, fmt.Errorf("hash: two keys of an object are the same text once a byte that is not UTF-8 is read as U+FFFD")
+		}
+	}
+	return keys, nil
 }
 
 // Hash returns the SHA-256 fingerprint of a value as 64 lowercase hex characters.

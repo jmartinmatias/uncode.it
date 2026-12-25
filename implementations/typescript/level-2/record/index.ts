@@ -86,11 +86,12 @@ export function add(log: Chain, r: unknown): Chain {
   return append(log, { ...r });
 }
 
-/** The first problem, or ok. */
-export function check(log: Chain): Check {
-  const broken = firstBroken(log);
-  let at = 0, last = '', reason: Check['reason'] = '';
-  for (const link of log) {
+/** The first problem, or ok. known: how many links at the start the caller has checked already; they are
+ * not checked again. */
+export function check(log: Chain, known = 0): Check {
+  const broken = firstBroken(log, known);
+  let at = known, last = known > 0 ? (log[known - 1].entry as DecisionRecord).when : '', reason: Check['reason'] = '';
+  for (const link of known > 0 ? log.slice(known) : log) {
     const entry = link && typeof link === 'object' ? link.entry : undefined;
     if (!isRecord(entry)) reason = 'not a record';
     else if (entry.when < last) reason = 'time goes backwards';

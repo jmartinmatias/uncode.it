@@ -304,11 +304,12 @@ def carried(log) -> Optional[dict]:
     return detail if isinstance(detail, dict) and detail.get("kind") == "carry" else None
 
 
-def _seed(state: dict, r: dict, rules: Rules) -> str:
+def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
     """Take the state from a carry record. Returns the reason it is refused, or "".
     `open` holds every request that is waiting, allowed or started, in full, oldest first.
     `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
-    finished request the gate reads only its rule and that it is finished."""
+    finished request the gate reads only its rule and that it is finished.
+    known: the caller has checked this record, so its finished ids are not looked at one by one."""
     d = r["detail"]
     rows, ended = d.get("open"), d.get("finished")
     if (r["who"], r["what"], r["rule"]) != ("keeper", "carry", "carry") or not isinstance(rows, list) or not isinstance(ended, dict):
@@ -341,6 +342,9 @@ def _seed(state: dict, r: dict, rules: Rules) -> str:
         if not rule or not isinstance(by, dict) or not by:
             return _BAD_CARRY
         for how, ids in by.items():
+            if known:
+                state.update(dict.fromkeys(ids, [None, rule, how, [], None]))  # one row for all: nothing changes a finished request
+                continue
             if how not in _ENDED or not isinstance(ids, list) or not ids:
                 return _BAD_CARRY
             last = ""
@@ -369,11 +373,11 @@ def carry_state(rules: Rules, log, rows: Optional[list] = None) -> dict:
     return {"open": [row for row in rows if row["status"] in _OPEN], "finished": ended}
 
 
-def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
+def _replay(rules: Rules, log, known: int = 0) -> Tuple[dict, int, str]:
     state: dict = {}
     for at, link in enumerate(log):
         if at == 0 and carried(log) is not None:
-            reason = _seed(state, link["entry"], rules)
+            reason = _seed(state, link["entry"], rules, known > 0)
             if reason:
                 return state, 0, reason
             continue
@@ -383,12 +387,12 @@ def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
     return state, len(log), ""
 
 
-def _judge(rules: Rules, log) -> Tuple[dict, dict]:
+def _judge(rules: Rules, log, known: int = 0) -> Tuple[dict, dict]:
     """The log checked and replayed, once: the state, and what audit says."""
-    c = _record.check(log)
+    c = _record.check(log, known)
     if not c["ok"]:
         return {}, c
-    state, at, reason = _replay(rules, log)
+    state, at, reason = _replay(rules, log, known)
     return state, {"ok": False, "at": at, "reason": reason} if reason else {"ok": True, "at": -1, "reason": ""}
 
 
@@ -397,8 +401,8 @@ def audit(rules: Rules, log) -> dict:
     return _judge(rules, log)[1]
 
 
-def _state(rules: Rules, log) -> dict:
-    state, verdict = _judge(rules, log)
+def _state(rules: Rules, log, known: int = 0) -> dict:
+    state, verdict = _judge(rules, log, known)
     if not verdict["ok"]:
         raise ValueError("gate: the log does not check out")
     return state
@@ -501,12 +505,14 @@ def approvals(rules: Rules, log, request_id: str) -> list:
     return list(q[3]) if q else []
 
 
-def requests(rules: Rules, log) -> list:
+def requests(rules: Rules, log, known: int = 0) -> list:
     """Every request in the log, oldest first, with where it stands and who has approved it.
     A log that starts with a carry record gives the open requests it carries first; the requests
     that finished in older files are not in it (the keeper's `requests` reads those files).
-    A request that carries the stamp of its rule has it here too, as `stamp`."""
-    state = _state(rules, log)
+    A request that carries the stamp of its rule has it here too, as `stamp`.
+    known: 1 when the log starts with a carry record the caller has worked out itself, from the file
+    before it: that record is then taken as it is. Every other record is checked, as always."""
+    state = _state(rules, log, known)
     out = []
     before = carried(log)
     for row in (before["open"] if before else []):

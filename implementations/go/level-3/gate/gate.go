@@ -400,8 +400,9 @@ func Carried(log []chain.Link) map[string]any {
 // seed takes the state from a carry record and returns why it is refused, or "". `open` holds
 // every request that is waiting, allowed or started, in full, oldest first. `finished` holds, by
 // rule and by how it ended, the ids of the others in text order: of a finished request the gate
-// reads only its rule and that it is finished.
-func seed(state map[string]*req, r record.Record, rules Rules) string {
+// reads only its rule and that it is finished. known: the caller has checked this record, so its
+// finished ids are not looked at one by one.
+func seed(state map[string]*req, r record.Record, rules Rules, known bool) string {
 	d, _ := r.Detail.(map[string]any)
 	rows, isList := d["open"].([]any)
 	finished, isMap := d["finished"].(map[string]any)
@@ -477,6 +478,14 @@ func seed(state map[string]*req, r record.Record, rules Rules) string {
 		}
 		for how, item := range by {
 			ids, isList := item.([]any)
+			if known {
+				row := &req{rule: rule, status: how, ended: true} // one for all: nothing changes a finished request
+				for _, x := range ids {
+					id, _ := x.(string)
+					state[id] = row
+				}
+				continue
+			}
 			if !isEnded(how) || !isList || len(ids) == 0 {
 				return badCarry
 			}
@@ -552,13 +561,21 @@ func CarryState(rules Rules, log []chain.Link, have ...[]RequestInfo) (map[strin
 	return map[string]any{"open": open, "finished": finished}, nil
 }
 
-func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
+// fields reads an entry record.Verify has accepted, without looking through its detail again.
+func fields(entry any) record.Record {
+	m, _ := entry.(map[string]any)
+	text := func(name string) string { s, _ := m[name].(string); return s }
+	return record.Record{Who: text("who"), What: text("what"), Rule: text("rule"), When: text("when"), Detail: m["detail"]}
+}
+
+// replay reads a log record.Verify has accepted.
+func replay(rules Rules, log []chain.Link, known ...int) (map[string]*req, int, string) {
 	state := map[string]*req{}
 	starts := Carried(log) != nil
 	for at, link := range log {
-		r, _ := record.FromValue(link.Entry)
+		r := fields(link.Entry)
 		if at == 0 && starts {
-			if reason := seed(state, r, rules); reason != "" {
+			if reason := seed(state, r, rules, len(known) > 0 && known[0] > 0); reason != "" {
 				return state, 0, reason
 			}
 			continue
@@ -571,11 +588,11 @@ func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 }
 
 // judge checks the log and replays it against the rules, once: the state, and the first entry that should not be there.
-func judge(rules Rules, log []chain.Link) (map[string]*req, record.Check) {
-	if c := record.Verify(log); !c.Ok {
+func judge(rules Rules, log []chain.Link, known ...int) (map[string]*req, record.Check) {
+	if c := record.Verify(log, known...); !c.Ok {
 		return nil, c
 	}
-	state, at, reason := replay(rules, log)
+	state, at, reason := replay(rules, log, known...)
 	if reason != "" {
 		return nil, record.Check{Ok: false, At: at, Reason: reason}
 	}
@@ -588,8 +605,8 @@ func Audit(rules Rules, log []chain.Link) record.Check {
 	return verdict
 }
 
-func stateOf(rules Rules, log []chain.Link) (map[string]*req, error) {
-	state, verdict := judge(rules, log)
+func stateOf(rules Rules, log []chain.Link, known ...int) (map[string]*req, error) {
+	state, verdict := judge(rules, log, known...)
 	if !verdict.Ok {
 		return nil, errors.New("gate: the log does not check out")
 	}
@@ -764,9 +781,11 @@ func (q RequestInfo) Value() map[string]any {
 
 // Requests lists every request in the log, oldest first. A log that starts with a carry record
 // gives the open requests it carries first; the requests that finished in older files are not in
-// it (the keeper's Requests reads those files).
-func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
-	state, err := stateOf(rules, log)
+// it (the keeper's Requests reads those files). known, when given, is 1 when the log starts with a carry
+// record the caller has worked out itself, from the file before it: that record is then taken as it is.
+// Every other record is checked, as always.
+func Requests(rules Rules, log []chain.Link, known ...int) ([]RequestInfo, error) {
+	state, err := stateOf(rules, log, known...)
 	if err != nil {
 		return nil, err
 	}
@@ -787,7 +806,7 @@ func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 		}
 	}
 	for _, link := range log {
-		r, _ := record.FromValue(link.Entry)
+		r := fields(link.Entry)
 		d, _ := r.Detail.(map[string]any)
 		if kind, _ := d["kind"].(string); kind == "request" {
 			q := state[link.Seal]
