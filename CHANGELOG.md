@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-169 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 71 faults fixed, 48 behaviours chosen where the spec was silent,
+170 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 71 faults fixed, 49 behaviours chosen where the spec was silent,
 33 parts added, 17 spec statements corrected.
 
 ### Not in this release
@@ -88,6 +88,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **signature**
 - fixed (TypeScript): The TypeScript signature check takes its answer from the OpenSSL inside Node. [693]
+
+**throttle**
+- chosen (Go): Seen from inside the throttled function, two runs could be closer than the interval by the time between deciding to fire and running (29.998 ms on 30 measured). [702]
 
 ### Level 2
 

@@ -202,6 +202,40 @@ func TestProvedRules(t *testing.T) {
 		}
 	})
 
+	t.Run("spec S11: the interval is counted from the moment the function came back", func(t *testing.T) {
+		// Counted from the decision to fire, two firings seen from inside the function could be a
+		// hair closer than the interval (BUGS.md, rows 148 and 702).
+		for _, opts := range []Options{{}, {Trailing: true}, {Leading: boolPtr(false), Trailing: true}} {
+			var mu sync.Mutex
+			var began, ended []time.Time
+			th := Throttle(func(args ...any) {
+				start := time.Now()
+				time.Sleep(20 * time.Millisecond)
+				mu.Lock()
+				began, ended = append(began, start), append(ended, time.Now())
+				mu.Unlock()
+			}, 30, opts)
+			var wg sync.WaitGroup
+			for i := 0; i < 60; i++ {
+				wg.Add(1)
+				go func() { defer wg.Done(); th.Call() }()
+				time.Sleep(4 * time.Millisecond)
+			}
+			wg.Wait()
+			time.Sleep(120 * time.Millisecond)
+			mu.Lock()
+			if len(began) < 3 {
+				t.Errorf("%+v: fired %d times", opts, len(began))
+			}
+			for i := 1; i < len(began); i++ {
+				if gap := began[i].Sub(ended[i-1]); gap < 30*time.Millisecond {
+					t.Errorf("%+v: fired %v after the last one came back", opts, gap)
+				}
+			}
+			mu.Unlock()
+		}
+	})
+
 	t.Run("spec S12: the trailing firing starts the next interval", func(t *testing.T) {
 		fn, got := collect()
 		th := Throttle(fn, 40, Options{Trailing: true})

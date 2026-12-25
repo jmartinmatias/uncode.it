@@ -86,10 +86,10 @@ func (t *Throttled) Call(args ...any) {
 	t.mu.Unlock()
 
 	if fireLate {
-		t.fn(late...)
+		t.run(late)
 	}
 	if fireNow {
-		t.fn(cp...)
+		t.run(cp)
 	}
 }
 
@@ -104,6 +104,22 @@ func (t *Throttled) wait(args []any, remaining time.Duration) {
 		gen := t.gen
 		t.timer = time.AfterFunc(remaining, func() { t.expire(gen) })
 	}
+}
+
+// run calls the function, then counts the interval from the moment it came back, as Python does
+// (24 Nov 2026 there, 25 Dec 2026 here). Deciding to fire and running are not the same instant:
+// seen from inside the function, two firings could be a hair closer than the interval (29.998 ms
+// on 30, measured on GitHub). The next one cannot start sooner than one interval after this one
+// ended, so never sooner than one interval after it started.
+func (t *Throttled) run(args []any) {
+	defer func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if end := time.Now().Add(t.interval); end.After(t.windowEnd) {
+			t.windowEnd = end
+		}
+	}()
+	t.fn(args...)
 }
 
 // takeWaiting hands back the waiting call and opens the next interval for it.
@@ -134,10 +150,17 @@ func (t *Throttled) expire(gen uint64) {
 		t.mu.Unlock()
 		return
 	}
-	args, ok := t.takeWaiting(time.Now())
+	now := time.Now()
+	if t.hasPending && now.Before(t.windowEnd) {
+		// The interval was moved on after this timer was set (see run): wait out the rest.
+		t.timer = time.AfterFunc(t.windowEnd.Sub(now), func() { t.expire(gen) })
+		t.mu.Unlock()
+		return
+	}
+	args, ok := t.takeWaiting(now)
 	t.mu.Unlock()
 	if ok {
-		t.fn(args...)
+		t.run(args)
 	}
 }
 

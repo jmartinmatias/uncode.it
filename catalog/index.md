@@ -39,7 +39,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 033 | [select](bricks/033-select.md) | 1 | Control flow | 2026-03-03 | 11 | 6 | yes | 1 |
 | 034 | [split](bricks/034-split.md) | 1 | Collections | 2026-03-03 | 10 | 6 | yes | 3 |
 | 035 | [tap](bricks/035-tap.md) | 1 | Observation | 2026-03-03 | 4 | 6 | yes | 0 |
-| 036 | [throttle](bricks/036-throttle.md) | 1 | Time | 2026-03-03 | 18 | 6 | no | 10 |
+| 036 | [throttle](bricks/036-throttle.md) | 1 | Time | 2026-03-03 | 18 | 6 | no | 11 |
 | 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | no | 5 |
 | 038 | [try-catch](bricks/038-try-catch.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
 | 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 6 |
