@@ -51,7 +51,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-67 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+79 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -65,8 +65,12 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
 - `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it.
-- `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_done_means_the_effect_ran`: When every death comes once the effect has begun (the deaths of `kStep`), a request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
 - `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
+- `keeper_a_late_death_is_a_death`: `kStep` is this with every death after the effect has begun.
+- `keeper_at_most_once_wherever_it_dies`: At most once, wherever the process dies: whatever is called, in whatever order, the effect of one request runs at most one time, and a request still allowed has not been run.
+- `keeper_started_does_not_say_whether_the_effect_ran`: "Started" does not say whether the effect ran: a request can be left started with its effect run once, and with its effect never begun.
+- `keeper_done_or_failed_unresolved_ran_once`: What the log does say: a request that is done or failed, on which no person was asked for a word, had its effect run exactly once.
 - `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
 - `keeper_one_try_is_act`: Asking for one try is `act` as it was: the same state and the same count.
 - `keeper_first_success_ends_the_tries`: The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.
@@ -92,6 +96,10 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
+- `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
+- `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
@@ -112,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-41 rows in `BUGS.md`: 19 failed the spec as it stood, 11 were choices where the spec was silent, 8 were missing parts, 3 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699.
+43 rows in `BUGS.md`: 20 failed the spec as it stood, 11 were choices where the spec was silent, 8 were missing parts, 4 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709.
 
 ## Limits and open points
 

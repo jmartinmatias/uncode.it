@@ -49,7 +49,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-52 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+61 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `gate_step_keeps_rule`: A step never changes who asked, what the rule demands, or who may approve.
 - `gate_past_needs_approval`: The point of the gate.
@@ -84,9 +84,12 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `gate_keyed_step_is_a_step`: Comparing keys only ever refuses more: what the keyed gate accepts, the gate accepts, with the same result.
 - `gate_keyed_run_is_a_run`: The same for a whole history.
 - `gate_no_self_approval_by_key`: Nobody approves their own request under a second name: an approval from whoever holds the asker's key is refused.
+- `gate_no_second_approval_by_key`: Nobody approves twice under a second name: an approval made with a key that has approved already is refused.
 - `gate_no_self_decision_by_key`: Nor do they deny or check it under a second name.
 - `gate_keyed_step_keeps_other_keys`: One keyed step keeps this true: every approver holds a key that is not the asker's.
 - `gate_keyed_approvers_hold_another_key`: Whatever events arrive, in whatever order: every approver of a request the keyed gate has handled holds a key that is not the asker's.
+- `gate_keyed_step_keeps_keys_different`: One keyed step keeps this true: the keys of the approvers are all different.
+- `gate_keyed_approvers_hold_different_keys`: Whatever events arrive, in whatever order: the approvers of a request the keyed gate has handled hold keys that are all different.
 - `gate_request_was_signed_by_its_asker`: A request the gate took was signed by its asker, for the place it stands at.
 - `gate_a_request_is_signed_for_one_place`: A signature made for one place opens no other.
 - `gate_done_was_asked_and_approved_under_different_keys`: The trust column with keys on both sides.
@@ -96,6 +99,11 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
 - `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
 - `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
+- `gate_a_request_in_a_log_goes_its_own_way`: Each request in a log goes its own way: where a request stands after a whole log is where it stands after its own events alone, from the record that asked for it, whatever stands between them.
+- `gate_the_checker_is_in_the_events`: The last passing check of a request that had none is in its events.
+- `gate_in_a_whole_log_nothing_runs_unearned`: The gate's promise for a whole log.
+- `gate_a_whole_pinned_log_shows_only_what_was_earned`: The same for whoever holds the head.
+- `gate_an_id_names_one_request`: An id names one request: two records of a log that ask have the same seal only when they stand at the same place.
 
 ## How the code is held to the rules
 
@@ -112,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-11 rows in `BUGS.md`: 2 failed the spec as it stood, 3 were choices where the spec was silent, 1 were missing parts, 5 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701.
+16 rows in `BUGS.md`: 3 failed the spec as it stood, 7 were choices where the spec was silent, 1 were missing parts, 5 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701, 704 to 708.
 
 ## Limits and open points
 

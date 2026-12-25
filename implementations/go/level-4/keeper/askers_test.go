@@ -276,3 +276,36 @@ func TestAskersReadFromAFileAndAnEmptyTableIsNoTable(t *testing.T) {
 		t.Errorf("audit %+v", Audit(p, r))
 	}
 }
+
+// (24 Dec 2026) Go's JSON reader takes null for false and a name in any letters. So a rule whose
+// approval was null, or that was null itself, asked for no approval, and a second "Approval": false
+// opened a rule that wanted one. Python and TypeScript answer "rule is not well formed" to the
+// first two and do not read the third.
+func TestARuleThatCannotBeReadIsNotReadAsOpen(t *testing.T) {
+	for _, rule := range []string{`null`, `{"approval": null}`, `{"approval": true, "check": null}`, `{"stamped": null}`, `{"approval": 1}`, `{"approval": "true"}`,
+		`{"approval": true, "Approval": false}`, `{"Approval": true}`, `{"approval": true, "approvers": ["person:ana"], "APPROVERS": ["agent:x"]}`, `{"approval": true, "\u212aeys": {}}`} {
+		_, err := rulesFile(t, `{"m": `+rule+`}`)
+		if err == nil || !strings.HasSuffix(err.Error(), `rule "m" is not well formed`) {
+			t.Errorf("rule %s: %s", rule, why(err))
+		}
+	}
+	for _, rule := range []string{`[]`, `3`, `{"approvers": "person:ana"}`, `{"needs": "2"}`, `{"keys": []}`} {
+		if _, err := rulesFile(t, `{"m": `+rule+`}`); err == nil || !strings.HasPrefix(err.Error(), "keeper: cannot read rules from ") {
+			t.Errorf("rule %s: %s", rule, why(err))
+		}
+	}
+	n, err := rulesFile(t, `{"m": {"approval": true, "needs": 2.0}, "n": {"approval": true, "needs": 1.5}, "o": {"approval": true, "needs": 2e0}}`)
+	if err != nil || n["m"].Needs != 2 || n["n"].Needs != 1 || n["o"].Needs != 2 {
+		t.Errorf("counts: %+v, %v", n, err)
+	}
+	for _, rule := range []string{`{"approval": true, "needs": 9007199254740992}`, `{"approval": true, "approvers": [null]}`, `{"approval": true, "keys": {"person:ana": null}}`} {
+		if r, err := rulesFile(t, `{"m": `+rule+`}`); err == nil {
+			t.Errorf("rule %s was read as %+v", rule, r["m"])
+		}
+	}
+	r, err := rulesFile(t, `{"m":  {"approval"  :
+ true  , "approvers": ["person:ana"], "needs": null, "keys": null, "checkers": null, "check": false, "note": "a remark"}}`)
+	if err != nil || !r["m"].Approval || len(r["m"].Approvers) != 1 || r["m"].Check {
+		t.Errorf("a good rule: %+v, %v", r["m"], err)
+	}
+}

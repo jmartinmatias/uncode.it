@@ -102,6 +102,12 @@ impl Rule {
             _ => false,
         }
     }
+
+    /// Whether the key listed for `who` is the key of someone who has approved already: two names
+    /// with one key are one party, and count once (25 Dec 2026).
+    fn key_used(&self, who: &str, approved: &[String]) -> bool {
+        self.keys.get(who).is_some_and(|mine| approved.iter().any(|a| self.keys.get(a) == Some(mine)))
+    }
 }
 
 /// What an approver signs: the decision ("approval" or "denial"), the request it answers, who they are, and when.
@@ -254,6 +260,9 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     }
     if q.approved.contains(&r.who) {
         return "already approved by this person";
+    }
+    if rule.key_used(&r.who, &q.approved) {
+        return "already approved with this key";
     }
     q.approved.push(r.who.clone());
     if q.approved.len() >= rule.count() {
@@ -1400,6 +1409,24 @@ mod tests {
         let mut few = asker_rules();
         few.get_mut("money").unwrap().needs = 3;
         assert_eq!(why(ask(&few, &[], "agent:x", SA, "money", D0, n(1.0))), "gate: rule asks for more approvers than it lists");
+    }
+
+    /// 25 Dec 2026, `gate_keyed_approvers_hold_different_keys` in Level3.lean: ana and cy are
+    /// listed with one key under a rule that wants two people.
+    #[test]
+    fn two_names_with_one_key_count_as_one_approver() {
+        const CY: &str = "person:cy";
+        let key = |s: &str| signature::public_key(s).unwrap();
+        let (mut r, log, id) = asked("money");
+        let rule = r.get_mut("money").unwrap();
+        (rule.needs, rule.approvers) = (2, vec![ANA.into(), CY.into(), BO.into()]);
+        rule.keys = table(&[(ANA, key(SB)), (CY, key(SB)), (BO, key(SC))]);
+        let say = |who: &str, when: &str, secret: &str| signature::sign(&approval_message("approval", &id, who, when), secret).unwrap();
+        let once = approve_signed(&r, &log, ANA, &id, D1, &say(ANA, D1, SB)).unwrap();
+        assert_eq!(why(approve_signed(&r, &once, CY, &id, D2, &say(CY, D2, SB))), "gate: already approved with this key");
+        assert!(status(&r, &once, &id) == Ok(Status::Waiting));
+        let twice = approve_signed(&r, &once, BO, &id, D2, &say(BO, D2, SC)).unwrap(); // a second key is a second person
+        assert!(status(&r, &twice, &id) == Ok(Status::Allowed) && audit(&r, &twice).ok);
     }
 
     #[test]

@@ -156,6 +156,14 @@ resolving the newest request. Proved about it:
 - **A tool that is not repeatable has at most one request per key.**
 - **A call refused for its moment tries nothing,** and **a tool whose newest request waits for an
   approval tries nothing.**
+- **A tool under an approval rule is attempted only on an approval** (25 Dec 2026,
+  `toolbox_call_attempts_need_approvals`): however calls, approvals, denials, deaths, resolves and
+  retries fall, the attempts under a key are at most the tries times the approvals. So with no
+  approval there is none (`toolbox_call_without_an_approval_never_runs`), and a repeatable tool
+  asked again after a death needs a new approval before it runs again.
+- **A tool that is not repeatable runs once for a key** (25 Dec 2026,
+  `toolbox_call_never_runs_a_key_twice`): in whatever order those same things fall, the attempts
+  under the key are at most the tries of one call. With one try, that is at most once.
 
 `scripts/toolbox_diff.py` runs that very definition, through Lean's interpreter
 (`proofs/lean/diff/ToolboxDiff.lean`), beside the toolbox in Python, TypeScript and Go, each on a

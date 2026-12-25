@@ -1711,56 +1711,125 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 	return report, nil
 }
 
+// ruleNames are the names a rule is read by.
+var ruleNames = []string{"approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped"}
+
 // ReadRules reads gate rules from a JSON file:
 // {rule: {approval, approvers, needs, keys, check, checkers, askers, stamped}}.
-// A rule whose askers is not a table of texts is refused, as the gates whose rules are not typed
-// refuse it ("rule is not well formed"): a list is not a table, even an empty one. No askers,
-// null and an empty table all mean no table.
+// What the gates whose rules are not typed refuse at the request ("rule is not well formed") is
+// refused here, when the rules are read: a rule that is not a table, null included; an approval,
+// check or stamped that is there and is not true or false, null included; approvers or checkers
+// that are not lists of texts, and keys or askers that are not tables of texts (a list is not a
+// table, even an empty one; null means none); a rule that names approvers or how many are needed
+// and not whether an approval is wanted, or checkers and not whether a check is; and a name that is
+// one of the eight in other letters.
+// (25 Dec 2026: Go's reader took null for false, so {"approval": null} and a rule that was null
+// asked for no approval; and it takes a name in any letters, so an "Approval": false behind
+// "approval": true opened the rule. A count of 2.0 is 2, as in the other languages.)
 func ReadRules(path string) (gate.Rules, error) {
-	var raw map[string]struct {
-		Approval  bool              `json:"approval"`
-		Approvers []string          `json:"approvers"`
-		Needs     int               `json:"needs"`
-		Keys      map[string]string `json:"keys"`
-		Check     bool              `json:"check"`
-		Checkers  []string          `json:"checkers"`
-		Askers    json.RawMessage   `json:"askers"`
-		Stamped   bool              `json:"stamped"`
-	}
+	var raw map[string]json.RawMessage
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &raw) != nil {
 		return nil, fmt.Errorf("keeper: cannot read rules from %s", path)
 	}
 	rules := gate.Rules{}
-	for name, r := range raw {
-		askers, ok := askersOf(r.Askers)
+	for name, text := range raw {
+		rule, ok := ruleOf(text)
 		if !ok {
 			return nil, fmt.Errorf("keeper: cannot read rules from %s: rule %q is not well formed", path, name)
 		}
-		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers, Askers: askers, Stamped: r.Stamped}
+		rules[name] = rule
 	}
 	return rules, nil
 }
 
-// askersOf reads a rule's askers: a table from a name to a text, or nothing (absent or null).
-// Anything else is not a table of texts: a list, even an empty one, or a value that is not a text.
-func askersOf(text json.RawMessage) (map[string]string, bool) {
-	var table map[string]any
-	if text = bytes.TrimSpace(text); len(text) == 0 || string(text) == "null" {
-		return nil, true
+func ruleOf(text json.RawMessage) (rule gate.Rule, ok bool) {
+	var r map[string]json.RawMessage
+	if json.Unmarshal(text, &r) != nil || r == nil {
+		return rule, false
 	}
-	if text[0] != '{' || json.Unmarshal(text, &table) != nil {
+	for field := range r {
+		for _, known := range ruleNames {
+			if field != known && strings.EqualFold(field, known) {
+				return rule, false
+			}
+		}
+	}
+	given := func(field string) bool { return len(r[field]) > 0 && string(r[field]) != "null" }
+	flag := func(field string) (value, ok bool) {
+		text, there := r[field]
+		return string(text) == "true", !there || string(text) == "true" || string(text) == "false"
+	}
+	_, saysApproval := r["approval"]
+	_, saysCheck := r["check"]
+	if !saysApproval && (given("approvers") || given("needs")) || !saysCheck && given("checkers") {
+		return rule, false
+	}
+	var is [8]bool
+	rule.Approval, is[0] = flag("approval")
+	rule.Check, is[1] = flag("check")
+	rule.Stamped, is[2] = flag("stamped")
+	rule.Approvers, is[3] = textsOf(r["approvers"])
+	rule.Checkers, is[4] = textsOf(r["checkers"])
+	rule.Keys, is[5] = tableOf(r["keys"])
+	rule.Askers, is[6] = tableOf(r["askers"])
+	rule.Needs, is[7] = needsOf(r["needs"])
+	return rule, is == [8]bool{true, true, true, true, true, true, true, true}
+}
+
+// needsOf reads how many must approve: a whole number, however it is written (2, 2.0), up to the
+// largest one every language reads back alike. A number that is not a whole one above 1 means one;
+// what is no number is refused, as Go always did (the other languages read it as one).
+func needsOf(text json.RawMessage) (int, bool) {
+	var n any
+	if len(text) > 0 && json.Unmarshal(text, &n) != nil {
+		return 1, false
+	}
+	count, isNumber := n.(float64)
+	if !isNumber {
+		return 1, n == nil
+	}
+	if count != math.Trunc(count) || count <= 1 {
+		return 1, true
+	}
+	return int(count), count <= maxWhole
+}
+
+// textsOf reads a list of texts, or nothing (absent or null). A null in it is no text: Go's reader
+// made it "".
+func textsOf(text json.RawMessage) ([]string, bool) {
+	var list []*string
+	if len(text) > 0 && json.Unmarshal(text, &list) != nil {
 		return nil, false
 	}
-	askers := map[string]string{}
-	for who, key := range table {
-		public, isText := key.(string)
-		if !isText {
+	var texts []string
+	for _, x := range list {
+		if x == nil {
 			return nil, false
 		}
-		askers[who] = public
+		texts = append(texts, *x)
 	}
-	return askers, true
+	return texts, true
+}
+
+// tableOf reads a table from a name to a text, or nothing (absent or null). Anything else is not a
+// table of texts: a list, even an empty one, or a value that is not a text.
+func tableOf(text json.RawMessage) (map[string]string, bool) {
+	var read map[string]*string
+	if len(text) > 0 && json.Unmarshal(text, &read) != nil {
+		return nil, false
+	}
+	if read == nil {
+		return nil, true
+	}
+	table := make(map[string]string, len(read))
+	for who, key := range read {
+		if key == nil {
+			return nil, false
+		}
+		table[who] = *key
+	}
+	return table, true
 }
 
 // writeNew writes data to target without following what stands at its name: to a new file of its

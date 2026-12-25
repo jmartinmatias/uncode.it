@@ -163,7 +163,9 @@ inductive KEvent where
   | resolve (ok : Bool)
 
 /-- One event on a request and its count of effect runs. `act` first writes "start", then runs
-the effect, then writes how it ended; if the process dies in between, the request stays started. -/
+the effect, then writes how it ended; if the process dies in between, the request stays started.
+Here a death comes once the effect has begun, and that run is counted; the deaths that come
+sooner are in `kStepDie`, below. -/
 def kStep : KState × Nat → KEvent → KState × Nat
   | (.allowed, n), .act dies ok => (if dies then .started else if ok then .done else .failed, n + 1)
   | (.started, n), .resolve ok => (if ok then .done else .failed, n)
@@ -210,8 +212,10 @@ theorem keeper_a_death_leaves_it_started (n : Nat) (ok : Bool) (acts : List (Boo
   | nil => rfl
   | cons a rest ih => exact ih
 
-/-- A request that began allowed and is now started, done or failed had its effect run exactly
-once; one still allowed has not been run. -/
+/-- When every death comes once the effect has begun (the deaths of `kStep`), a request that began
+allowed and is now started, done or failed had its effect run exactly once; one still allowed has
+not been run. A death can come sooner, and then "started" says less: see
+`keeper_started_does_not_say_whether_the_effect_ran`. -/
 theorem keeper_done_means_the_effect_ran (evs : List KEvent) :
     let s := kRunEvents (.allowed, 0) evs
     (s.1 = .allowed ∧ s.2 = 0) ∨ ((s.1 = .started ∨ s.1 = .done ∨ s.1 = .failed) ∧ s.2 = 1) := by
@@ -232,6 +236,101 @@ always means the process died in the middle, and so always needs a person. -/
 theorem keeper_only_a_death_leaves_it_started (n : Nat) (dies ok : Bool) :
     (kStep (.allowed, n) (.act dies ok)).1 = .started ↔ dies = true := by
   cases dies <;> cases ok <;> simp [kStep]
+
+/-! Where the process dies. `kStep` has one death, after the effect has begun. In the code a
+process can also die before "start" is on disk, and between "start" and the effect; and when
+"start" is in the log but not known to be on disk, `act` stops there by itself, with the process
+alive. These rules are about all of them. -/
+
+/-- Where an `act` stops: before "start" is written, after it and before the effect begins, or
+once the effect has begun and before its outcome is written. -/
+inductive KStop where
+  | beforeStart | beforeEffect | afterEffect
+  deriving DecidableEq, Repr
+
+/-- What can happen: `act`, which may stop at one of these places, or a person's word. -/
+inductive KDie where
+  | act (stops : Option KStop) (ok : Bool)
+  | resolve (ok : Bool)
+
+/-- One event on a request and its count of effect runs. -/
+def kStepDie : KState × Nat → KDie → KState × Nat
+  | (.allowed, n), .act none ok => (if ok then .done else .failed, n + 1)
+  | (.allowed, n), .act (some .beforeStart) _ => (.allowed, n)
+  | (.allowed, n), .act (some .beforeEffect) _ => (.started, n)
+  | (.allowed, n), .act (some .afterEffect) _ => (.started, n + 1)
+  | (.started, n), .resolve ok => (if ok then .done else .failed, n)
+  | s, _ => s
+
+/-- A run of such events. -/
+def kRunDies (s : KState × Nat) (evs : List KDie) : KState × Nat := evs.foldl kStepDie s
+
+/-- `kStep` is this with every death after the effect has begun. -/
+theorem keeper_a_late_death_is_a_death (s : KState × Nat) (dies ok : Bool) :
+    kStepDie s (.act (if dies then some .afterEffect else none) ok) = kStep s (.act dies ok) := by
+  obtain ⟨st, n⟩ := s
+  cases st <;> cases dies <;> rfl
+
+theorem kRunDies_keeps (P : KState × Nat → Prop) (h : ∀ s e, P s → P (kStepDie s e))
+    (evs : List KDie) (s : KState × Nat) (hs : P s) : P (kRunDies s evs) := by
+  induction evs generalizing s with
+  | nil => exact hs
+  | cons e rest ih => exact ih (kStepDie s e) (h s e hs)
+
+/-- At most once, wherever the process dies: whatever is called, in whatever order, the effect of
+one request runs at most one time, and a request still allowed has not been run. -/
+theorem keeper_at_most_once_wherever_it_dies (evs : List KDie) :
+    (kRunDies (.allowed, 0) evs).2 ≤ 1 ∧
+      ((kRunDies (.allowed, 0) evs).1 = .allowed → (kRunDies (.allowed, 0) evs).2 = 0) := by
+  refine kRunDies_keeps (fun s => s.2 ≤ 1 ∧ (s.1 = .allowed → s.2 = 0)) ?_ evs (.allowed, 0) (by simp)
+  rintro ⟨s, n⟩ e ⟨h1, h0⟩
+  cases s <;> cases e with
+  | act stops ok =>
+    first
+    | exact ⟨h1, h0⟩
+    | (have hn : n = 0 := h0 rfl
+       subst hn
+       rcases stops with _ | (_ | _ | _) <;> cases ok <;> simp [kStepDie])
+  | resolve ok => first | exact ⟨h1, h0⟩ | exact ⟨h1, by cases ok <;> simp [kStepDie]⟩
+
+/-- "Started" does not say whether the effect ran: a request can be left started with its effect
+run once, and with its effect never begun. Nor does a person's word on it: the same two requests,
+resolved as done or as failed, still differ by one run. So whoever resolves a started request has
+to look at the outside world, not at the log. -/
+theorem keeper_started_does_not_say_whether_the_effect_ran :
+    kRunDies (.allowed, 0) [.act (some .beforeEffect) true] = (.started, 0) ∧
+    kRunDies (.allowed, 0) [.act (some .afterEffect) true] = (.started, 1) ∧
+    ∀ ok : Bool,
+      kRunDies (.allowed, 0) [.act (some .beforeEffect) true, .resolve ok] = (if ok then .done else .failed, 0) ∧
+      kRunDies (.allowed, 0) [.act (some .afterEffect) true, .resolve ok] = (if ok then .done else .failed, 1) :=
+  ⟨rfl, rfl, fun ok => by cases ok <;> exact ⟨rfl, rfl⟩⟩
+
+/-- What the log does say: a request that is done or failed, on which no person was asked for a
+word, had its effect run exactly once. -/
+theorem keeper_done_or_failed_unresolved_ran_once (evs : List KDie) (h : ∀ ok, KDie.resolve ok ∉ evs)
+    (hd : (kRunDies (.allowed, 0) evs).1 = .done ∨ (kRunDies (.allowed, 0) evs).1 = .failed) :
+    (kRunDies (.allowed, 0) evs).2 = 1 := by
+  have key : ∀ (evs : List KDie) (s : KState × Nat), (∀ ok, KDie.resolve ok ∉ evs) →
+      (s.1 = .allowed → s.2 = 0) → (s.1 = .done ∨ s.1 = .failed → s.2 = 1) →
+      ((kRunDies s evs).1 = .done ∨ (kRunDies s evs).1 = .failed → (kRunDies s evs).2 = 1) := by
+    intro evs
+    induction evs with
+    | nil => intro s _ _ h1; exact h1
+    | cons e rest ih =>
+      intro s hr h0 h1
+      have next : ((kStepDie s e).1 = .allowed → (kStepDie s e).2 = 0) ∧
+          ((kStepDie s e).1 = .done ∨ (kStepDie s e).1 = .failed → (kStepDie s e).2 = 1) := by
+        obtain ⟨st, n⟩ := s
+        cases e with
+        | resolve ok => exact absurd List.mem_cons_self (hr ok)
+        | act stops ok =>
+          cases st <;> first
+            | exact ⟨h0, h1⟩
+            | (have hn : n = 0 := h0 rfl
+               subst hn
+               rcases stops with _ | (_ | _ | _) <;> cases ok <;> simp [kStepDie])
+      exact ih (kStepDie s e) (fun ok hm => hr ok (List.mem_cons_of_mem _ hm)) next.1 next.2
+  exact key evs (.allowed, 0) h (fun _ => rfl) (by simp) hd
 
 /-! Acting with several tries. A caller may say that a failed attempt changed nothing, and ask
 for the effect to be tried up to `limit` times inside the one "start". The tries are the level 1
@@ -1221,6 +1320,208 @@ theorem keeper_roll_carry_names_the_file_it_ended_in (files : List (List RRec)) 
   · cases h
   · exact h
 
+/-! One stamp for every file (25 Dec 2026). The stamp a user keeps of a log in several files is the
+last stamp of its newest file. What is assumed: that no two of the files at hand have the same last
+stamp unless they are the same file (that is, no collision among these). -/
+
+theorem rChecksFrom_snoc (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (f : RFile H F) (xs : List (RFile H F)) :
+    ∀ (p : RFile H F) (n : Nat) (s : RState) (k : F), rChecksFrom headOf step p n s k (xs ++ [f]) →
+      rChecksFrom headOf step p n s k xs ∧ ∃ t j, f.carry = some (headOf ((p :: xs).getLast (by simp)), t, j) := by
+  induction xs with
+  | nil => intro p n s k h; exact ⟨trivial, _, _, h.1⟩
+  | cons x xs ih =>
+    intro p n s k h
+    obtain ⟨hc, t, ht, hrest⟩ := h
+    obtain ⟨h1, t', j, h2⟩ := ih x (n + 1) t _ hrest
+    exact ⟨⟨hc, t, ht, h1⟩, t', j, by simpa using h2⟩
+
+/-- A log in several files that checks out also checks out without its newest file, and the newest
+file names the last stamp of the one before it; a log in one file has no such name. -/
+theorem rChecks_snoc (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F) (xs : List (RFile H F)) (f : RFile H F)
+    (h : rChecks headOf step init (xs ++ [f])) :
+    (xs = [] ∧ f.carry = none) ∨
+      (rChecks headOf step init xs ∧ ∃ p t j, xs.getLast? = some p ∧ f.carry = some (headOf p, t, j)) := by
+  cases xs with
+  | nil => exact Or.inl ⟨rfl, h.1⟩
+  | cons x xs =>
+    obtain ⟨hc, s, hs, hrest⟩ := h
+    obtain ⟨h1, t, j, h2⟩ := rChecksFrom_snoc headOf step f xs x 1 s _ hrest
+    exact Or.inr ⟨⟨hc, s, hs, h1⟩, _, t, j, List.getLast?_eq_some_getLast (by simp), h2⟩
+
+/-- The last stamp of the newest file stands for every file. Two logs in several files that both
+check out and end at the same stamp are the same log, file for file: nobody can present another
+older file, one file fewer or one more, for the stamp that was kept. -/
+theorem keeper_roll_the_newest_stamp_pins_every_file (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F)
+    (fs fs' : List (RFile H F)) (hinj : ∀ f ∈ fs, ∀ f' ∈ fs', headOf f = headOf f' → f = f')
+    (h : rChecks headOf step init fs) (h' : rChecks headOf step init fs')
+    (hlast : fs.getLast?.map headOf = fs'.getLast?.map headOf) : fs = fs' := by
+  have key : ∀ (n : Nat) (fs fs' : List (RFile H F)), fs.length = n →
+      (∀ f ∈ fs, ∀ f' ∈ fs', headOf f = headOf f' → f = f') → rChecks headOf step init fs → rChecks headOf step init fs' →
+      fs.getLast?.map headOf = fs'.getLast?.map headOf → fs = fs' := by
+    intro n
+    induction n with
+    | zero => intro fs fs' hn _ h; rw [List.length_eq_zero_iff.mp hn] at h; exact absurd h id
+    | succ n ih =>
+      intro fs fs' hn hinj h h' hlast
+      rcases List.eq_nil_or_concat fs with rfl | ⟨xs, f, rfl⟩
+      · exact absurd h id
+      rcases List.eq_nil_or_concat fs' with rfl | ⟨ys, f', rfl⟩
+      · exact absurd h' id
+      simp only [List.concat_eq_append] at *
+      have hf : f = f' := hinj f (by simp) f' (by simp) (by simpa using hlast)
+      subst hf
+      rcases rChecks_snoc headOf step init xs f h with ⟨hx, hc⟩ | ⟨hx, p, t, j, hp, hc⟩ <;>
+        rcases rChecks_snoc headOf step init ys f h' with ⟨hy, hd⟩ | ⟨hy, q, t', j', hq, hd⟩
+      · rw [hx, hy]
+      · rw [hc] at hd; cases hd
+      · rw [hc] at hd; cases hd
+      · rw [hc] at hd
+        have hpq : headOf p = headOf q := congrArg Prod.fst (Option.some.inj hd)
+        rw [ih xs ys (by simpa using hn) (fun a ha b hb => hinj a (by simp [ha]) b (by simp [hb])) hx hy (by simp [hp, hq, hpq])]
+  exact key _ fs fs' rfl hinj h h' hlast
+
+/-- What a history holds for each request the gate read from it: the record that asked for it, and
+when its rule wants approvals and it got past waiting without being denied, that many of them, by
+different people, none the asker, each a record of this history. -/
+def rEarned (recs : List RRec) (id : Nat) (q : RReq) : Prop :=
+  .ask id q.who q.needs ∈ recs ∧ q.approvals.Nodup ∧ (∀ a ∈ q.approvals, a ≠ q.who ∧ .approve id a ∈ recs) ∧
+    (q.status ≠ .waiting → q.status ≠ .denied → q.needs ≤ q.approvals.length)
+
+theorem rOn_earned (recs : List RRec) (q q' : RReq) (r : RRec) (h : rOn q r = .ok q') (he : rEarned recs (rId r) q) :
+    rEarned (recs ++ [r]) (rId r) q' := by
+  obtain ⟨h1, h2, h3, h4⟩ := he
+  have keep : ∀ x, x ∈ recs → x ∈ recs ++ [r] := fun x hx => List.mem_append_left _ hx
+  have old : ∀ a ∈ q.approvals, a ≠ q.who ∧ RRec.approve (rId r) a ∈ recs ++ [r] := fun a ha => ⟨(h3 a ha).1, keep _ (h3 a ha).2⟩
+  cases r with
+  | ask id who needs => cases h
+  | approve id a =>
+    simp only [rOn] at h
+    repeat (split at h; · cases h)
+    next hw hself htwice =>
+    cases h
+    refine ⟨keep _ h1, ?_, ?_, ?_⟩
+    · rw [List.nodup_append]
+      exact ⟨h2, by simp, fun x hx y hy hxy => htwice (by rw [List.mem_singleton] at hy; rw [← hy, ← hxy]; exact hx)⟩
+    · intro b hb
+      rcases List.mem_append.mp hb with hb | hb
+      · exact old b hb
+      · rw [List.mem_singleton] at hb; subst hb
+        exact ⟨hself, by simp [rId]⟩
+    · intro hn _
+      simp only [List.length_append, List.length_singleton]
+      by_cases hle : q.needs ≤ q.approvals.length + 1
+      · exact hle
+      · simp [hle] at hn
+  | deny id a =>
+    simp only [rOn] at h
+    repeat (split at h; · cases h)
+    cases h
+    exact ⟨keep _ h1, h2, old, fun _ hd => absurd rfl hd⟩
+  | start id a =>
+    simp only [rOn] at h
+    split at h
+    · cases h
+    · next hs =>
+      split at h
+      · cases h
+      · cases h
+        have hs : q.status = .allowed := Classical.byContradiction hs
+        exact ⟨keep _ h1, h2, old, fun _ _ => h4 (by simp [hs]) (by simp [hs])⟩
+  | done id a =>
+    simp only [rOn] at h
+    split at h
+    · cases h
+    · next hs =>
+      split at h
+      · cases h
+      · cases h
+        have hs : q.status = .allowed ∨ q.status = .started := by
+          cases hq : q.status <;> simp_all
+        exact ⟨keep _ h1, h2, old, fun _ _ => h4 (by rcases hs with hs | hs <;> simp [hs]) (by rcases hs with hs | hs <;> simp [hs])⟩
+  | fail id a =>
+    simp only [rOn] at h
+    split at h
+    · cases h
+    · next hs =>
+      split at h
+      · cases h
+      · cases h
+        have hs : q.status = .started := Classical.byContradiction hs
+        exact ⟨keep _ h1, h2, old, fun _ _ => h4 (by simp [hs]) (by simp [hs])⟩
+
+theorem rStep_earned (recs : List RRec) (s t : RState) (r : RRec) (h : rStep s r = .ok t)
+    (hs : ∀ id q, s id = some q → rEarned recs id q) : ∀ id q, t id = some q → rEarned (recs ++ [r]) id q := by
+  have wider : ∀ id q, rEarned recs id q → rEarned (recs ++ [r]) id q := fun id q ⟨h1, h2, h3, h4⟩ =>
+    ⟨List.mem_append_left _ h1, h2, fun a ha => ⟨(h3 a ha).1, List.mem_append_left _ (h3 a ha).2⟩, h4⟩
+  have event : ∀ t, rEvent s r = .ok t → ∀ id q, t id = some q → rEarned (recs ++ [r]) id q := by
+    intro t h id q hq
+    simp only [rEvent] at h
+    cases hr : s (rId r) with
+    | none => simp [hr] at h
+    | some p =>
+      cases ho : rOn p r with
+      | error e => simp [hr, ho] at h
+      | ok p' =>
+        simp only [hr, ho, Except.ok.injEq] at h
+        subst h
+        simp only [rPut] at hq
+        split at hq
+        · next hid => cases Option.some.inj hq; rw [hid]; exact rOn_earned recs p _ r ho (hs _ p hr)
+        · exact wider id q (hs id q hq)
+  cases r with
+  | ask i who needs =>
+    intro id q hq
+    simp only [rStep] at h
+    cases hi : s i with
+    | some p => simp [hi] at h
+    | none =>
+      simp only [hi, Except.ok.injEq] at h
+      subst h
+      simp only [rPut] at hq
+      split at hq
+      · next hid =>
+        cases Option.some.inj hq
+        subst hid
+        refine ⟨by simp, List.nodup_nil, fun a ha => absurd ha List.not_mem_nil, fun hw _ => ?_⟩
+        by_cases h0 : needs = 0
+        · simp [h0]
+        · simp [h0] at hw
+      · exact wider id q (hs id q hq)
+  | _ => exact event t h
+
+/-- Whatever a history holds, and however many requests are mixed in it: a request it shows as
+allowed, started, done or failed was approved, in this history, by as many different people as its
+rule asks for, none of them the asker. -/
+theorem keeper_nothing_in_a_history_runs_unapproved (recs : List RRec) (S : RState) (h : rReplay rEmpty recs = .ok S) :
+    ∀ id q, S id = some q → rEarned recs id q := by
+  have key : ∀ (recs done_ : List RRec) (s : RState), (∀ id q, s id = some q → rEarned done_ id q) →
+      rReplay s recs = .ok S → ∀ id q, S id = some q → rEarned (done_ ++ recs) id q := by
+    intro recs
+    induction recs with
+    | nil => intro d s hs h; cases h; simpa using hs
+    | cons r rest ih =>
+      intro d s hs h
+      simp only [rReplay] at h
+      cases ht : rStep s r with
+      | error e => simp [ht] at h
+      | ok t =>
+        simp only [ht] at h
+        have := ih (d ++ [r]) t (rStep_earned d s t r ht hs) h
+        simpa using this
+  simpa using key recs [] rEmpty (by intro id q hq; cases hq) h
+
+/-- The promise to whoever keeps one stamp of a log in several files. `kept` is the log as it was
+when the stamp was kept, and `shown` is what is presented later: it checks out and ends at that
+stamp. Then it is the same log, file for file, it is one history the gate accepts, and every
+request that history shows as allowed, started, done or failed was approved in it. -/
+theorem keeper_roll_a_log_shown_for_a_kept_stamp (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F)
+    (kept shown : List (RFile H F)) (hinj : ∀ f ∈ shown, ∀ f' ∈ kept, headOf f = headOf f' → f = f')
+    (hk : rChecks headOf step init kept) (hs : rChecks headOf step init shown)
+    (hlast : shown.getLast?.map headOf = kept.getLast?.map headOf) :
+    shown = kept ∧ ∃ T, rReplay rEmpty (rWhole kept) = .ok T ∧ ∀ id q, T id = some q → rEarned (rWhole kept) id q := by
+  refine ⟨keeper_roll_the_newest_stamp_pins_every_file headOf step init shown kept hinj hs hk hlast, ?_⟩
+  obtain ⟨T, hT⟩ := keeper_roll_checked_files_are_one_accepted_history headOf step init kept hk
+  exact ⟨T, hT, keeper_nothing_in_a_history_runs_unapproved _ T hT⟩
 /-! The keeper that rolls, call by call. -/
 
 /-- What a call is told: nothing when its record was written, or the reason it was refused. -/

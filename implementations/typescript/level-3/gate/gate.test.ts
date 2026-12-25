@@ -196,6 +196,11 @@ test('two approvers: needs that is not a whole number above one means one', () =
 }));
 
 // 6 Dec 2026: approval given as 1 or "true" meant no approval was needed
+test('a rule that names approvers or checkers and not whether they are wanted is refused', () => {
+  const ask = (r: unknown) => { try { return request({ x: r } as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z').length === 1; } catch (e) { return String(e).includes('rule is not well formed') ? 'refused' : String(e); } };
+  return [{ approvers: ['person:ana'] }, { aproval: true, approvers: ['person:ana'] }, { needs: 2 }, { approval: false, checkers: ['ci'] }].every((bad) => ask(bad) === 'refused')
+    && [{}, { approval: false, approvers: ['person:ana'] }, { approvers: null }, { keys: { ci: 'ab' } }].every((fine) => ask(fine) === true);
+});
 test('a rule that cannot be read is refused, not guessed at', () => [1, 'true', 'yes', 0, null].every((odd) => {
   const refused = (r: unknown) => { try { request(r as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z'); return false; } catch (e) { return String(e).includes('rule is not well formed'); } };
   return refused({ x: { approval: odd, approvers: ['person:ana'] } }) && refused({ x: { approval: false, check: odd } });
@@ -228,6 +233,14 @@ test('a record on a request that finished before the carry record is refused as 
   && why(() => approve(RULES, K1, 'person:ana', BIG, T)) === why(() => approve(RULES, A6, 'person:ana', BIG, T))
   && why(() => approve(RULES, K1, 'person:ana', SMALL, T)) === 'gate: no approval needed'
   && is(audit(RULES, slip(K1, BOT, 'start', T, { kind: 'start', ref: BIG })), 1, 'not allowed'));
+// 25 Dec 2026: one text where a list belongs let 'person' and 'ana' approve for 'person:ana', and a
+// list where the keys belong asked for no signature.
+test('lists and keys that are not what they should be are refused under any rule', () => {
+  const ask = (extra: object) => why(() => request({ x: { approval: true, ...extra } } as unknown as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z'));
+  return [{ approvers: 'person:ana' }, { approvers: {} }, { approvers: '' }, { approvers: 0 }, { approvers: [1] }, { checkers: 'person:ana' }, { keys: [] }, { keys: '' },
+    { keys: [['person:ana', PK]] }, { keys: { 'person:ana': null } }, { Approval: false }, { KEYS: {} }].every((odd) => ask(odd) === 'gate: rule is not well formed') &&
+    [{ approvers: null }, { check: false, checkers: [] }, { keys: {} }, { keys: null }, { note: 'a remark' }].every((fine) => ask(fine) !== 'gate: rule is not well formed');
+});
 test('a carry record that is not first, or not well formed, is refused', () => {
   const odd = (change: (d: { open: Record<string, unknown>[]; finished: Record<string, Record<string, string[]>> }) => void, who = 'keeper'): boolean => {
     const r = JSON.parse(JSON.stringify(CARRY));
@@ -310,6 +323,19 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     const log = ask([], { rule: 'looked' }), id = head(log);
     const own = sign(checkMessage(id, BO, T1, true, null), SA), other = sign(checkMessage(id, ANA, T1, true, null), SB);
     return why(() => checked(R, log, BO, id, T1, true, null, own)) === 'gate: self check' && status(R, checked(R, log, ANA, id, T1, true, null, other), id) === 'allowed';
+  });
+  test('askers: two names with one key count as one approver', () => {
+    // 25 Dec 2026, gate_keyed_approvers_hold_different_keys in Level3.lean
+    const CY = 'person:cy', PZ = publicKey('33'.repeat(32));
+    const rules: Rules = { money: { approval: true, needs: 2, approvers: [ANA, CY, BO], keys: { [ANA]: PB, [CY]: PB, [BO]: PZ }, askers: { [AGENT]: PA } } };
+    const log = ask([]), id = head(log);
+    const say = (who: string, when: string, secret: string): string => sign(approvalMessage('approval', id, who, when), secret);
+    const once = approve(rules, log, ANA, id, T1, say(ANA, T1, SB));
+    const forged = add(once, make(CY, 'approve', 'money', T2, { kind: 'approval', ref: id, sig: say(CY, T2, SB) }));
+    const twice = approve(rules, once, BO, id, T2, say(BO, T2, '33'.repeat(32))); // a second key is a second person
+    return why(() => approve(rules, once, CY, id, T2, say(CY, T2, SB))) === 'gate: already approved with this key'
+      && status(rules, once, id) === 'waiting' && is(audit(rules, forged), 2, 'already approved with this key')
+      && status(rules, twice, id) === 'allowed' && is(audit(rules, twice), -1, '');
   });
   test('askers: a forged log with a self approval by key fails the audit', () => {
     const log = ask([]), id = head(log);

@@ -36,7 +36,7 @@ PY_NAMES = {"select": "select-pattern"}
 SECTION_NAMES = {"memoize": "memo"}
 # Sections whose title names a subject, not a brick: the brick their theorems are about.
 SECTION_OF = {"The gate on the chain": "gate", "Signatures and records": "gate", "Signed requests": "gate",
-              "A request names its rule": "gate", "compareBy and reverseCompare": "compare"}
+              "A request names its rule": "gate", "A whole log": "gate", "compareBy and reverseCompare": "compare"}
 
 # The catalog is built on the library it describes (7 Dec 2026). The register of numbers is a
 # level 1 chain, so a number given to a brick cannot change or be reused without the chain

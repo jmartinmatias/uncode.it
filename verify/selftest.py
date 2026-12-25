@@ -97,6 +97,11 @@ stricter = copy.deepcopy(RULES)
 stricter["notes"] = {"approval": True, "approvers": ["person:ana"], "keys": RULES["wires"]["keys"]}
 run("the same log against a rule that wanted approval", GOOD, stricter, False)
 
+# (25 Dec 2026) null is not "no": the Go checker read both as a rule that needs no approval
+run("the same log against a rule whose approval is null", GOOD, dict(RULES, notes={"approval": None}), False)
+run("the same log against a rule that is null", GOOD, dict(RULES, notes=None), False)
+run("the same log against a rule with approval in capitals", GOOD, dict(RULES, notes={"Approval": False}), False)
+
 cut = resealed(ENTRIES[:4])
 run("the newest record cut off and resealed: accepted without a pinned head (the known limit)", cut, RULES, True)
 run("the same cut log with the head pinned: refused", cut, RULES, False, head=GOOD["head"])
@@ -187,7 +192,7 @@ def stamped_rules():
     run("stamped rules: the signed request restamped for the changed rules, seals recomputed",
         resealed(edited(entries, pay, lambda e: e["detail"].update(stamp=gate.rule_stamp(eve["money"])))), eve, False)
     # the known limit: an unsigned request can be restamped by whoever holds the log, and only a pinned head tells
-    wants = changed(lambda r: r["notes"].update(checkers=["person:ana"]))
+    wants = changed(lambda r: r["notes"].update(check=False, checkers=["person:ana"]))
     restamped = resealed(edited(entries[:note + 1], note, lambda e: e["detail"].update(stamp=gate.rule_stamp(wants["notes"]))))
     run("stamped rules: an unsigned request restamped and resealed: accepted without a pinned head (the known limit)", restamped, wants, True)
     run("stamped rules: the same with the head pinned: refused", restamped, wants, False, head=good["head"])

@@ -64,6 +64,13 @@ function ownKey(rules: Rules, rule: string, who: string, asker: string | null): 
   return mine !== null && mine !== undefined && mine === askers[asker];
 }
 
+/** Whether the key listed for `who` is the key of someone who has approved already: two names with
+ *  one key are one party, and count once (25 Dec 2026). */
+function keyUsed(rules: Rules, rule: string, who: string, approved: string[]): boolean {
+  const keys = rules[rule].keys ?? {};
+  return owns(keys, who) && approved.some((a) => owns(keys, a) && keys[a] === keys[who]);
+}
+
 /** The stamp of a rule: the level 0 hash of what the gate reads of it, each part in one form (a list
  *  as it is written, a table by its names, `needs` as the count it means). */
 export function ruleStamp(rule: Rule): string {
@@ -79,24 +86,35 @@ export function ruleStamp(rule: Rule): string {
 export const stampFor = (rules: Rules, rule: string): string | null =>
   has(rules, rule) && wellFormed(rules[rule]) && rules[rule].stamped === true ? ruleStamp(rules[rule]) : null;
 
+const RULE_NAMES = ['approval', 'approvers', 'needs', 'keys', 'check', 'checkers', 'askers', 'stamped'];
+
 /** A rule whose `approval` and `check`, when given, are true or false. Until 6 Dec 2026 anything else
  * was read as "no": `approval: 1` or `"true"` meant no approval was needed. Such a rule is now
  * refused, not guessed at. `askers`, when given, is a table of texts (13 Dec 2026). */
 function wellFormed(rule: unknown): boolean {
   if (typeof rule !== 'object' || rule === null || Array.isArray(rule)) return false;
   const r = rule as Record<string, unknown>;
+  // (25 Dec 2026) A rule that says who approves, or how many, and leaves out whether an approval is
+  // wanted was read as "no approval": one forgotten or misspelled word and the action ran at once.
+  // The same for who checks. Such a rule contradicts itself and is refused.
+  const given = (name: string): boolean => r[name] !== undefined && r[name] !== null;
+  if (!('approval' in r) && (given('approvers') || given('needs'))) return false;
+  if (!('check' in r) && given('checkers')) return false;
   const askers = r.askers;
   if (askers !== null && askers !== undefined
     && !(typeof askers === 'object' && !Array.isArray(askers) && Object.values(askers as object).every((key) => typeof key === 'string'))) return false;
-  if (r.stamped === true) {
-    // a stamped rule is read strictly: its lists and tables are lists and tables of texts
-    const texts = (xs: unknown[]): boolean => xs.every((x) => typeof x === 'string');
-    for (const name of ['approvers', 'checkers']) {
-      if (r[name] !== null && r[name] !== undefined && !(Array.isArray(r[name]) && texts(r[name] as unknown[]))) return false;
-    }
-    const keys = r.keys;
-    if (keys !== null && keys !== undefined && !(typeof keys === 'object' && !Array.isArray(keys) && texts(Object.values(keys as object)))) return false;
+  // (25 Dec 2026) Every rule is read as strictly as a stamped one: its lists are lists of texts and its
+  // keys a table of texts. Until then `approvers: 'person:ana'`, one text where a list belongs, let
+  // anyone approve whose name is a part of it ('person', 'ana'), and `keys: []` asked for no
+  // signature. Go's rules are typed and refused both. A name that is one of the gate's in other
+  // letters ('Approval') is refused too: it was a remark here and a field to Go.
+  const texts = (xs: unknown[]): boolean => xs.every((x) => typeof x === 'string');
+  for (const name of ['approvers', 'checkers']) {
+    if (r[name] !== null && r[name] !== undefined && !(Array.isArray(r[name]) && texts(r[name] as unknown[]))) return false;
   }
+  const keys = r.keys;
+  if (keys !== null && keys !== undefined && !(typeof keys === 'object' && !Array.isArray(keys) && texts(Object.values(keys as object)))) return false;
+  if (Object.keys(r).some((name) => !RULE_NAMES.includes(name) && RULE_NAMES.includes(name.toLowerCase()))) return false;
   // (24 Dec 2026) A count above the largest whole number every language reads back as written is
   // refused: this reader takes 2**53 + 1 for 2**53, so the stamp of the rule differed from Python's.
   if (typeof r.needs === 'number' && Number.isInteger(r.needs) && r.needs > Number.MAX_SAFE_INTEGER) return false;
@@ -164,6 +182,7 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after
   if (kind === 'denial') { q.status = 'denied'; return ''; }
   if (checks(rules, q.rule) && q.checked !== true) return 'not checked';
   if (q.approved.includes(r.who)) return 'already approved by this person';
+  if (keyUsed(rules, q.rule, r.who, q.approved)) return 'already approved with this key';
   q.approved.push(r.who);
   if (q.approved.length >= count(rules, q.rule)) q.status = 'allowed';
   return '';

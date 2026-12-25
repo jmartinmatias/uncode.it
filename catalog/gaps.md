@@ -26,7 +26,7 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 41 rows
+- [keeper](bricks/095-keeper.md) (L4): 43 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 23 rows
 - [narrative](bricks/088-narrative.md) (L10): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 20 rows
@@ -35,12 +35,12 @@ Where review has found the most; a high number means much was looked at, not tha
 - [mirror](bricks/087-mirror.md) (L10): 18 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 17 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 16 rows
+- [gate](bricks/094-gate.md) (L3): 16 rows
 - [bug-detector](bricks/066-bug-detector.md) (L4): 15 rows
 - [cli-tool](bricks/072-cli-tool.md) (L5): 15 rows
 - [governor](bricks/081-governor.md) (L8): 15 rows
 - [synthesizer](bricks/084-synthesizer.md) (L9): 15 rows
 - [worker](bricks/063-worker.md) (L3): 14 rows
-- [agent](bricks/071-agent.md) (L5): 14 rows
 
 ## Still open, from the changelog
 

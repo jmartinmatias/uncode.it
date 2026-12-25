@@ -85,6 +85,13 @@ def _own_key(rules: Rules, rule: str, who: str, asker: Optional[str]) -> bool:
     return mine is not None and mine == theirs
 
 
+def _key_used(rules: Rules, rule: str, who: str, approved: list) -> bool:
+    """Whether the key listed for `who` is the key of someone who has approved already: two names
+    with one key are one party, and count once (25 Dec 2026)."""
+    keys = rules[rule].get("keys") or {}
+    return keys.get(who) is not None and any(keys.get(a) == keys[who] for a in approved)
+
+
 def _needs(rules: Rules, rule: str) -> bool:
     return rules.get(rule, {}).get("approval", False) is True
 
@@ -110,6 +117,9 @@ def _count(rules: Rules, rule: str) -> int:
     return int(n) if _whole(n) and n > 1 else 1
 
 
+_RULE_NAMES = ("approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped")
+
+
 def _well_formed(rule: Any) -> bool:
     """A rule whose `approval` and `check`, when given, are true or false. Until 6 Dec 2026 anything
     else was read as "no": `approval: 1`, `"true"` or `"yes"` meant no approval was needed. Such a
@@ -117,18 +127,29 @@ def _well_formed(rule: Any) -> bool:
     number above one means one; 2.0, which a JSON reader may give for 2, is 2, as in TypeScript.)"""
     if not isinstance(rule, dict):
         return False
+    # (25 Dec 2026) A rule that says who approves, or how many, and leaves out whether an approval is
+    # wanted was read as "no approval": one forgotten or misspelled word and the action ran at once.
+    # The same for who checks. Such a rule contradicts itself and is refused.
+    for flag, names in (("approval", ("approvers", "needs")), ("check", ("checkers",))):
+        if flag not in rule and any(rule.get(name) is not None for name in names):
+            return False
     askers = rule.get("askers")
     if askers is not None and not (isinstance(askers, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in askers.items())):
         return False
-    if rule.get("stamped") is True:
-        # a stamped rule is read strictly: its lists and tables are lists and tables of texts
-        texts = lambda xs: all(isinstance(x, str) for x in xs)
-        for name in ("approvers", "checkers"):
-            if rule.get(name) is not None and not (isinstance(rule[name], (list, tuple)) and texts(rule[name])):
-                return False
-        keys = rule.get("keys")
-        if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
+    # (25 Dec 2026) Every rule is read as strictly as a stamped one: its lists are lists of texts and
+    # its keys a table of texts. Until then `approvers: "person:ana"`, one text where a list belongs,
+    # let anyone approve whose name is a part of it ("person", "ana"), and `keys: []` asked for no
+    # signature. Go's rules are typed and refused both. A name that is one of the gate's in other
+    # letters ("Approval") is refused too: it was a remark here and a field to Go.
+    texts = lambda xs: all(isinstance(x, str) for x in xs)
+    for name in ("approvers", "checkers"):
+        if rule.get(name) is not None and not (isinstance(rule[name], (list, tuple)) and texts(rule[name])):
             return False
+    keys = rule.get("keys")
+    if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
+        return False
+    if any(isinstance(name, str) and name not in _RULE_NAMES and name.lower() in _RULE_NAMES for name in rule):
+        return False
     # (24 Dec 2026) A count above the largest whole number every language reads back as written
     # is refused: Python kept 2**53 + 1 as it was and TypeScript read 2**53, so the two gave
     # different stamps for the same rule.
@@ -221,6 +242,8 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
         return "not checked"
     if r["who"] in q[3]:
         return "already approved by this person"
+    if _key_used(rules, q[1], r["who"], q[3]):
+        return "already approved with this key"
     q[3].append(r["who"])
     if len(q[3]) >= _count(rules, q[1]):
         q[2] = "allowed"

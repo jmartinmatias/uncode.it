@@ -113,6 +113,25 @@ def test_whoever_holds_the_askers_key_cannot_check_under_another_name():
     assert g.status(RULES, g.checked(RULES, log, ANA, rid, T1, True, None, other), rid) == "allowed"
 
 
+def test_two_names_with_one_key_count_as_one_approver():
+    """25 Dec 2026, `gate_keyed_approvers_hold_different_keys` in Level3.lean. ana and cy are listed
+    with one key under a rule that wants two people: the second approval is refused, and a log that
+    holds it fails the audit."""
+    cy = "person:cy"
+    rules = {"money": {"approval": True, "needs": 2, "approvers": [ANA, cy, BO], "keys": {ANA: PB, cy: PB, BO: PC}, "askers": {BOT: PA}}}
+    log = ask(())
+    rid = chain.head(log)
+    say = lambda who, when, secret: sig.sign(g.approval_message("approval", rid, who, when), secret)
+    once = g.approve(rules, log, ANA, rid, T1, say(ANA, T1, SB))
+    assert why(lambda: g.approve(rules, once, cy, rid, T2, say(cy, T2, SB))) == "gate: already approved with this key"
+    assert g.status(rules, once, rid) == "waiting" and g.approvals(rules, once, rid) == [ANA]
+    forged = record.add(once, record.make(cy, "approve", "money", T2, {"kind": "approval", "ref": rid, "sig": say(cy, T2, SB)}))
+    assert g.audit(rules, forged) == {"ok": False, "at": 2, "reason": "already approved with this key"}
+    twice = g.approve(rules, once, BO, rid, T2, say(BO, T2, SC))  # a second key is a second person
+    assert g.status(rules, twice, rid) == "allowed" and g.audit(rules, twice) == OK
+    assert why(lambda: g.approve(rules, once, ANA, rid, T2, say(ANA, T2, SB))) == "gate: already approved by this person"
+
+
 def test_a_forged_log_with_a_self_approval_by_key_fails_the_audit():
     log = ask(())
     rid = chain.head(log)

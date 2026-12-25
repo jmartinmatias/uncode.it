@@ -92,6 +92,18 @@ func (r Rule) ownKey(who, asker string) bool {
 	return listed && asks && mine == theirs
 }
 
+// keyUsed says whether the key listed for who is the key of someone who has approved already: two
+// names with one key are one party, and count once (25 Dec 2026).
+func (r Rule) keyUsed(who string, approved []string) bool {
+	mine, listed := r.Keys[who]
+	for _, a := range approved {
+		if theirs, has := r.Keys[a]; listed && has && mine == theirs {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckMessage is what a checker signs: the request, who they are, when, whether it passed, and what they saw.
 func CheckMessage(id, who, when string, passed bool, evidence any) []any {
 	return []any{"uncode-gate", "check", id, who, when, passed, evidence}
@@ -286,6 +298,9 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 		if a == r.Who {
 			return "already approved by this person"
 		}
+	}
+	if rule.keyUsed(r.Who, q.approved) {
+		return "already approved with this key"
 	}
 	q.approved = append(q.approved, r.Who)
 	if len(q.approved) >= rule.count() {

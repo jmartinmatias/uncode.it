@@ -38,7 +38,7 @@ No other brick imports it.
 
 ## Rules proved
 
-40 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+47 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `toolbox_ask_twice_is_once`: Asking twice with one key is one request: the second ask leaves the log as it was.
 - `toolbox_ask_files_the_key`: The key asked for is in the log afterwards, and what was there is still there, in place.
@@ -61,6 +61,11 @@ No other brick imports it.
 - `toolbox_retry_only_after_a_failure`: Asking once more happens only after a real failure of a repeatable tool, adds exactly one request, allowed or waiting for an approval like any new one, and tries nothing.
 - `toolbox_call_refused_now_tries_nothing`: A call when the tool may not be used now attempts nothing.
 - `toolbox_call_waiting_tries_nothing`: A tool under an approval rule is never attempted while its newest request waits.
+- `tRun_spends`: Running the newest request makes at most the attempts it was owed, and leaves it owed none.
+- `tStep_gated`: One event on a tool under an approval rule: attempts made and attempts owed grow by at most `L`, and only when the event is an approval.
+- `toolbox_call_attempts_need_approvals`: A tool under a rule that needs an approval is attempted only on an approval.
+- `toolbox_call_without_an_approval_never_runs`: So with no approval it never runs, however often it is called.
+- `toolbox_call_never_runs_a_key_twice`: A tool that is not repeatable runs once for a key: whatever is called, approved, resolved or retried, in whatever order, and however often the process dies, the attempts under the key are at most `L` in all, when no call asks for more than `L`.
 - `toolbox_roll_reads_as_the_whole_history`: What a toolbox reads for a key from a log in several files is what it reads from the whole history in one file: the same requests in the same order, each standing where it stands.
 - `toolbox_roll_call_answers_as_on_the_whole_history`: A call, an approval, a denial, a resolve or a retry gives the same answer on a log in several files as on the whole history in one file.
 - `xStep_final`: A finished request stays as it ended, whatever is recorded after it.

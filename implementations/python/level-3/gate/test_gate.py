@@ -362,6 +362,14 @@ def test_audit_finds_an_approval_slipped_in_before_the_check_passed():
     assert g.audit(CK, forged) == {"ok": False, "at": 1, "reason": "bad signature"}
 
 
+def test_a_rule_that_names_approvers_and_not_whether_they_are_wanted_is_refused():
+    # 25 Dec 2026: {"approvers": [...]} with "approval" forgotten or misspelled ran the action at once
+    for bad in ({"approvers": ["person:ana"]}, {"aproval": True, "approvers": ["person:ana"]}, {"needs": 2}, {"approval": False, "checkers": ["ci"]}):
+        assert why(lambda: g.request({"x": bad}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")) == "gate: rule is not well formed"
+    for fine in ({}, {"approval": False, "approvers": ["person:ana"]}, {"approvers": None}, {"keys": {"ci": "ab"}}):
+        assert len(g.request({"x": fine}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")) == 1
+
+
 def test_a_rule_that_cannot_be_read_is_refused_not_guessed_at():
     # 6 Dec 2026: approval given as 1, "true" or "yes" meant no approval was needed
     for odd in (1, "true", "yes", 0, None):
@@ -375,6 +383,17 @@ def test_a_rule_that_cannot_be_read_is_refused_not_guessed_at():
     l = g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
     rid = chain.head(l)
     assert g.status(r, g.approve(r, l, "person:p", rid, "2026-11-22T10:00:01Z"), rid) == "waiting"
+
+
+def test_lists_and_keys_that_are_not_what_they_should_be_are_refused_under_any_rule():
+    # 25 Dec 2026: one text where a list belongs let "person" and "ana" approve for "person:ana",
+    # and a list where the keys belong asked for no signature
+    for odd in ({"approvers": "person:ana"}, {"approvers": {}}, {"approvers": ""}, {"approvers": 0}, {"approvers": [1]}, {"checkers": "person:ana"},
+                {"keys": []}, {"keys": ""}, {"keys": [["person:ana", PK]]}, {"keys": {"person:ana": None}}, {"Approval": False}, {"KEYS": {}}):
+        with pytest.raises(ValueError, match="rule is not well formed"):
+            g.request({"x": {"approval": True, **odd}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+    for fine in ({"approvers": None}, {"approvers": ("person:ana",)}, {"check": False, "checkers": []}, {"keys": {}}, {"keys": None}, {"note": "a remark"}):
+        g.request({"x": {"approval": True, **fine}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
 
 
 def test_every_call_checks_and_replays_the_log_once(monkeypatch):

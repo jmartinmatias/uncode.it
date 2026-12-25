@@ -695,6 +695,17 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   tell one true history: each carry record what the whole history up to there gives, and the
   whole history accepted from nothing (`keeper_roll_files_check_iff_the_history_is_true`,
   `keeper_roll_checked_files_are_one_accepted_history`).
+- **The last stamp of the newest file stands for every file** (25 Dec 2026). Two logs in several
+  files that both check out and end at the same stamp are the same log, file for file: no other
+  older file, no file fewer and no file more (`keeper_roll_the_newest_stamp_pins_every_file`).
+  Assumed: among the files at hand, two different ones have different last stamps, so another
+  older file takes a collision.
+- **Nothing in a history ran unapproved** (25 Dec 2026). Whatever records a history of many
+  requests holds, one it shows as allowed, started, done or failed was approved in it by as many
+  different people as its rule asks for, none of them the asker
+  (`keeper_nothing_in_a_history_runs_unapproved`). So a log in several files, shown for a stamp
+  that was kept, is the log that was kept, and what ran in it was approved in it, in whichever
+  file (`keeper_roll_a_log_shown_for_a_kept_stamp`).
 - **Rolling changes no answer.** Whatever the limit, a keeper that rolls answers every call of a
   run as a keeper with the whole history in one file: written, or refused with the same reason
   (`keeper_roll_changes_no_answer`).
@@ -829,11 +840,12 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **Slips can arrive in pieces:** two inboxes one after the other is both together.
 
 **Acting** (one request and a count of how often its effect ran)
-- **The effect runs at most once,** whatever is called, in whatever order, however often the process dies.
+- **The effect runs at most once,** whatever is called, in whatever order, however often and wherever the process dies: before "start" is on disk, between "start" and the effect, or once the effect has begun.
 - **A request already started is not run again.** If the process dies while the effect runs, the request stays started and only a person's `resolve` moves it.
-- **A request that is started, done or failed had its effect run exactly once;** one still allowed has not been run.
+- **A request that is done or failed, on which no person was asked for a word, had its effect run exactly once;** one still allowed has not been run.
+- **"Started" does not say whether the effect ran.** A process that dies between "start" and the effect leaves the same record as one that dies after the effect. Nor does the record a `resolve` leaves: it holds what the person said. So a person who resolves a started request looks at the outside world first. (Until 25 Dec 2026 this list said that a started request had its effect run exactly once. The model had only the later death; the two rules above are proved on one that has all three, `keeper_started_does_not_say_whether_the_effect_ran` and `keeper_done_or_failed_unresolved_ran_once`.)
 - **Only a death leaves a request started.** An `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed. So "started" always means the process died in the middle. (The fault this covers: a result that could not be written down left the request started.)
-  In the code there is one other way, since 6 Dec 2026 a loud one: the effect ran and its outcome could not be saved, because another writer held the lock for the whole minute `act` keeps trying, or the log could not be written. `act` then does not come back with an outcome: it raises (Go: returns) an error that says "the effect ran and its outcome is not recorded", removes its running marker, and the request stays started for a person to resolve. The model has no lock and no disk, so the theorem stands as it is.
+  In the code there are two other ways, both loud. One (since 6 Dec 2026): the effect ran and its outcome could not be saved, because another writer held the lock for the whole minute `act` keeps trying, or the log could not be written. `act` then does not come back with an outcome: it raises (Go: returns) an error that says "the effect ran and its outcome is not recorded", removes its running marker, and the request stays started for a person to resolve. The other (since 8 Dec 2026, "The save against the storage contract"): "start" is in the log and its folder could not be synced. `act` then raises an error that says "The effect was not run and the request stays started". The model has no lock and no disk, so the theorem stands as it is.
 
 **Several tries** (the level 1 retry inside one start)
 - **The effect is attempted at most `L` times in all,** whatever is called and however often the process dies, when no call asks for more than `L`. With `L` = 1 this is "at most once".

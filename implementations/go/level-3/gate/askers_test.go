@@ -207,6 +207,33 @@ func TestWhoeverHoldsTheAskersKeyCannotCheckUnderAnotherName(t *testing.T) {
 	}
 }
 
+// 25 Dec 2026, gate_keyed_approvers_hold_different_keys in Level3.lean: ana and cy are listed with
+// one key under a rule that wants two people.
+func TestTwoNamesWithOneKeyCountAsOneApprover(t *testing.T) {
+	const cy = "person:cy"
+	publicC, _ := signature.PublicKey(secretC)
+	rules := Rules{"money": {Approval: true, Needs: 2, Approvers: []string{ana, cy, bo},
+		Keys: map[string]string{ana: publicB, cy: publicB, bo: publicC}, Askers: map[string]string{asker: publicA}}}
+	log := must(t)(ask(t, nil, asker, secretA, "money", a0, one))
+	id := chain.Head(log)
+	once := must(t)(Approve(rules, log, ana, id, a1, signed(t, ApprovalMessage("approval", id, ana, a1), secretB)))
+	again := signed(t, ApprovalMessage("approval", id, cy, a2), secretB)
+	if got := why(Approve(rules, once, cy, id, a2, again)); got != "gate: already approved with this key" {
+		t.Errorf("one key under a second name: %s", got)
+	}
+	if s, _ := Status(rules, once, id); s != Waiting {
+		t.Errorf("status %s", s)
+	}
+	forged := slip(t, once, cy, "approve", "money", a2, map[string]any{"kind": "approval", "ref": id, "sig": again})
+	if c := Audit(rules, forged); c != (record.Check{Ok: false, At: 2, Reason: "already approved with this key"}) {
+		t.Errorf("forged: %+v", c)
+	}
+	twice := must(t)(Approve(rules, once, bo, id, a2, signed(t, ApprovalMessage("approval", id, bo, a2), secretC))) // a second key is a second person
+	if s, _ := Status(rules, twice, id); s != Allowed || Audit(rules, twice) != clean {
+		t.Errorf("two keys: %s, %+v", s, Audit(rules, twice))
+	}
+}
+
 func TestAForgedLogWithASelfApprovalByKeyFailsTheAudit(t *testing.T) {
 	log := must(t)(ask(t, nil, asker, secretA, "money", a0, one))
 	id := chain.Head(log)

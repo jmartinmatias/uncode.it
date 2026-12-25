@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 108,
-  "theorems": 1521,
-  "definitions": 928,
-  "links_between_bricks": 82
+  "bricks": 109,
+  "theorems": 1553,
+  "definitions": 946,
+  "links_between_bricks": 85
  },
  "bricks": [
   {
@@ -4176,11 +4176,63 @@
       "Uncode.L1.chainHead",
       "Uncode.L1.chainHead_snoc"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "chain_build_append",
+     "full": "Uncode.L1.chain_build_append",
+     "says": "",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "chain_link_stands_after_its_prev",
+     "full": "Uncode.L1.chain_link_stands_after_its_prev",
+     "says": "A link of a chain says where it stands: its `prev` is the head of the entries before it.",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "chain_only_the_tail_can_go",
+     "full": "Uncode.L1.chain_only_the_tail_can_go",
+     "says": "(25 Dec 2026) Links taken out of a chain, moved or repeated break it: a chain that verifies and is made only of links of another that verifies is that other one with its tail cut, or whole.",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chainValid",
+      "Uncode.L1.chain_build_append",
+      "Uncode.L1.chain_head_injective",
+      "Uncode.L1.chain_link_stands_after_its_prev",
+      "Uncode.L1.chain_valid_is_build"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "chain_kept_stamp_pins_the_log_before_it",
+     "full": "Uncode.L1.chain_kept_stamp_pins_the_log_before_it",
+     "says": "A stamp kept earlier pins the log up to it: a chain that verifies and holds, anywhere, the head that the log `es` once had starts with that log, link for link.",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chainValid",
+      "Uncode.L1.chain_head_injective"
+     ]
     }
    ],
    "builds_on": [],
    "used_by": [
-    "L3/The gate on the chain"
+    "L3/The gate on the chain",
+    "L3/A whole log"
    ]
   },
   {
@@ -11479,7 +11531,8 @@
     "L3/The gate on the chain",
     "L3/Signatures and records",
     "L3/Signed requests",
-    "L3/A request names its rule"
+    "L3/A request names its rule",
+    "L3/A whole log"
    ]
   },
   {
@@ -11660,7 +11713,8 @@
     "L3/gate"
    ],
    "used_by": [
-    "L3/Signed requests"
+    "L3/Signed requests",
+    "L3/A whole log"
    ]
   },
   {
@@ -11681,12 +11735,23 @@
     },
     {
      "kind": "definition",
+     "name": "Ev.keyUsed",
+     "full": "Uncode.L3.Ev.keyUsed",
+     "says": "Whether an event is an approval made with a key that has approved already.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req"
+     ]
+    },
+    {
+     "kind": "definition",
      "name": "stepKeyed",
      "full": "Uncode.L3.stepKeyed",
-     "says": "The gate's step where people hold keys: a decision made with the asker's own key is refused, whatever name it comes under.",
+     "says": "The gate's step where people hold keys: a decision made with the asker's own key is refused, whatever name it comes under, and so is an approval made with a key that has approved already.",
      "uses": [
       "Uncode.L3.Ev",
       "Uncode.L3.Ev.decider",
+      "Uncode.L3.Ev.keyUsed",
       "Uncode.L3.Req",
       "Uncode.L3.step"
      ]
@@ -11710,6 +11775,7 @@
      "uses": [
       "Uncode.L3.Ev",
       "Uncode.L3.Ev.decider",
+      "Uncode.L3.Ev.keyUsed",
       "Uncode.L3.Req",
       "Uncode.L3.step",
       "Uncode.L3.stepKeyed"
@@ -11737,6 +11803,20 @@
      "says": "Nobody approves their own request under a second name: an approval from whoever holds the asker's key is refused.",
      "uses": [
       "Uncode.L3.Ev",
+      "Uncode.L3.Ev.keyUsed",
+      "Uncode.L3.Req",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_no_second_approval_by_key",
+     "full": "Uncode.L3.gate_no_second_approval_by_key",
+     "says": "Nobody approves twice under a second name: an approval made with a key that has approved already is refused.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.keyUsed",
       "Uncode.L3.Req",
       "Uncode.L3.step",
       "Uncode.L3.stepKeyed"
@@ -11749,6 +11829,7 @@
      "says": "Nor do they deny or check it under a second name.",
      "uses": [
       "Uncode.L3.Ev",
+      "Uncode.L3.Ev.keyUsed",
       "Uncode.L3.Req",
       "Uncode.L3.step",
       "Uncode.L3.stepKeyed"
@@ -11785,6 +11866,34 @@
     },
     {
      "kind": "theorem",
+     "name": "gate_keyed_step_keeps_keys_different",
+     "full": "Uncode.L3.gate_keyed_step_keeps_keys_different",
+     "says": "One keyed step keeps this true: the keys of the approvers are all different.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.keyUsed",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.step",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_keyed_approvers_hold_different_keys",
+     "full": "Uncode.L3.gate_keyed_approvers_hold_different_keys",
+     "says": "Whatever events arrive, in whatever order: the approvers of a request the keyed gate has handled hold keys that are all different.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_keyed_step_keeps_keys_different",
+      "Uncode.L3.runKeyed",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
      "name": "gate_request_was_signed_by_its_asker",
      "full": "Uncode.L3.gate_request_was_signed_by_its_asker",
      "says": "A request the gate took was signed by its asker, for the place it stands at.",
@@ -11810,6 +11919,7 @@
       "Uncode.L3.WellSigned",
       "Uncode.L3.gate_done_was_approved_and_signed",
       "Uncode.L3.gate_keyed_approvers_hold_another_key",
+      "Uncode.L3.gate_keyed_approvers_hold_different_keys",
       "Uncode.L3.gate_keyed_run_is_a_run",
       "Uncode.L3.gate_open_backed",
       "Uncode.L3.gate_run_keeps_backed",
@@ -11930,6 +12040,226 @@
    ],
    "builds_on": [
     "L3/gate"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L3/A whole log",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "A whole log",
+   "plain": "Many requests, each under its own rule (25 Dec 2026)",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Rule",
+     "full": "Uncode.L3.Rule",
+     "says": "A rule, as the gate reads it.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "Rule.opens",
+     "full": "Uncode.L3.Rule.opens",
+     "says": "A fresh request under a rule: it waits when the rule wants an approval or a check.",
+     "uses": [
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Status"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GRec",
+     "full": "Uncode.L3.GRec",
+     "says": "A record of the gate's log: someone asks under a rule, or an event names a request by its id.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Rule"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GState",
+     "full": "Uncode.L3.GState",
+     "says": "What the gate has read: each request by its id.",
+     "uses": [
+      "Uncode.L3.Req"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gPut",
+     "full": "Uncode.L3.gPut",
+     "says": "",
+     "uses": [
+      "Uncode.L3.GState",
+      "Uncode.L3.Req"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gStep",
+     "full": "Uncode.L3.gStep",
+     "says": "One record on the state.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.GRec",
+      "Uncode.L3.GState",
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Rule.opens",
+      "Uncode.L3.gPut",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gReplay",
+     "full": "Uncode.L3.gReplay",
+     "says": "A whole log from the seal `p` on: every record must be accepted.",
+     "uses": [
+      "Uncode.L3.GRec",
+      "Uncode.L3.GState",
+      "Uncode.L3.gStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gEvents",
+     "full": "Uncode.L3.gEvents",
+     "says": "The events of a list of records that name the request `id`.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.GRec",
+      "Uncode.L3.Rule"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gEvents_mem",
+     "full": "Uncode.L3.gEvents_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.GRec",
+      "Uncode.L3.Rule",
+      "Uncode.L3.gEvents"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_request_in_a_log_goes_its_own_way",
+     "full": "Uncode.L3.gate_a_request_in_a_log_goes_its_own_way",
+     "says": "Each request in a log goes its own way: where a request stands after a whole log is where it stands after its own events alone, from the record that asked for it, whatever stands between them.",
+     "uses": [
+      "Uncode.L1.chainHead",
+      "Uncode.L3.Ev",
+      "Uncode.L3.GRec",
+      "Uncode.L3.GState",
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Rule.opens",
+      "Uncode.L3.gEvents",
+      "Uncode.L3.gPut",
+      "Uncode.L3.gReplay",
+      "Uncode.L3.gStep",
+      "Uncode.L3.run",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Earned",
+     "full": "Uncode.L3.Earned",
+     "says": "What a log must hold for a request that got past waiting without being denied: the approvals its rule asks for, by different people, none the asker, each permitted; and a passing check when its rule asks for one, by someone else who may check.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.GRec",
+      "Uncode.L3.Rule"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_the_checker_is_in_the_events",
+     "full": "Uncode.L3.gate_the_checker_is_in_the_events",
+     "says": "The last passing check of a request that had none is in its events.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.run",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_in_a_whole_log_nothing_runs_unearned",
+     "full": "Uncode.L3.gate_in_a_whole_log_nothing_runs_unearned",
+     "says": "The gate's promise for a whole log.",
+     "uses": [
+      "Uncode.L1.chainHead",
+      "Uncode.L3.Backed",
+      "Uncode.L3.Checked",
+      "Uncode.L3.Earned",
+      "Uncode.L3.Ev",
+      "Uncode.L3.GRec",
+      "Uncode.L3.GState",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Rule.opens",
+      "Uncode.L3.Status",
+      "Uncode.L3.gEvents",
+      "Uncode.L3.gEvents_mem",
+      "Uncode.L3.gReplay",
+      "Uncode.L3.gate_a_request_in_a_log_goes_its_own_way",
+      "Uncode.L3.gate_approvers_are_in_the_events",
+      "Uncode.L3.gate_run_keeps_backed",
+      "Uncode.L3.gate_run_keeps_checked",
+      "Uncode.L3.gate_the_checker_is_in_the_events",
+      "Uncode.L3.run"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_whole_pinned_log_shows_only_what_was_earned",
+     "full": "Uncode.L3.gate_a_whole_pinned_log_shows_only_what_was_earned",
+     "says": "The same for whoever holds the head.",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chainValid",
+      "Uncode.L1.chain_head_injective",
+      "Uncode.L1.chain_valid_is_build",
+      "Uncode.L3.Earned",
+      "Uncode.L3.GRec",
+      "Uncode.L3.GState",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Status",
+      "Uncode.L3.gReplay",
+      "Uncode.L3.gate_in_a_whole_log_nothing_runs_unearned"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_an_id_names_one_request",
+     "full": "Uncode.L3.gate_an_id_names_one_request",
+     "says": "An id names one request: two records of a log that ask have the same seal only when they stand at the same place.",
+     "uses": [
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chain_head_injective",
+      "Uncode.L3.GRec"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L1/chain",
+    "L3/gate",
+    "L3/Signatures and records"
    ],
    "used_by": []
   },
@@ -14513,7 +14843,7 @@
      "kind": "theorem",
      "name": "keeper_done_means_the_effect_ran",
      "full": "Uncode.L4.keeper_done_means_the_effect_ran",
-     "says": "A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.",
+     "says": "When every death comes once the effect has begun (the deaths of `kStep`), a request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.",
      "uses": [
       "Uncode.L4.KEvent",
       "Uncode.L4.KState",
@@ -14531,6 +14861,109 @@
       "Uncode.L4.KEvent",
       "Uncode.L4.KState",
       "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "KStop",
+     "full": "Uncode.L4.KStop",
+     "says": "Where an `act` stops: before \"start\" is written, after it and before the effect begins, or once the effect has begun and before its outcome is written.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "KDie",
+     "full": "Uncode.L4.KDie",
+     "says": "What can happen: `act`, which may stop at one of these places, or a person's word.",
+     "uses": [
+      "Uncode.L4.KStop"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kStepDie",
+     "full": "Uncode.L4.kStepDie",
+     "says": "One event on a request and its count of effect runs.",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KState",
+      "Uncode.L4.KStop"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kRunDies",
+     "full": "Uncode.L4.kRunDies",
+     "says": "A run of such events.",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KState",
+      "Uncode.L4.kStepDie"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_a_late_death_is_a_death",
+     "full": "Uncode.L4.keeper_a_late_death_is_a_death",
+     "says": "`kStep` is this with every death after the effect has begun.",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.KStop",
+      "Uncode.L4.kStep",
+      "Uncode.L4.kStepDie"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kRunDies_keeps",
+     "full": "Uncode.L4.kRunDies_keeps",
+     "says": "",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KState",
+      "Uncode.L4.kRunDies",
+      "Uncode.L4.kStepDie"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_at_most_once_wherever_it_dies",
+     "full": "Uncode.L4.keeper_at_most_once_wherever_it_dies",
+     "says": "At most once, wherever the process dies: whatever is called, in whatever order, the effect of one request runs at most one time, and a request still allowed has not been run.",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KState",
+      "Uncode.L4.KStop",
+      "Uncode.L4.kRunDies",
+      "Uncode.L4.kRunDies_keeps",
+      "Uncode.L4.kStepDie"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_started_does_not_say_whether_the_effect_ran",
+     "full": "Uncode.L4.keeper_started_does_not_say_whether_the_effect_ran",
+     "says": "\"Started\" does not say whether the effect ran: a request can be left started with its effect run once, and with its effect never begun.",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KState",
+      "Uncode.L4.KStop",
+      "Uncode.L4.kRunDies"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_done_or_failed_unresolved_ran_once",
+     "full": "Uncode.L4.keeper_done_or_failed_unresolved_ran_once",
+     "says": "What the log does say: a request that is done or failed, on which no person was asked for a word, had its effect run exactly once.",
+     "uses": [
+      "Uncode.L4.KDie",
+      "Uncode.L4.KState",
+      "Uncode.L4.KStop",
+      "Uncode.L4.kRunDies",
+      "Uncode.L4.kStepDie"
      ]
     },
     {
@@ -15659,6 +16092,135 @@
       "Uncode.L4.rFacts",
       "Uncode.L4.rKeyStep",
       "Uncode.L4.rKeys_file"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rChecksFrom_snoc",
+     "full": "Uncode.L4.rChecksFrom_snoc",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rChecks_snoc",
+     "full": "Uncode.L4.rChecks_snoc",
+     "says": "A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rChecksFrom_snoc",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_the_newest_stamp_pins_every_file",
+     "full": "Uncode.L4.keeper_roll_the_newest_stamp_pins_every_file",
+     "says": "The last stamp of the newest file stands for every file.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rChecks_snoc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rEarned",
+     "full": "Uncode.L4.rEarned",
+     "says": "What a history holds for each request the gate read from it: the record that asked for it, and when its rule wants approvals and it got past waiting without being denied, that many of them, by different people, none the asker, each a record of this history.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rOn_earned",
+     "full": "Uncode.L4.rOn_earned",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEarned",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_earned",
+     "full": "Uncode.L4.rStep_earned",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEarned",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rOn_earned",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_nothing_in_a_history_runs_unapproved",
+     "full": "Uncode.L4.keeper_nothing_in_a_history_runs_unapproved",
+     "says": "Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEarned",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_earned"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_a_log_shown_for_a_kept_stamp",
+     "full": "Uncode.L4.keeper_roll_a_log_shown_for_a_kept_stamp",
+     "says": "The promise to whoever keeps one stamp of a log in several files.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.keeper_nothing_in_a_history_runs_unapproved",
+      "Uncode.L4.keeper_roll_checked_files_are_one_accepted_history",
+      "Uncode.L4.keeper_roll_the_newest_stamp_pins_every_file",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rEarned",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rWhole"
      ]
     },
     {
@@ -18594,6 +19156,144 @@
       "Uncode.L5.tFresh",
       "Uncode.L5.tRun",
       "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tLimit",
+     "full": "Uncode.L5.tLimit",
+     "says": "The tries a call asks for; the other events ask for none.",
+     "uses": [
+      "Uncode.L5.TEv"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tApprovals",
+     "full": "Uncode.L5.tApprovals",
+     "says": "How many approvals a run of events holds.",
+     "uses": [
+      "Uncode.L5.TEv"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tApprovals_cons",
+     "full": "Uncode.L5.tApprovals_cons",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.tApprovals"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tOwed",
+     "full": "Uncode.L5.tOwed",
+     "says": "Attempts still open: a request that is allowed may take up to `L` more.",
+     "uses": [
+      "Uncode.L5.TSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tSetLast_last",
+     "full": "Uncode.L5.tSetLast_last",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tRun_spends",
+     "full": "Uncode.L5.tRun_spends",
+     "says": "Running the newest request makes at most the attempts it was owed, and leaves it owed none.",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L4.kTries_bounds",
+      "Uncode.L5.TSt",
+      "Uncode.L5.tOwed",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tSetLast_last"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tStep_gated",
+     "full": "Uncode.L5.tStep_gated",
+     "says": "One event on a tool under an approval rule: attempts made and attempts owed grow by at most `L`, and only when the event is an approval.",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tApprovals",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tLimit",
+      "Uncode.L5.tOwed",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tRun_spends",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tSetLast_last",
+      "Uncode.L5.tStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_attempts_need_approvals",
+     "full": "Uncode.L5.toolbox_call_attempts_need_approvals",
+     "says": "A tool under a rule that needs an approval is attempted only on an approval.",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tApprovals",
+      "Uncode.L5.tApprovals_cons",
+      "Uncode.L5.tLifeOf",
+      "Uncode.L5.tLimit",
+      "Uncode.L5.tOwed",
+      "Uncode.L5.tStep",
+      "Uncode.L5.tStep_gated"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_without_an_approval_never_runs",
+     "full": "Uncode.L5.toolbox_call_without_an_approval_never_runs",
+     "says": "So with no approval it never runs, however often it is called.",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tApprovals",
+      "Uncode.L5.tLifeOf",
+      "Uncode.L5.tLimit",
+      "Uncode.L5.toolbox_call_attempts_need_approvals"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_never_runs_a_key_twice",
+     "full": "Uncode.L5.toolbox_call_never_runs_a_key_twice",
+     "says": "A tool that is not repeatable runs once for a key: whatever is called, approved, resolved or retried, in whatever order, and however often the process dies, the attempts under the key are at most `L` in all, when no call asks for more than `L`.",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L4.kTries_bounds",
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tLifeOf",
+      "Uncode.L5.tLimit",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tStep"
      ]
     },
     {

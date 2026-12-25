@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-170 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 71 faults fixed, 49 behaviours chosen where the spec was silent,
-33 parts added, 17 spec statements corrected.
+177 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 73 faults fixed, 53 behaviours chosen where the spec was silent,
+33 parts added, 18 spec statements corrected.
 
 ### Not in this release
 
@@ -118,6 +118,15 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Rust, lunna): Two choices where the spec was silent, written in the SPEC and left: a Rust number is a float, so the Rust gate takes a file number written `2.0` as 2 where lunna, Python and Go refuse it; and the Rust and lunna gates refuse a carry record of the first form ... [689]
 - fixed (Python, TypeScript, Go, Rust, lunna): The stamp of a rule (24 Dec 2026) was not the same in every language for a rule whose `needs` is a whole number above 2**53 - 1: [695]
 - chosen (Python, TypeScript, Go, Rust): Every step of the gate replayed the whole log at least twice: once to see that it checks out and once more for its state. [701]
+- chosen (Python, TypeScript, lunna): `approvers` written as one text instead of a list let anyone approve whose name is a part of it ("ana" for "person:ana"), and `keys: []` asked for no signature. [704]
+- chosen (Python, TypeScript, lunna): `"Approval": true` was a remark here and a rule that wants approval in Go, so the same file asked for an approval in one language and for none in the others. [705]
+- chosen (Python, TypeScript, Go, Rust, lunna): A key listed under two names counted as two approvers, so one person could give both approvals of a rule that needs two. [707]
+- fixed (lunna): A count of 2.5 was kept as 2.5 and a name listed twice counted as two approvers, so the same rule had another stamp and another verdict than in the other four languages. [708]
+
+### Level 3, 4
+
+**gate**
+- chosen (Python, TypeScript, Go, lunna): A rule that lists approvers and forgets or misspells `approval` was read as "no approval needed", and the payment ran at once. [706]
 
 ### Level 3, 4, 5
 
@@ -125,6 +134,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - spec corrected (spec): Sentences that were no longer true after the ports: the gate SPEC said TypeScript and Go do not know a carry record; the keeper SPEC and `verify/README.md` said they refuse a log in several files; the toolbox SPEC said the first keyed call reads every older ... [687]
 
 ### Level 3, 4
+
+**keeper**
+- fixed (Go): A rules file with `null` for a whole rule, or for its `approval`, was read as a rule that needs no approval, so the action ran with nobody asked; and an `"Approval": false` behind `"approval": true` opened the rule. [703]
 
 **verify**
 - fixed (Go): For a log in several files whose carry record writes a count as `8.0`, the Go checker refused the log with the right words and printed 0 records and an empty head, where the Python and TypeScript checkers print the count and the head: [700]
@@ -153,6 +165,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (lunna): The lunna law `times_never_go_back` asked whether a clock had the type "int", a name lunna never gives (it says "number"), so every clock became 0 and the law ran on one case. [686]
 - chosen (TypeScript): A key, an asker or a machine whose name looks like a whole number stands first in a file TypeScript writes, where Python keeps the order of asking: the bytes of the two files differ, the stamps are equal and each reads the other's file. [688]
 - fixed (Python, TypeScript, Go): On a system without `/proc` (a Mac), a writer that was killed but not yet collected by its parent (a zombie) still counted as alive, so its lock could not be cleared and every other writer on the log waited for ever. [694]
+- spec corrected (spec): The keeper's SPEC and a Lean comment said that a request which stays started had its effect run exactly once. [709]
 
 ### Level 4, 3
 
