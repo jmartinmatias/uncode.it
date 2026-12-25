@@ -32,6 +32,7 @@ Where:
          askers (optional): { who: public key }. When given, only the people listed may ask under
          the rule, and a request counts only if it is signed by its asker for its place in the log
          stamped (optional): true when every request under the rule must carry the stamp of the rule
+         log (optional): the name of the one log the rule is for; only with stamped: true
   log:   a level 2 record log
   The records written carry, in detail:
     { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
@@ -49,7 +50,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-61 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+62 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `gate_step_keeps_rule`: A step never changes who asked, what the rule demands, or who may approve.
 - `gate_past_needs_approval`: The point of the gate.
@@ -99,6 +100,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
 - `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
 - `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
+- `gate_named_log_is_refused_under_another_name`: A log accepted under a rule that names one log is refused, whole, under the same rule naming another.
 - `gate_a_request_in_a_log_goes_its_own_way`: Each request in a log goes its own way: where a request stands after a whole log is where it stands after its own events alone, from the record that asked for it, whatever stands between them.
 - `gate_the_checker_is_in_the_events`: The last passing check of a request that had none is in its events.
 - `gate_in_a_whole_log_nothing_runs_unearned`: The gate's promise for a whole log.

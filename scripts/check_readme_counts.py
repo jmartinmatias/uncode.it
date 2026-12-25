@@ -156,12 +156,12 @@ def compared_counts(text):
     scripts = len({s.split()[0] for runs in compared.values() for s in runs})
     said = re.search(r"for (\d+) bricks the Lean definition itself is run beside the code.*?\((\d+) scripts in the test suite.*?The other (\d+) are not compared with Lean", text, re.S)
     left = re.search(r"^2\. (\d+) bricks have no comparison with their Lean definition", text, re.M)
-    split = re.search(r"covers (\d+) plain functions.*?three \(hash, record, signature\) are compared between the languages, and (\d+) are held by tests", text, re.S)
+    split = re.search(r"covers (\d+) plain functions.*?three \(hash, record, signature\) are compared between the languages(?:, and (\d+) are held by tests)?", text, re.S)
     if not said or not left or not split:
         return ["README's lines on what is compared with Lean are not in the form this check reads"]
     pure = sum(1 for name in names if any("pure_diff" in s for s in compared.get(name, [])))
     real = (with_lean, scripts, len(names) - with_lean, len(names) - with_lean, pure, len(names) - with_lean - 3)
-    stated = tuple(map(int, said.groups() + left.groups() + split.groups()))
+    stated = tuple(int(n or 0) for n in said.groups() + left.groups() + split.groups())  # nothing said: none by hand only
     return [] if stated == real else [f"README says {stated} (bricks compared with Lean, scripts, bricks not, bricks not again, by pure_diff, by hand only); the scripts say {real}"]
 
 

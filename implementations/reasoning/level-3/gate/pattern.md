@@ -27,9 +27,11 @@ Yield: [a log in which every completed action is preceded by its request and, wh
 - **Acting first, asking after.** The log then shows the approval after the action, or no request at all.
 - **Approving yourself under another name.** The gate compares names. Two names for one actor defeat it; signatures do not have this hole.
 - **One rule for everything.** A rule so broad that it never asks for approval is no gate.
+- **Taking a copy for the log.** The start of one log, copied into a new empty log with its approvals, reads "allowed" there too: every log starts from the same place. A signature does not show it.
 - **Reading "allowed" as "wise".** The gate checks that the rule was followed, not that the rule is good.
 
 ## Antidotes
 - Make the gate the only path to the tool, not a step the actor remembers.
 - Give each actor one identity and sign with it.
+- Name in the rules the one log they are for, have every request carry the stamp of its rule, and give every new log a new name. Get the name from whoever promised you the log, not from the log. Rules with another name then refuse the copy, where the request or its approval is signed. Under the same name only the head of the log, kept elsewhere, tells the two apart, and only once the log has gone on past the copy.
 - Replay old logs against new rules when rules change, to see what would no longer pass.

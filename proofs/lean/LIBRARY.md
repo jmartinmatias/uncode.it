@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 946 definitions and 1552 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 946 definitions and 1553 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1511,7 +1511,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 129 definitions, 163 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 129 definitions, 164 theorems.
 
 
 ### gate
@@ -1624,6 +1624,7 @@ Theorems:
 - `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
 - `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
 - `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
+- `gate_named_log_is_refused_under_another_name`: A log accepted under a rule that names one log is refused, whole, under the same rule naming another.
 
 ### A whole log: many requests, each under its own rule (25 Dec 2026)
 

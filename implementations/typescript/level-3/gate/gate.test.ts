@@ -495,6 +495,143 @@ test('a carry record that is not first, or not well formed, is refused', () => {
   });
 }
 
+// The cases of implementations/python/level-3/gate/test_gate_log.py, in TypeScript: a rule names the
+// log it is for (25 Dec 2026). The rule they follow is proved in Lean on a model, for two rules that
+// differ in the name alone (gate_named_log_is_refused_under_another_name); the stamp itself and "one
+// table, one log" are tested, not proved.
+{
+  const SA = '11'.repeat(32), SB = '22'.repeat(32); // test keys, used nowhere else
+  const PA = publicKey(SA), PB = publicKey(SB);
+  const BOT = 'agent:a', ANA = 'person:ana', ZERO = '0'.repeat(64);
+  const T0 = '2026-12-25T00:00:00Z', T1 = '2026-12-25T00:00:01Z';
+  const NO_MATCH = 'rule does not match its stamp', TWO = 'rules name more than one log', BAD = 'rule is not well formed';
+  type Loose = Record<string, unknown>;
+  const loose = (rules: Record<string, Loose>): Rules => rules as unknown as Rules;
+  const copy = <X>(x: X): X => JSON.parse(JSON.stringify(x)) as X;
+  const entryOf = (log: Chain, at: number): ReturnType<typeof make> => copy(log[at].entry) as ReturnType<typeof make>;
+  /** The entries as a log of their own: every seal is computed again, as whoever holds the file can. */
+  const sealed = (entries: ReturnType<typeof make>[]): Chain => entries.reduce((log: Chain, e) => append(log, e), []);
+  const withDetail = (e: ReturnType<typeof make>, more: Loose): ReturnType<typeof make> => { const c = copy(e); Object.assign(c.detail as Loose, more); return c; };
+
+  const FREE = { approval: false };
+  const MONEY: Loose = { approval: true, approvers: [ANA], keys: { [ANA]: PB }, askers: { [BOT]: PA }, stamped: true };
+  const named = (log?: unknown, base: Loose = MONEY): Rules => loose({ money: log === undefined ? base : { ...base, log }, free: FREE });
+  const OURS = named('payments-2026'), THEIRS = named('payments-2027'), NONE = named();
+  /** The first request of a log under these rules, signed by its asker, and ana's approval. */
+  const paid = (rules: Rules): Chain => {
+    const stamp = stampFor(rules, 'money');
+    const asked = request(rules, [], BOT, 'pay', 'money', T0, { n: 1 }, sign(requestMessage(ZERO, BOT, 'pay', 'money', T0, { n: 1 }, stamp), SA));
+    return approve(rules, asked, ANA, head(asked), T1, sign(approvalMessage('approval', head(asked), ANA, T1), SB));
+  };
+  const A = paid(OURS);
+
+  test('log: shared vector, the stamp of a fixed rule with a name and without is the one the Python brick makes', () => {
+    const FIXED: Loose = { approval: true, approvers: ['person:ana', 'person:bo'], needs: 2, check: true, checkers: ['person:cy'],
+      keys: { 'person:ana': 'aa', 'person:bo': 'bb' }, askers: { 'agent:a': 'cc' }, stamped: true };
+    const stamp = (more: Loose): string => ruleStamp({ ...FIXED, ...more } as unknown as Rules[string]);
+    return stamp({}) === '76603c5a0483ce189063299550e8455425a2ab7d1ea288bb6584d2783fa674ae'
+      && stamp({ log: 'payments-2026' }) === 'a28fcbff59169693a67b09ee112693392621195eaff5c3f1cfb6d03a679c83ae'
+      && [null, undefined].every((none) => stamp({ log: none }) === stamp({}));
+  });
+  test('log: the worked example of the design, to the last seal', () => {
+    const detail = A[0].entry as { detail: Loose };
+    const id = A[0].seal;
+    return PB === 'a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0'
+      && PA === 'd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737'
+      && stampFor(OURS, 'money') === 'c7a45ef433b0c0fbbd6186c464563c0746b470cffb9ecd9bafaca1740a50b8e8'
+      && stampFor(THEIRS, 'money') === '593262f80026c4f1a8ad58cf8f8e4c7b8eccc4f3c31d94708e116c2c9aba28ba'
+      && stampFor(NONE, 'money') === 'af9ed3a35358a400819b09b476d64cdc56b995902f570d4f72b99b79e6518f3f'
+      && detail.detail.stamp === stampFor(OURS, 'money')
+      && detail.detail.sig === '5d2e20f280d2db86aa300d2571149e14e1d8cecb8b62f8c67b36b42d204224fc3b18f9e05dcc35bd3be9459060c7c9fd8c906f97b00575250f135c45bc80c401'
+      && id === '7d99112fd98a4e3a03291681ab88b05be7ffc2db6f5665217344c2bc8d6a8b64'
+      && (A[1].entry as { detail: Loose }).detail.sig === 'f7fa48eaaebe446406ea20ab63a82855154cea9ca37edf3a41120fc3f217c300124ab98654ea7f2a8d206494b77ad9cbdfd2fa39c0db1e61c63980776c3ded0b'
+      && head(A) === '5a92c96d686a0d7dad00b369029980ffbab297d57f5d3bd936029ea080d5b1de'
+      && status(OURS, A, id) === 'allowed' && is(audit(OURS, A), -1, '') && is(audit(THEIRS, A), 0, NO_MATCH);
+  });
+  test('log: the first request copied into a new log of another name is refused, alone and with its approval', () => {
+    const first = sealed([entryOf(A, 0)]), both = sealed([entryOf(A, 0), entryOf(A, 1)]);
+    return head(first) === A[0].seal && is(audit(THEIRS, first), 0, NO_MATCH) && is(audit(THEIRS, both), 0, NO_MATCH)
+      && why(() => start(THEIRS, both, A[0].seal, T1)) === 'gate: the log does not check out';
+  });
+  test('log: the same after an unsigned first record of the first log, copied with it, and the whole of a log', () => {
+    const look = request(OURS, [], 'agent:z', 'look', 'free', T0);
+    const stamp = stampFor(OURS, 'money');
+    const asked = request(OURS, look, BOT, 'pay', 'money', T0, { n: 1 }, sign(requestMessage(head(look), BOT, 'pay', 'money', T0, { n: 1 }, stamp), SA));
+    const log = approve(OURS, asked, ANA, head(asked), T1, sign(approvalMessage('approval', head(asked), ANA, T1), SB));
+    const whole = done(OURS, log, head(asked), T1);
+    return is(audit(OURS, whole), -1, '') && is(audit(THEIRS, sealed([0, 1, 2].map((at) => entryOf(log, at)))), 1, NO_MATCH) && is(audit(THEIRS, whole), 1, NO_MATCH);
+  });
+  test('log: with askers the copy cannot be moved by writing the other stamp in', () => {
+    const moved = withDetail(entryOf(A, 0), { stamp: stampFor(THEIRS, 'money') });
+    return is(audit(THEIRS, sealed([moved])), 0, 'bad signature') && is(audit(THEIRS, sealed([moved, entryOf(A, 1)])), 0, 'bad signature');
+  });
+  test('log: without askers the request can be moved so, but not its signed approval', () => {
+    const { askers, ...unsigned } = MONEY;
+    const ours = named('payments-2026', unsigned), theirs = named('payments-2027', unsigned);
+    const asked = request(ours, [], BOT, 'pay', 'money', T0, { n: 1 });
+    const log = approve(ours, asked, ANA, head(asked), T1, sign(approvalMessage('approval', head(asked), ANA, T1), SB));
+    const moved = withDetail(entryOf(log, 0), { stamp: stampFor(theirs, 'money') });
+    const id = head(sealed([moved]));
+    return askers !== undefined && is(audit(ours, log), -1, '') && id !== head(asked)
+      && is(audit(theirs, sealed([moved, withDetail(entryOf(log, 1), { ref: id })])), 1, 'bad signature')
+      && is(audit(theirs, sealed([moved, entryOf(log, 1)])), 1, 'no such request');
+  });
+  test('log: a log asked under a name is refused under the same rule without one, and the other way round', () => {
+    const plain = paid(NONE);
+    const { stamped, ...loosened } = MONEY;
+    const unstamped = paid(named(undefined, loosened));
+    return stamped === true && is(audit(NONE, A), 0, NO_MATCH) && is(audit(NONE, plain), -1, '') && is(audit(OURS, plain), 0, NO_MATCH)
+      && is(audit(named(undefined, loosened), unstamped), -1, '') && is(audit(OURS, unstamped), 0, 'no rule stamp');
+  });
+  test('log: one table of rules that names two logs is refused, and a rule without a name beside a named one is fine', () => {
+    const both = { ...OURS, other: THEIRS.money }, beside = { ...OURS, more: MONEY as unknown as Rules[string], again: OURS.money };
+    // a request under a rule that names no log is not touched by the check
+    const look = request(both, [], 'agent:z', 'look', 'free', T0);
+    return is(audit(both, A), 0, TWO) && why(() => request(both, [], BOT, 'pay', 'other', T0, { n: 1 })) === 'gate: ' + TWO
+      && is(audit(beside, A), -1, '') && is(audit(both, look), -1, '');
+  });
+  test('log: a name that is not one, in a rule no request uses, is not counted; the rule is refused when it is used', () => {
+    const beside = loose({ ...(OURS as unknown as Record<string, Loose>), other: { ...MONEY, log: 5 } });
+    return is(audit(beside, A), -1, '') && why(() => request(beside, [], BOT, 'pay', 'other', T0)) === 'gate: ' + BAD;
+  });
+  test('log: a name is a text that is not empty, on a rule that is stamped; null names none', () => {
+    const { stamped, ...loosened } = MONEY;
+    const bad: Loose[] = [...['', 5, 0, true, false, ['payments-2026'], [], { name: 'payments-2026' }, {}].map((log) => ({ ...MONEY, log })),
+      { ...loosened, log: 'payments-2026' }, { ...loosened, stamped: false, log: 'payments-2026' }, { ...loosened, log: '' }];
+    const refused = bad.every((rule) => is(audit(loose({ money: rule }), A), 0, BAD) && stampFor(loose({ money: rule }), 'money') === null
+      && why(() => request(loose({ money: rule }), [], BOT, 'pay', 'money', T0)) === 'gate: ' + BAD);
+    const none = [null, undefined].every((log) => is(audit(loose({ money: { ...MONEY, log } }), paid(NONE)), -1, '')
+      && is(audit(loose({ money: { ...loosened, log } }), paid(named(undefined, loosened))), -1, ''));
+    return stamped === true && refused && none;
+  });
+  test('log: a text that Go or the hash would read as another is not a name', () => {
+    // the hash gives "a\\ud800", "a\\ud801" and "a\\ufffd" one stamp, and Go's JSON reader makes them one text
+    const bad = ['a\ud800', 'a\udfff', '\ude00\ud83d', 'a\ufffd'].map((name) => named(name));
+    return bad.every((rules) => stampFor(rules, 'money') === null && is(audit(rules, A), 0, BAD)
+      && why(() => request(rules, [], BOT, 'pay', 'money', T0)) === 'gate: ' + BAD
+      && is(audit({ ...OURS, other: rules.money }, A), -1, '')) // not a name, so not a second one
+      && ['\ud83d\ude00', '\ufffc', '\ue000', 'a\u0000'].every((name) => is(audit(named(name), paid(named(name))), -1, '')); // valid text, and a name
+  });
+  test('log: the field in other letters is refused, as the other names of the gate are', () =>
+    [{ Log: 'payments-2027' }, { LOG: 5 }, { loG: null }].every((more) => [named('payments-2026', { ...MONEY, ...more }), named(undefined, { ...MONEY, ...more })]
+      .every((rules) => stampFor(rules, 'money') === null && is(audit(rules, A), 0, BAD))));
+  test('log: a name is compared character for character', () =>
+    ['Payments-2026', ' payments-2026', 'payments-2026 ', 'payments-2026\n'].every((other) => is(audit(named(other), A), 0, NO_MATCH)
+      && is(audit(named(other), paid(named(other))), -1, '') && is(audit({ ...OURS, other: named(other).money }, A), 0, TWO)));
+  test('log: two names are told after the approvers are counted and before the stamp is read', () => {
+    const many = (needs: number): Rules => loose({ money: { ...MONEY, needs, log: 'payments-2026' }, other: { ...MONEY, log: 'payments-2027' } });
+    const bare = sealed([make(BOT, 'pay', 'money', T0, { kind: 'request', data: { n: 1 } })]); // no stamp
+    return is(audit(many(2), bare), 0, 'rule asks for more approvers than it lists') && is(audit(many(1), bare), 0, TWO) && is(audit(OURS, bare), 0, 'no rule stamp');
+  });
+  test('log: the known limit, a copy of the start of a log under rules of the same name is accepted', () => {
+    // It is, value for value, the log as it once was: the gate sees the rules and the log and nothing
+    // else. Only the head kept elsewhere tells, and only once the first log has gone on.
+    const whole = done(OURS, A, A[0].seal, T1), copied = sealed([entryOf(whole, 0), entryOf(whole, 1)]);
+    return status(OURS, whole, A[0].seal) === 'done' && is(audit(OURS, copied), -1, '') && status(OURS, copied, A[0].seal) === 'allowed'
+      && head(copied) === head(A) && head(copied) !== head(whole);
+  });
+}
+
 // 25 Dec 2026: only the record of a request asked this, and in a new file an open request came without
 // one, so a rule for person:anabel, written as a text, let person:ana approve it
 test('a carried request is held to a rule that can be read', () => {

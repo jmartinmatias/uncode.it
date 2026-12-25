@@ -19,7 +19,9 @@ side is then `Uncode.L3.stepKeyed`, the definition the nine theorems of 13 Dec 2
 decision made with the asker's key is refused whatever name it comes under, and since 25 Dec 2026
 so is an approval made with a key that has approved already. What this does not
 try: a wrong or missing signature (the model has no signatures to be wrong; the tests of each
-language and verify/selftest.py do that).
+language and verify/selftest.py do that). Nor stamped rules, so not a rule that names its log
+(`stamped`, 24 Dec 2026; `log`, 25 Dec 2026): the two definitions run here know no stamp, and those
+fields are compared by the fixed values in the tests of each language and by verify/selftest.py.
 """
 import os
 import shutil

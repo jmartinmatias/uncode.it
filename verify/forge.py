@@ -4,7 +4,7 @@
 usage: verify/forge.py [first seed] [how many logs]
 
 Each seed gives one log, written by the Python keeper under rules drawn at random (approvals, checks,
-keys, askers, stamps, one file or several). The log as written must be accepted by all. Then it is
+keys, askers, stamps, the name of the log, one file or several). The log as written must be accepted by all. Then it is
 forged as a tamperer would who can compute every seal again: records dropped, doubled, swapped or
 changed, or the rules changed. The checkers may accept or refuse what comes out, but they must say
 the same: the verdict, the reason, the place, the head and the counts. One difference is allowed: Go
@@ -41,14 +41,15 @@ SECRET = {who: ("%02x" % (17 + i)) * 32 for i, who in enumerate(["agent:a", "age
 KEY = {who: sign.public_key(secret) for who, secret in SECRET.items()}
 WHO = list(SECRET)
 ODD = [None, True, False, 0, 1, 2, 2.0, 1.5, -1, 2**53, "", "person:ana", [], ["person:ana"], [None], {}, {"person:ana": None}]
-NAMES = ["approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped"]
+NAMES = ["approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped", "log"]
+LOGS = ["payments-2026", "payments-2027"]
 
 
 def at(n):
     return "2026-12-01T10:%02d:%02dZ" % (n // 60, n % 60)
 
 
-def a_rule(r):
+def a_rule(r, log=None):
     rule = {"approval": r.random() < 0.6}
     for name, chance, value in (
             ("check", 0.4, lambda: r.random() < 0.8), ("approvers", 0.5, lambda: r.sample(WHO, r.randint(1, 4))),
@@ -61,6 +62,8 @@ def a_rule(r):
     for name, of in (("approvers", "approval"), ("needs", "approval"), ("checkers", "check")):
         if not rule.get(of):
             rule.pop(name, None)
+    if log and rule.get("stamped"):
+        rule["log"] = log
     return rule
 
 
@@ -70,7 +73,8 @@ def some_data(r):
 
 def a_log(r, path):
     """A log as the keeper writes it: what a rule refuses is not in it."""
-    rules = {name: a_rule(r) for name in r.sample(["pay", "note", "__proto__"], r.randint(1, 3))}
+    log = r.choice([None] + LOGS)  # the stamped rules of one log name that log, or none
+    rules = {name: a_rule(r, log) for name in r.sample(["pay", "note", "__proto__"], r.randint(1, 3))}
     keeper.init(path, r.choice([None, 3, 4, 6]))
     asked, now = {}, 0
     for _ in range(r.randint(2, 11)):
@@ -144,11 +148,15 @@ def forge_rules(r, rules):
         rules[name] = r.choice(ODD)
     elif what < 0.6:
         rules[name][r.choice(NAMES)] = r.choice(ODD)
-    elif what < 0.75:
+    elif what < 0.7:  # the rules of another log, or of none
+        for rule in rules.values():
+            if rule.get("stamped"):
+                rule["log"] = r.choice(LOGS + [None, "", "payments-2026\ud800"])
+    elif what < 0.8:
         known = r.choice(list(rules[name]))
         rules[name][known.capitalize()] = rules[name][known]
     else:
-        rules[name] = a_rule(r)
+        rules[name] = a_rule(r, r.choice([None] + LOGS))
     return rules
 
 

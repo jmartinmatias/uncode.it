@@ -30,6 +30,7 @@ Where:
          askers (optional): { who: public key }. When given, only the people listed may ask under
          the rule, and a request counts only if it is signed by its asker for its place in the log
          stamped (optional): true when every request under the rule must carry the stamp of the rule
+         log (optional): the name of the one log the rule is for; only with stamped: true
   log:   a level 2 record log
   The records written carry, in detail:
     { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
@@ -106,16 +107,14 @@ approvers. Under such a rule:
   for the first record. It is stored in the record's detail as `sig`. A missing or wrong signature
   is refused: "bad signature". `after` is not stored: it is read from the log, the `prev` of the
   request's own link, so nobody can state a place other than the one the request stands at.
-- **A signed request cannot be copied.** Because the message names the place, the same record
-  added a second time, at another place in the log or after other records, has a signature that no
-  longer checks out, and `audit` refuses the log at that record. A place is the records before it,
-  not a file: two logs that begin with the same records have the same places. (Corrected 25 Dec
-  2026: this said "or in another log".) So the first record of any log, signed over the genesis
-  value, is good as the first record of every log, and the signed approval of it, which names its
-  id, comes with it: whoever holds the first records of a log can begin a second log with them, act
-  on the request again there, and both logs check out. What tells the two apart is a head kept
-  elsewhere for each log. To tie the first request to one log, begin the log with a record of its
-  own, for example a request that names the log.
+- **A signed request is good at one place.** The message names the place, so the same record added a
+  second time, at another place in the log or after other records, has a signature that no longer
+  checks out, and `audit` refuses the log at that record. A place is the records before it, not a
+  file: two logs that begin with the same records have the same places. (Corrected 25 Dec 2026: this
+  said "or in another log".) So the start of a log, with nothing left out, copied into a new empty
+  log checks out there, the signed approval with it, and the request reads `allowed` a second time.
+  Two things tell: a rule that names its log refuses the copy in a log of another name ("A rule names
+  its log", below, with what it leaves open), and a head kept elsewhere for each log.
 - **The asker's key decides nothing about the request.** An approval, a denial or a check is
   refused ("self approval", "self check") when the key the rule lists for its author under `keys`
   is the key the rule lists for the asker under `askers`, whatever the two names are. The names
@@ -163,16 +162,18 @@ rule:
 - **Every request carries the stamp of its rule**, in the record's detail as `stamp`. `request`
   puts it there; the caller passes nothing.
 - **The stamp of a rule** is the level 0 hash of
-  `["uncode-gate", "rule", { approval, approvers, askers, check, checkers, keys, needs, stamped }]`,
+  `["uncode-gate", "rule", { approval, approvers, askers, check, checkers, keys, log, needs, stamped }]`,
   each part in one form: `approval`, `check` and `stamped` true or false; `approvers` and
   `checkers` the list as it is written, empty when absent; `keys` and `askers` the table, empty
-  when absent; `needs` the count it means (1 when absent, 0 or 1). So the stamp is of what the
-  gate reads, not of how the rule is written: a remark added to a rule changes nothing, and the
-  order of a list does.
+  when absent; `needs` the count it means (1 when absent, 0 or 1); `log` the name, and the part is
+  left out when the rule names none, so that the stamp of such a rule is the one it always was.
+  So the stamp is of what the gate reads, not of how the rule is written: a remark added to a
+  rule, under a name the gate does not read, changes nothing, and the order of a list does.
 - **A request whose stamp is not the stamp of the rule it is judged by is refused**: "rule does
   not match its stamp". A request without a stamp under a stamped rule: "no rule stamp". `audit`
   checks every request again, so a log handed to a checker with a changed rule is refused at the
-  first request under that rule. A change to another rule, or a rule added, leaves the log good.
+  first request under that rule. A change to another rule, or a rule added, leaves the log good,
+  unless the two rules then name different logs ("A rule names its log", below).
 - **A request that carries a stamp is held to it under any rule**, stamped or not. So taking
   `stamped` off a rule does not free the requests that were asked under it.
 - **With `askers`, the asker signs the stamp too.** The signed message is the one of "Signed
@@ -213,9 +214,83 @@ What this leaves open, on purpose:
   stamp into an unsigned request and seal the log again; only a head kept elsewhere tells
   (`verify/selftest.py` shows it). With `askers` the asker's signature covers the stamp.
 - **The stamp covers the rule the request names, not the whole table.** That is what decides the
-  request. It says nothing about rules the request does not name.
+  request, with one exception since 25 Dec 2026: another rule of the table that names another log
+  ("A rule names its log", below). It says nothing about rules the request does not name.
 - **The proofs assume a stamp that never gives two rules the same value.** No real hash is like
   that; the theorems say that judging a stamped log by another rule takes a collision.
+
+### A rule names its log (25 Dec 2026)
+`audit` is handed the rules and a log, and nothing said which log the rules were for. So the start of
+one log, copied into a new empty one, was as good there as in the first. A stamped rule may now
+say `log: "<name>"`, the name of the one log it is for.
+
+- **The name is part of the stamp.** So the asker signs it where the rule lists `askers`, and
+  an approver signs it through the id of the request. A request asked under one name is refused
+  under rules with another name, or with none: "rule does not match its stamp".
+- **A name needs a stamp.** `log` that is not a name, or `log` on a rule that does not say
+  `stamped: true`: "rule is not well formed". `log` that is null is the same as none.
+- **A name is a text that is not empty**, compared character for character. A text that holds a lone
+  surrogate, a byte that is not UTF-8, or U+FFFD is not a name. The level 0 hash reads the first two
+  as the third, and Go's JSON reader does so before Go sees the text, so two such names could have
+  one stamp.
+- **The field is `log`, to the letter.** `Log` is refused, as the other names of the gate are in other
+  letters: "rule is not well formed".
+- **In Go** the rule is typed, and an empty name there means none. `ReadRules`, which reads the rules
+  of a file, refuses the whole file when any rule in it has a bad `log`, used or not. The other
+  languages refuse only a request under that rule. `verify.sh` then refuses, because one checker does.
+- **One table of rules, one log.** A request under a rule that names a log is refused when another
+  rule of the same table names a different one: "rules name more than one log". Rules that name
+  none may stand beside it.
+- **The name comes from the rules, not from the log.** Whoever holds the log can copy everything in
+  it, so a name written there would be copied too. The checker must hold the rules itself, and
+  know which log it was promised. `verify.sh` prints the name the rules hold; whether that is the log
+  you were promised is for you to see.
+- **Give every log a name of its own, and a new log a new name.** A log in several files is one log: it
+  keeps its name when it goes on in a new file. A name cannot be added or changed while a log runs,
+  because that changes the stamp. In a log of one file that holds a request under the rule, the next
+  call is refused. After a roll-over the newest file shows it only by a request that was still open;
+  with none the keeper goes on, and its `audit` then refuses the log under the old rules and under
+  the new.
+
+A rule without `log` behaves exactly as before, and a log written before this date checks out as it
+did. One exception: a rule that already carried a remark under the name `log`, in any letters. In other
+letters than `log` it is refused. As `log` it is now read as the name of a log. The rule is refused when the remark is not a name or the rule is not stamped, and
+otherwise its old stamps no longer match. Nothing is let through that was refused before. Rename the
+remark. (`askers` and `stamped` had the same edge.)
+
+All five languages carry the name in the gate and give the same stamp (a fixed example is in the tests
+of each). In Rust, code that writes out every field of a `Rule` needs one more; end it with
+`..Rule::default()`. The three checkers of `verify/` refuse fifteen forgeries of a log whose rules name it
+(`verify/selftest.py`).
+
+What this leaves open, on purpose:
+
+- **Two logs under one name are one log to the gate.** A copy of the start of a log, judged by rules
+  with the same name, passes: it is, value for value, the log as it once was, and the gate sees
+  only the rules and the log. That includes a log begun again under its old name. The head kept
+  elsewhere tells, but only once the first log has gone on: a copy that ends at the head you kept has
+  that same head, passes `--head` too, and the action can then run in both logs. So keep the head
+  again once the `start` is recorded, and compare it yourself before you act; neither `audit` nor
+  `act` takes a head. An outside system that refuses the id of a request it has already carried out
+  also tells (the copy has the same id). A name used twice is not noticed by anything.
+- **The name holds only what somebody signs.** With `askers` that is the request. Without `askers` it
+  is the approvals and checks signed with a listed key, which name the request by its id. Where
+  nothing is signed (no `askers`, and no `keys`, or `keys` on a rule that asks for no approval and no
+  check), whoever holds the log writes the other stamp in, and the name stops nothing.
+- **A carry record written by hand is believed.** The gate believes a carry record that stands first
+  ("A log that starts with a carry record", below). It checks the stamp of each open request in it,
+  and a stamp is no secret: whoever can write the log file can write one by hand, without a key, with
+  any request in it as allowed and the right stamp beside it, also where no log was ever rolled over.
+  This is so since 7 Dec 2026, for every rule. The gate's `audit` of that file, and the keeper's
+  `find` and `act`, take it. The
+  keeper's `audit`, and so `verify.sh`, reads the older files and refuses it. So run the keeper's
+  `audit` on a file you did not write before you act on it.
+- **Rules that name no log keep the gap**, also in a table where another rule names one.
+- **A gate from before 25 Dec 2026 does not read `log`.** It takes the copy under any name and says
+  nothing, and a request it writes under a rule with a name makes a newer gate refuse the log. Change
+  every program that writes, acts on or checks a log before its rules get a name.
+- **Other texts that are not valid.** Two rules that differ only in such a text, in the name of an
+  approver say, can still have one stamp. Only the name of a log is held to valid text.
 
 ### A rule that cannot be read is refused (6 Dec 2026)
 A rule's `approval` and `check`, when given, must be true or false. Anything else (`1`, `"true"`,
@@ -235,7 +310,7 @@ also the answer to:
   decides and not whether anyone has to, and it was read as "no": with `approval` forgotten or
   misspelled the action ran at once. `approval: false` beside a list of approvers is still a rule
   that wants no approval.
-- **A name that is one of the eight in other letters** (`"Approval"`). Any other name is a remark and
+- **A name that is one of the nine in other letters** (`"Approval"`, `"Log"`). Any other name is a remark and
   changes nothing, so a misspelled `check` in a rule that lists no checkers is still not noticed.
 
 Go's rules are typed, so there the file is where such a value is met: `ReadRules` refuses all of
@@ -374,8 +449,13 @@ judged by: `gate_stamped_request_matches_its_rule`, `gate_wrong_stamp_is_refused
 `gate_wrong_stamp_refuses_the_log`, and, for a stamp that never gives two rules the same value,
 `gate_one_stamp_one_rule`, `gate_stamped_log_has_one_verdict` (two checkers that both accept a
 stamped log were handed the same rule and reach the same verdict) and
-`gate_stamped_log_is_refused_under_another_rule`. Six theorems. The model does not have the
-normal form of a rule or the hash; that the five languages compute the same stamp is tested.
+`gate_stamped_log_is_refused_under_another_rule`. Six theorems. For a rule that names its log
+(25 Dec 2026): `gate_named_log_is_refused_under_another_name`, the same for two rules that differ
+only in the name. It says nothing about two logs under one name. It takes the copy as it is, its
+stamp included: a copy with the other stamp written in passes in this model, which has no signature
+on the request. What refuses that one is the signature of the asker or the approver, which covers
+the stamp; that is tested, not proved. The model does not have the normal form of a rule or the
+hash; that the five languages compute the same stamp is tested.
 
 **A whole log** (25 Dec 2026). The theorems above follow one request and the events that name it,
 under a rule that wants approvals or a check. A log holds many requests, their records mixed, and

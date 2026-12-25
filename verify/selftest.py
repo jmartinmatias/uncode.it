@@ -53,7 +53,9 @@ def flip(text):
 results = []
 
 
-def run(name, stored, rules, expect_ok, head=None):
+def run(name, stored, rules, expect_ok, head=None, why=None, says=None):
+    """why: words that must be in the reason every checker gives for its refusal.
+    says: words that must be in the last line, the one a person reads."""
     with tempfile.TemporaryDirectory() as tmp:
         log_path, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
         with open(log_path, "w") as fh:
@@ -70,8 +72,10 @@ def run(name, stored, rules, expect_ok, head=None):
     else:
         # every checker that ran must refuse on its own, except where only the expected head can tell
         good = r.returncode != 0 and ran >= 2 and (head is not None or not any(v["ok"] for v in verdicts))
-    results.append(good)
+        good = good and all((why or "") in v["reason"] for v in verdicts)
     last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()[:120]
+    good = good and (says or "") in last
+    results.append(good)
     print(("ok   " if good else "FAIL ") + name + f"  [{ran} checkers]" + ("" if good else "\n     " + last))
 
 
@@ -293,6 +297,79 @@ def stamped_rules():
 
 
 stamped_rules()
+
+
+# ---- a rule names the log it is for (25 Dec 2026; specs/level-3/gate/SPEC.md) ----
+# The first signed request of a log and its approval, copied into a new empty log, must be refused by
+# every checker whose rules name another log. Under the same name it is accepted: the known limit.
+def named_logs():
+    keeper = brick(4, "keeper")
+    gate = keeper.gate
+    sign = gate._signature
+    sa, sb = "11" * 32, "22" * 32  # test keys, used nowhere else
+    pa, pb = sign.public_key(sa), sign.public_key(sb)
+
+    def named(name, **more):
+        money = {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": pb}, "askers": {"agent:a": pa}, "stamped": True, "log": name, **more}
+        return {"money": {k: v for k, v in money.items() if v is not None}, "free": {"approval": False}}
+
+    def paid(rules, look=False):
+        """A log with the payment asked, approved and done; look: an unsigned request stands before it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "log.json")
+            keeper.init(path)
+            if look:
+                keeper.request(path, rules, "agent:z", "look", "free")
+            rid = keeper.request(path, rules, "agent:a", "pay", "money", {"n": 1}, secret=sa)
+            keeper.answer(path, rules, "approve", rid, "person:ana", secret=sb)
+            keeper.act(path, rules, rid, lambda q: "paid")
+            with open(path) as fh:
+                return json.load(fh)
+
+    ours, theirs = named("payments-2026"), named("payments-2027")
+    good, bare = paid(ours), paid(named(None, stamped=None))
+    entries = [link["entry"] for link in good["log"]]
+    copied = resealed(entries[:2])
+    started = resealed([link["entry"] for link in paid(ours, look=True)["log"]][:3])
+
+    # the approved request written by hand as what an older file left open: no key is needed for it
+    row = dict(gate.requests(ours, gate._chain.build(entries[:2]))[0])
+    carry = {"kind": "carry", "file": 1, "from": copied["head"], "records": 2, "open": [row], "finished": {}, "slips": [], "keys": {}, "machines": {}}
+    carried = resealed([{"who": "keeper", "what": "carry", "rule": "carry", "when": entries[1]["when"], "detail": carry}])
+    carried = {"rolled": carried["log"], "head": carried["head"]}
+    moved_row = {**carry, "open": [{**row, "stamp": gate.rule_stamp(theirs["money"])}]}
+    by_hand = resealed([{"who": "keeper", "what": "carry", "rule": "carry", "when": entries[1]["when"], "detail": moved_row}])
+    by_hand = {"rolled": by_hand["log"], "head": by_hand["head"]}
+
+    def moved(d):
+        d["detail"].update(stamp=gate.rule_stamp(theirs["money"]))
+
+    run("named logs: a log asked, approved and done under a rule that names it is accepted", good, ours, True, head=good["head"], says='the rules are for the log "payments-2026"')
+    run("named logs: the same with the field also written Log on the rule", good, named("payments-2026", Log="payments-2027"), False, why="not well formed")
+    run("named logs: a log without a name, and Log on its rule", bare, named(None, stamped=None, Log="payments-2027"), False, why="not well formed")
+    run("named logs: a log without a name is accepted, and the last line says that the rules name none", bare, named(None, stamped=None), True, says="the rules name no log")
+    run("named logs: the first request alone in a new log of another name", resealed(entries[:1]), theirs, False, why="rule does not match its stamp")
+    run("named logs: the first request and its approval in a new log of another name", copied, theirs, False, why="rule does not match its stamp")
+    run("named logs: the start of a log whose first record is unsigned, up to the approval, in a new log of another name", started, theirs, False, why="rule does not match its stamp")
+    run("named logs: the whole log handed over with the rules of another", good, theirs, False, why="rule does not match its stamp")
+    run("named logs: the copied request restamped for the other log, seals recomputed", resealed(edited(entries[:1], 0, moved)), theirs, False, why="bad signature")
+    run("named logs: a log with a name against the same rules without one", good, named(None), False, why="rule does not match its stamp")
+    run("named logs: one table of rules that names both logs", good, {**ours, "other": theirs["money"]}, False, why="rules name more than one log")
+    run("named logs: a log without stamps against a rule with a name that is not stamped", bare, named("payments-2026", stamped=None), False, why="not well formed")
+    run("named logs: a name that is an empty text", good, named(""), False, why="not well formed")
+    run("named logs: a name that is not valid text", good, named("payments-2026\ud800"), False, why="not well formed")
+    run("named logs: the copy under the other log's rules, with the first log's name in Log", copied, named("payments-2027", Log="payments-2026"), False, why="not well formed")
+    run("named logs: the approved request in a new log of another name as a carry record written by hand", carried, theirs, False, why="is missing: the log goes on from it")
+    run("named logs: the same with the other log's stamp written in", by_hand, theirs, False, why="is missing: the log goes on from it")
+    # the known limit: under the same name a copy of the start of a log is that log cut short, and only a
+    # pinned head tells, once the log has gone on past the copy
+    run("named logs: the first request and its approval in a new log of the same name: accepted without a pinned head (the known limit)", copied, ours, True, says='the rules are for the log "payments-2026"')
+    run("named logs: the same with the head pinned after the log went on: refused", copied, ours, False, head=good["head"])
+    run("named logs: the same with the head pinned before the log went on: accepted (the known limit)", copied, ours, True, head=copied["head"])
+
+
+named_logs()
+
 
 # ---- a log in several files (7 Dec 2026) ----
 # The checkers of the other languages, one by one, beside the Python one: each must accept the good

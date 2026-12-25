@@ -83,5 +83,18 @@ export function askersCases(): { passed: number; failed: number } {
       && JSON.stringify(asks(keeper.load(p))[0].data) === JSON.stringify(asks(keeper.load(q))[0].data) && keeper.audit(p, PLAIN).ok && keeper.audit(q, PLAIN).ok;
   });
 
+  // A rule names the log it is for (25 Dec 2026; specs/level-3/gate/SPEC.md).
+  test('log: a machine does not take its state from a log of another name', () => {
+    const named = (log: string): Rules => ({ steps: { ...RULES.steps, stamped: true, log } });
+    const ours = named('runs-2026'), theirs = named('runs-2027'), p = fresh(), q = fresh(), m = machine(p, SA, ours);
+    const moved = isOk(m.send('PROPOSE')) && m.state() === 'acting';
+    const log = keeper.load(p);
+    keeper.save(q, log);
+    const said = [why(() => machine(q, SA, theirs).state()), why(() => machine(q, SA, theirs).send('NEXT'))];
+    return moved && asks(log).every((a) => (a as { stamp?: unknown }).stamp === gate.ruleStamp(ours.steps)) && keeper.audit(p, ours).ok
+      && said.every((message) => message === 'gate: the log does not check out')
+      && keeper.load(q).length === log.length && keeper.audit(q, theirs).reason === 'rule does not match its stamp';
+  });
+
   return { passed, failed };
 }

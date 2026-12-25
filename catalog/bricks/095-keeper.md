@@ -38,7 +38,8 @@ audit(path, rules)                 → { ok, at, reason }
 Where:
   the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
   it may name a limit, and a file that goes on from another has "rolled" where this has "log": see "A log in several files"
-  rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys" } }
+  rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys",
+    "check", "checkers", "askers", "stamped", "log" } }, each field as the gate SPEC names it
 ```
 
 ## Built from
@@ -163,6 +164,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
 
+- Still open: Keeper, waiting for the owner's word (seen again on 25 Dec 2026, so since 7 Dec 2026): `find` and `act` believe the carry record that stands first in a file. Whoever can write the log file can write one by hand, without a key, with any request in it as allowed, and `act` carries it out in Python, TypeScript and Go. `audit` and `verify/verify.sh` refuse the file. The SPEC says to run `audit` before `act` on a file you did not write. Making `act` do so itself was tried in Python only: it refuses such files, and reads every older file at each `act` on a log in several files.
 - Still open: Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ## Spec

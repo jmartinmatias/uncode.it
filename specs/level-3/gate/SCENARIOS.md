@@ -136,3 +136,29 @@ Ana records a failed check at 10:01:00 with evidence {exit: 1, output: "13 lines
 | signature of the passing check | `4179b49060deaa0378dc456e3ede13a1a0ccf975b1b53d784ed368473b1b623ff95de12839f3cf87df147ef10ac47cb7aba1b62ff0acb282fcdc551ff1599909` |
 | head after the approval | `1a2eb407f6a26f55f2f070ae0dcc7ab0fdfc9fc98fc827176026360e2768bb5e` |
 | head of the "tidy" log after bob's passing check at 10:01:00 | `d769d983dcc469bb08cf6561f9507b2ed901cac3fad8e6012b794d49be82f5cb` |
+
+## S17: A rule names its log (25 Dec 2026)
+Rules "2026": "money": approval by "person:ana", keys { "person:ana": public key of the secret `22` 32 times }, askers { "agent:a": public key of the secret `11` 32 times }, stamped, log "payments-2026". Rules "2027": the same with log "payments-2027". The keys are test keys, used nowhere else.
+Request by "agent:a": "pay", rule "money", 2026-12-25T00:00:00Z, data {n: 1}, signed for the first place of the log. Ana approves at 00:00:01, signed. "A copy" below has every seal right.
+- under the rules "2026": waiting, then allowed; the audit passes
+- a copy of the request alone, or of both records, in a new log under the rules "2027": { ok: false, at: 0, reason: "rule does not match its stamp" }
+- a copy of both after an unsigned record of another rule, under the rules "2027": at 1, "rule does not match its stamp"
+- a copy with the stamp of the "2027" rule written into the request: at 0, "bad signature"
+- the same with no askers on either rule: with ana's approval pointed at the new id, at 1, "bad signature"; with it left as it was, at 1, "no such request"
+- the log judged by the same rule without a name, or a log asked under the rule without a name judged by the rules "2026": at 0, "rule does not match its stamp"
+- a request under "money" when another rule of the same table has log "payments-2027": "gate: rules name more than one log"; beside a rule that names no log: accepted
+- that table when "money" also needs 2 approvals of the one person it lists: "gate: rule asks for more approvers than it lists"
+- log "", a number, true, a list or a table, a text with a lone surrogate or U+FFFD, or a log on a rule that is not stamped: "gate: rule is not well formed"; log null is the same as no log. A rule typed in Go holds "" for no log, so there "" is refused where a rules file is read
+- a remark "Log" on "money", beside its log or without one: it names nothing, and the stamp is the one without the remark
+- the known limit: a copy of both records in a new log under the rules "2026" passes the audit and is allowed, with the same id. Its head is the head of the log after the approval, `5a92c96d…`; only once the log has gone on does a head kept elsewhere tell the two apart
+- the known limit: on a rule with neither askers nor keys, or with keys and no approval and no check, a copy with the stamp of the "2027" rule written in passes under the rules "2027"
+
+| What | Value |
+|---|---|
+| stamp of "money" in the rules "2026" | `c7a45ef433b0c0fbbd6186c464563c0746b470cffb9ecd9bafaca1740a50b8e8` |
+| stamp of "money" in the rules "2027" | `593262f80026c4f1a8ad58cf8f8e4c7b8eccc4f3c31d94708e116c2c9aba28ba` |
+| stamp of the same rule with no log | `af9ed3a35358a400819b09b476d64cdc56b995902f570d4f72b99b79e6518f3f` |
+| the asker's signature | `5d2e20f280d2db86aa300d2571149e14e1d8cecb8b62f8c67b36b42d204224fc3b18f9e05dcc35bd3be9459060c7c9fd8c906f97b00575250f135c45bc80c401` |
+| request id | `7d99112fd98a4e3a03291681ab88b05be7ffc2db6f5665217344c2bc8d6a8b64` |
+| ana's approval signature | `f7fa48eaaebe446406ea20ab63a82855154cea9ca37edf3a41120fc3f217c300124ab98654ea7f2a8d206494b77ad9cbdfd2fa39c0db1e61c63980776c3ded0b` |
+| head after the approval | `5a92c96d686a0d7dad00b369029980ffbab297d57f5d3bd936029ea080d5b1de` |

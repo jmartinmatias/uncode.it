@@ -23,7 +23,11 @@ export interface Rule { approval: boolean; approvers?: readonly string[]; keys?:
   /** true (24 Dec 2026): every request under the rule carries the stamp of the rule, and is refused
    *  when that is not the stamp of the rule it is judged by. A request that carries a stamp is held
    *  to it under any rule. */
-  stamped?: boolean }
+  stamped?: boolean;
+  /** the name of the one log the rule is for (25 Dec 2026); only with stamped: true. It is part of
+   *  the stamp, so a request asked in one log is refused under rules that name another. Rules that
+   *  name two logs are refused together. */
+  log?: string | null }
 export type Rules = Readonly<Record<string, Rule>>;
 export type Status = 'allowed' | 'waiting' | 'denied' | 'started' | 'done' | 'failed' | 'unknown';
 export interface Audit { ok: boolean; at: number; reason: string }
@@ -36,7 +40,9 @@ export const checkMessage = (id: string, who: string, when: string, passed: bool
 
 /** What an asker signs: the place in the log the request is asked at (the seal of the record before
  *  it), who they are, what they ask, under which rule, when, and the data of the request. A
- *  signature made for one place is good at no other, so a signed request cannot be copied. */
+ *  signature made for one place is good at no other, so a signed request copied to another place is
+ *  refused. The first place of every log is the same (64 zeros): what tells two logs apart is `log`
+ *  in the rule. */
 export const requestMessage = (after: string, who: string, what: string, rule: string, when: string, data: unknown, stamp?: unknown): unknown[] =>
   stamp === undefined || stamp === null ? ['uncode-gate', 'request', after, who, what, rule, when, data] : ['uncode-gate', 'request', after, who, what, rule, when, data, stamp];
 
@@ -64,6 +70,14 @@ function ownKey(rules: Rules, rule: string, who: string, asker: string | null): 
   return mine !== null && mine !== undefined && mine === askers[asker];
 }
 
+/** The log a rule names, or null. Only a text that is not empty is a name, and not one that holds a lone
+ *  surrogate or U+FFFD: the hash reads what is not valid text as U+FFFD, and Go's JSON reader does so
+ *  before Go sees it, so two such names could have one stamp. */
+const logName = (rule: unknown): string | null => {
+  const name: unknown = typeof rule === 'object' && rule !== null && !Array.isArray(rule) ? (rule as { log?: unknown }).log : null;
+  return typeof name === 'string' && name.length > 0 && !/[\uD800-\uDFFF\uFFFD]/u.test(name) ? name : null;
+};
+
 /** Whether the key listed for `who` is the key of someone who has approved already: two names with
  *  one key are one party, and count once (25 Dec 2026). */
 function keyUsed(rules: Rules, rule: string, who: string, approved: string[]): boolean {
@@ -79,14 +93,15 @@ export function ruleStamp(rule: Rule): string {
   const table = (name: string): Record<string, unknown> => (typeof r[name] === 'object' && r[name] !== null && !Array.isArray(r[name]) ? { ...(r[name] as object) } : {});
   return hashValue(['uncode-gate', 'rule', {
     approval: r.approval === true, approvers: listed('approvers'), askers: table('askers'), check: r.check === true, checkers: listed('checkers'),
-    keys: table('keys'), needs: count({ r: rule }, 'r'), stamped: r.stamped === true }]);
+    keys: table('keys'), needs: count({ r: rule }, 'r'), stamped: r.stamped === true,
+    ...(logName(rule) === null ? {} : { log: logName(rule) }) }]); // left out when the rule names none: the stamp is then what it was
 }
 
 /** The stamp a request under this rule must carry, or null when the rule asks for none. */
 export const stampFor = (rules: Rules, rule: string): string | null =>
   has(rules, rule) && wellFormed(rules[rule]) && rules[rule].stamped === true ? ruleStamp(rules[rule]) : null;
 
-const RULE_NAMES = ['approval', 'approvers', 'needs', 'keys', 'check', 'checkers', 'askers', 'stamped'];
+const RULE_NAMES = ['approval', 'approvers', 'needs', 'keys', 'check', 'checkers', 'askers', 'stamped', 'log'];
 
 /** A rule whose `approval` and `check`, when given, are true or false. Until 6 Dec 2026 anything else
  * was read as "no": `approval: 1` or `"true"` meant no approval was needed. Such a rule is now
@@ -103,6 +118,7 @@ function wellFormed(rule: unknown): boolean {
   const askers = r.askers;
   if (askers !== null && askers !== undefined
     && !(typeof askers === 'object' && !Array.isArray(askers) && Object.values(askers as object).every((key) => typeof key === 'string'))) return false;
+  if (r.log !== null && r.log !== undefined && (logName(rule) === null || r.stamped !== true)) return false; // a name no stamp covers would promise what it does not give
   // (25 Dec 2026) Every rule is read as strictly as a stamped one: its lists are lists of texts and its
   // keys a table of texts. Until then `approvers: 'person:ana'`, one text where a list belongs, let
   // anyone approve whose name is a part of it ('person', 'ana'), and `keys: []` asked for no
@@ -135,6 +151,8 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after
     const listed = new Set(rules[r.rule].approvers ?? []);
     const usable = listed.size - (listed.has(r.who) ? 1 : 0);
     if (needs(rules, r.rule) && listed.size > 0 && count(rules, r.rule) > usable) return 'rule asks for more approvers than it lists';
+    const name = logName(rules[r.rule]);
+    if (name !== null && Object.values(rules).some((other) => logName(other) !== null && logName(other) !== name)) return 'rules name more than one log';
     const stamp: unknown = d!.stamp ?? null;
     if (stamp === null && rules[r.rule].stamped === true) return 'no rule stamp';
     if (stamp !== null && stamp !== ruleStamp(rules[r.rule])) return 'rule does not match its stamp';

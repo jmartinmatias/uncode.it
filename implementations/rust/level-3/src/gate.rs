@@ -32,6 +32,10 @@ pub struct Rule {
     /// refused when that is not the stamp of the rule it is judged by. A request that carries a
     /// stamp is held to it under any rule.
     pub stamped: bool,
+    /// The name of the one log the rule is for (25 Dec 2026); only with `stamped`. It is part of
+    /// the stamp, so a request asked in one log is refused under rules that name another. Rules
+    /// that name two logs are refused together. None: the rule names no log.
+    pub log: Option<String>,
 }
 
 /// What a checker signs: the request, who they are, when, whether it passed, and what they saw.
@@ -43,7 +47,8 @@ pub fn check_message(id: &str, who: &str, when: &str, passed: bool, evidence: &V
 /// What an asker signs: the place in the log the request is asked at (`after`: the seal of the
 /// record before it, or the chain's genesis value for the first record), who they are, what they
 /// ask, under which rule, when, and the data of the request. A signature made for one place is
-/// good at no other, so a signed request cannot be copied.
+/// good at no other, so a signed request copied to another place is refused. The first place of
+/// every log is the same (64 zeros): what tells two logs apart is `log` in the rule.
 pub fn request_message(after: &str, who: &str, what: &str, rule: &str, when: &str, data: &Value) -> Value {
     let s = |x: &str| Value::Str(x.to_string());
     Value::List(vec![s("uncode-gate"), s("request"), s(after), s(who), s(what), s(rule), s(when), data.clone()])
@@ -70,7 +75,7 @@ pub fn rule_stamp(rule: &Rule) -> String {
     let s = |x: &str| Value::Str(x.to_string());
     let listed = |xs: &[String]| Value::List(xs.iter().map(|x| s(x)).collect());
     let table = |t: &BTreeMap<String, String>| Value::Object(t.iter().map(|(k, v)| (k.clone(), s(v))).collect());
-    let parts = BTreeMap::from([
+    let mut parts = BTreeMap::from([
         ("approval".to_string(), Value::Bool(rule.approval)),
         ("approvers".to_string(), listed(&rule.approvers)),
         ("askers".to_string(), table(&rule.askers)),
@@ -80,16 +85,34 @@ pub fn rule_stamp(rule: &Rule) -> String {
         ("needs".to_string(), Value::Number(rule.count() as f64)),
         ("stamped".to_string(), Value::Bool(rule.stamped)),
     ]);
+    if let Some(name) = rule.log_name() {
+        parts.insert("log".to_string(), s(name)); // left out when the rule names none: the stamp is then what it was
+    }
     // texts, truths and a small whole number always have a hash
     hash(&Value::List(vec![s("uncode-gate"), s("rule"), Value::Object(parts)])).unwrap_or_default()
 }
 
 /// The stamp a request under this rule must carry, or None when the rule asks for none.
 pub fn stamp_for(rules: &Rules, rule: &str) -> Option<String> {
-    rules.get(rule).filter(|r| r.stamped).map(rule_stamp)
+    rules.get(rule).filter(|r| r.stamped && r.well_formed()).map(rule_stamp)
 }
 
 impl Rule {
+    /// The log the rule names. Only a text that is not empty is a name, and not one that holds
+    /// U+FFFD: that is how the other languages read what is not valid text, so two such names could
+    /// have one stamp.
+    fn log_name(&self) -> Option<&str> {
+        self.log.as_deref().filter(|name| !name.is_empty() && !name.contains('\u{FFFD}'))
+    }
+
+    /// A log is a name, on a stamped rule: a name no stamp covers would promise what it does not
+    /// give. The other fields are typed and cannot be ill formed.
+    fn well_formed(&self) -> bool {
+        // (24 Dec 2026) A count above the largest whole number every language reads back as written
+        // is refused: the stamp of such a rule differed between the languages.
+        self.needs as u64 <= MAX_COUNT && (self.log.is_none() || (self.stamped && self.log_name().is_some()))
+    }
+
     fn count(&self) -> usize {
         self.needs.max(1)
     }
@@ -151,15 +174,16 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     let kind = if let Some(Value::Str(k)) = d.get("kind") { k.as_str() } else { "" };
     if kind == "request" {
         let Some(rule) = rules.get(&r.rule) else { return "unknown rule" };
-        // (24 Dec 2026) A count above the largest whole number every language reads back as
-        // written is refused: the stamp of such a rule differed between the languages.
-        if rule.needs as u64 > MAX_COUNT {
+        if !rule.well_formed() {
             return "rule is not well formed";
         }
         let status = if rule.approval || rule.check { Status::Waiting } else { Status::Allowed };
         let usable: std::collections::BTreeSet<&String> = rule.approvers.iter().filter(|a| **a != r.who).collect();
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
             return "rule asks for more approvers than it lists";
+        }
+        if rule.log.is_some() && rules.values().any(|other| other.log_name().is_some() && other.log != rule.log) {
+            return "rules name more than one log";
         }
         let stamp = d.get("stamp").filter(|s| !matches!(s, Value::Nothing));
         match stamp {
@@ -1590,6 +1614,7 @@ mod tests {
             keys: table(&[("person:ana", "aa".to_string()), ("person:bo", "bb".to_string())]),
             askers: table(&[("agent:a", "cc".to_string())]),
             stamped: true,
+            log: None,
         };
         assert_eq!(rule_stamp(&fixed), "76603c5a0483ce189063299550e8455425a2ab7d1ea288bb6584d2783fa674ae");
         // needs 0 and 1 both mean one, and the stamp says so
@@ -1666,6 +1691,223 @@ mod tests {
         d.insert("stamp".to_string(), Value::Str(rule_stamp(&other)));
         let restamped = record::add(&[], &record::make(ASKER, "pay", "money", D0, Value::Object(d)).unwrap()).unwrap();
         assert_eq!(audit(&changed, &restamped), found(0, "bad signature"));
+    }
+
+    // A rule names the log it is for (25 Dec 2026): the cases of the Python gate's test_gate_log.py.
+    // Proved in Lean on a model (gate_named_log_is_refused_under_another_name).
+    const OURS: &str = "payments-2026";
+    const THEIRS: &str = "payments-2027";
+    const X0: &str = "2026-12-25T00:00:00Z";
+    const X1: &str = "2026-12-25T00:00:01Z";
+    const X2: &str = "2026-12-25T00:00:02Z";
+    const NOT_ITS_STAMP: &str = "rule does not match its stamp";
+    const TWO_LOGS: &str = "rules name more than one log";
+
+    /// The money rule, signed by asker and approver, naming this log or none.
+    fn signed_money(name: Option<&str>) -> Rule {
+        let (pa, pb) = (signature::public_key(SA).unwrap(), signature::public_key(SB).unwrap());
+        Rule { keys: table(&[(ANA, pb)]), askers: table(&[(ASKER, pa)]), log: name.map(str::to_string), ..money() }
+    }
+    /// The request to pay added to a log, with the asker's signature where the rule lists askers.
+    fn pay(r: &Rules, log: &[Link], when: &str) -> Result<Vec<Link>, String> {
+        let after = chain::head(log);
+        let message = match stamp_for(r, "money") {
+            Some(stamp) => request_message_stamped(&after, ASKER, "pay", "money", when, &n(1.0), &Value::Str(stamp)),
+            None => request_message(&after, ASKER, "pay", "money", when, &n(1.0)),
+        };
+        if r["money"].askers.is_empty() {
+            return request(r, log, ASKER, "pay", "money", when, n(1.0));
+        }
+        request_signed(r, log, ASKER, "pay", "money", when, n(1.0), &signature::sign(&message, SA).unwrap())
+    }
+    fn ana_approves(r: &Rules, log: &[Link], id: &str) -> Vec<Link> {
+        let sig = signature::sign(&approval_message("approval", id, ANA, X1), SB).unwrap();
+        approve_signed(r, log, ANA, id, X1, &sig).unwrap()
+    }
+    /// A log with the request to pay and its approval, and the id of the request.
+    fn paid(r: &Rules) -> (Vec<Link>, String) {
+        let log = pay(r, &[], X0).unwrap();
+        let id = chain::head(&log);
+        (ana_approves(r, &log, &id), id)
+    }
+    /// These records in a new empty log: every seal is computed again.
+    fn rebuilt(records: &[Record]) -> Vec<Link> {
+        records.iter().fold(Vec::new(), |log, r| record::add(&log, r).unwrap())
+    }
+    fn records(log: &[Link]) -> Vec<Record> {
+        log.iter().map(|link| Record::from_value(&link.entry).unwrap()).collect()
+    }
+    /// The record with one text of its detail written over.
+    fn written(r: &Record, field: &str, text: &str) -> Record {
+        let Value::Object(mut d) = r.detail.clone() else { panic!("a detail") };
+        d.insert(field.to_string(), Value::Str(text.to_string()));
+        Record { detail: Value::Object(d), ..r.clone() }
+    }
+    fn detail_text(log: &[Link], at: usize, field: &str) -> Option<String> {
+        let Value::Object(d) = &records(log)[at].detail else { panic!("a detail") };
+        match d.get(field) {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_stamp_of_a_fixed_rule_that_names_a_log_is_the_same_in_every_language() {
+        let fixed = Rule {
+            approvers: vec![ANA.into(), BO.into()],
+            needs: 2,
+            check: true,
+            checkers: vec!["person:cy".into()],
+            keys: table(&[(ANA, "aa".to_string()), (BO, "bb".to_string())]),
+            askers: table(&[(ASKER, "cc".to_string())]),
+            log: Some(OURS.into()),
+            ..money()
+        };
+        assert_eq!(rule_stamp(&fixed), "a28fcbff59169693a67b09ee112693392621195eaff5c3f1cfb6d03a679c83ae");
+        assert_eq!(rule_stamp(&Rule { log: None, ..fixed }), "76603c5a0483ce189063299550e8455425a2ab7d1ea288bb6584d2783fa674ae");
+    }
+
+    #[test]
+    fn a_request_under_a_rule_that_names_its_log_is_the_one_the_python_gate_takes() {
+        let (ours, theirs) = (stamp_rules(signed_money(Some(OURS))), stamp_rules(signed_money(Some(THEIRS))));
+        assert_eq!(stamp_for(&ours, "money").unwrap(), "c7a45ef433b0c0fbbd6186c464563c0746b470cffb9ecd9bafaca1740a50b8e8");
+        assert_eq!(stamp_for(&theirs, "money").unwrap(), "593262f80026c4f1a8ad58cf8f8e4c7b8eccc4f3c31d94708e116c2c9aba28ba");
+        assert_eq!(stamp_for(&stamp_rules(signed_money(None)), "money").unwrap(), "af9ed3a35358a400819b09b476d64cdc56b995902f570d4f72b99b79e6518f3f");
+        let (log, id) = paid(&ours);
+        assert_eq!(detail_text(&log, 0, "sig").unwrap(), "5d2e20f280d2db86aa300d2571149e14e1d8cecb8b62f8c67b36b42d204224fc3b18f9e05dcc35bd3be9459060c7c9fd8c906f97b00575250f135c45bc80c401");
+        assert_eq!(detail_text(&log, 1, "sig").unwrap(), "f7fa48eaaebe446406ea20ab63a82855154cea9ca37edf3a41120fc3f217c300124ab98654ea7f2a8d206494b77ad9cbdfd2fa39c0db1e61c63980776c3ded0b");
+        assert_eq!(id, "7d99112fd98a4e3a03291681ab88b05be7ffc2db6f5665217344c2bc8d6a8b64");
+        assert_eq!(chain::head(&log), "5a92c96d686a0d7dad00b369029980ffbab297d57f5d3bd936029ea080d5b1de");
+        assert!(status(&ours, &log, &id) == Ok(Status::Allowed) && audit(&ours, &log).ok);
+        assert_eq!(audit(&theirs, &log), found(0, NOT_ITS_STAMP));
+        // a name is compared character for character
+        for other in ["Payments-2026", "payments-2026 ", " payments-2026", "payments-2026\n"] {
+            let other = stamp_rules(signed_money(Some(other)));
+            assert!(audit(&other, &paid(&other).0).ok);
+            assert_eq!(audit(&other, &log), found(0, NOT_ITS_STAMP));
+        }
+    }
+
+    #[test]
+    fn the_start_of_a_log_copied_into_a_log_of_another_name_is_refused() {
+        let (ours, theirs) = (stamp_rules(signed_money(Some(OURS))), stamp_rules(signed_money(Some(THEIRS))));
+        let (log, id) = paid(&ours);
+        let copy = rebuilt(&records(&log));
+        assert_eq!(audit(&theirs, &rebuilt(&records(&log)[..1])), found(0, NOT_ITS_STAMP)); // the request alone
+        assert_eq!(audit(&theirs, &copy), found(0, NOT_ITS_STAMP)); // with its approval
+        assert_eq!(status(&theirs, &copy, &id), Err("gate: the log does not check out".to_string()));
+        assert_eq!(why(start(&theirs, &copy, &id, X2)), "gate: the log does not check out");
+        // an unsigned first record, then the signed request and its approval
+        let free = request(&ours, &[], "agent:z", "look", "free", X0, Value::Nothing).unwrap();
+        let asked = pay(&ours, &free, X0).unwrap();
+        let after_free = ana_approves(&ours, &asked, &chain::head(&asked));
+        assert!(audit(&ours, &after_free).ok);
+        assert_eq!(audit(&theirs, &rebuilt(&records(&after_free))), found(1, NOT_ITS_STAMP));
+        // the whole log, handed over with the rules of another
+        let ended = done(&ours, &start(&ours, &log, &id, X2).unwrap(), &id, X2).unwrap();
+        assert!(audit(&ours, &ended).ok);
+        assert_eq!(audit(&theirs, &ended), found(0, NOT_ITS_STAMP));
+    }
+
+    #[test]
+    fn the_copied_request_with_the_other_stamp_written_in_is_refused_by_a_signature() {
+        let (ours, theirs) = (stamp_rules(signed_money(Some(OURS))), stamp_rules(signed_money(Some(THEIRS))));
+        let stamp = stamp_for(&theirs, "money").unwrap();
+        let moved = written(&records(&paid(&ours).0)[0], "stamp", &stamp);
+        assert_eq!(audit(&theirs, &rebuilt(&[moved])), found(0, "bad signature"));
+        // no askers: nobody signed the request, and the approval was signed for the id it had
+        let no_askers = |name| stamp_rules(Rule { askers: BTreeMap::new(), ..signed_money(Some(name)) });
+        let (ours, theirs) = (no_askers(OURS), no_askers(THEIRS));
+        let old = records(&paid(&ours).0);
+        let moved = written(&old[0], "stamp", &stamp_for(&theirs, "money").unwrap());
+        let asked = rebuilt(std::slice::from_ref(&moved));
+        assert!(audit(&theirs, &asked).ok);
+        let pointed = written(&old[1], "ref", &chain::head(&asked));
+        assert_eq!(audit(&theirs, &rebuilt(&[moved.clone(), pointed])), found(1, "bad signature"));
+        assert_eq!(audit(&theirs, &rebuilt(&[moved, old[1].clone()])), found(1, "no such request"));
+    }
+
+    #[test]
+    fn a_log_asked_under_a_name_and_the_same_rule_without_one_refuse_each_other() {
+        let (ours, none) = (stamp_rules(signed_money(Some(OURS))), stamp_rules(signed_money(None)));
+        let bare = stamp_rules(Rule { stamped: false, ..signed_money(None) });
+        assert!(audit(&none, &paid(&none).0).ok && audit(&bare, &paid(&bare).0).ok);
+        assert_eq!(audit(&none, &paid(&ours).0), found(0, NOT_ITS_STAMP));
+        assert_eq!(audit(&bare, &paid(&ours).0), found(0, NOT_ITS_STAMP)); // a stamp is held to under any rule
+        assert_eq!(audit(&ours, &paid(&none).0), found(0, NOT_ITS_STAMP));
+        assert_eq!(audit(&ours, &paid(&bare).0), found(0, "no rule stamp")); // a log with no stamps at all
+    }
+
+    #[test]
+    fn one_table_of_rules_is_for_one_log() {
+        let ours = stamp_rules(signed_money(Some(OURS)));
+        let beside = |other: Rule| {
+            let mut r = ours.clone();
+            r.insert("other".to_string(), other);
+            r
+        };
+        let (log, _) = paid(&ours);
+        let both = beside(signed_money(Some(THEIRS)));
+        assert_eq!(audit(&both, &log), found(0, TWO_LOGS));
+        assert_eq!(why(pay(&both, &[], X0)), "gate: rules name more than one log");
+        assert_eq!(why(request(&both, &[], ASKER, "pay", "other", X0, Value::Nothing)), "gate: rules name more than one log");
+        // a request under a rule that names no log is not touched by the names of the others
+        let free = request(&both, &[], "agent:z", "look", "free", X0, Value::Nothing).unwrap();
+        assert!(audit(&both, &free).ok);
+        assert_eq!(why(pay(&both, &free, X0)), "gate: rules name more than one log");
+        // rules that name the same log, or none, stand beside a named one
+        let stamped = |name: Option<&str>| Rule { stamped: true, log: name.map(str::to_string), ..Rule::default() };
+        for other in [Rule { approval: true, ..Rule::default() }, stamped(None), stamped(Some(OURS))] {
+            let r = beside(other);
+            assert!(audit(&r, &log).ok && audit(&r, &request(&r, &log, ASKER, "look", "other", X2, Value::Nothing).unwrap()).ok);
+        }
+        // a log that is not a name is not counted: that rule is refused when it is used
+        let r = beside(stamped(Some("")));
+        assert!(audit(&r, &log).ok);
+        assert_eq!(why(request(&r, &log, ASKER, "look", "other", X2, Value::Nothing)), "gate: rule is not well formed");
+    }
+
+    #[test]
+    fn a_log_that_is_no_name_or_stands_on_a_rule_without_a_stamp_is_refused() {
+        let ours = stamp_rules(signed_money(Some(OURS)));
+        let (log, _) = paid(&ours);
+        let empty = signed_money(Some(""));
+        // U+FFFD is how the other languages read what is not valid text, so it is in no name
+        let replaced = signed_money(Some("a\u{FFFD}"));
+        assert!(audit(&Rules::from([("money".to_string(), ours["money"].clone()), ("other".to_string(), replaced.clone())]), &log).ok);
+        let unstamped = Rule { stamped: false, ..signed_money(Some(OURS)) };
+        let bare = Rule { log: Some(OURS.into()), ..Rule::default() };
+        for bad in [empty, replaced, unstamped, bare] {
+            let r = stamp_rules(bad);
+            assert_eq!(stamp_for(&r, "money"), None);
+            assert_eq!(why(pay(&r, &[], X0)), "gate: rule is not well formed");
+            assert_eq!(audit(&r, &log), found(0, "rule is not well formed"));
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_reasons() {
+        let no_stamp = one_request("money", None);
+        let both = |money: Rule| Rules::from([("money".to_string(), money), ("other".to_string(), signed_money(Some(THEIRS)))]);
+        let short = Rule { needs: 2, ..signed_money(Some(OURS)) };
+        assert_eq!(audit(&both(Rule { stamped: false, ..short.clone() }), &no_stamp), found(0, "rule is not well formed"));
+        assert_eq!(audit(&both(short), &no_stamp), found(0, "rule asks for more approvers than it lists"));
+        assert_eq!(audit(&both(signed_money(Some(OURS))), &no_stamp), found(0, TWO_LOGS));
+        assert_eq!(audit(&stamp_rules(signed_money(Some(OURS))), &no_stamp), found(0, "no rule stamp"));
+    }
+
+    #[test]
+    fn the_same_copy_under_the_same_name_is_accepted_and_only_a_head_that_moved_on_tells() {
+        // The known limit (SPEC.md, "What this leaves open"): the copy is, value for value, the log
+        // as it once was, and the gate sees only the rules and the log. The request reads allowed a
+        // second time. Only the head kept elsewhere tells the two apart, and only once the first log
+        // has gone on.
+        let ours = stamp_rules(signed_money(Some(OURS)));
+        let (log, id) = paid(&ours);
+        let ended = done(&ours, &start(&ours, &log, &id, X2).unwrap(), &id, X2).unwrap();
+        let copy = rebuilt(&records(&ended)[..2]);
+        assert!(audit(&ours, &copy).ok && status(&ours, &copy, &id) == Ok(Status::Allowed));
+        assert!(chain::head(&copy) == chain::head(&log) && chain::head(&copy) != chain::head(&ended));
     }
 
     /// The carry record after a stamped request and a free one, its open rows changed by `change`.
