@@ -41,6 +41,7 @@ MAX_OPEN = 50             # requests of one agent that wait for a person
 SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
 NOT_BEGUN = "the broker could not write down that it starts this, so the tool did not run"
+RAN_BEFORE = "this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look"
 
 
 def brick(level, name):
@@ -594,8 +595,8 @@ class Broker:
         if sum(q["who"] == who and q["status"] == "waiting" for q in keeper.pending(self.s.LOG, self.s.RULES)) >= MAX_OPEN \
                 and not self.known(who, m["key"]):
             raise Refused(f"{MAX_OPEN} of your requests wait for a person already")
-        if mark(who, m["key"]) in self.begun and not self.repeatable(m.get("tool")) and self.standing(who, m["key"]) in (None, "waiting", "allowed"):
-            raise Refused("this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look")
+        if self.ran_before(who, m["key"], m.get("tool")):
+            raise Refused(RAN_BEFORE)
         self.here.call, self.here.unwritten, self.here.stays = (who, m["key"], m.get("tool")), False, False
         try:
             return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
@@ -616,6 +617,12 @@ class Broker:
     def repeatable(self, tool):
         return isinstance(tool, str) and self.s.TOOLS.get(tool, {}).get("repeatable") is True
 
+    def ran_before(self, who, key, tool):
+        """Whether the call ran, as the broker's own record shows, and the log knows nothing of it: an
+        older log was accepted since. It may wait there for a yes, or have one, or a no given after it
+        ran. The record is read first: a call that begins meanwhile is in the log by then."""
+        return mark(who, key) in self.begun and not self.repeatable(tool) and self.standing(who, key) in (None, "waiting", "allowed", "denied")
+
     def standing(self, who, key):
         """How the newest call with this key stands in the log, whatever its tool is called now; None when it has none."""
         log = keeper.load(self.s.LOG, rolled=True)
@@ -635,14 +642,21 @@ class Broker:
             return False
 
     def story(self, who, m):
-        return self.boxes[who].story(m.get("key"))
+        told = self.boxes[who].story(m.get("key"))
+        if told["status"] in ("waiting", "allowed", "denied") and self.ran_before(who, told["key"], told["tool"]):
+            raise Refused(RAN_BEFORE)
+        return told
 
     # what a person may do
     def pending(self, who, m):
         """The open requests, each with the record it is and the seal before it: the id is the seal
         of the two, so the person's own program can tell that what it shows is what they sign."""
         links = {link["seal"]: link for part in keeper.parts(self.s.LOG) for link in part}
-        return [{"id": q["id"], "status": q["status"], "approvals": q["approvals"], "entry": links[q["id"]]["entry"], "prev": links[q["id"]]["prev"]}
+
+        def ran(q):
+            data = q["data"] if isinstance(q["data"], dict) else {}
+            return q["status"] != "started" and self.ran_before(q["who"], data.get("key"), data.get("tool"))
+        return [{"id": q["id"], "status": q["status"], "approvals": q["approvals"], "entry": links[q["id"]]["entry"], "prev": links[q["id"]]["prev"], "ran_before": ran(q)}
                 for q in keeper.pending(self.s.LOG, self.s.RULES)]
 
     def answer(self, who, m):
@@ -850,7 +864,9 @@ def show(q):
     e = q["entry"]
     data = e["detail"].get("data") or {}
     return "\n".join(map(plain, [f"{q['id'][:12]}  {q['status']}", f"  who    {e['who']}, {e['when']}", f"  tool   {data.get('tool')}   (rule {e['rule']}, key {data.get('key')!r})",
-                                 f"  args   {json.dumps(data.get('args'), ensure_ascii=True)}"]))
+                                 f"  args   {json.dumps(data.get('args'), ensure_ascii=True)}",
+                                 *(["  ran    before an older log was put back, and it never runs again: look outside at what came of it. A no only takes it off this list"]
+                                   if q.get("ran_before") else [])]))
 
 
 def answer(where, kind, prefix, keyfile):
