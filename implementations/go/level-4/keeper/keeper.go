@@ -1246,8 +1246,8 @@ var checkedFiles = struct {
 }{own: map[fileKey]string{}}
 
 type fileKey struct {
-	rules, next string
-	data        [sha256.Size]byte
+	rules, data [sha256.Size]byte
+	next        string
 }
 
 // allCheckOut gives, for a log in several files that checks out, every file of it, the seal of the
@@ -1270,7 +1270,7 @@ func allCheckOut(path string, rules gate.Rules, anew bool) string {
 	if err != nil || !gate.Audit(rules, log).Ok || gate.Carried(log) == nil {
 		return ""
 	}
-	first, law := carrySeal(log), fmt.Sprintf("%#v", rules)
+	first, law := carrySeal(log), sha256.Sum256([]byte(fmt.Sprintf("%#v", rules)))
 	number := whole(gate.Carried(log)["file"])
 	for seal := first; seal != ""; number-- {
 		file := fmt.Sprintf("%s.%d", path, number)
@@ -1278,7 +1278,7 @@ func allCheckOut(path string, rules gate.Rules, anew bool) string {
 		if err != nil {
 			return ""
 		}
-		key := fileKey{law, seal, sha256.Sum256(data)}
+		key := fileKey{law, sha256.Sum256(data), seal}
 		checkedFiles.Lock()
 		own, known := checkedFiles.own[key]
 		checkedFiles.Unlock()

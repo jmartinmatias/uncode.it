@@ -1187,6 +1187,24 @@ export function audit(path: string, rules: Rules): gate.Audit {
 /** The older files that checked out while this process ran, for its next action: see allCheckOut. */
 const CHECKED = new Map<string, string | null>();
 
+/** Rules as a text that tells them from any others. Throws for what is not plain data. (The hash of
+ *  level 0 will not do: it reads half a character as U+FFFD and 2n as 2, and the gate does not, so two
+ *  tables of rules that judge a log differently had one hash.) */
+function exactly(value: unknown): string {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value);
+  if (value === null || value === undefined || typeof value === 'boolean') return String(value);
+  const kind = [Object.prototype, null, Array.prototype].indexOf(typeof value === 'object' ? Object.getPrototypeOf(value) : undefined);
+  if (kind < 0 || Array.isArray(value) !== (kind === 2)) throw new TypeError('rules that are not plain data');
+  const own = Object.getOwnPropertyDescriptors(value) as Record<string, PropertyDescriptor>;
+  const parts = Reflect.ownKeys(own).map((name) => {
+    const field = own[name as string];
+    if (typeof name === 'symbol' || !('value' in field) || !(field.enumerable || (kind === 2 && name === 'length'))) throw new TypeError('rules that are not plain data');
+    return `${JSON.stringify(name)}:${exactly(field.value)}`;
+  });
+  return `${kind}{${parts.join()}}`;
+}
+
 /** For a log in several files that checks out, every file of it: the seal of the carry record the
  *  newest starts with. null for every other log; `audited` then says what is wrong, if anything is.
  *
@@ -1196,12 +1214,13 @@ const CHECKED = new Map<string, string | null>();
  *  things: the rules, the seal of the carry record after the file, and the bytes of the file.
  *  CHECKED holds the three for each file that did, with the seal of its own carry record (null for the
  *  first file). So a file is read every time, and checked again only when one of the three is another.
- *  anew: every file is checked again, for audit, which believes nothing. (25 Dec 2026: every action
+ *  anew: every file is checked again, for audit, which believes nothing. Rules that are not plain data
+ *  are not remembered. (25 Dec 2026: every action
  *  checked every file again, 27 seconds on a log of 20 000 calls.) */
 function allCheckOut(name: string, rules: Rules, anew = false): string | null {
   if (!there(`${name}.1`)) return null;
   try {
-    const law = hash(rules), newest = readFile(name).log;
+    const law = createHash('sha256').update(exactly(rules)).digest('hex'), newest = readFile(name).log;
     gate.requests(rules, newest);
     const first = carrySeal(newest);
     let seal = first;

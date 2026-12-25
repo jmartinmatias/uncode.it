@@ -12,6 +12,7 @@ import copy
 import importlib.util
 import json
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
@@ -1130,6 +1131,68 @@ def test_a_file_that_was_checked_and_then_changed_stops_every_action(tmp_path):
         with open(file, "r+b") as fh:
             fh.write(good)
         assert k.act(log, RULES, rid, lambda q: number, at=when(30)) == {"ok": True, "result": number}
+
+
+@pytest.mark.parametrize("good, other", [
+    ({"pay": {"approval": True, "approvers": ["person:\ufffd"]}}, {"pay": {"approval": True, "approvers": ["person:\ud800"]}}),
+    ({"pay": {"approval": True, "approvers": ["person:\ufffd"]}}, {"pay": {"approval": True, "approvers": ["person:zoe"]}}),
+    ({"pay\ufffd": {"approval": True, "approvers": ["person:\ufffd"]}}, {"pay\ud800": {"approval": True, "approvers": ["person:\ufffd"]}}),
+])
+def test_two_tables_of_rules_are_never_taken_for_one(tmp_path, good, other):
+    """The first form of the memory knew the rules by their level 0 hash, which half a character shares
+    with U+FFFD: a log good under the first table was then believed under the second."""
+    log, (pay,), good, other = str(tmp_path / "log.json"), good, dict(good, notes=RULES["notes"]), dict(other, notes=RULES["notes"])
+    k.init(log, limit=4)
+    rid = k.request(log, good, "agent:a", "pay 9999", pay, at=when(0))
+    k.answer(log, good, "approve", rid, "person:\ufffd", at=when(1))
+    for n in range(4):
+        k.act(log, good, rid, lambda q: 1, at=when(2 + n))
+        rid = k.request(log, good, "agent:a", "note", "notes", {"n": n}, at=when(2 + n))
+    k.act(log, good, rid, lambda q: 1, at=when(8))
+    rid = k.request(log, good, "agent:a", "last", "notes", at=when(9))
+    ran = []
+    assert not k.audit(log, other)["ok"]
+    with pytest.raises(k.KeeperError, match="the log does not check out, and nothing was run"):
+        k.act(log, other, rid, ran.append, at=when(10))
+    assert ran == [] and k.act(log, good, rid, lambda q: 1, at=when(10))["ok"]
+
+
+def test_rules_changed_during_a_check_are_not_remembered_as_what_they_were(tmp_path, monkeypatch):
+    """Another thread changes the table a program hands over, and changes it back."""
+    log, rules = str(tmp_path / "log.json"), {"notes": {"approval": False}, "pay": {"approval": True, "approvers": ["person:bo"]}}
+    k.init(log, limit=4)
+    rid = k.request(log, rules, "agent:a", "pay", "pay", at=when(0))
+    k.answer(log, rules, "approve", rid, "person:bo", at=when(1))
+    for n in range(4):
+        k.act(log, rules, rid, lambda q: 1, at=when(2 + n))
+        rid = k.request(log, rules, "agent:a", "note", "notes", {"n": n}, at=when(2 + n))
+    k._CHECKED.clear()
+    rules["pay"]["approvers"] = ["person:ana"]  # under these the log is not good
+    real, ran = k._links, []
+
+    def while_it_is_changed(*a):
+        rules["pay"]["approvers"] = ["person:bo"] if "log.json." in a[0] else ["person:ana"]
+        return real(*a)
+
+    with monkeypatch.context() as m:
+        m.setattr(k, "_links", while_it_is_changed)
+        k._all_check_out(log, rules)
+    rules["pay"]["approvers"] = ["person:ana"]
+    assert not k.audit(log, rules)["ok"]
+    with pytest.raises(k.KeeperError, match="not an approver"):
+        k.act(log, rules, rid, ran.append, at=when(9))
+    assert ran == []
+
+
+def test_audit_says_what_is_wrong_when_an_older_file_is_an_empty_log(tmp_path):
+    """And it takes a Path, as it always did."""
+    log, rid = _allowed_over_files(tmp_path)
+    assert k.audit(pathlib.Path(log), RULES) == {"ok": True, "at": -1, "reason": ""}
+    os.remove(log + ".2")
+    k.init(log + ".2")
+    told = k.audit(log, RULES)
+    assert not told["ok"] and "log.json.2 does not end at the stamp the file after it names" in told["reason"]
+    _refused_unrun(log, rid, "log.json.2 does not end at the stamp the file after it names")
 
 
 def test_what_is_remembered_says_what_a_check_of_every_file_says(tmp_path, monkeypatch):
