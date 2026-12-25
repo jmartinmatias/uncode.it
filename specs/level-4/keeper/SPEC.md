@@ -406,7 +406,7 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | The call | Reads of the newest file | Before |
 |---|---|---|
 | `request`, `answer`, `resolve`, `pending`, `find`, `set_limit` | 1 | 1 |
-| `act` | 2: the start, the outcome. On a log in several files also every file once, first, to check the whole log ("Before anything runs", below); an older file the process has checked before is only compared | 2 |
+| `act` | 2: the start, the outcome. On a log in several files also every file once, first, to check the whole log ("Before anything runs", below); an older file the process has checked before is only compared. A log that does not check out is read a second time, to say what is wrong | 2 |
 | `check` | 2: the look that finds the request; then, after what it was handed has run outside the lock, the save | 2 |
 | `audit`, `requests`, `parts` | every file, each once; `audit` of a log that does not check out reads them a second time, to say what is wrong | each once |
 | toolbox `call` with a new key (asks, starts, ends) | 3, and the check of the whole log | 6, and 7 for a repeatable tool |
@@ -415,6 +415,8 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | toolbox `run_allowed` of n requests | 2n + 2, and n checks of the whole log | 4n + 1 |
 | toolbox `story`, `stuck`, `retry` | 1, 1, 2 | 2, 1 and one for each call left started, 3 |
 | kept machine `send`, `state`, `context`, `can` | 1, and an older file at most once | 1; 2 where `send` met a full file; an older file twice when the last step and the step under the key lie in it |
+
+A `.1` beside a log in one file, which is not a part of it, costs `audit` one read more and `act` two.
 
 **How, and what was chosen.**
 - **No cache.** Nothing that was read is kept after the call, but for one thing: which older files
@@ -665,8 +667,10 @@ of an agent with 20 000 calls behind it one action took 34 s in Python, and it t
 - **The rules are told apart by their exact text**, not by the hash of level 0, which reads half a
   character as U+FFFD (and in TypeScript `2n` as `2`) where the gate does not. Under rules that are not
   plain data (an object of a class, a field that does not show) nothing is remembered, and every file is
-  checked each time. In Python the files are judged by a copy of the rules, the one the fingerprint is
-  made of, so a table that another thread changes meanwhile is not remembered as what it was.
+  checked each time. In Python and Go the files are judged by a copy of the rules, the one the
+  fingerprint is made of, so a table that another thread changes meanwhile is not remembered as what it
+  was. In TypeScript nothing else runs during a check. A list that a table names many times over is
+  written out as often.
 - **So nothing is believed that was not read this time.** One byte changed in an older file, a file put in
   the place of another, a missing one, another carry record or another rule: the file is checked in full,
   and refused in the words of the table under "Checking". The times and the size of a file are not asked.
@@ -693,8 +697,8 @@ figures under "before" and "first" are one run each):
 | | each later one | 0.97 s (0.93 to 1.00) | 0.97 s (0.93 to 1.05) | 0.98 s (0.95 to 0.99) |
 
 What is left at a later one is mostly the newest file, whose carry record names every finished request
-(4.5 MB on the longer log): it is read three times, and checked at each reading (in Python once more). The older files cost their reading and
-one SHA-256 over their bytes.
+(4.5 MB on the longer log): it is read three times, and checked four times in Python and Go and five in
+TypeScript. The older files cost their reading and one SHA-256 over their bytes.
 
 ### What it costs (Python, measured 7 Dec 2026 on the machine of the measurements)
 One request on a log of 10 000 records, by the method of `scripts/measure.py` (the file copied

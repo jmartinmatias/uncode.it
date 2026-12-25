@@ -1335,6 +1335,87 @@ func TestWhatWasCheckedUnderOneSetOfRulesIsNotBelievedUnderAnother(t *testing.T)
 	}
 }
 
+// Another goroutine changes the rules between the look at one file and the look at the next, and
+// changes them back. The oldest file is a pipe here, so that the check waits for the change.
+func TestRulesChangedDuringACheckAreNotRememberedAsWhatTheyWere(t *testing.T) {
+	log, names := rollLog(t, 5), []string{"person:bo"}
+	rules, one := gate.Rules{"notes": {}, "pay": {Approval: true, Approvers: names}}, func(gate.RequestInfo) (any, error) { return 1, nil }
+	paid := must(Request(log, rules, "agent:a", "pay", "pay", nil, when(0)))(t)
+	if _, err := Answer(log, rules, "approve", paid, "person:bo", "", when(1)); err != nil {
+		t.Fatal(err)
+	}
+	id := paid
+	for n := 2; n < 8; n++ {
+		if _, err := Act(log, rules, id, one, when(n)); err != nil {
+			t.Fatal(err)
+		}
+		id = must(Request(log, rules, "agent:a", "again", "notes", n, when(n)))(t)
+	}
+	names[0] = "person:ana" // under these the log is not good
+	oldest := log + ".1"
+	good := bytesOf(t, oldest)
+	if err := errors.Join(os.Remove(oldest), syscall.Mkfifo(oldest, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan error, 1)
+	go func() {
+		pipe, err := os.OpenFile(oldest, os.O_WRONLY, 0) // opens when the check has come to this file
+		if err == nil {
+			checkedFiles.Lock() // after what the check did before, for the race detector too
+			names[0] = "person:bo"
+			checkedFiles.Unlock()
+			_, err = pipe.Write(good)
+			err = errors.Join(err, pipe.Close())
+		}
+		changed <- err
+	}()
+	if allCheckOut(log, rules, false) != "" {
+		t.Error("the files were judged by rules that were changed meanwhile")
+	}
+	select {
+	case err := <-changed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the check never came to the oldest file")
+	}
+	names[0] = "person:ana"
+	if err := errors.Join(os.Remove(oldest), os.WriteFile(oldest, good, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Act(log, rules, id, func(gate.RequestInfo) (any, error) { t.Error("it ran"); return nil, nil }, when(21))
+	refused(t, err, "not an approver")
+}
+
+// A list or a map that a rule gains one day must be copied too, and nothing in it may be a pointer.
+func TestACopyOfTheRulesSharesNothingWithThem(t *testing.T) {
+	var full gate.Rule
+	at := reflect.ValueOf(&full).Elem()
+	for i := 0; i < at.NumField(); i++ {
+		switch f := at.Field(i); f.Interface().(type) {
+		case bool, int, string:
+		case []string:
+			f.Set(reflect.ValueOf([]string{"person:ana"}))
+		case map[string]string:
+			f.Set(reflect.ValueOf(map[string]string{"person:ana": rollPK}))
+		default:
+			t.Fatalf("copyRules does not know the type of %s", at.Type().Field(i).Name)
+		}
+	}
+	rules := gate.Rules{"full": full, "empty": {Approvers: []string{}, Keys: map[string]string{}}, "none": {}}
+	own := copyRules(rules)
+	if !reflect.DeepEqual(own, rules) || fmt.Sprintf("%#v", own) != fmt.Sprintf("%#v", rules) || copyRules(nil) != nil {
+		t.Fatal("the copy says something else")
+	}
+	copied := reflect.ValueOf(own["full"])
+	for i := 0; i < at.NumField(); i++ {
+		if k := at.Field(i).Kind(); (k == reflect.Slice || k == reflect.Map) && at.Field(i).Pointer() == copied.Field(i).Pointer() {
+			t.Errorf("%s is shared", at.Type().Field(i).Name)
+		}
+	}
+}
+
 func TestAuditRefusesAMissingFile(t *testing.T) {
 	log, rulesFile, _ := rolled3(t)
 	os.Remove(log + ".1")
