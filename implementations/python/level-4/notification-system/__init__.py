@@ -20,7 +20,7 @@ import re
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import (
     Any, Callable, Dict, List, Optional, Union,
 )
@@ -74,7 +74,6 @@ class ChannelConfig:
 class TemplateConfig:
     name: str
     body: str  # Template with {{var}} placeholders
-    subject: Optional[str] = None
 
 
 @dataclass
@@ -111,7 +110,7 @@ class NotificationConfig:
     channels: Dict[str, ChannelConfig] = field(default_factory=dict)
     templates: Dict[str, TemplateConfig] = field(default_factory=dict)
     default_channel: str = 'email'
-    default_priority: str = 'normal'
+    _: KW_ONLY  # default_priority stood here until 25 Dec 2026 and nothing read it: what follows is given by name
     # The clock, in seconds (added 29 Nov 2026). Quiet hours are read in the clock's local time.
     now: Optional[Callable[[], float]] = None
 

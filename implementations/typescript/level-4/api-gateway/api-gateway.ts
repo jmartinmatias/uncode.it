@@ -53,7 +53,6 @@ export interface MiddlewareConfig {
 }
 
 export interface GatewayConfig {
-  port?: number
   routes?: RouteConfig[]
   middleware?: MiddlewareConfig[]
   rateLimit?: RateLimitConfig

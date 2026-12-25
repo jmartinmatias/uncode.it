@@ -115,7 +115,6 @@ class WorkflowStatus:
 class TaskEngineConfig:
     concurrency: int = 4
     retries: int = 0
-    persistence: bool = False
 
 
 def _being_cancelled(e: BaseException) -> bool:

@@ -14,7 +14,7 @@
 - ns.send({ to: "user1", template: "alert", data: {}, channel: "email" }); // delivered via email regardless of preference
 
 ## S5: Batch/digest
-- ns.send({ to: "user1", template: "update", data: { item: "A" } }); ns.send({ to: "user1", template: "update", data: { item: "B" } }); // batched into single delivery if within batch window
+- ns.send({ to: "user1", template: "update", data: { item: "A" } }); ns.send({ to: "user1", template: "update", data: { item: "B" } }); // (no language does this: see the SPEC, 25 Dec 2026)
 
 ## S6: Urgent skips batching
 - ns.send({ to: "user1", template: "critical", data: {}, priority: "urgent" }); // delivered immediately

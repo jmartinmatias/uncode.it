@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-307 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 156 faults fixed, 74 behaviours chosen where the spec was silent,
+309 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 156 faults fixed, 76 behaviours chosen where the spec was silent,
 41 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -20,7 +20,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Decision 2, the long log, is built (rows 677 to 689): a keeper with a limit goes on in a new file, in Python, TypeScript and Go, with the toolbox and the kept machine reading such a log. Left: the default limit of 1 000 is not switched on, so a log rolls over only where a limit was set; the carry record grows by about 68 bytes for every finished request and by more for every key, and is hashed at each check, so a call with a new key and a plain request are slower than before the keys were added (about 250 ms against 200 to 230 ms, and about 55 ms against 24 ms, at 10 000 records with a limit of 1 000); only the Python keeper reads each file once per call, TypeScript and Go were not measured after the change; the order of the steps of a roll-over on disk is tested with kills, not in the Lean model; Go level 5 has no kill at a chosen moment of a roll-over; Python has no test for an older file cut under the toolbox nor for a carry record that names another machine's step; the Rust and lunna models of level 5 know no log in several files, and lunna writes no carry record; nothing removes or packs older files.
 - Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644).
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
-- Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
+- Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties. The comparison of the code with the Lean definition makes cases with keys since 24 Dec 2026 (`gate_diff.py --keys`, 600 cases against `stepKeyed`); it does not make a wrong or missing signature, which the tests of each language and `verify/selftest.py` do.
 - Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, and without askers a stamp is as good as the head; a stamped rule may name the one log it is for (`log`, 25 Dec 2026), which refuses the start of one log copied into another where the two names differ and the request or its approval is signed, and not where two logs share a name: then only the head tells, once the first log has gone on, and a name used twice is noticed by nothing; the head that makes a log complete is kept wherever the user puts it; and with the library alone nothing prevents an agent from calling a tool directly, since its own process holds the credentials: the broker (step 8, built 25 Dec 2026, `broker/README.md`) holds them in a program of another user, on Linux, for rules without a check. The second part of step 7 and step 6 are not built.
@@ -277,6 +277,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **verify, keeper, toolbox, gate**
 - spec corrected (spec): `verify/README.md` said a verified log shows "Nothing ran twice", and the README and two catalog pages said an effect is "done at most once" without condition. [690]
 
+### Level 4, 5, 6, 8
+
+**api-gateway, data-pipeline, notification-system, task-engine, web-service, agent, evolver, factory, governor**
+- chosen (Python, TypeScript): Fifteen settings were taken and read by nothing, so whoever set one was told nothing and got nothing. [841]
+
 ### Level 4
 
 **auth-system**
@@ -337,6 +342,13 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **keeper, toolbox, kept-machine**
 - fixed (Python): With the two fields a cold toolbox call read 2 files instead of 11 and took longer than before: 163 ms against 120 ms with a known key, 430 ms against 231 ms with a new one (10 012 records, limit 1 000). [680]
 - added (Python, TypeScript, Go): Four gaps in the tests, each shown by a planted fault that went through: a failed step counted as a step of a machine (Python and Go; only `scripts/keeper_diff.py` saw it); the stamp of an older file not checked by the TypeScript toolbox; the last step a ... [685]
+
+### Level 4
+
+**notification-system**
+- chosen (TypeScript): A user's quiet hours could name a `timezone`, and nothing read it: the hours were those of the machine that runs the program. [840]
+
+### Level 4, 5
 
 **web-service, api-gateway**
 - fixed (Python): A revoked or expired session went on getting protected pages from the gateway's cache for up to 30 s, and a stranger could send an `x-user-id` of its own to a public route. [724]

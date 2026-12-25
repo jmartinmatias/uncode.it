@@ -169,8 +169,8 @@ None of this is proved or compared.
   distance (`distances`), a description, and an impact from the share of all primitive names that
   is affected: systemic above 0.3, spreading above 0.1, contained otherwise.
 - `cascades()` gives the cascades detected so far.
-- `GovernorConfig` also has `auto_deprecate_on_cascade` and `conflict_resolution_strategy`.
-  Nothing reads them.
+- `GovernorConfig` had `auto_deprecate_on_cascade` and `conflict_resolution_strategy` until
+  25 Dec 2026. Nothing read them, and they are gone.
 
 ### TypeScript
 - Factories: `registerFactory(factory)` (the id must not be empty or already registered; announces

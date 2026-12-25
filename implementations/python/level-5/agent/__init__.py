@@ -16,7 +16,7 @@ import os
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import (
     Any, Callable, Dict, List, Optional, Protocol, Set, runtime_checkable,
 )
@@ -115,16 +115,15 @@ class SimpleTool:
 @dataclass
 class PlannerConfig:
     """How the agent decomposes tasks into steps."""
-    strategy: str = 'sequential'      # 'sequential', 'parallel', 'adaptive'
+    _: KW_ONLY  # strategy stood here until 25 Dec 2026 and nothing read it: what follows is given by name
     max_steps: int = 50
     planner_fn: Optional[Callable] = None  # custom (task) -> List[PlanStep]
 
 
 @dataclass
 class MemoryConfig:
-    """Context persistence settings."""
+    """How much the agent remembers."""
     max_entries: int = 1000
-    persist: bool = False
 
 
 @dataclass

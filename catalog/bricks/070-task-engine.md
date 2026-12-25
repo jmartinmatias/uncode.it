@@ -14,7 +14,7 @@ taskEngine(config) → TaskEngine
 Config:
   concurrency: number
   retries: number
-  persistence: boolean
+  persistence: boolean   (TypeScript; Python took it until 25 Dec 2026 and never read it)
 
 engine.define(name, steps)        → void  (register a workflow template)
 engine.run(name, input)           → Promise<Result<output, Error>>
@@ -75,7 +75,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-14 rows in `BUGS.md`: 6 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 246 to 254, 465, 501 to 502, 527, 823.
+15 rows in `BUGS.md`: 6 failed the spec as it stood, 7 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 246 to 254, 465, 501 to 502, 527, 823, 841.
 
 ## Spec
 

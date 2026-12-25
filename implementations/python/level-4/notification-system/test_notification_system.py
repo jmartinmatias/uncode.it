@@ -389,3 +389,13 @@ async def test_the_background_scheduler_sends_what_is_due_and_stops():
     await asyncio.sleep(0.06)
     assert len(sent) == 1  # stopped: nothing more goes
     ns.stop_scheduler()
+
+
+def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
+    """25 Dec 2026. The settings that stood after `default_priority` are given by name: by position each would
+    have moved one place up, and `NotificationConfig({}, {}, 'sms', 'low')` would have set the clock."""
+    for call in (lambda: NotificationConfig({}, {}, 'sms', 'low'), lambda: NotificationConfig(default_priority='low'),
+                 lambda: TemplateConfig('a', 'b', 'c')):
+        with pytest.raises(TypeError):
+            call()
+    assert NotificationConfig({}, {}, 'sms').default_channel == 'sms'

@@ -29,18 +29,18 @@ Where review has found the most; a high number means much was looked at, not tha
 - [keeper](bricks/095-keeper.md) (L4): 54 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
 - [narrative](bricks/088-narrative.md) (L10): 22 rows
+- [api-gateway](bricks/064-api-gateway.md) (L4): 21 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 21 rows
-- [api-gateway](bricks/064-api-gateway.md) (L4): 20 rows
 - [registry](bricks/079-registry.md) (L7): 19 rows
 - [empathy](bricks/086-empathy.md) (L10): 19 rows
 - [mirror](bricks/087-mirror.md) (L10): 19 rows
 - [gate](bricks/094-gate.md) (L3): 19 rows
 - [cli-tool](bricks/072-cli-tool.md) (L5): 18 rows
 - [emitter](bricks/041-emitter.md) (L2): 17 rows
+- [governor](bricks/081-governor.md) (L8): 17 rows
 - [timeout](bricks/037-timeout.md) (L1): 16 rows
 - [scheduler](bricks/050-scheduler.md) (L2): 16 rows
-- [queue](bricks/059-queue.md) (L3): 16 rows
 
 ## Still open, from the changelog
 
@@ -51,7 +51,7 @@ Where review has found the most; a high number means much was looked at, not tha
 - Decision 2, the long log, is built (rows 677 to 689): a keeper with a limit goes on in a new file, in Python, TypeScript and Go, with the toolbox and the kept machine reading such a log. Left: the default limit of 1 000 is not switched on, so a log rolls over only where a limit was set; the carry record grows by about 68 bytes for every finished request and by more for every key, and is hashed at each check, so a call with a new key and a plain request are slower than before the keys were added (about 250 ms against 200 to 230 ms, and about 55 ms against 24 ms, at 10 000 records with a limit of 1 000); only the Python keeper reads each file once per call, TypeScript and Go were not measured after the change; the order of the steps of a roll-over on disk is tested with kills, not in the Lean model; Go level 5 has no kill at a chosen moment of a roll-over; Python has no test for an older file cut under the toolbox nor for a carry record that names another machine's step; the Rust and lunna models of level 5 know no log in several files, and lunna writes no carry record; nothing removes or packs older files.
 - Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644).
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
-- Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
+- Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties. The comparison of the code with the Lean definition makes cases with keys since 24 Dec 2026 (`gate_diff.py --keys`, 600 cases against `stepKeyed`); it does not make a wrong or missing signature, which the tests of each language and `verify/selftest.py` do.
 - Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, and without askers a stamp is as good as the head; a stamped rule may name the one log it is for (`log`, 25 Dec 2026), which refuses the start of one log copied into another where the two names differ and the request or its approval is signed, and not where two logs share a name: then only the head tells, once the first log has gone on, and a name used twice is noticed by nothing; the head that makes a log complete is kept wherever the user puts it; and with the library alone nothing prevents an agent from calling a tool directly, since its own process holds the credentials: the broker (step 8, built 25 Dec 2026, `broker/README.md`) holds them in a program of another user, on Linux, for rules without a check. The second part of step 7 and step 6 are not built.

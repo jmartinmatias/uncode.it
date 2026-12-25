@@ -393,3 +393,12 @@ async def test_a_handlers_own_dict_is_a_body_and_not_an_answer():
     async with gw:
         answer = await gw.handle(Request(method='GET', path='/order'))
         assert answer.status == 200 and answer.body == {'status': 404, 'body': 'of the parcel'}
+
+
+def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
+    """25 Dec 2026. The settings that stood after `port` are given by name: by position each would
+    have moved one place up, and `GatewayConfig(3000)` would have set the window of the rate limit to 3 seconds."""
+    for call in (lambda: GatewayConfig(3000), lambda: GatewayConfig(port=3000)):
+        with pytest.raises(TypeError):
+            call()
+    assert GatewayConfig(rate_limit_max=5).rate_limit_max == 5

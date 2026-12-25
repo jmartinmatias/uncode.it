@@ -19,7 +19,7 @@ import os
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -133,7 +133,7 @@ class FactoryConfig:
     targets: List[BuildTarget] = field(default_factory=list)
     max_retries: int = 3          # tries after the first: a build tries max_retries + 1 times
     lock_threshold: float = 0.8   # a score that locks the target (True counts as 1, False as 0)
-    max_parallel: int = 4
+    _: KW_ONLY  # max_parallel stood here until 25 Dec 2026 and nothing read it: what follows is given by name
     agent_config: Optional[AgentConfig] = None
     on_build: Optional[Callable] = None   # hook: (target, result) -> None
     on_complete: Optional[Callable] = None  # hook: (results) -> None

@@ -17,7 +17,7 @@ import os
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
@@ -116,7 +116,7 @@ class EvolverConfig:
     name: str = 'evolver'
     score_fn: Optional[Callable] = None    # custom (output) -> float
     compare_fn: Optional[Callable] = None  # custom (measurements) -> winner name
-    max_experiments: int = 100
+    _: KW_ONLY  # max_experiments stood here until 25 Dec 2026 and nothing read it: what follows is given by name
     regression_threshold: float = 0.1      # tolerable score drop (the spec's default; 0.05 until 29 Nov 2026)
 
 

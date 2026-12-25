@@ -92,7 +92,7 @@ The same bricks, one level at a time, from the smallest up. A brick may import o
 - [data-pipeline](bricks/067-data-pipeline.md) (067): End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ: orchestrates multiple pipelines with monitoring and error recovery.
 - [event-bus](bricks/068-event-bus.md) (068): Application-wide event system with routing, persistence, and replay. The "nervous system" organ: connects all cells and organs via events, with guaranteed delivery and ordering.
 - [keeper](bricks/095-keeper.md) (095): Keep a gate's log in a file, so that programs and people can share one gate across runs and machines. The gate (level 3) decides; the keeper remembers, lets one writer in at a time, supplies the clock and the key, and carries the pattern for acting on the outside world at most once.
-- [notification-system](bricks/069-notification-system.md) (069): Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
+- [notification-system](bricks/069-notification-system.md) (069): Multi-channel notification delivery with templates and preferences. The "voice" organ: sends the right message to the right person via the right channel at the right time.
 - [task-engine](bricks/070-task-engine.md) (070): Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ: manages task graphs where steps depend on each other's outputs.
 
 ## Level 5: Organisms

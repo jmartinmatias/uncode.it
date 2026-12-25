@@ -18,7 +18,7 @@ webService(config) → WebService
 
 Config:
   name: string
-  port: number
+  port: number           (Go, whose gateway listens itself; Python and TypeScript took it until 25 Dec 2026 and listened on nothing)
   routes: RouteConfig[]
   auth: AuthConfig
   pipelines: PipelineConfig[]

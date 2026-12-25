@@ -483,3 +483,12 @@ async def test_a_refused_call_is_returned_as_an_err_not_raised():
                                   safety=SafetyConfig(tool_denylist={'no'})))
     r = await d.run('t')
     assert _err(r) and isinstance(r.error, _mod.SafetyError) and r.error.reason == 'denied'
+
+
+def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
+    """25 Dec 2026. The settings that stood after `strategy` are given by name: by position each would
+    have moved one place up, and `PlannerConfig('parallel')` would have set the most steps a plan may have."""
+    for call in (lambda: PlannerConfig('parallel'), lambda: PlannerConfig(strategy='parallel'), lambda: MemoryConfig(10, True)):
+        with pytest.raises(TypeError):
+            call()
+    assert PlannerConfig(max_steps=3).max_steps == 3 and MemoryConfig(10).max_entries == 10

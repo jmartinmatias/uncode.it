@@ -399,3 +399,12 @@ async def test_a_score_below_the_lock_threshold_is_retried():
     async with Factory(FactoryConfig(targets=[t], max_retries=1, lock_threshold=0.8)) as f:
         r = await f.build_one('w')
     assert r.success and r.attempts == 2 and r.score == 0.9
+
+
+def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
+    """25 Dec 2026. The settings that stood after `max_parallel` are given by name: by position each would
+    have moved one place up, and `FactoryConfig('f', [], 3, 0.8, 4)` would have set the config of the agent."""
+    for call in (lambda: FactoryConfig('f', [], 3, 0.8, 4), lambda: FactoryConfig(max_parallel=4)):
+        with pytest.raises(TypeError):
+            call()
+    assert FactoryConfig('f', [], 2).max_retries == 2

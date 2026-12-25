@@ -200,12 +200,12 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-16 rows in `BUGS.md`: 3 failed the spec as it stood, 10 were choices where the spec was silent, 2 were missing parts, 1 were wrong statements in the spec. Rows 401 to 403, 426, 440, 541 to 550, 833.
+17 rows in `BUGS.md`: 3 failed the spec as it stood, 11 were choices where the spec was silent, 2 were missing parts, 1 were wrong statements in the spec. Rows 401 to 403, 426, 440, 541 to 550, 833, 841.
 
 ## Limits and open points
 
 - Still open: Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
-- Still open: Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
+- Still open: Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; rule audit reports are kept without limit.
 
 ## Spec
 

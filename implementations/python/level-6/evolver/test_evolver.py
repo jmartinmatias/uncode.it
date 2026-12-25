@@ -342,3 +342,12 @@ def test_the_win_rate_counts_the_variant_wins():
     ev.record('h', build(0.9), build(0.2))   # control wins
     [rec] = ev.analyze()
     assert abs(rec.win_rate - 1 / 3) < 1e-9
+
+
+def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
+    """25 Dec 2026. The settings that stood after `max_experiments` are given by name: by position each would
+    have moved one place up, and `EvolverConfig('e', None, None, 100)` would have set the drop in score that counts as a regression."""
+    for call in (lambda: EvolverConfig('e', None, None, 100), lambda: EvolverConfig(max_experiments=100)):
+        with pytest.raises(TypeError):
+            call()
+    assert EvolverConfig('e', None, None, regression_threshold=0.2).regression_threshold == 0.2

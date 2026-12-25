@@ -43,7 +43,6 @@ export interface WebServiceWorkflowConfig {
 
 export interface WebServiceConfig {
   name: string
-  port?: number
   routes?: WebServiceRouteConfig[]
   auth?: AuthSystemConfig
   pipelines?: WebServicePipelineConfig[]
@@ -135,10 +134,7 @@ export function webService(config: WebServiceConfig): WebService {
   }
 
   // 3. API gateway
-  const gatewayConfig: GatewayConfig = {
-    port: config.port,
-    ...(config.gateway ?? {}),
-  }
+  const gatewayConfig: GatewayConfig = { ...config.gateway }
 
   // Wire auth into gateway if configured
   if (auth) {

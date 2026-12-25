@@ -121,7 +121,7 @@ If you know the job you need done and not the name of the brick, start here. A f
 - level 4, [bug-detector](bricks/066-bug-detector.md) (066): Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism: it doesn't fix the bug, it detects it and screams.
 - level 4, [data-pipeline](bricks/067-data-pipeline.md) (067): End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ: orchestrates multiple pipelines with monitoring and error recovery.
 - level 4, [event-bus](bricks/068-event-bus.md) (068): Application-wide event system with routing, persistence, and replay. The "nervous system" organ: connects all cells and organs via events, with guaranteed delivery and ordering.
-- level 4, [notification-system](bricks/069-notification-system.md) (069): Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
+- level 4, [notification-system](bricks/069-notification-system.md) (069): Multi-channel notification delivery with templates and preferences. The "voice" organ: sends the right message to the right person via the right channel at the right time.
 - level 4, [task-engine](bricks/070-task-engine.md) (070): Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ: manages task graphs where steps depend on each other's outputs.
 
 ## Programs

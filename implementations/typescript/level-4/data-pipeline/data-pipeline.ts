@@ -36,12 +36,8 @@ export interface StageConfig<I = unknown, O = unknown> {
 }
 
 export interface DestinationConfig<T = unknown> {
-  /** Load a batch of records to destination. */
+  /** Load records to the destination: called for each record on its own, with an array of one. */
   load: (records: T[]) => void | Promise<void>
-  /** Batch size before flushing. Default 1. */
-  batchSize?: number
-  /** Max time (ms) to wait before flushing an incomplete batch. Default 5000. */
-  flushIntervalMs?: number
 }
 
 export interface DataPipelineConfig<T = unknown> {

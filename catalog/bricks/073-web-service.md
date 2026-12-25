@@ -13,7 +13,7 @@ webService(config) → WebService
 
 Config:
   name: string
-  port: number
+  port: number           (Go, whose gateway listens itself; Python and TypeScript took it until 25 Dec 2026 and listened on nothing)
   routes: RouteConfig[]
   auth: AuthConfig
   pipelines: PipelineConfig[]
@@ -58,7 +58,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-10 rows in `BUGS.md`: 6 failed the spec as it stood, 3 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 328 to 333, 416, 462, 719, 724.
+11 rows in `BUGS.md`: 6 failed the spec as it stood, 4 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 328 to 333, 416, 462, 719, 724, 841.
 
 ## Spec
 

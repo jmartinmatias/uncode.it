@@ -4,7 +4,7 @@ Level 4 (Systems) · family: Systems · introduced 2026-03-03
 
 ## What it is
 
-Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
+Multi-channel notification delivery with templates and preferences. The "voice" organ: sends the right message to the right person via the right channel at the right time.
 
 ## Interface
 
@@ -71,7 +71,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-8 rows in `BUGS.md`: 4 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 284 to 287, 465, 495, 502, 824.
+10 rows in `BUGS.md`: 4 failed the spec as it stood, 5 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 284 to 287, 465, 495, 502, 824, 840 to 841.
 
 ## Spec
 

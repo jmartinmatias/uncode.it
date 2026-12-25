@@ -15,7 +15,7 @@ External-facing HTTP service layer. Routes requests, applies auth, rate limits, 
 apiGateway(config) → Gateway
 
 Config:
-  port: number
+  port: number           (Go, which listens itself; in Python and TypeScript the host program does. They took it until 25 Dec 2026 and never read it)
   routes: RouteConfig[]
   middleware: MiddlewareConfig[]
   rateLimit: { windowMs, max }

@@ -15,7 +15,7 @@ import os
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import (
     Any, Callable, Dict, List, Optional,
 )
@@ -78,7 +78,7 @@ def _is_err(x: Any) -> bool:
 
 @dataclass
 class GatewayConfig:
-    port: int = 8080
+    _: KW_ONLY  # port stood here until 25 Dec 2026 and nothing read it: what follows is given by name
     rate_limit_window_ms: float = 60_000
     rate_limit_max: int = 100
     cache_ttl_ms: float = 30_000

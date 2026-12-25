@@ -172,8 +172,6 @@ class GovernorStatus:
 class GovernorConfig:
     """Configuration for the governor."""
     cascade_depth: int = 3  # how many steps deep a change is followed (the spec's cascadeDepth)
-    auto_deprecate_on_cascade: bool = False
-    conflict_resolution_strategy: str = 'manual'  # 'manual', 'auto-higher-score'
 
 
 # -- Helpers -----------------------------------------------------------------

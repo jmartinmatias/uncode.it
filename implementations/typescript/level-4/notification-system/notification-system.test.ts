@@ -619,6 +619,79 @@ async function run() {
     return (r.got.length as number) === 1 && r.got[0]!.to === 'u'
   })
 
+  // Until 25 Dec 2026 a timezone was taken and not read: the hours were those of the machine.
+  type Quiet = { start: number; end: number; timezone?: string }
+  /** What becomes of a message sent at a time to a user with these quiet hours: when it is said to go, and when it went. */
+  async function sentAt(at: number, quietHours: Quiet, priority: 'normal' | 'urgent' = 'normal'): Promise<{ said?: number; went: number }> {
+    let now = at, went = -1
+    const ns = notificationSystem(createTestConfig({ channels: { email: { send: async () => { went = now; return { status: 'sent' as const } } } }, now: () => now }))
+    ns.setPreferences('u', { channels: { email: true }, quietHours })
+    const r = await ns.send({ to: 'u', template: 'welcome', data: { name: 'A', app: 'B' }, priority })
+    if (!isOk(r)) throw new Error('not sent')
+    const said = r.value.deliverAt
+    if (said !== undefined) {
+      now = said - 1; await ns.runDue()
+      if (went !== -1) throw new Error('it went inside the quiet hours')
+      now = said; await ns.runDue()
+    }
+    return { said, went }
+  }
+
+  await test('quiet hours are read in the zone the user named', async () => {
+    const cases: [string, string, number, number, string | null][] = [
+      ['2026-12-25T04:00:00Z', 'America/New_York', 22, 7, '2026-12-25T12:00:00Z'], // 23:00 there
+      ['2026-12-25T04:00:00Z', 'Asia/Tokyo', 22, 7, null],                         // 13:00 there
+      ['2026-12-24T16:29:59Z', 'Asia/Kathmandu', 22, 7, '2026-12-25T01:15:00Z'],   // 22:14, five hours and three quarters ahead
+      ['2026-12-24T16:14:59Z', 'Asia/Kathmandu', 22, 7, null],                     // 21:59
+      ['2026-12-25T01:15:00Z', 'Asia/Kathmandu', 22, 7, null],                     // 07:00: they are over
+      ['2026-03-28T22:30:00Z', 'Europe/Madrid', 22, 7, '2026-03-29T05:00:00Z'],    // the night of 23 hours
+      ['2026-03-28T22:30:00Z', 'Europe/Madrid', 22, 2, '2026-03-29T01:00:00Z'],    // there was no two o'clock: three
+      ['2026-10-24T21:30:00Z', 'Europe/Madrid', 22, 7, '2026-10-25T06:00:00Z'],    // the night of 25 hours
+      ['2026-12-25T11:00:00Z', 'UTC', 9, 17, '2026-12-25T17:00:00Z'],              // not over midnight
+      ['2026-12-25T11:00:00Z', 'UTC', 9, 9, null],                                 // no hours at all
+    ]
+    for (const [at, timezone, start, end, until] of cases) {
+      const t = Date.parse(at), r = await sentAt(t, { start, end, timezone }), want = until === null ? t : Date.parse(until)
+      if (r.went !== want || r.said !== (until === null ? undefined : want)) throw new Error(`${at} ${timezone} ${start}-${end}: ${JSON.stringify(r)}`)
+    }
+    const night = Date.parse('2026-12-25T04:00:00Z')
+    return (await sentAt(night, { start: 22, end: 7, timezone: 'America/New_York' }, 'urgent')).went === night
+  })
+
+  await test('a held message goes in the first minute outside the quiet hours, in any zone, on any day', async () => {
+    let seed = 11
+    const roll = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    const zones = [undefined, 'Europe/Madrid', 'America/New_York', 'Australia/Lord_Howe', 'Asia/Kathmandu', 'America/St_Johns', 'Pacific/Apia', 'UTC']
+    let held = 0
+    for (let n = 0; n < 240; n++) {
+      const timezone = zones[n % zones.length], start = roll(24), end = roll(24)
+      const turn = [Date.parse('2026-03-29T01:00:00Z'), Date.parse('2026-10-25T01:00:00Z'), Date.parse('2026-04-04T15:00:00Z'), Date.parse('2026-01-01T00:00:00Z') + roll(365) * 86_400_000][n % 4]!
+      const at = turn + (roll(2880) - 1440) * 60_000
+      const clock = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      const quiet = (t: number): boolean => {
+        const h = parseInt(clock.format(t), 10)
+        return start < end ? h >= start && h < end : start > end && (h >= start || h < end)
+      }
+      let want = at
+      while (quiet(want)) want += 60_000
+      const r = await sentAt(at, { start, end, timezone })
+      if (r.went !== want) throw new Error(`${new Date(at).toISOString()} ${timezone} ${start}-${end}: ${new Date(r.went).toISOString()} for ${new Date(want).toISOString()}`)
+      held += Number(want !== at)
+    }
+    return held > 60
+  })
+
+  await test('a zone that does not exist is refused, and the preferences stay as they were', async () => {
+    const ns = notificationSystem(createTestConfig()), before = { channels: { email: true } }
+    ns.setPreferences('u', before)
+    for (const timezone of ['Europe/Nowhere', '', '22:00']) {
+      let refused = false
+      try { ns.setPreferences('u', { ...before, quietHours: { start: 22, end: 7, timezone } }) } catch (e) { refused = e instanceof RangeError }
+      if (!refused) throw new Error(`${JSON.stringify(timezone)} was taken`)
+    }
+    return JSON.stringify(ns.preferences('u')) === JSON.stringify(before)
+  })
+
   // Added 25 Dec 2026, each failing on the code before.
   await test('two messages whose data is the same as JSON keep their own text', async () => {
     const bodies: string[] = []

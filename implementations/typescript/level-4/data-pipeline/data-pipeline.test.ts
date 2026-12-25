@@ -50,7 +50,7 @@ async function run() {
         { name: 'double', transform: (r: unknown) => (r as number) * 2 },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(records) } },
       },
       errorPolicy: 'skip',
     })
@@ -78,7 +78,7 @@ async function run() {
         { name: 'toString', transform: (r: unknown) => `val:${r}` },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -106,7 +106,7 @@ async function run() {
         { name: 'evens-only', transform: (r: unknown) => (r as number) % 2 === 0 ? r : null },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -140,7 +140,7 @@ async function run() {
         },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -173,7 +173,7 @@ async function run() {
         },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'stop',
     })
@@ -206,7 +206,7 @@ async function run() {
         },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'dead-letter',
     })
@@ -237,7 +237,7 @@ async function run() {
         { name: 'passthrough', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
       dedupKey: (r) => (r as { id: string }).id,
@@ -270,7 +270,7 @@ async function run() {
         },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -305,7 +305,7 @@ async function run() {
         { name: 'pass', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -334,8 +334,8 @@ async function run() {
         { name: 'pass', transform: (r: unknown) => r },
       ],
       destinations: {
-        first: { load: (records) => { dest1.push(...records) }, batchSize: 1 },
-        second: { load: (records) => { dest2.push(...records) }, batchSize: 1 },
+        first: { load: (records) => { dest1.push(...records) } },
+        second: { load: (records) => { dest2.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -367,7 +367,7 @@ async function run() {
         },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -393,7 +393,7 @@ async function run() {
         { name: 'stage-two', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -427,7 +427,7 @@ async function run() {
         { name: 's1', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -454,7 +454,7 @@ async function run() {
         { name: 'boom', transform: () => { throw new Error('kaboom') } },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -481,7 +481,7 @@ async function run() {
         { name: 'p', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -513,7 +513,7 @@ async function run() {
         { name: 'p', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -541,7 +541,7 @@ async function run() {
         { name: 'p', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
       maxRecords: 3,
@@ -562,7 +562,7 @@ async function run() {
         { name: 'p', transform: (r: unknown) => r },
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -596,7 +596,7 @@ async function run() {
         },
       ],
       destinations: {
-        out: { load: (records) => { loaded.push(...records) }, batchSize: 1 },
+        out: { load: (records) => { loaded.push(...records) } },
       },
       errorPolicy: 'skip',
     })
@@ -627,7 +627,7 @@ async function run() {
         }},
       ],
       destinations: {
-        out: { load: () => {}, batchSize: 1 },
+        out: { load: () => {} },
       },
       errorPolicy: 'skip',
     })
@@ -789,7 +789,7 @@ async function run() {
     const dp = dataPipeline({
       sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
       stages: [{ name: 'same', transform: (r: unknown) => r }],
-      destinations: { out: { load: (rs) => { loaded.push(...rs) }, batchSize: 1 } },
+      destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
       errorPolicy: 'skip',
       dedupKey: (r: unknown) => String(r),
     })
@@ -805,7 +805,7 @@ async function run() {
     const dp = dataPipeline({
       sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
       stages: [{ name: 'same', transform: (r: unknown) => r }],
-      destinations: { out: { load: (rs) => { loaded.push(...rs) }, batchSize: 1 } },
+      destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
       errorPolicy: 'skip',
       dedupKey: (r: unknown) => String(r),
     })

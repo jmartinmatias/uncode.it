@@ -20,8 +20,6 @@ export type DeliveryStatus = 'pending' | 'sent' | 'failed' | 'bounced'
 export interface ChannelConfig {
   /** Send function for this channel. */
   send: (to: string, subject: string, body: string, metadata?: Record<string, unknown>) => Promise<DeliveryResult>
-  /** Max sends per second. Default unlimited. */
-  rateLimit?: number
   /** Max retries on failure (a throw, a rejection, or the status 'failed'; not 'bounced'). Default 3. */
   maxRetries?: number
   /** The wait before the first retry, in ms; twice as long before each next one. Default 1000. */
@@ -51,13 +49,14 @@ export interface Notification {
 export interface QuietHours {
   start: number  // hour 0-23
   end: number    // hour 0-23
+  /** Whose hours these are: a zone by its IANA name, 'Europe/Madrid'. Left out: the clock's local time.
+   *  (Until 25 Dec 2026 nothing read it.) */
   timezone?: string
 }
 
 export interface UserPreferences {
   channels: Record<string, boolean>  // channel -> enabled
   quietHours?: QuietHours
-  digest?: boolean   // batch notifications
 }
 
 export interface DeliveryReport {
@@ -95,7 +94,7 @@ export interface NotificationSystemConfig {
   channels: Record<string, ChannelConfig>
   templates: Record<string, TemplateConfig>
   defaults: { channel: string; priority: Priority }
-  /** The clock, in ms (added 29 Nov 2026). Quiet hours are read in its local time. */
+  /** The clock, in ms (added 29 Nov 2026). Quiet hours are read in its local time, or in the user's `timezone`. */
   now?: () => number
 }
 
@@ -121,6 +120,7 @@ export interface NotificationSystem {
   runDue(): Promise<void>
   history(userId: string, limit?: number): NotificationRecord[]
   preferences(userId: string): UserPreferences | undefined
+  /** Throws when quietHours.timezone is no zone. */
   setPreferences(userId: string, prefs: UserPreferences): void
   on<E extends NotificationSystemEvent>(event: E, fn: (data: NotificationSystemEventMap[E]) => void): Unsubscribe
 }
@@ -136,15 +136,26 @@ function interpolate(template: string, data: Record<string, unknown>): string {
   })
 }
 
-function isInQuietHours(quietHours: QuietHours, at: number): boolean {
-  const hour = new Date(at).getHours()
-  if (quietHours.start <= quietHours.end) {
-    // e.g., 22:00 - 06:00 wraps around midnight
-    return hour >= quietHours.start && hour < quietHours.end
-  } else {
-    // wraps around midnight: start=22, end=6 means 22-23 and 0-5
-    return hour >= quietHours.start || hour < quietHours.end
+/** What hour it is at a time, in a zone or, without one, in local time. Throws for a name that is no zone. */
+function hourIn(timeZone?: string): (at: number) => number {
+  if (timeZone === undefined) return (at) => new Date(at).getHours()
+  const hour = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' })
+  return (at) => Number(hour.format(at))
+}
+
+const QUARTER = 15 * 60_000  // in every zone the hour turns on a quarter of an hour of UTC
+
+/** When the quiet hours that hold at this time end: the first quarter outside them. undefined when none hold. */
+function quietUntil({ start, end, timezone }: QuietHours, at: number): number | undefined {
+  const hourAt = hourIn(timezone)
+  const quiet = (t: number): boolean => {
+    const hour = hourAt(t)
+    return start <= end ? hour >= start && hour < end : hour >= start || hour < end  // from 22 to 6: over midnight
   }
+  if (!quiet(at)) return undefined
+  let until = (Math.floor(at / QUARTER) + 1) * QUARTER
+  while (quiet(until) && until < at + 25 * 3_600_000) until += QUARTER  // 25: the day the clock goes back
+  return until
 }
 
 const MAX_TIMER = 2_147_483_647  // the longest wait one timer can hold
@@ -230,13 +241,10 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     })
   }
 
-  function shouldDelay(recipient: string, priority: Priority): boolean {
-    if (priority === 'urgent') return false
-
-    const userPrefs = prefsStore.get()[recipient]
-    if (!userPrefs?.quietHours) return false
-
-    return isInQuietHours(userPrefs.quietHours, clock())
+  /** Until when this message is held by its user's quiet hours; undefined when it goes now. */
+  function heldUntil(recipient: string, priority: Priority): number | undefined {
+    const quietHours = prefsStore.get()[recipient]?.quietHours
+    return priority === 'urgent' || !quietHours ? undefined : quietUntil(quietHours, clock())
   }
 
   function isChannelEnabled(recipient: string, channelName: string): boolean {
@@ -296,11 +304,9 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
 
     // Quiet hours (not for urgent): the message is held and goes when they end. Until 29 Nov 2026
     // it was reported 'pending' ("suppressed") and never sent.
-    if (shouldDelay(recipient, priority)) {
-      const until = new Date(clock())
-      until.setHours(prefsStore.get()[recipient]!.quietHours!.end, 0, 0, 0)
-      if (until.getTime() <= clock()) until.setDate(until.getDate() + 1)
-      scheduleAt({ ...notification, to: recipient }, until.getTime(), false)
+    const until = heldUntil(recipient, priority)
+    if (until !== undefined) {
+      scheduleAt({ ...notification, to: recipient }, until, false)
       const report: DeliveryReport = {
         notificationId: id,
         to: recipient,
@@ -308,7 +314,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         status: 'pending',
         timestamp: clock(),
         error: 'Held by quiet hours',
-        deliverAt: until.getTime(),
+        deliverAt: until,
       }
       addToHistory({
         id, to: recipient, template: notification.template,
@@ -499,6 +505,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     },
 
     setPreferences(userId: string, prefs: UserPreferences): void {
+      hourIn(prefs.quietHours?.timezone)
       const current = prefsStore.get()
       prefsStore.set({ ...current, [userId]: prefs })
     },

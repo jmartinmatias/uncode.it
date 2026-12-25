@@ -18,7 +18,7 @@ taskEngine(config) → TaskEngine
 Config:
   concurrency: number
   retries: number
-  persistence: boolean
+  persistence: boolean   (TypeScript; Python took it until 25 Dec 2026 and never read it)
 
 engine.define(name, steps)        → void  (register a workflow template)
 engine.run(name, input)           → Promise<Result<output, Error>>

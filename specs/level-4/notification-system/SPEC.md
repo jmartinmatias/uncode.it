@@ -1,7 +1,7 @@
 # SPEC: notification-system
 
 ## Purpose
-Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
+Multi-channel notification delivery with templates and preferences. The "voice" organ: sends the right message to the right person via the right channel at the right time.
 
 ## Composed From (Level 3)
 - `router`: channel selection and routing
@@ -42,10 +42,11 @@ Events: 'sent', 'failed', 'bounced', 'opened', 'clicked'
 ## Behavior
 - Routes to channel based on: explicit override > user preference > default
 - Templates: named templates with variable interpolation
-- Batching: multiple notifications to same user can be batched (digest mode)
-- Priority: urgent skips batching and rate limits
+- Priority: urgent goes at once, quiet hours or not
+  (Corrected 25 Dec 2026: digests, several messages to one user sent as one, and a limit on the messages a second stood here, and no language had either; TypeScript took `digest` and `rateLimit` and read neither. Both settings are gone.)
 - User preferences: per-user channel preferences and quiet hours
 - Quiet hours: non-urgent notifications delayed until quiet hours end
+  - Whose hours: those of the clock's local time. In TypeScript a user's quiet hours may name a zone by its IANA name (`timezone: 'Europe/Madrid'`): the hours are then read there, also on the nights the clock changes, and a name that is no zone is refused by `setPreferences` (25 Dec 2026; until then the setting was taken and not read). Python and Go have no such setting.
 - Retry: failed deliveries retry with backoff per channel
   - Three retries unless the channel (in Go the system) says otherwise; below zero counts as none. The wait before the first is 1 second unless set (`retryDelayMs`, `retry_delay_s`, `WithRetryDelay`), and twice as long before each next one. A bounce is not tried again (25 Dec 2026; until then TypeScript never tried again, Go did so at once, Python with the same wait each time)
 - History: all sent notifications stored for audit and status tracking

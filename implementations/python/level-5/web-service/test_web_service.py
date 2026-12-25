@@ -350,3 +350,12 @@ class TestAccessIsCheckedOnEveryRequest:
         async with svc:
             answer = await svc.handle(Request(method='GET', path='/who', headers={'x-user-id': 'admin'}))
             assert answer.body == {'user': None}
+
+
+def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
+    """25 Dec 2026. The settings that stood after `port` are given by name: by position each would
+    have moved one place up, and `WebServiceConfig('app', 3000)` would have set the routes."""
+    for call in (lambda: WebServiceConfig('app', 3000), lambda: WebServiceConfig(port=3000)):
+        with pytest.raises(TypeError):
+            call()
+    assert WebServiceConfig('app').name == 'app'

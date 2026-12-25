@@ -15,7 +15,7 @@ import importlib.util
 import os
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 
@@ -93,7 +93,7 @@ class RouteConfig:
 @dataclass
 class WebServiceConfig:
     name: str = 'web-service'
-    port: int = 8080
+    _: KW_ONLY  # port stood here until 25 Dec 2026 and nothing read it: what follows is given by name
     routes: List[RouteConfig] = field(default_factory=list)
     auth: Optional[AuthConfig] = None
     gateway: Optional[GatewayConfig] = None
@@ -153,7 +153,7 @@ class WebService:
     Level 5 organism: a complete web application composing all L4 organs.
 
     Usage:
-        config = WebServiceConfig(name='my-app', port=3000)
+        config = WebServiceConfig(name='my-app')
         async with WebService(config) as svc:
             response = await svc.handle(request)
     """
@@ -174,7 +174,7 @@ class WebService:
         self._auth = auth_system(self._config.auth or AuthConfig())
 
         # 3. API gateway (front door)
-        gw_cfg = self._config.gateway or GatewayConfig(port=self._config.port)
+        gw_cfg = self._config.gateway or GatewayConfig()
         self._gateway = api_gateway(gw_cfg)
 
         # 4. Data pipeline (background processing)
