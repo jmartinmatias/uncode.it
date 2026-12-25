@@ -221,10 +221,10 @@ Without the installed package, load a brick from the checkout:
   what was asked, allowed and noted. The bank's receipt says what happened at the bank.
 - Do not say the code is proved. The rules are proved on models; the code is tested against them.
 
-**What it cannot stop.** If you hold the credentials for a tool, nothing here physically prevents
-you from calling it around the box. The log would not show that call. Closing that gap, by keeping
-the credentials where only the gate can reach them, is planned and not built
-([LEAN-FOR-AGENTS.md](LEAN-FOR-AGENTS.md)).
+**What it cannot stop, and what can.** If you hold the credentials for a tool, nothing in the library
+physically prevents you from calling it around the box. The log would not show that call. The
+[broker](broker/README.md) closes that gap (25 Dec 2026, Linux only): a program of its own holds the
+credentials, the rules and the log, and you can only ask it, over a socket or as an MCP tool server.
 
 **If you change this repository.** A fix comes with a test that shows the fault in every language
 that has it, and a row in `BUGS.md`. Run `scripts/test_all.sh` and read its last lines: a group
@@ -363,6 +363,7 @@ proofs/lean/                  the Lean library (Uncode), LIBRARY.md lists every 
 catalog/                      one sheet per brick, indexes, use cases, open work, how to contribute
 examples/                     errand-runner, agent-harness, release-bot, catalog-on-registry, from-each-language
 verify/                       three separate checkers of a gate log
+broker/                       a program that holds an agent's tools and passwords, so that it can only ask
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog
