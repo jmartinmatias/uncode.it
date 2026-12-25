@@ -807,6 +807,49 @@ class TestRulesWildcard:
         assert async_log == sync_log and len(async_log) == 7
 
 
+class TestAsyncListeners:
+    """Until 25 Dec 2026 an async listener of a plain ``emit`` never ran, and only a RuntimeWarning at
+    the end of the program said so. Every brick with an ``on`` is built on ``emit``."""
+
+    @pytest.mark.asyncio
+    async def test_emit_runs_an_async_listener_and_logs_its_error(self, caplog):
+        import asyncio
+        from emitter import Emitter
+        told = []
+
+        async def listen(data):
+            await asyncio.sleep(0)
+            told.append(data)
+
+        async def broken(data):
+            raise OSError('no disk')
+
+        e = Emitter()
+        e.on('x', broken)
+        e.on('x', listen)
+        e.on('x', lambda data: listen(data + 1))
+        e.on_any(lambda ev: listen(ev['event']))
+        e.emit('x', 1)
+        assert told == []  # emit does not wait
+        await asyncio.sleep(0.01)
+        assert told == [1, 2, 'x']
+        assert 'no disk' in caplog.text
+
+    def test_without_an_event_loop_the_others_are_told_and_the_log_says_so(self, caplog):
+        from emitter import Emitter
+        told = []
+
+        async def listen(data):
+            told.append('async')
+
+        e = Emitter()
+        e.on('x', listen)
+        e.on('x', told.append)
+        e.emit('x', 1)
+        assert told == [1]
+        assert 'no event loop is running' in caplog.text
+
+
 class TestFoundByTheComparison:
     """Found on 25 Dec 2026 by running the emitter beside its Lean definitions (scripts/emitter_diff.py)."""
 

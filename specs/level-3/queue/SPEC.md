@@ -38,6 +38,8 @@ Events: 'push', 'consume', 'retry', 'dead-letter', 'drain'
 - FIFO ordering: first pushed, first consumed
 - Consumer handler receives one message at a time
 - If handler throws: message retries after retryDelayMs
+  - In Python a handler that raises `CancelledError` because something it waited for was cancelled has thrown like any other
+- Go's `Close` waits for a handler that runs, not for a retry. The messages not handled stay in the line, `Drain` gives `ErrClosed`, and a push is refused
 - After maxRetries: message moves to dead-letter queue
 - Multiple consumers: round-robin distribution
 - Pause stops consumption: messages accumulate
@@ -98,6 +100,16 @@ the test passes -1 and one nanosecond.
 - **TypeScript: an endless or very long retry delay retried after one millisecond** (the timer limit of about 24.8 days). Long waits are now waited in pieces.
 - **Python: a plain function that hands back a Future was counted as consumed at once.** If the Future failed later nothing was retried. Whatever a handler hands back is now waited for.
 - **Python: every consumed message was also kept for `async for`, used or not,** so memory grew with every message. A copy is kept only once someone iterates.
+
+### Python: reading with `async for` (25 Dec 2026)
+Only Python has it. Until this day the loop was always given a copy and the message stayed in the line.
+Read that way, a queue with a limit was full for good after `max_size` messages, `drain` never came
+back, and what was pushed before the loop began was never read.
+
+- **Without a consumer the loop is the consumer.** A message it is given is consumed: it leaves the line, makes room under `max_size`, and `consume` and `drain` are told. The queue cannot see what the body of the loop does with it, so it is not tried again and is never a dead letter. For that, use `consume`.
+- **It reads what waits in the line first,** then what is pushed. A message dropped by `clear` is not read, and `pause` holds the loop back.
+- **`close` ends the loop** once it has read what is left. It does so for a paused queue too.
+- **Beside a consumer the loop gets a copy,** as before. Once a loop has begun, copies are kept until they are read, so do not leave a loop for good while a consumer goes on.
 
 ### Choices made where this spec was silent
 - **`clear` also drops a message that is out.** A message being handled when `clear` is called is not retried and is not a dead letter; a message waiting for its retry is dropped. Before, it came back after the clear (all three languages).

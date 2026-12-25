@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-190 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+196 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -196,4 +196,10 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 784 | race | Python | After a race was given up by a timeout around it, a later failure of one of its functions was reported in the same way. | The SPEC says to put a timeout around a race, and not what becomes of the functions then. |
 | 793 | circuit-breaker | Go | A trial that ended its goroutine (`runtime.Goexit`, which `t.FailNow` calls) was never over: the breaker refused every later call. It counts as a failure now, like a panic. | "One trial at a time"; Goexit is not named. |
 | 801 | stream | TypeScript | `zip`, `scan` and `merge` did not tell their source they were done, so a generator's own clean-up did not run. | Row 118: the SPEC is silent on clean-up, and lists it as fixed for `take`. |
-| 805 | timeout | Python | A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. | "It keeps running in the background unless the caller cancels it"; silent on a limit inside a limit. |
+| 811 | broker | Python | Every signature in the file of the log was checked again at every step, so after 240 approvals one payment took about 9 seconds and calls at the same moment were refused. The broker now keeps the answer of each check in memory. | broker README: silent on time |
+| 812 | broker | Python | A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. `check` now reads the log under the rules and names the record that does not fit; the README says to add a rule under a new name. | broker README: silent |
+| 813 | broker | Python | `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. It now answers with an error and hears the next message. | broker README: silent; JSON-RPC asks for an error in reply |
+| 814 | broker | Python | When the system was short of files or threads for a moment, the loop that takes callers ended and the broker with it: every later call was turned away, and a call that ran was left started. The broker now waits for files, and sends one caller away when there is no thread, with word that nothing was done. | broker README: silent |
+| 830 | broker | Python | When an older copy of the log is put back, such as a backup, a call that ran after that copy was made runs again when it is asked for with the same key. **Not fixed:** the log alone cannot show it; the README now says so, and to compare the head before a start on a restored log. A record of its own outside the log is the way out. | broker README: silent on a restored log |
+| 831 | queue | Python | Reading the queue with `async for` gave a copy and left the message in the line. With a limit the queue was full for good after `max_size` messages, though all had been read; `drain` never came back; what was pushed before the loop began was never read, and what `clear` dropped still was. The loop is now the consumer when there is no other. | none for the iterator: a Python extra; `drain`, `clear`, `pause` and `maxSize` of the SPEC were broken for it |
+| 833 | timeout | Python | A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. | "It keeps running in the background unless the caller cancels it"; silent on a limit inside a limit. |

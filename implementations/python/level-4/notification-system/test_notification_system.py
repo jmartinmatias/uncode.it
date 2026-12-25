@@ -346,6 +346,31 @@ async def test_a_message_held_by_quiet_hours_goes_when_they_end():
 # ─── start_scheduler and stop_scheduler, untested until 29 Nov 2026 ───
 
 @pytest.mark.asyncio
+async def test_a_scheduler_stopped_as_its_timer_goes_off_sends_nothing_more(monkeypatch):
+    import time as _t
+    channel, sent = make_test_channel()
+    ns = notification_system(NotificationConfig(
+        channels={'email': channel},
+        templates={'hello': TemplateConfig(name='hello', body='Hello {{name}}!')},
+        default_channel='email',
+    ))
+    wait_for = asyncio.wait_for
+
+    async def stopped_as_it_runs_out(waiting, timeout):
+        try:
+            return await wait_for(waiting, timeout)
+        except asyncio.TimeoutError:
+            ns.stop_scheduler()
+            raise
+
+    monkeypatch.setattr(asyncio, 'wait_for', stopped_as_it_runs_out)
+    ns.schedule(Notification(to='b@example.com', template='hello', data={'name': 'B'}), _t.time())
+    ns.start_scheduler(interval_s=0.01)
+    await asyncio.sleep(0.05)
+    assert sent == []
+
+
+@pytest.mark.asyncio
 async def test_the_background_scheduler_sends_what_is_due_and_stops():
     import time as _t
     channel, sent = make_test_channel()

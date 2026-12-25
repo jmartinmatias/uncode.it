@@ -38,6 +38,10 @@ Events: 'record:processed', 'record:failed', 'stage:error', 'pipeline:complete',
 - Queues buffer between stages for backpressure management
 - Monitor tracks throughput, latency, error rates per stage
 - Deduplication: cache prevents processing same record twice
+- Deduplication remembers every record that went in (25 Dec 2026; before, the last 10,000, in Go the last 100,000 and each for an hour, and nothing said so). For a pipeline that lives long and must not grow, `dedupSize` (Python `dedup_size`, Go `WithDedupSize`) keeps only the last n: a record seen longer ago is then processed again.
+- What makes two records the same: TypeScript, the `dedupKey` given; Go, the record's ID; Python, the `dedup_key` given, else the record's repr, or its pickle when the repr only shows an address. A key function that fails is a failure of that record; in TypeScript, where a source may give its whole batch on every call, that record is then remembered by its text and told once.
+- A source, a stage, a filter or a destination that throws, rejects or panics is an error of that part, told as `stage:error`, and never ends the program or leaves the run without an end. In Python each may be sync or async.
+- A replay during a run is refused in TypeScript and Go. Python's replay is handed its records and may run beside a run.
 - Replay: reprocess the records at positions `from` (included) to `to` (not included) of the source's output, counted from 0, whether or not deduplication has seen them; they are remembered as seen. (Decided 30 Nov 2026. The spec said "a time range", but a record carries no time and no source could be asked for one: TypeScript ignored both arguments, Python took a list, Go had no replay. Now TypeScript `replay(from, to)`, Go `Replay(ctx, from, to)`, and Python, whose pipeline is handed its records, `replay(records, start, end)`.)
 - Composable: data pipelines can feed into other data pipelines
 

@@ -18,12 +18,37 @@ Thread safety:
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+
+# Async listeners that run now. The event loop itself keeps only a weak hold on a task.
+_beside: set = set()
+
+
+def _run_beside(event: str, out: Any) -> None:
+    """What an async listener gave to ``emit``, which does not wait: it runs on the event loop, and
+    its error is logged like any listener's. Until 25 Dec 2026 it never ran."""
+    try:
+        task = asyncio.ensure_future(out, loop=asyncio.get_running_loop())
+    except RuntimeError:
+        if inspect.iscoroutine(out):
+            out.close()
+        logger.warning("Async listener for '%s' did not run: no event loop is running", event)
+        return
+    _beside.add(task)
+
+    def ended(task: Any) -> None:
+        _beside.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("Error in event listener for '%s': %s", event, task.exception())
+
+    task.add_done_callback(ended)
 
 EventHandler = Callable[..., None]
 UnsubscribeFn = Callable[[], None]
@@ -135,10 +160,9 @@ class Emitter:
             if not self._take_turn(event, listener):
                 continue
             try:
-                if data is _NO_DATA:
-                    listener.handler()
-                else:
-                    listener.handler(data)
+                out = listener.handler() if data is _NO_DATA else listener.handler(data)
+                if inspect.isawaitable(out):
+                    _run_beside(event, out)
             except Exception as exc:
                 logger.warning("Error in event listener for '%s': %s", event, exc)
 
@@ -147,7 +171,9 @@ class Emitter:
             if not self._take_turn(None, listener):
                 continue
             try:
-                listener.handler({'event': event, 'data': None if data is _NO_DATA else data})
+                out = listener.handler({'event': event, 'data': None if data is _NO_DATA else data})
+                if inspect.isawaitable(out):
+                    _run_beside(event, out)
             except Exception as exc:
                 logger.warning("Error in wildcard listener: %s", exc)
 
@@ -283,8 +309,6 @@ class AsyncEmitter(Emitter):
 
     async def emit_async(self, event: str, data: Any = _NO_DATA) -> None:
         """Emit an event and ``await`` any async handlers."""
-        import inspect
-
         wildcard_listeners = self._wildcard_listeners[:]  # as they are when the emit starts
         for listener in self._listeners.get(event, [])[:]:
             if not self._take_turn(event, listener):

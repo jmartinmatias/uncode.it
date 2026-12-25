@@ -107,7 +107,7 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
   // 29 Nov 2026 the error came out of set, update, undo or redo, after the change was made.
   const notify = (): void => {
     for (const fn of [...subscribers]) {
-      try { fn(state) } catch { /* dropped, as in Go */ }
+      try { Promise.resolve(fn(state)).catch(() => {}) } catch { /* dropped, as in Go, the error of an async one too */ }
     }
   }
 
@@ -162,7 +162,7 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
         if (newValue !== lastValue && !shallowEqual(newValue as unknown, lastValue as unknown)) {
           lastValue = newValue
           for (const fn of [...derivedSubs]) {
-            try { fn(newValue) } catch { /* dropped, as in notify */ }
+            try { Promise.resolve(fn(newValue)).catch(() => {}) } catch { /* dropped, as in notify */ }
           }
         }
       })

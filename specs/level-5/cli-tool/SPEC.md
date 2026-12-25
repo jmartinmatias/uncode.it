@@ -58,6 +58,10 @@ code is tested against these rules.
 Choices made where the spec was silent or the three languages differed (29 Nov 2026): no command
 is a usage error; options, global or of a command on the path, go anywhere on the line; an option
 is its whole name (no abbreviations); a value can start with `-`; the last of a repeated option wins.
+Several commands may each have an option of the same long or short name (25 Dec 2026; the model has each
+name once): the innermost command of the path that has it is meant. Whether a value follows is read from
+the words so far, so where one command's `-f` is a flag and another's takes a value (as the built-in
+`-f`, the format, does in TypeScript and Go), write it after the command.
 
 ### The code against the definition itself (29 Nov 2026)
 `scripts/cli_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/CliDiff.lean`),
@@ -80,6 +84,12 @@ check had a required option on a command with a subcommand).
 - **TypeScript: an unknown option ran the command; `--name=value` was not understood; any command's option was taken by every command.**
 - **TypeScript: no command was exit 0.** One existing test changed.
 - **Go: `--` was an error; a global option after the command, or a parent's option after the subcommand, was refused; an empty value was missing; an empty list ran the process's own command line.**
+
+### Fixed (25 Dec 2026, shown by a test that fails on the old code)
+- **All three: of two commands with an option of the same name, only one could use it.** For the first (in Python the last) it worked; every other was told "option --user is not for remove". In TypeScript and Go a command's own `-f` was always read as `--format`.
+- **Go: a handler, a middleware or a `BeforeAll` or `AfterAll` hook that panicked ended the program with exit 2,** which stands for a usage error, and `AfterAll` was not called. It is a failure now, exit 1, and the trace goes to stderr.
+- **Python: a value its type cannot read is a usage error whatever the type raises.** `Decimal` raises an ArithmeticError, which left `run`.
+- **TypeScript: a result that cannot be written in the format asked for is shown as Node shows it.** With `--format json` a BigInt, or a result that holds itself, made `run` reject after the handler had done its work. A BigInt is written as text.
 
 ### Changed 6 Dec 2026
 - **Go: `Run(args)` never reads the process's own arguments; `RunOS()` does** (it is

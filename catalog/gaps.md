@@ -28,19 +28,19 @@ Where review has found the most; a high number means much was looked at, not tha
 
 - [keeper](bricks/095-keeper.md) (L4): 53 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
+- [event-bus](bricks/068-event-bus.md) (L4): 21 rows
 - [narrative](bricks/088-narrative.md) (L10): 21 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 20 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 20 rows
-- [event-bus](bricks/068-event-bus.md) (L4): 19 rows
 - [gate](bricks/094-gate.md) (L3): 19 rows
+- [cli-tool](bricks/072-cli-tool.md) (L5): 18 rows
 - [registry](bricks/079-registry.md) (L7): 18 rows
 - [empathy](bricks/086-empathy.md) (L10): 18 rows
 - [mirror](bricks/087-mirror.md) (L10): 18 rows
 - [timeout](bricks/037-timeout.md) (L1): 16 rows
+- [emitter](bricks/041-emitter.md) (L2): 16 rows
 - [scheduler](bricks/050-scheduler.md) (L2): 16 rows
-- [bug-detector](bricks/066-bug-detector.md) (L4): 16 rows
-- [throttle](bricks/036-throttle.md) (L1): 15 rows
-- [emitter](bricks/041-emitter.md) (L2): 15 rows
+- [queue](bricks/059-queue.md) (L3): 16 rows
 
 ## Still open, from the changelog
 

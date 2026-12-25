@@ -34,9 +34,11 @@ Events: 'task:start', 'task:complete', 'task:error', 'worker:start', 'worker:sto
 - start() begins processing submitted tasks
 - submit() queues a task, returns promise that resolves when that task completes
 - stop() finishes currently running tasks, rejects queued tasks
-- kill() aborts everything immediately
+- kill() aborts everything immediately: a task it answered is not tried again
 - Concurrency: processes up to N tasks simultaneously
 - Retry: failed tasks retry up to N times before returning error
+- A Python task that raises `CancelledError` because something it waited for was cancelled has failed like any other
+- onProgress may be async (TypeScript, Python): the task does not wait for it, and its error is dropped
 - Timeout: per-task timeout, exceeded tasks are cancelled
 - Metrics track throughput and error rates
 - Worker can be restarted after stop (not after kill)

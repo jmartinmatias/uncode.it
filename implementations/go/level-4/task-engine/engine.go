@@ -138,18 +138,43 @@ type teListenerEntry struct {
 }
 
 type workflowState struct {
-	mu       sync.Mutex
-	run      *WorkflowRun
-	ctx      context.Context
-	cancel   context.CancelFunc
-	steps    []Step
-	results  map[string]*StepResult
-	humanCh  map[string]chan map[string]any // step name -> human input channel
-	pauseCh  chan struct{}
-	resumeCh chan struct{}
-	paused   bool
-	failed   bool // a step has failed: no other step starts
-	done     chan struct{}
+	mu      sync.Mutex
+	run     *WorkflowRun
+	ctx     context.Context
+	cancel  context.CancelFunc
+	steps   []Step
+	results map[string]*StepResult
+	humanCh map[string]chan map[string]any // step name -> human input channel
+	resumed chan struct{}                  // closed by Resume; nil when not paused
+	failed  bool                           // a step has failed: no other step starts
+	ended   bool                           // Run has its answer: a step still running adds nothing to it
+	done    chan struct{}
+}
+
+// snapshot gives a copy of the run as it is now, its results too. Until 25 Dec 2026 the copies RunID and
+// List gave out shared the map the engine writes the results to, and a caller that read it during a run
+// could end the whole program. The caller holds ws.mu.
+func (ws *workflowState) snapshot() *WorkflowRun {
+	run := *ws.run
+	run.Results = make(map[string]*StepResult, len(ws.results))
+	for name, result := range ws.results {
+		run.Results[name] = result
+	}
+	return &run
+}
+
+// setStatus is for the run's own steps: what a caller said, Pause or Cancel, stays.
+func (ws *workflowState) setStatus(status WorkflowStatus) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.resumed == nil && ws.run.Status != StatusCancelled {
+		ws.run.Status = status
+	}
+}
+
+// hasEnded tells whether the run came to its end. The caller holds ws.mu.
+func (ws *workflowState) hasEnded() bool {
+	return ws.run.Status == StatusCompleted || ws.run.Status == StatusFailed || ws.run.Status == StatusCancelled
 }
 
 // errNotStarted is what a step reports when it did not start because another had failed.
@@ -255,24 +280,22 @@ func (e *TaskEngine) Run(ctx context.Context, name string, input map[string]any)
 
 	id := generateRunID()
 	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	ws := &workflowState{
 		run: &WorkflowRun{
 			ID:        id,
 			Name:      name,
-			Status:    StatusPending,
+			Status:    StatusRunning,
 			Input:     input,
-			Results:   make(map[string]*StepResult),
 			StartedAt: time.Now(),
 		},
-		ctx:      runCtx,
-		cancel:   cancel,
-		steps:    steps,
-		results:  make(map[string]*StepResult),
-		humanCh:  make(map[string]chan map[string]any),
-		pauseCh:  make(chan struct{}, 1),
-		resumeCh: make(chan struct{}, 1),
-		done:     make(chan struct{}),
+		ctx:     runCtx,
+		cancel:  cancel,
+		steps:   steps,
+		results: make(map[string]*StepResult),
+		humanCh: make(map[string]chan map[string]any),
+		done:    make(chan struct{}),
 	}
 
 	// Pre-create human input channels.
@@ -287,36 +310,38 @@ func (e *TaskEngine) Run(ctx context.Context, name string, input map[string]any)
 	e.mu.Unlock()
 
 	// Execute workflow.
-	ws.run.Status = StatusRunning
 	err := e.executeDAG(ws)
 
+	// A cancelled run stays cancelled, and one paused during its last steps has completed. Until
+	// 25 Dec 2026 the first ended as failed, with "workflow:failed", and the second stayed paused for ever.
 	ws.mu.Lock()
-	if err != nil {
+	ws.ended = true
+	switch {
+	case ws.run.Status == StatusCancelled:
+		if err == nil { // cancelled as its last step ended
+			err = context.Canceled
+		}
+	case err != nil:
 		ws.run.Status = StatusFailed
-		ws.run.Error = err
-	} else if ws.run.Status == StatusRunning {
+	default:
 		ws.run.Status = StatusCompleted
 	}
-	resultsCopy := make(map[string]*StepResult)
-	for k, v := range ws.results {
-		resultsCopy[k] = v
-	}
-	ws.run.Results = resultsCopy
-	status := ws.run.Status
+	ws.run.Error = err
+	ended := ws.snapshot()
 	ws.mu.Unlock()
 
 	close(ws.done)
 
-	if status == StatusCompleted {
-		e.emit("workflow:complete", ws.run)
-	} else if status == StatusFailed {
-		e.emit("workflow:failed", ws.run)
+	if ended.Status == StatusCompleted {
+		e.emit("workflow:complete", ended)
+	} else if ended.Status == StatusFailed {
+		e.emit("workflow:failed", ended)
 	}
 
 	// Clean up completed/failed workflow runs to avoid unbounded growth.
 	e.cleanupRuns()
 
-	return resultsCopy, err
+	return ended.Results, err
 }
 
 // RunID returns the status of a workflow run.
@@ -330,9 +355,7 @@ func (e *TaskEngine) RunID(id string) (*WorkflowRun, error) {
 
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
-	// Return a copy.
-	run := *ws.run
-	return &run, nil
+	return ws.snapshot(), nil
 }
 
 // Pause pauses a running workflow.
@@ -349,15 +372,9 @@ func (e *TaskEngine) Pause(id string) error {
 		ws.mu.Unlock()
 		return fmt.Errorf("workflow not running")
 	}
-	ws.paused = true
+	ws.resumed = make(chan struct{})
 	ws.run.Status = StatusPaused
 	ws.mu.Unlock()
-
-	select {
-	case ws.pauseCh <- struct{}{}:
-	default:
-	}
-
 	return nil
 }
 
@@ -375,19 +392,16 @@ func (e *TaskEngine) Resume(id string) error {
 		ws.mu.Unlock()
 		return fmt.Errorf("workflow not paused")
 	}
-	ws.paused = false
+	// Every step that waits hears it. Until 25 Dec 2026 one of them did, and the others, and with them
+	// Run, waited for ever.
+	close(ws.resumed)
+	ws.resumed = nil
 	ws.run.Status = StatusRunning
 	ws.mu.Unlock()
-
-	select {
-	case ws.resumeCh <- struct{}{}:
-	default:
-	}
-
 	return nil
 }
 
-// Cancel cancels a running workflow.
+// Cancel cancels a workflow that has not ended. One that has stays as it ended.
 func (e *TaskEngine) Cancel(id string) error {
 	e.mu.RLock()
 	ws, ok := e.runs[id]
@@ -397,7 +411,9 @@ func (e *TaskEngine) Cancel(id string) error {
 	}
 
 	ws.mu.Lock()
-	ws.run.Status = StatusCancelled
+	if !ws.hasEnded() {
+		ws.run.Status = StatusCancelled
+	}
 	ws.mu.Unlock()
 	ws.cancel()
 	return nil
@@ -434,8 +450,7 @@ func (e *TaskEngine) List(status WorkflowStatus) []*WorkflowRun {
 	for _, ws := range e.runs {
 		ws.mu.Lock()
 		if status == "" || ws.run.Status == status {
-			run := *ws.run
-			runs = append(runs, &run)
+			runs = append(runs, ws.snapshot())
 		}
 		ws.mu.Unlock()
 	}
@@ -509,20 +524,25 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 	// Launch a step in a goroutine.
 	launchStep := func(name string) {
 		step := stepMap[name]
-		sem <- struct{}{} // acquire semaphore
+		select {
+		case sem <- struct{}{}: // acquire semaphore
+		case <-ws.ctx.Done(): // cancelled while the steps before it run: it does not start
+			doneCh <- stepDone{name: name, err: ws.ctx.Err()}
+			return
+		}
 		go func(s Step) {
 			defer func() { <-sem }()
 
 			// Check for pause before executing.
 			for {
 				ws.mu.Lock()
-				paused := ws.paused
+				resumed := ws.resumed
 				ws.mu.Unlock()
-				if !paused {
+				if resumed == nil {
 					break
 				}
 				select {
-				case <-ws.resumeCh:
+				case <-resumed:
 				case <-ws.ctx.Done():
 					doneCh <- stepDone{name: s.Name, err: ws.ctx.Err()}
 					return
@@ -542,8 +562,9 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 			result := e.executeStep(ws, s)
 
 			ws.mu.Lock()
-			ws.results[s.Name] = result
-			ws.run.Results[s.Name] = result
+			if !ws.ended {
+				ws.results[s.Name] = result
+			}
 			if result.Error != nil {
 				ws.failed = true
 			}
@@ -610,17 +631,13 @@ func (e *TaskEngine) executeStep(ws *workflowState, step Step) *StepResult {
 
 	// Handle human steps.
 	if step.Type == StepHuman {
-		ws.mu.Lock()
-		ws.run.Status = StatusWaiting
-		ws.mu.Unlock()
+		ws.setStatus(StatusWaiting)
 		e.emit("waiting", map[string]any{"step": step.Name, "run": ws.run.ID})
 
 		ch := ws.humanCh[step.Name]
 		select {
 		case data := <-ch:
-			ws.mu.Lock()
-			ws.run.Status = StatusRunning
-			ws.mu.Unlock()
+			ws.setStatus(StatusRunning)
 
 			result := &StepResult{
 				Name:     step.Name,

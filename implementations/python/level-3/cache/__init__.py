@@ -98,6 +98,34 @@ def _locked(method):
     return run
 
 
+_NO_KEY = object()  # the first argument cannot be a key: the call is not cached
+
+
+def _first_argument(fn: Callable, /, *args, **kwargs):
+    """wrap's key when no key_fn is given: the first argument itself, by place or by name. Until
+    25 Dec 2026 it was str(args[0]), and one fixed word when every argument was given by name, so
+    f(user_id=2) was answered with what f(user_id=1) had got, and so were two objects whose text is
+    the same."""
+    key = args[0] if args else '__default__'
+    if not args:
+        try:
+            signature = inspect.signature(fn)
+            bound = signature.bind(**kwargs)
+            bound.apply_defaults()
+            first = next(iter(signature.parameters.values()), None)
+            if first and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD):
+                key = bound.arguments[first.name]
+            elif kwargs:  # no first by place (a decorator's *args, **kwargs, or names only): all of them
+                key = tuple(sorted(kwargs.items()))
+        except (TypeError, ValueError):  # a wrong call (fn says so itself), or a function with no signature
+            return _NO_KEY if kwargs else key
+    try:
+        hash(key)
+    except TypeError:
+        return _NO_KEY
+    return key
+
+
 class Cache:
     """
     LRU cache with optional TTL and event emission.
@@ -251,8 +279,12 @@ class Cache:
             wrapped = cache.wrap(compute)
             wrapped = cache.wrap(compute, key_fn=my_key_fn)
 
-        key_fn(*args, **kwargs) -> key  — default: str(args[0])
-        Works with both sync and async functions.
+        key_fn(*args, **kwargs) -> key. The default is the first argument itself, given by place or by
+        name. One that cannot be a key (a list, a dict) is not cached: give a key_fn for those. Two
+        that are equal are one key, as in a dict: 1, 1.0 and True. A function that takes nothing by
+        place (`*args, **kwargs` included) and is called by name has all the names as its key.
+        Works with both sync and async functions, and with a plain one that gives a coroutine.
+        Two functions wrapped by one cache share its keys: give each its own cache, or a key_fn.
         """
         # Called as @cache.wrap (no arguments, fn is the decorated function)
         if fn is not None and callable(fn):
@@ -267,11 +299,15 @@ class Cache:
     def _make_wrapper(self, fn: Callable, key_fn: Optional[Callable] = None) -> Callable:
         """Create a cached wrapper for fn."""
         cache_self = self
+        if key_fn is None:
+            key_fn = functools.partial(_first_argument, fn)
 
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def _async_wrapper(*args, **kwargs):
-                key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
+                key = key_fn(*args, **kwargs)
+                if key is _NO_KEY:
+                    return await fn(*args, **kwargs)
                 cached = cache_self.get(key)
                 if is_some(cached):
                     return cached.value
@@ -280,13 +316,30 @@ class Cache:
                 return value
             return _async_wrapper
         else:
+            gives_awaitable = [False]
+
+            async def _later(value):
+                return value
+
+            async def _settle(key, value):
+                value = await value
+                cache_self.set(key, value)
+                return value
+
             @functools.wraps(fn)
             def _sync_wrapper(*args, **kwargs):
-                key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
+                key = key_fn(*args, **kwargs)
+                if key is _NO_KEY:
+                    return fn(*args, **kwargs)
                 cached = cache_self.get(key)
                 if is_some(cached):
-                    return cached.value
+                    return _later(cached.value) if gives_awaitable[0] else cached.value
                 value = fn(*args, **kwargs)
+                if inspect.isawaitable(value):
+                    # A plain function that gives a coroutine (a lambda round an async one). Until
+                    # 25 Dec 2026 the coroutine itself was kept, and a second caller could not await it.
+                    gives_awaitable[0] = True
+                    return _settle(key, value)
                 cache_self.set(key, value)
                 return value
             return _sync_wrapper

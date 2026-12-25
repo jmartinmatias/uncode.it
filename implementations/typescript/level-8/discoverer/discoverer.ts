@@ -188,7 +188,7 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
     const handlers = eventHandlers.get(event)
     if (handlers) {
       for (const h of [...handlers]) {
-        try { h(data) } catch { /* dropped, as the emitter does without onError */ }
+        try { Promise.resolve(h(data)).catch(() => {}) } catch { /* dropped, as the emitter does without onError, an async listener's error too */ }
       }
     }
   }

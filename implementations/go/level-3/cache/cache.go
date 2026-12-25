@@ -4,6 +4,7 @@
 package cache
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -19,7 +20,8 @@ const (
 	EventExpire = "expire"
 )
 
-// HandlerFunc is the callback signature for cache events.
+// HandlerFunc is the callback signature for cache events. A handler, and OnEvict too, is called when
+// the operation is done and the lock is let go, so it may use the cache.
 // Data is an EventData[K, V] containing the key and (for set/evict/expire) the value.
 type HandlerFunc[K comparable, V any] func(EventData[K, V])
 
@@ -75,7 +77,7 @@ type Options[K comparable, V any] struct {
 	MaxSize int
 	// DefaultTTLMs is the default time-to-live in milliseconds (0 = no expiry).
 	DefaultTTLMs int
-	// OnEvict is called when an item is evicted due to LRU overflow.
+	// OnEvict is called when an item is evicted due to LRU overflow. It may use the cache.
 	OnEvict func(K, V)
 	// Now is the clock the cache reads; time.Now when left out. For tests, and for a program that
 	// keeps its own time (added 29 Nov 2026).
@@ -91,7 +93,7 @@ func New[K comparable, V any](opts ...Options[K, V]) *Cache[K, V] {
 	c := &Cache[K, V]{
 		items:      make(map[K]*lruNode[K, V]),
 		maxSize:    o.MaxSize,
-		defaultTTL: time.Duration(o.DefaultTTLMs) * time.Millisecond,
+		defaultTTL: millis(o.DefaultTTLMs),
 		onEvict:    o.OnEvict,
 		subs:       make(map[string][]subscription[K, V]),
 		now:        time.Now,
@@ -105,38 +107,56 @@ func New[K comparable, V any](opts ...Options[K, V]) *Cache[K, V] {
 // Get retrieves a value. Returns (value, true) on hit, (zero, false) on miss.
 // Expired entries are lazily removed and return a miss.
 func (c *Cache[K, V]) Get(key K) (V, bool) {
+	value, found, expired := c.look(key)
+	if found && !expired {
+		c.emit(EventHit, key, value)
+		return value, true
+	}
+	if expired {
+		c.emit(EventExpire, key, value)
+	}
+	var zero V
+	c.emit(EventMiss, key, zero)
+	return zero, false
+}
+
+// look is Get without its events. An expired entry is removed, and its last value is given.
+func (c *Cache[K, V]) look(key K) (value V, found, expired bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	node, ok := c.items[key]
 	if !ok {
-		var zero V
-		c.emit(EventMiss, key, zero)
-		return zero, false
+		return value, false, false
 	}
-
 	if node.expired(c.now()) {
 		c.removeNode(node)
 		delete(c.items, key)
-		c.emit(EventExpire, key, node.value)
-		var zero V
-		c.emit(EventMiss, key, zero)
-		return zero, false
+		return node.value, true, true
 	}
-
 	c.moveToFront(node)
-	c.emit(EventHit, key, node.value)
-	return node.value, true
+	return node.value, true, false
 }
 
 // Set stores a value. ttlMs overrides the default TTL for this entry (0 = use default).
 func (c *Cache[K, V]) Set(key K, value V, ttlMs ...int) {
+	victim := c.put(key, value, ttlMs...)
+	c.emit(EventSet, key, value)
+	if victim != nil {
+		if c.onEvict != nil {
+			c.onEvict(victim.key, victim.value)
+		}
+		c.emit(EventEvict, victim.key, victim.value)
+	}
+}
+
+// put is Set without its events. It gives the entry that had to make room, if any.
+func (c *Cache[K, V]) put(key K, value V, ttlMs ...int) *lruNode[K, V] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	ttl := c.defaultTTL
 	if len(ttlMs) > 0 && ttlMs[0] > 0 {
-		ttl = time.Duration(ttlMs[0]) * time.Millisecond
+		ttl = millis(ttlMs[0])
 	}
 
 	var expiresAt time.Time
@@ -148,8 +168,7 @@ func (c *Cache[K, V]) Set(key K, value V, ttlMs ...int) {
 		node.value = value
 		node.expiresAt = expiresAt
 		c.moveToFront(node)
-		c.emit(EventSet, key, value)
-		return
+		return nil
 	}
 
 	node := &lruNode[K, V]{
@@ -159,11 +178,23 @@ func (c *Cache[K, V]) Set(key K, value V, ttlMs ...int) {
 	}
 	c.items[key] = node
 	c.pushFront(node)
-	c.emit(EventSet, key, value)
 
 	if c.maxSize > 0 && len(c.items) > c.maxSize {
-		c.evictLRU()
+		victim := c.tail
+		c.removeNode(victim)
+		delete(c.items, victim.key)
+		return victim
 	}
+	return nil
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round, and an
+// entry could expire at once. Such a time is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // Has returns true if the key exists and is not expired.
@@ -313,8 +344,9 @@ func (c *Cache[K, V]) On(event string, handler HandlerFunc[K, V]) func() {
 
 // ---------- Internal: event emission ----------
 
-// emit fires all handlers for the given event. Must NOT hold subMu.
-// Caller may or may not hold c.mu — handlers should not call back into the cache.
+// emit fires all handlers for the given event. The caller must hold neither subMu nor c.mu: a handler
+// may use the cache. Until 25 Dec 2026 c.mu was held, so a handler that asked for the size waited for
+// ever, and with it everyone who used the cache.
 func (c *Cache[K, V]) emit(event string, key K, value V) {
 	c.subMu.RLock()
 	handlers := make([]HandlerFunc[K, V], len(c.subs[event]))
@@ -364,17 +396,4 @@ func (c *Cache[K, V]) moveToFront(node *lruNode[K, V]) {
 	}
 	c.removeNode(node)
 	c.pushFront(node)
-}
-
-func (c *Cache[K, V]) evictLRU() {
-	if c.tail == nil {
-		return
-	}
-	victim := c.tail
-	c.removeNode(victim)
-	delete(c.items, victim.key)
-	if c.onEvict != nil {
-		c.onEvict(victim.key, victim.value)
-	}
-	c.emit(EventEvict, victim.key, victim.value)
 }

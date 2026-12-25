@@ -324,7 +324,7 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
       // (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make the
       // next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
       for (const h of [...handlers]) {
-        try { h(data) } catch { /* dropped, as the emitter does without onError */ }
+        try { Promise.resolve(h(data)).catch(() => {}) } catch { /* dropped, as the emitter does without onError, an async listener's error too */ }
       }
     }
   }

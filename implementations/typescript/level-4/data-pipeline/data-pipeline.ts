@@ -8,6 +8,7 @@
  *   L2: result, validator, emitter
  */
 
+import { inspect } from 'node:util'
 import { pipeline as createPipeline } from '../../level-3/pipeline/pipeline'
 import { createCache } from '../../level-3/cache/cache'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
@@ -50,6 +51,10 @@ export interface DataPipelineConfig<T = unknown> {
   errorPolicy: ErrorPolicy
   /** Enable deduplication. Records with same dedup key are skipped. */
   dedupKey?: (record: unknown) => string
+  /** Remember only the last n keys, for a pipeline that lives long and must not grow. A record seen
+   *  longer ago is then processed again, and a source that gives a longer batch on every call never
+   *  ends. Default: all of them. */
+  dedupSize?: number
   /** Maximum records to process. Default unlimited. */
   maxRecords?: number
 }
@@ -75,9 +80,11 @@ type DataPipelineEvent = keyof DataPipelineEventMap
 type Unsubscribe = () => void
 
 export interface DataPipeline {
+  /** Rejects when a source's setup fails; the pipeline is then not running. */
   start(): Promise<void>
   stop(): Promise<void>
   status(): PipelineStatus
+  /** Rejects when the pipeline is running. */
   replay(from: number, to: number): Promise<void>
   /** The records that failed under 'dead-letter', in order (added 29 Nov 2026: they were kept but could not be read). */
   deadLetters(): { record: unknown; stage: string; error: unknown }[]
@@ -94,13 +101,15 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     destinations,
     errorPolicy,
     dedupKey,
+    dedupSize,
     maxRecords,
   } = config
 
   const events: Emitter<DataPipelineEventMap> = createEmitter<DataPipelineEventMap>()
 
-  // Dedup cache (L3 cache)
-  const dedupCache = dedupKey ? createCache<string, boolean>({ maxSize: 10_000 }) : null
+  // Dedup cache (L3 cache). Until 25 Dec 2026 it remembered the last 10,000 keys and said so nowhere:
+  // a source that gave 10,001 records on every call was loaded again and again, and never ended.
+  const dedupCache = dedupKey ? createCache<string, boolean>({ maxSize: dedupSize }) : null
   let replaying = false
   let replayRange: [number, number] = [0, Infinity]  // which positions of the sources' output a replay takes
 
@@ -136,19 +145,32 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
         stage.name,
         async (input: unknown) => {
           if (input === FILTERED) return FILTERED
-          // Validate if validator is provided
-          if (stage.validate && !stage.validate(input as never)) {
-            throw new Error(`Validation failed at stage "${stage.name}"`)
+          // Each stage counts and times what it did itself. Until 25 Dec 2026 avgMs was always 0, a
+          // record that failed in the second stage was not counted by the first, and one the first
+          // filtered out was counted by the second.
+          const m = _stageMetrics[stage.name]
+          const began = performance.now()
+          try {
+            // Validate if validator is provided
+            if (stage.validate && !stage.validate(input as never)) {
+              throw new Error(`Validation failed at stage "${stage.name}"`)
+            }
+
+            const result = await (stage.transform as (r: unknown) => unknown | Promise<unknown>)(input)
+            m.processed++
+
+            // If transform returns null/undefined, signal filtering via sentinel
+            if (result === null || result === undefined) {
+              return FILTERED
+            }
+
+            return result
+          } catch (e) {
+            m.failed++
+            throw e
+          } finally {
+            m.totalMs += performance.now() - began
           }
-
-          const result = await (stage.transform as (r: unknown) => unknown | Promise<unknown>)(input)
-
-          // If transform returns null/undefined, signal filtering via sentinel
-          if (result === null || result === undefined) {
-            return FILTERED
-          }
-
-          return result
         },
       )
     }
@@ -167,17 +189,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     if (pipelineResult.kind === 'ok') {
       const output = pipelineResult.value
       // Check for filtered sentinel
-      if (output === FILTERED) {
-        // Update stage metrics for the filtering stage
-        for (const stage of stages) {
-          _stageMetrics[stage.name].processed++
-        }
-        return ok(null)
-      }
-      // Update stage metrics
-      for (const stage of stages) {
-        _stageMetrics[stage.name].processed++
-      }
+      if (output === FILTERED) return ok(null)
       // Emit record:processed for each stage
       for (const stage of stages) {
         events.emit('record:processed', { record, stage: stage.name })
@@ -186,20 +198,40 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     } else {
       // Pipeline error
       const { stage: stageName, error } = pipelineResult.error
-      _stageMetrics[stageName] = _stageMetrics[stageName] ?? { processed: 0, failed: 0, totalMs: 0 }
-      _stageMetrics[stageName].failed++
       events.emit('stage:error', { stage: stageName, error, record })
       events.emit('record:failed', { record, stage: stageName, error })
       return err({ stage: stageName, error })
     }
   }
 
+  // Until 25 Dec 2026 a setup that failed left the pipeline "running" for good: every later start did
+  // nothing, and the sources set up before it were never torn down.
   async function runPipeline(): Promise<void> {
+    const isSetUp: SourceConfig<T>[] = []
+    try {
+      await runSources(isSetUp)
+    } finally {
+      if (_throughputInterval !== null) {
+        clearInterval(_throughputInterval)
+        _throughputInterval = null
+      }
+      for (const source of isSetUp) {
+        if (source.teardown) {
+          try { await source.teardown() } catch { /* ignore */ }
+        }
+      }
+      _running = false
+    }
+    events.emit('pipeline:complete', { processed: _processed, failed: _failed })
+  }
+
+  async function runSources(isSetUp: SourceConfig<T>[]): Promise<void> {
     _startTime = Date.now()
 
     // Setup sources
-    for (const [name, source] of Object.entries(sources)) {
+    for (const source of Object.values(sources)) {
       if (source.setup) await source.setup()
+      isSetUp.push(source)
     }
 
     // Start throughput tracking
@@ -223,6 +255,8 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
         try {
           records = await source.extract()
         } catch (e) {
+          // Until 25 Dec 2026 nothing said so: the run ended as if the source had been empty.
+          events.emit('stage:error', { stage: `extract:${name}`, error: e, record: undefined })
           continue
         }
 
@@ -240,18 +274,30 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
             const at = position++
             if (replaying && (at < replayRange[0] || at >= replayRange[1])) continue
 
-            // Deduplication check
+            // Deduplication check. A key that cannot be made is a failure of the record: until
+            // 25 Dec 2026 it ended the run, and the pipeline stayed "running" for good. Such a record is
+            // remembered by its text: a source that gives its whole batch on every call would never end.
+            let result: Result<unknown, { stage: string; error: unknown }> | null = null
             if (dedupKey && dedupCache) {
-              const key = dedupKey(record)
-              if (!replaying && dedupCache.has(key)) { // a replay reprocesses what was seen, and remembers it
-                continue // skip duplicate
+              try {
+                const key = dedupKey(record)
+                if (!replaying && dedupCache.has(key)) { // a replay reprocesses what was seen, and remembers it
+                  continue // skip duplicate
+                }
+                dedupCache.set(key, true)
+              } catch (error) {
+                const text = 'no key: ' + inspect(record, { depth: null, maxArrayLength: null, maxStringLength: null })
+                if (!replaying && dedupCache.has(text)) continue
+                dedupCache.set(text, true)
+                events.emit('stage:error', { stage: 'dedupKey', error, record })
+                events.emit('record:failed', { record, stage: 'dedupKey', error })
+                result = err({ stage: 'dedupKey', error })
               }
-              dedupCache.set(key, true)
             }
             fresh++
 
             // Process through stages
-            const result = await processRecord(record)
+            result ??= await processRecord(record)
 
             // Until 29 Nov 2026 a failed load was counted as processed and the error policy was
             // not applied to it: it is now a failure of the record like a failed stage.
@@ -294,22 +340,6 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
       // Let timers and stop() run between rounds: the loop used to hold the event loop.
       await new Promise((resolve) => setImmediate(resolve))
     }
-
-    // Cleanup
-    if (_throughputInterval !== null) {
-      clearInterval(_throughputInterval)
-      _throughputInterval = null
-    }
-
-    // Teardown sources
-    for (const [name, source] of Object.entries(sources)) {
-      if (source.teardown) {
-        try { await source.teardown() } catch { /* ignore */ }
-      }
-    }
-
-    _running = false
-    events.emit('pipeline:complete', { processed: _processed, failed: _failed })
   }
 
   let _pipelinePromise: Promise<void> | null = null
@@ -330,9 +360,8 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
 
     async stop(): Promise<void> {
       _stopRequested = true
-      if (_pipelinePromise) {
-        await _pipelinePromise
-      }
+      // A run that failed to start has told its own caller.
+      if (_pipelinePromise) await _pipelinePromise.catch(() => {})
       _running = false
     },
 
@@ -364,6 +393,9 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
       // The replayed records bypass the deduplication check, which keeps what it had seen and adds them. Until
       // 29 Nov 2026 the replay emptied it for good, so every record seen before and not replayed was
       // loaded again by the next run.
+      // Until 25 Dec 2026 a replay during a run was let in: the two shared what is replayed, so the
+      // run passed over its own records outside the range without a word, and stop() did not wait for it.
+      if (_running) throw new Error('replay: the pipeline is running')
       _processed = 0
       _failed = 0
       _stopRequested = false
@@ -374,7 +406,8 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
       replayRange = [from, to]
       replaying = true
       try {
-        await runPipeline()
+        _pipelinePromise = runPipeline()
+        await _pipelinePromise
       } finally {
         replaying = false
       }

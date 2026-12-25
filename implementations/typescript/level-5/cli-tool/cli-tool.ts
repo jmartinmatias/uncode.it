@@ -7,6 +7,7 @@
  * Imports event-bus (level 4), store and middleware (level 3).
  */
 
+import { inspect } from 'node:util'
 import { eventBus } from '../../level-4/event-bus/event-bus'
 import { store } from '../../level-3/store/store'
 import { middleware as createMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
@@ -81,17 +82,25 @@ type Parsed =
   | { kind: 'help' }
   | { kind: 'version' }
   | { kind: 'usage'; error: string }
-  | { kind: 'ok'; words: string[]; given: { opt: OptionConfig; scope: string | null; value: unknown }[] }
+  | { kind: 'ok'; words: string[]; given: { named: Known[]; flag: boolean; value: unknown }[] }
+
+/** An option and the command it belongs to, by the command's path (null: every command). */
+type Known = { opt: OptionConfig; scope: string | null }
+
+const isFlag = (k: Known) => k.opt.type === 'boolean'
 
 /**
  * Read a command line. `--` ends the options; `--name=value` and `--name value`, `-x` the short
  * name; a flag takes no value. An unknown option, a flag given a value or a missing value is a
  * usage error. Until 29 Nov 2026 an unknown option was taken as a flag set to true, `--name=value`
  * was an option called `name=value`, and a value that started with `-` was not taken.
+ *
+ * Several commands may have an option of the same name. `ofPath` picks the one of the command the
+ * words name so far, which says whether a value follows; whose it is in the end, run decides.
  */
-function parseLine(argv: string[], known: { opt: OptionConfig; scope: string | null }[]): Parsed {
+function parseLine(argv: string[], known: Known[], ofPath: (named: Known[], words: string[]) => Known | undefined): Parsed {
   const words: string[] = []
-  const given: { opt: OptionConfig; scope: string | null; value: unknown }[] = []
+  const given: { named: Known[]; flag: boolean; value: unknown }[] = []
   let i = 0
   let after = false
   while (i < argv.length) {
@@ -105,16 +114,17 @@ function parseLine(argv: string[], known: { opt: OptionConfig; scope: string | n
       const long = token.startsWith('--')
       const eq = long ? token.indexOf('=') : -1
       const name = long ? token.slice(2, eq < 0 ? undefined : eq) : token.slice(1)
-      const entry = known.find((k) => (long ? k.opt.name === name : k.opt.alias === name))
-      if (!entry) return { kind: 'usage', error: `Unknown option: ${long ? '--' + name : token}` }
-      const flag = entry.opt.type === 'boolean'
+      const named = known.filter((k) => (long ? k.opt.name === name : k.opt.alias === name))
+      const first = named[0]
+      if (!first) return { kind: 'usage', error: `Unknown option: ${long ? '--' + name : token}` }
+      const flag = isFlag(ofPath(named, words) ?? first)
       if (eq >= 0) {
         if (flag) return { kind: 'usage', error: `Option --${name} takes no value` }
-        given.push({ ...entry, value: token.slice(eq + 1) })
+        given.push({ named, flag, value: token.slice(eq + 1) })
       } else if (flag) {
-        given.push({ ...entry, value: true })
+        given.push({ named, flag, value: true })
       } else if (i < argv.length) {
-        given.push({ ...entry, value: argv[i] })
+        given.push({ named, flag, value: argv[i] })
         i++
       } else {
         return { kind: 'usage', error: `Option --${name} needs a value` }
@@ -196,9 +206,19 @@ function generateHelp(config: CLIConfig, commandPath?: string[]): string {
 
 // ---- Output formatters ----
 
+/** The result as text. One that cannot be written so (it holds itself, or a BigInt in JSON) is shown as
+ *  Node shows it: the command has succeeded. Until 25 Dec 2026 run rejected after the handler had run. */
 function formatOutput(value: unknown, format: string): string {
+  try {
+    return formatted(value, format)
+  } catch {
+    return inspect(value, { depth: null })
+  }
+}
+
+function formatted(value: unknown, format: string): string {
   if (value === undefined || value === null) return ''
-  if (format === 'json') return JSON.stringify(value, null, 2)
+  if (format === 'json') return JSON.stringify(value, (_key, v) => typeof v === 'bigint' ? String(v) : v, 2)
   if (format === 'plain') return String(value)
   if (format === 'table' && Array.isArray(value) && value.length > 0 && typeof value[0] === 'object') {
     const keys = Object.keys(value[0] as object)
@@ -244,9 +264,10 @@ export function cliTool(config: CLIConfig): CLI {
     return chain
   }
 
-  // Every option with the command it belongs to (null: every command), by the command's path.
-  function knownOptions(): { opt: OptionConfig; scope: string | null }[] {
-    const out: { opt: OptionConfig; scope: string | null }[] = allGlobalOpts
+  // Every option with the command it belongs to: those of every command first, a command's before
+  // its subcommands'.
+  function knownOptions(): Known[] {
+    const out: Known[] = allGlobalOpts
       .filter((o) => o.name !== 'help' && o.name !== 'version')
       .map((opt) => ({ opt, scope: null }))
     const walk = (cmds: CommandConfig[], parent: string) => {
@@ -287,10 +308,14 @@ export function cliTool(config: CLIConfig): CLI {
     return null
   }
 
+  const isOn = (k: Known, path: string[]) =>
+    k.scope === null || path.some((_, i) => path.slice(0, i + 1).join(' ') === k.scope)
+
   const cli: CLI = {
     async run(argv: string[]): Promise<CommandResult> {
       const known = knownOptions()
-      const parsed = parseLine(argv, known)
+      const parsed = parseLine(argv, known, (named, words) =>
+        named.filter((k) => isOn(k, resolveCommand(words)?.commandPath ?? [])).pop())
       if (parsed.kind === 'help') return { exitCode: 0, output: cli.help() }
       if (parsed.kind === 'version') return { exitCode: 0, output: cli.version() }
       if (parsed.kind === 'usage') return { exitCode: 2, error: parsed.error }
@@ -304,26 +329,30 @@ export function cliTool(config: CLIConfig): CLI {
         return { exitCode: 2, error: `Unknown command: ${parsed.words[0]}\n\n${cli.help()}` }
       }
       const { commandPath, args, cmd } = resolved
-      const onPath = (scope: string | null) =>
-        scope === null || commandPath.some((_, k) => commandPath.slice(0, k + 1).join(' ') === scope)
-
       // An option belongs to every command or to one on the path; a required one must be given.
       // Until 29 Nov 2026 any command's option was taken by every command.
+      // Of two on the path with one name, the innermost command's is meant. Until 25 Dec 2026 a name
+      // was that of the first command to have it, and every other command's was refused.
+      const onPath = known.filter((k) => isOn(k, commandPath))
+      const own = onPath.filter((k, i) => !onPath.slice(i + 1).some((later) => later.opt.name === k.opt.name))
       const options: Record<string, unknown> = {}
-      for (const k of known) {
-        if (onPath(k.scope) && k.opt.default !== undefined) options[k.opt.name] = k.opt.default
+      for (const k of own) {
+        if (k.opt.default !== undefined) options[k.opt.name] = k.opt.default
       }
+      const seen = new Set<Known>()
       for (const g of parsed.given) {
-        if (!onPath(g.scope)) return { exitCode: 2, error: `Option --${g.opt.name} is not for ${commandPath.join(' ')}` }
+        const k = own.filter((o) => g.named.includes(o) && isFlag(o) === g.flag).pop()
+        if (!k) return { exitCode: 2, error: `Option --${g.named[0]!.opt.name} is not for ${commandPath.join(' ')}` }
         let value = g.value
-        if (g.opt.type === 'number') {
+        if (k.opt.type === 'number') {
           value = Number(value)
-          if (Number.isNaN(value)) return { exitCode: 2, error: `Option --${g.opt.name} needs a number` }
+          if (Number.isNaN(value)) return { exitCode: 2, error: `Option --${k.opt.name} needs a number` }
         }
-        options[g.opt.name] = value
+        options[k.opt.name] = value
+        seen.add(k)
       }
-      for (const k of known) {
-        if (onPath(k.scope) && k.opt.required && !parsed.given.some((g) => g.opt === k.opt)) {
+      for (const k of own) {
+        if (k.opt.required && !seen.has(k)) {
           return { exitCode: 2, error: `Missing required option: --${k.opt.name}` }
         }
       }

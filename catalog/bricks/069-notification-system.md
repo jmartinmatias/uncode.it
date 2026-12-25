@@ -37,7 +37,7 @@ Events: 'sent', 'failed', 'bounced', 'opened', 'clicked'
 
 ## Built from
 
-Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](049-result.md) (level 2), [cache](055-cache.md) (level 3), [store](062-store.md) (level 3).
+Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](049-result.md) (level 2), [store](062-store.md) (level 3).
 
 ## Used by
 
@@ -71,7 +71,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-7 rows in `BUGS.md`: 3 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 284 to 287, 465, 495, 502.
+8 rows in `BUGS.md`: 4 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 284 to 287, 465, 495, 502, 824.
 
 ## Spec
 

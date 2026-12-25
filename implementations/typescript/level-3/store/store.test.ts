@@ -280,6 +280,20 @@ async function run() {
     return a === 1
   })
 
+  // Until 25 Dec 2026 this ended the whole program with an unhandled rejection.
+  await test('an async subscriber that rejects is like one that throws', async () => {
+    const lost: unknown[] = []
+    const hear = (e: unknown) => { lost.push(e) }
+    process.on('unhandledRejection', hear)
+    const s = store({ n: 0 })
+    s.subscribe(async () => { throw new Error('the disk is full') })
+    s.select(st => st.n).subscribe(async () => { throw new Error('the disk is full') })
+    s.set({ n: 1 })
+    await new Promise((r) => setTimeout(r, 5))
+    process.off('unhandledRejection', hear)
+    return s.get().n === 1 && lost.length === 0
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

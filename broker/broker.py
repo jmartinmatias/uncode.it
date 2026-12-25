@@ -15,6 +15,8 @@ Who is calling is never read from a message: the kernel says which user is at th
 socket. Tried on Linux only.
 """
 import collections
+import errno
+import functools
 import importlib.util
 import json
 import os
@@ -33,6 +35,7 @@ MAX_WAIT = 10.0           # seconds for a message to arrive
 MAX_AT_ONCE = 8           # connections of one user at a time
 MAX_A_MINUTE = 120        # messages of one agent in a minute
 MAX_OPEN = 50             # requests of one agent that wait for a person
+SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
 
 
@@ -45,6 +48,11 @@ def brick(level, name):
 
 box = brick(5, "toolbox")
 keeper, gate, chain, signature = box.keeper, box.keeper.gate, box.keeper._chain, box.keeper._signature
+# Every step of the gate checks every signature in the file of the log again, and in Python one
+# check takes about 3 ms: with 240 signed yeses in the file one payment took 9 seconds, and calls
+# made at the same moment were refused because the log was locked. Whether a signature fits its
+# message and key never changes, so the broker checks each one once and keeps the answer.
+signature.ed25519_verify = functools.lru_cache(maxsize=2 ** 16)(signature.ed25519_verify)
 
 
 class Refused(Exception):
@@ -66,29 +74,79 @@ def load_setup(path):
     missing = [n for n in ("SOCKET", "LOG", "AGENTS", "PEOPLE", "RULES", "TOOLS") if not hasattr(s, n)]
     if missing:
         raise Refused(f"the setup does not say {', '.join(missing)}")
-    s.HIDE = sorted((t for t in getattr(s, "HIDE", []) if t), key=len, reverse=True)
+    hide = getattr(s, "HIDE", [])
+    s.HIDE = sorted((t for t in hide if t), key=lambda t: len(str(t)), reverse=True) if isinstance(hide, (list, tuple, set)) else hide
     for name in ("AGENTS", "PEOPLE"):
         setattr(s, name, {uid_of(u): who for u, who in getattr(s, name).items()})
     return s
 
 
 def uid_of(user):
-    return user if type(user) is int else pwd.getpwnam(user).pw_uid
+    try:
+        return user if type(user) is int else pwd.getpwnam(user).pw_uid
+    except (KeyError, TypeError):
+        raise Refused(f"the setup names the user {user!r}, whom this system does not have") from None
+
+
+def is_key(text):
+    """Whether text is a public key that a signature can be checked with: 64 small hex characters, as keygen prints them."""
+    raw = signature._unhex(text, 32)
+    return raw is not None and not signature.small_order(raw) and signature._decompress(raw) is not None
+
+
+def way(path):
+    """Every folder, link and file passed on the way to path, as it is written: a link is one of
+    them, and so is all that leads to where it points."""
+    left, at, links = os.path.join(os.getcwd(), path).split("/")[::-1], "/", 0
+    yield at
+    while left:
+        name = left.pop()
+        if name == "..":
+            at = os.path.dirname(at)
+        elif name not in ("", "."):
+            here = os.path.join(at, name)
+            yield here
+            if not os.path.islink(here):
+                at = here
+                continue
+            links += 1
+            if links > 40:
+                raise Refused(f"{path} goes through more than 40 links")
+            to = os.readlink(here)
+            at = "/" if to.startswith("/") else at
+            left += to.split("/")[::-1]
+
+
+def inside(folder):
+    """Everything in a folder and in the folders in it, through links too, each folder once."""
+    left, seen = [folder], set()
+    while left:
+        here = left.pop()
+        if os.path.realpath(here) not in seen:
+            seen.add(os.path.realpath(here))
+            try:
+                names = sorted(os.listdir(here))
+            except PermissionError:
+                continue  # closed to this user, such as a cache that root made for itself; the folder was judged
+            for name in names:
+                yield os.path.join(here, name)
+                if os.path.isdir(os.path.join(here, name)):
+                    left.append(os.path.join(here, name))
 
 
 def open_to_others(path):
     """Why someone other than root or this user could change what is at path, or ''. Every folder
-    above it counts: whoever may rename a folder may put another in its place."""
-    p = os.path.realpath(path)
-    while True:
-        st = os.stat(p)
+    and every link on the way counts: whoever may rename a folder, or point a link somewhere else,
+    may put another thing in its place. The path is used as it is written, so it is judged as it is written."""
+    for p in way(path):
+        if not os.path.lexists(p):
+            return f"{p} is missing"
+        st = os.lstat(p)
         if st.st_uid not in (0, os.getuid()):
             return f"{p} belongs to user {st.st_uid}"
-        if st.st_mode & 0o022 and not (stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX and p != os.path.realpath(path)):
+        if st.st_mode & 0o022 and not stat.S_ISLNK(st.st_mode) and not (stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX and p != os.path.realpath(path)):
             return f"others may write to {p}"
-        if p == os.path.dirname(p):
-            return ""
-        p = os.path.dirname(p)
+    return ""
 
 
 def problems(s):
@@ -104,36 +162,56 @@ def problems(s):
         bad.append(f"{who!r} is the name of an agent and of a person")
     if not s.AGENTS:
         bad.append("no agent may call: AGENTS is empty")
-    folder = os.path.dirname(os.path.realpath(s.LOG))
-    for what, path in (("the setup", s.FILE), ("the folder of the log", folder), ("the folder of the socket", os.path.dirname(os.path.realpath(s.SOCKET))),
+    for what, path in (("the setup", s.FILE), ("the folder of the log", os.path.dirname(s.LOG) or "."), ("the log", s.LOG),
+                       ("the folder of the socket", os.path.dirname(s.SOCKET) or "."),
                        ("the broker", os.path.realpath(__file__)), ("the folder of the bricks", BRICKS)):
         if not os.path.exists(path):
-            bad.append(f"{what} is missing: {path}")
+            if what != "the log" or os.path.islink(path):  # a log that is not there yet is made
+                bad.append(f"{what} is missing: {path}")
             continue
-        inside = [os.path.join(d, f) for d, _, files in os.walk(path) for f in files if f.endswith(".py")] if path == BRICKS else []
-        why = next(filter(None, map(open_to_others, [path] + inside)), "")
+        why = open_to_others(path) or path == BRICKS and next(filter(None, map(open_to_others, inside(path))), "")
         if why:
             bad.append(f"{what} is not safe: {why}")
-    for what, path in (("the setup", s.FILE), ("the folder of the log", folder)):
+    for what, path in (("the setup", s.FILE), ("the folder of the log", os.path.dirname(os.path.realpath(s.LOG)))):
         if os.path.exists(path) and os.stat(path).st_mode & 0o077:
             bad.append(f"others may read {what}: chmod go= {path}")
+    if not isinstance(s.HIDE, list) or any(not isinstance(t, str) for t in s.HIDE):
+        bad.append("HIDE must be a list of texts, [PASSWORD] and not PASSWORD: a password that is not a text cannot be taken out of a result")
+    logs = sorted({r["log"] for r in s.RULES.values() if gate._log_name(r)})
+    if len(logs) > 1:
+        bad.append(f"the rules name more than one log, {', '.join(map(repr, logs))}: every call under them would be refused")
     for name, tool in s.TOOLS.items():
+        odd = sorted(set(tool) - {"fn", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
+        if odd or not callable(tool.get("fn")):
+            bad.append(f"tool {name!r} has something the broker does not know: {odd}" if odd else f"tool {name!r} has no function as its fn")
         rule = s.RULES.get(tool.get("rule"))
         if rule is None:
             bad.append(f"tool {name!r} names the rule {tool.get('rule')!r}, which RULES does not have")
             continue
-        if not isinstance(rule, dict) or set(rule) - {"approval", "approvers", "keys", "needs", "stamped"}:
-            odd = sorted(set(rule) - {"approval", "approvers", "keys", "needs", "stamped"}) if isinstance(rule, dict) else rule
+        if not isinstance(rule, dict) or set(rule) - {"approval", "approvers", "keys", "needs", "stamped", "log"}:
+            odd = sorted(set(rule) - {"approval", "approvers", "keys", "needs", "stamped", "log"}) if isinstance(rule, dict) else rule
             bad.append(f"rule {tool['rule']!r} has something the broker does not know, a slip of the pen or a check, which cannot be handed to it yet: {odd}")
             continue
         approvers, keys = rule.get("approvers", []), rule.get("keys", {})
         if type(rule.get("approval")) is not bool or not isinstance(approvers, list) or not isinstance(keys, dict):
             bad.append(f"rule {tool['rule']!r} must say approval: True or approval: False, with approvers in a list and keys by name")
             continue
+        if type(rule.get("stamped", False)) is not bool:
+            bad.append(f"rule {tool['rule']!r} must say stamped: True or stamped: False")
+        if rule.get("log") is not None and (gate._log_name(rule) is None or rule.get("stamped") is not True):
+            bad.append(f"rule {tool['rule']!r} names its log, so it must say stamped: True, and the name must be a text: every call under it would be refused")
         if not rule["approval"]:
             if approvers or keys or "needs" in rule:
                 bad.append(f"rule {tool['rule']!r} says that no approval is needed and yet names approvers: the call would run at once")
             continue
+        wrong = [who for who, key in keys.items() if not is_key(key)]
+        if wrong:
+            bad.append(f"rule {tool['rule']!r} has no key that keygen could have printed for {', '.join(map(repr, wrong))}: no yes of theirs would be taken")
+            continue
+        needs = rule.get("needs", 1)
+        if approvers and (type(needs) is not int or not 1 <= needs <= len(set(approvers))):
+            # the gate reads a `needs` that is no number, such as "2", as one yes
+            bad.append(f"rule {tool['rule']!r} needs {needs!r} yeses: write a whole number, from 1 to as many approvers as it names")
         if len(set(keys.values())) < len(keys):
             bad.append(f"rule {tool['rule']!r} lists one key under two names: one person could then answer as two")
         if not approvers or any(a not in keys for a in approvers):
@@ -143,6 +221,14 @@ def problems(s):
                 bad.append(f"rule {tool['rule']!r} lets the agent {who!r} approve")
             elif who not in s.PEOPLE.values():
                 bad.append(f"rule {tool['rule']!r} names {who!r}, who is not in PEOPLE and so could never answer")
+    if not bad and os.path.lexists(s.LOG):
+        # Every call reads the newest file of the log, under the rules as they are now: a rule changed
+        # under that file stops them all. The older files are left to the checkers: reading them all
+        # took 10 seconds for 1,000 signed payments, at every start.
+        told = gate.audit(s.RULES, keeper.load(s.LOG, rolled=True))
+        if not told["ok"]:
+            bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If you changed a rule, "
+                       f"put it back as it was and give the tool a new rule under another name")
     return bad
 
 
@@ -151,6 +237,7 @@ class Broker:
     def __init__(self, s):
         self.s, self.lock = s, threading.Lock()
         self.now_open, self.recent = collections.Counter(), collections.defaultdict(collections.deque)
+        keeper.clear_dead_lock(s.LOG)  # left by a broker that was stopped while it wrote; what it had not finished is not in the log
         keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
         tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t["fn"])) for name, t in s.TOOLS.items()}
@@ -169,9 +256,15 @@ class Broker:
     def guarded(self, fn):
         def run(args):
             try:
-                return self.clean(fn(args))
-            except Exception as err:
+                result = fn(args)
+            except BaseException as err:  # SystemExit too: a library that calls sys.exit ends its call, and nothing else
+                if isinstance(err, SystemExit) and err.code in (None, 0):  # how a command ends that went well
+                    return {"result_not_recorded": "the tool ended with sys.exit and exit code 0, which stands for success, and gave nothing back"}
                 raise RuntimeError(self.clean(f"{type(err).__name__}: {err}")) from None
+            try:
+                return self.clean(result)
+            except Exception as err:  # the tool did its work: that is what the log has to say
+                return {"result_not_recorded": f"what the tool gave back could not be read through for passwords ({type(err).__name__})"}
         return run
 
     # what an agent may do
@@ -188,8 +281,10 @@ class Broker:
         return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
 
     def known(self, who, key):
+        """Whether the agent has a call with this very key. A story is also found by the start of an
+        id, and those are new keys: with them an agent could have more calls waiting than MAX_OPEN."""
         try:
-            return bool(self.boxes[who].story(key))
+            return self.boxes[who].story(key)["key"] == key
         except box.ToolboxError:
             return False
 
@@ -223,8 +318,11 @@ class Broker:
         return {"head": chain.head(log), "when": log[-1]["entry"]["when"] if log else "", "you": who}
 
     def resolve(self, who, m):
-        rid = m.get("id")
-        if not isinstance(rid, str) or keeper.running(self.s.LOG, rid) is True:
+        q = keeper.find(self.s.LOG, self.s.RULES, m.get("id"))
+        rid = q["id"]  # the whole id, since whether a call runs is kept under it
+        if q["status"] != "started":
+            raise Refused(f"that request is {q['status']}: only a call that was left started has an end to tell")
+        if keeper.running(self.s.LOG, rid) is True:
             raise Refused("that call is running now")
         ended = {k: m[k] for k in ("done", "failed") if isinstance(m.get(k), str)}
         return keeper.resolve(self.s.LOG, self.s.RULES, rid, who, **ended)["status"]
@@ -276,7 +374,7 @@ class Broker:
             out = {"ok": True, "is": self.handle(uid, read_line(conn, time.monotonic() + MAX_WAIT))}
         except (Refused, keeper.KeeperError, box.ToolboxError) as err:
             out = {"ok": False, "why": self.clean(str(err))}
-        except Exception as err:
+        except BaseException as err:
             # The caller learns nothing about the inside; the broker's own output says what it was.
             print(f"broker: user {uid}: {type(err).__name__}: {self.clean(str(err))}", file=sys.stderr, flush=True)
             out = {"ok": False, "why": "the broker could not do that; its own output says why"}
@@ -306,9 +404,31 @@ class Broker:
             os.chmod(where, 0o666)  # anyone may knock; the kernel says who it is
             s.listen(64)
             ready()
+            short = False
             while True:
-                conn, _ = s.accept()
-                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+                # The system can be short of files or threads for a moment. The broker waits it out:
+                # if it ended, every call that runs now would be left started.
+                try:
+                    conn, _ = s.accept()
+                except OSError as err:
+                    if err.errno not in SHORT:
+                        raise
+                    if not short:
+                        print(f"broker: no new caller can be heard for now: {err}", file=sys.stderr, flush=True)
+                    short = True
+                    time.sleep(0.1)  # the caller is still in line
+                    continue
+                short = False
+                try:
+                    threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+                except RuntimeError as err:
+                    print(f"broker: a caller was sent away: {err}", file=sys.stderr, flush=True)
+                    try:
+                        conn.setblocking(False)
+                        conn.sendall(b'{"ok": false, "why": "the broker is too busy to hear this now, so nothing was done: ask again with the same key"}\n')
+                    except OSError:
+                        pass
+                    conn.close()
 
 
 def read_line(conn, until):
@@ -358,25 +478,38 @@ def waiting(where):
     return rows
 
 
-def show(q):
-    e = q["entry"]
-    data = e["detail"].get("data") or {}
-    return "\n".join([f"{q['id'][:12]}  {q['status']}", f"  who    {e['who']}, {e['when']}", f"  tool   {data.get('tool')}   (rule {e['rule']}, key {data.get('key')!r})",
-                      f"  args   {json.dumps(data.get('args'), ensure_ascii=True)}"])
-
-
-def answer(where, kind, prefix, keyfile):
-    """Sign a yes or a no. The key is read here and never sent; the time is not before the log's last."""
+def one_of(where, prefix):
+    """The one open request whose id starts with prefix."""
     hits = [q for q in waiting(where) if len(prefix) >= 6 and q["id"].startswith(prefix)]
     if len(hits) != 1:
         raise Refused(f"{'no' if not hits else 'more than one'} open request starts with {prefix!r} (give at least 6 characters)")
+    return hits[0]
+
+
+def plain(text):
+    """Text for the screen, with anything that could move the cursor or write over another line spelled out."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(text))
+
+
+def show(q):
+    e = q["entry"]
+    data = e["detail"].get("data") or {}
+    return "\n".join(map(plain, [f"{q['id'][:12]}  {q['status']}", f"  who    {e['who']}, {e['when']}", f"  tool   {data.get('tool')}   (rule {e['rule']}, key {data.get('key')!r})",
+                                 f"  args   {json.dumps(data.get('args'), ensure_ascii=True)}"]))
+
+
+def answer(where, kind, prefix, keyfile):
+    """Sign a yes or a no. The key is read here and never sent; the time is that of this clock."""
+    q = one_of(where, prefix)
     secret, tries = keeper.read_key(keyfile), 5
     while True:
         last = ask(where, op="last")
-        who, when = last["you"], max(keeper.now(()), last["when"])
-        sig = signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", hits[0]["id"], who, when), secret)
+        who, when = last["you"], keeper.now(())
+        if last["when"] > when:
+            raise Refused("the last record of that log is of a time to come, so nothing was signed: look at the clock, and at who answers at this socket")
+        sig = signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", q["id"], who, when), secret)
         try:
-            return hits[0], ask(where, op="answer", kind=kind, id=hits[0]["id"], when=when, sig=sig)
+            return q, ask(where, op="answer", kind=kind, id=q["id"], when=when, sig=sig)
         except Refused:
             tries -= 1
             if not tries or ask(where, op="last")["when"] <= when:
@@ -409,23 +542,20 @@ def main(argv):
             q, status = answer(where, what, rest[0], options["--key"])
             print(show(dict(q, status=f"signed: {what}; the request is now {status}")))
         elif what == "resolve" and rest and len(options) == 1 and set(options) <= {"--done", "--failed"}:
-            hits = [q for q in waiting(where) if q["id"].startswith(rest[0])]
-            if len(hits) != 1:
-                raise Refused("no single open request has that id")
-            name, text = next(iter(options.items()))
-            print("the request is now " + ask(where, op="resolve", id=hits[0]["id"], **{name[2:]: text}))
+            q, (name, text) = one_of(where, rest[0]), next(iter(options.items()))
+            print(plain(f"the request is now {ask(where, op='resolve', id=q['id'], **{name[2:]: text})}"))
         elif what == "copy" and rest:
             got = ask(where, op="copy")
             os.makedirs(rest[0], exist_ok=True)
             for name, text in dict(got["files"], **{"rules.json": json.dumps(got["rules"], indent=1)}).items():
                 with open(os.path.join(rest[0], os.path.basename(name)), "x", encoding="utf-8") as fh:
                     fh.write(text)
-            print(f"{len(got['files'])} files of the log and rules.json are in {rest[0]}\nhead {ask(where, op='last')['head']}")
+            print(f"{len(got['files'])} files of the log and rules.json are in {rest[0]}\n" + plain(f"head {ask(where, op='last')['head']}"))
         else:
             print(__doc__)
             return 2
     except (Refused, keeper.KeeperError, OSError) as err:
-        print(f"refused: {err}", file=sys.stderr)
+        print(plain(f"refused: {err}"), file=sys.stderr)  # it may be the text of whoever answers at the socket
         return 1
     return 0
 

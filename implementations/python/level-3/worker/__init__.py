@@ -20,7 +20,7 @@ import sys
 import os
 import importlib.util
 import time
-from typing import Any, Callable, Deque, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Literal, Optional, Set, Tuple
 
 # ─── Load level-2 modules ──────────────────────────────────────────────────────
 
@@ -97,6 +97,13 @@ def _whole_limit(n: Any) -> int:
         return 1
 
 
+def _being_cancelled(e: BaseException) -> bool:
+    """True when this task itself is being cancelled (by kill, or as the loop ends), not something the
+    work waited for."""
+    cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on; before, no telling
+    return isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0)
+
+
 # ─── Worker ────────────────────────────────────────────────────────────────────
 
 class Worker:
@@ -139,10 +146,12 @@ class Worker:
         # Whoever is waiting on stop().
         self._stop_waiters: List[asyncio.Future] = []
 
-        # Metrics
+        # Metrics. A sum, not a list of every duration there ever was (until 25 Dec 2026).
         self._completed = 0
         self._failed = 0
-        self._durations: List[float] = []
+        self._total_ms = 0.0
+        # Async progress callbacks that run now. The event loop itself keeps only a weak hold on a task.
+        self._beside: Set[asyncio.Future] = set()
 
     # ── Event subscription ──────────────────────────────────────────────────
 
@@ -151,9 +160,15 @@ class Worker:
         return self._emitter.on(event, fn)
 
     def _safely(self, fn: Callable, *args: Any) -> None:
-        """A listener or progress callback that fails must not lose the task or stop the worker."""
+        """A listener or progress callback that fails must not lose the task or stop the worker. An
+        async one runs beside the task, which does not wait for it. Until 25 Dec 2026 it never ran."""
         try:
-            fn(*args)
+            out = fn(*args)
+            if inspect.isawaitable(out):
+                beside = asyncio.ensure_future(out)
+                self._beside.add(beside)
+                beside.add_done_callback(self._beside.discard)
+                beside.add_done_callback(lambda ended: ended.cancelled() or ended.exception())
         except Exception:
             pass
 
@@ -299,14 +314,21 @@ class Worker:
             max_attempts = 1
         succeeded = False
         value: Any = None
-        last_exc: Optional[Exception] = None
+        last_exc: Optional[BaseException] = None
 
         for _attempt in range(max_attempts):
+            # Killed by a listener of its own start, or while it was tried: it is not tried (again).
+            if id(item) not in self._running:
+                return
             try:
                 value = await self._run_one(task)
                 succeeded = True
                 break
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
+                # The task may also raise CancelledError because something it waited for was cancelled.
+                # Until 25 Dec 2026 nobody was then answered, its place was lost, and stop never ended.
+                if _being_cancelled(e):
+                    raise
                 last_exc = e
 
         # Killed while this task ran: kill answered it, and it counts for nothing.
@@ -315,7 +337,7 @@ class Worker:
         del self._running[id(item)]
 
         if succeeded:
-            self._durations.append((time.monotonic() - start_time) * 1000)
+            self._total_ms += (time.monotonic() - start_time) * 1000
             self._completed += 1
             self._safely(self._emitter.emit, 'task:complete', {'result': value, 'task': task})
             self._answer(item, ok(value))
@@ -338,8 +360,7 @@ class Worker:
         Returns:
             Dict with ``completed``, ``failed``, ``pending``, and ``avgDuration`` keys.
         """
-        n = len(self._durations)
-        avg_duration = sum(self._durations) / n if n else 0.0
+        avg_duration = self._total_ms / self._completed if self._completed else 0.0
         queue_size = len(self._waiting)
         return {
             'completed': self._completed,

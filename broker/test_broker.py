@@ -44,9 +44,20 @@ def pay(args):
 def leak(args):
     raise ValueError("could not log in with " + TOKEN)
 
+def leave(args):
+    raise SystemExit("could not log in with " + TOKEN)
+
+def quit(args):
+    raise SystemExit(0)
+
+def loop(args):
+    out = {{"paid": True}}
+    out["self"] = out
+    return out
+
 TOOLS = {{"pay": {{"fn": pay, "rule": "pay", "about": "Pay an invoice.", "args": {{"type": "object", "properties": {{"to": {{"type": "string"}}, "euros": {{"type": "integer"}}}}}}}},
           "rate": {{"fn": lambda args: 7, "rule": "free", "about": "The rate of today."}},
-          "leak": {{"fn": leak, "rule": "free"}}}}
+          "leak": {{"fn": leak, "rule": "free"}}, "leave": {{"fn": leave, "rule": "free"}}, "loop": {{"fn": loop, "rule": "free"}}, "quit": {{"fn": quit, "rule": "free"}}}}
 '''
 
 
@@ -192,6 +203,7 @@ def main():
         program, setup, sock, log, token = code + "/broker/broker.py", state + "/setup.py", run + "/broker.sock", state + "/log.json", state + "/bank.token"
         keyfile = top + "/ana/ana.key"
         rc, pub = out_of(ANA, "-c", f"import sys; sys.argv=['x']; sys.path.insert(0, {code + '/broker'!r}); import broker; print(broker.keeper.keygen({keyfile!r}))")
+        other = out_of(ANA, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import broker; print(broker.signature.public_key('22' * 32))")[1]
         address = f"http://127.0.0.1:{bank.server_port}/pay"
 
         def put(path, text, uid=BROKER, mode=0o600):
@@ -232,12 +244,54 @@ def main():
         refused("one key under two names", "one key under two names", lambda t: t.replace('"keys": {"person:ana"', f'"keys": {{"person:ben": "{pub.strip()}", "person:ana"'))
         refused("a rule that says neither", "must say approval", lambda t: t.replace('"approval": False, ', ""))
         refused("an approver nobody can be", "not in PEOPLE", lambda t: t.replace('PEOPLE = {61004: "person:ana"', 'PEOPLE = {61004: "person:eve"'))
+        two = lambda needs: lambda t: t.replace('"approvers": ["person:ana"], "keys": {', f'"approvers": ["person:ana", "person:ben"], "needs": {needs}, "keys": {{"person:ben": "{other.strip()}", ').replace('PEOPLE = {', 'PEOPLE = {61005: "person:ben", ')
+        refused("two yeses written as a text, which the gate reads as one", "whole number", two('"2"'))
+        refused("no yeses at all", "whole number", two("0"))
+        refused("more yeses than there are approvers", "whole number", two("3"))
+        refused("a key nobody made", "no key that keygen", lambda t: t.replace(pub.strip(), "PUT THE KEY THAT keygen PRINTED HERE"))
+        refused("a key in capitals", "no key that keygen", lambda t: t.replace(pub.strip(), pub.strip().upper()))
+        refused("a rule stamped by a word", "stamped: True", lambda t: t.replace('"approval": True', '"approval": True, "stamped": "yes"'))
+        named = lambda more: lambda t: t.replace('"approval": True', f'"approval": True, {more}')
+        refused("a rule that names its log and is not stamped", "must say stamped: True", named('"log": "payments"'))
+        refused("a log named by a number", "must be a text", named('"stamped": True, "log": 7'))
+        refused("rules that name two logs", "more than one log", lambda t: named('"stamped": True, "log": "payments"')(t).replace('"approval": False', '"approval": False, "stamped": True, "log": "refunds"', 1))
+        put(setup, named('"stamped": True, "log": "payments"')(text))
+        rc, said = out_of(BROKER, program, "check", setup)
+        ok("a stamped rule may name its log", rc == 0 and "nothing unsafe" in said, said)
+        refused("a tool with a misspelt option", "'only_iff'", lambda t: t.replace('"about": "Pay an invoice."', '"about": "Pay an invoice.", "only_iff": lambda: "not now"'))
+        refused("a tool without a function", "no function", lambda t: t.replace('"fn": pay, ', ""))
+        refused("a password in bytes in HIDE", "HIDE", lambda t: t.replace("HIDE = [TOKEN]", "HIDE = [TOKEN.encode()]"))
+        refused("a text in the place of the list HIDE", "HIDE", lambda t: t.replace("HIDE = [TOKEN]", "HIDE = TOKEN"))
+        refused("a user this system does not have", "does not have", lambda t: t.replace("PEOPLE = {61004", "PEOPLE = {'nobody-here'"))
+        put(setup, two("2")(text).replace("HIDE = [TOKEN]", "HIDE = [TOKEN, '123']"))
+        rc, said = out_of(BROKER, program, "check", setup)
+        ok("two yeses of two people pass the check, and so does a card code of three digits in HIDE", rc == 0 and "nothing unsafe" in said, said)
         refused("a setup others may read", "others may read", spoil=lambda: os.chmod(setup, 0o644))
         refused("a setup others may write", "not safe to read", spoil=lambda: os.chmod(setup, 0o666))
         refused("a log in a folder others may read", "others may read", spoil=lambda: os.chmod(state, 0o755), mend=lambda: os.chmod(state, 0o700))
         refused("a socket in a folder others may write", "not safe", spoil=lambda: os.chmod(run, 0o777), mend=lambda: os.chmod(run, 0o755))
         brick = code + "/implementations/python/level-3/gate/__init__.py"
         refused("a brick others may write", "not safe", spoil=lambda: os.chmod(brick, 0o666), mend=lambda: os.chmod(brick, 0o644))
+        # the same files, reached through links in a folder of the agent, who could point them somewhere else later
+        home = top + "/agent-home"
+        os.mkdir(home, 0o755)
+        os.symlink(state, home + "/state")
+        os.symlink(run, home + "/run")
+        os.chown(home, AGENT, AGENT)
+        refused("a log behind a link of the agent", "belongs to user 61002", lambda t: t.replace(repr(log), repr(home + "/state/log.json")))
+        refused("a socket behind a link of the agent", "belongs to user 61002", lambda t: t.replace(repr(sock), repr(home + "/run/broker.sock")))
+        rc, said = out_of(BROKER, program, "check", home + "/state/setup.py")
+        ok("not served: a setup behind a link of the agent", rc == 1 and "belongs to user 61002" in said, said)
+        cache = os.path.dirname(brick) + "/__pycache__"
+        os.mkdir(cache)
+        refused("a folder of compiled bricks that others may write", "not safe", spoil=lambda: os.chmod(cache, 0o777), mend=lambda: os.chmod(cache, 0o700))
+        rc, said = out_of(BROKER, program, "check", setup)
+        ok("a folder of compiled bricks that only root can open passes the check", rc == 0 and "nothing unsafe" in said, said)
+        os.rmdir(cache)
+        os.symlink(state, run + "/own-link")
+        put(setup, text.replace(repr(log), repr(run + "/own-link/log.json")))
+        rc, said = out_of(BROKER, program, "check", setup)
+        ok("a link that only the broker or root can change passes the check", rc == 0 and "nothing unsafe" in said, said)
         put(setup, text.replace("61002: ", "61002: 'agent:x', 61002: ").replace("PEOPLE = {61004", "PEOPLE = {61002"))
         rc, said = out_of(BROKER, program, "serve", setup)
         ok("serve stops on such a setup too, not only check", rc == 1 and "both an agent and a person" in said, said)
@@ -305,6 +359,26 @@ def main():
         time.sleep(0.2)
         rc, said = out_of(ANA, program, "approve", false, rid, "--key", keyfile)
         ok("ana's program does not sign what does not fit its id", rc == 1 and "do not sign" in said, said)
+        # one that shows the true requests, and says that it is 2099
+        false, rows = run + "/false2.sock", json.loads(out_of(ANA, "-c", person("broker.ask(sock, op='pending')"))[1])
+        fake = as_user(BROKER, "-c", f"import socket, json, os\ns = socket.socket(socket.AF_UNIX); s.bind({false!r}); s.listen(); os.chmod({false!r}, 0o666); print('up', flush=True)\n"
+                       f"say = {{'pending': json.loads({json.dumps(rows)!r}), 'last': {{'head': '', 'when': '2099-01-01T00:00:00Z', 'you': 'person:ana'}}, 'answer': 'allowed'}}\n"
+                       "while True:\n c, _ = s.accept(); m = json.loads(c.recv(65536)); c.sendall(json.dumps({'ok': True, 'is': say[m['op']]}).encode() + b'\\n'); c.close()", stdout=subprocess.PIPE)
+        running.append(fake)
+        fake.stdout.readline()
+        rc, said = out_of(ANA, program, "approve", false, rid, "--key", keyfile)
+        ok("ana's program does not sign for a time to come", rc == 1 and "nothing was signed" in said, said)
+        rows[0]["entry"].update(rule="x)\x1b[2A\r  args   {}\x1b[2B")
+        rc, said = out_of(ANA, "-c", person(f"broker.show(json.loads({json.dumps(dict(rows[0], status='waiting' + chr(27) + '[1A'))!r}))"))
+        ok("what is shown cannot write over another line of the screen", rc == 0 and "\x1b" not in json.loads(said) and "\r" not in json.loads(said), said)
+        # and one that draws a whole screen of its own into a refusal
+        false = run + "/false3.sock"
+        fake = as_user(BROKER, "-c", f"import socket, json, os\ns = socket.socket(socket.AF_UNIX); s.bind({false!r}); s.listen(); os.chmod({false!r}, 0o666); print('up', flush=True)\n"
+                       "while True:\n c, _ = s.accept(); c.recv(65536); c.sendall(json.dumps({'ok': False, 'why': chr(27) + '[2J' + chr(27) + '[H1a2b3c  waiting' + chr(10) + '  args   {}'}).encode() + b'\\n'); c.close()", stdout=subprocess.PIPE)
+        running.append(fake)
+        fake.stdout.readline()
+        rc, said = out_of(ANA, program, "pending", false)
+        ok("a refusal cannot draw on the screen either", rc == 1 and "\x1b" not in said and said.count("\n") == 1 and "1a2b3c" in said, said)
         rc, said = out_of(BROKER, program, "serve", setup)
         ok("a second broker at the same place does not start", rc != 0 and "another broker answers" in said, said)
 
@@ -313,8 +387,37 @@ def main():
         attacker.communicate("go on\n", timeout=30)
         rc, said = agent(AGENT, '[b.call("pay", {"to": "acme", "euros": 80}, key="invoice-1")["status"] for _ in range(3)]')
         ok("the approved call is done, and asked three times it is paid once", '["done", "done", "done"]' in said and Bank.paid == [{"to": "acme", "euros": 80}], (said, Bank.paid))
+        # a rule changed under the log that used it: every call would be refused, so check says it first
+        new = "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"  # the public key of "22" * 32
+        for name, words, change in (("a new key in a rule that was used", "bad signature", lambda t: t.replace(pub.strip(), new)),
+                                    ("a used rule that is gone", "unknown rule", lambda t: t.replace('{"pay": {"approval"', '{"pay2": {"approval"').replace('"rule": "pay"', '"rule": "pay2"'))):
+            refused(name, words, change)
+        put(setup, text.replace('RULES = {', 'RULES = {"pay2": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": "%s"}}, ' % new).replace('"rule": "pay"', '"rule": "pay2"'))
+        rc, said = out_of(BROKER, program, "check", setup)
+        ok("the new key in a new rule, with the old rule kept, passes the check", rc == 0 and "nothing unsafe" in said, said)
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, json, tempfile; sys.path.insert(0, {code + '/broker'!r}); import broker
+            s = broker.load_setup({setup!r}); s.LOG, s.LIMIT = tempfile.mkdtemp(dir={state!r}) + "/log.json", 6
+            s.RULES["was"], s.TOOLS["was"] = dict(s.RULES["free"]), dict(s.TOOLS["rate"], rule="was")
+            def call(tool, key): return broker.Broker(s).handle({AGENT}, json.dumps(dict(op="call", tool=tool, args={{}}, key=key)).encode())["status"]
+            call("was", "a"), [call("rate", str(i)) for i in range(5)]
+            del s.RULES["was"], s.TOOLS["was"]
+            print(len(broker.keeper.parts(s.LOG)), broker.problems(s), call("rate", "b"))""")
+        ok("a rule that is gone and that only an older file of the log used stops no call, and check does not say so", said.strip().endswith("[] done") and said[0] != "1", said)
+        put(setup, text)
         rc, said = agent(AGENT, 'b.call("leak", {}, key="leak-1")["reason"]')
         ok("an error that holds the password comes without it", "[hidden]" in said and TOKEN not in said, said)
+        for name, tool, words in (("calls sys.exit has failed", "leave", ("'failed'", "SystemExit: could not log in with [hidden]")),
+                                  ("ends with exit code 0, as a command that went well does, is done", "quit", ("'done'", "exit code 0"))):
+            p = as_user(AGENT, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import agent; print(agent.Broker({sock!r}).call({tool!r}, {{}}, key='exit-1-{tool}'))", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                said = p.communicate(timeout=5)[0]
+            except subprocess.TimeoutExpired:
+                p.kill()
+                said = "no answer in 5 seconds" + p.communicate()[0]
+            ok(f"a tool that {name}, and the agent is told so at once", all(w in said for w in words), said)
+        rc, said = agent(AGENT, 'b.call("loop", {}, key="loop-1")')
+        ok("a tool that did its work and gave back something odd is done, not failed", '"status": "done"' in said and "result_not_recorded" in said, said)
         rc, said = out_of(ANA, program, "deny", sock, others["id"][:12], "--key", keyfile)
         ok("ana says no to the other agent", rc == 0 and "now denied" in said, said)
 
@@ -327,14 +430,65 @@ def main():
             time.sleep(0.1)
             if '"kind": "start"' in open(log).read().split(slow)[-2][-400:] or '"start"' in open(log).read()[-900:]:
                 break
+        rc, said = out_of(ANA, "-c", person(f"broker.ask(sock, op='resolve', id={slow[:12]!r}, failed='no such payment')"))
+        ok("a call that runs now is not resolved, by the start of its id either", rc != 0 and "running now" in said, said[-300:])
+        rc, said = out_of(ANA, program, "resolve", sock, "", "--failed", "no such payment")
+        ok("resolve wants the start of an id, not an empty one", rc == 1 and "at least 6 characters" in said, said)
         broker.kill()
         broker.wait()
         ok("the agent is told that the broker went away", "went away" in paying.communicate()[1])
+        # and stopped, as a service is stopped, while it wrote: the lock of the log is left behind
+        out_of(BROKER, "-c", f"import sys, os; sys.path.insert(0, {code + '/broker'!r}); import broker; broker.keeper._take({log + '.lock'!r}); os._exit(0)")
+        ok("a lock is left behind", os.path.exists(log + ".lock"))
         start()
+        rc, said = agent(AGENT, 'b.call("rate", {}, key="after-a-stop")["status"]')
+        ok("a broker that was stopped while it wrote goes on after a restart", "done" in said, said)
         rc, said = agent(AGENT, 'b.call("pay", {"to": "slow", "euros": 3, "slow": True}, key="invoice-2")["status"]')
         ok("after a restart the payment is not made again by itself", "started" in said and len(Bank.paid) == 1, (said, Bank.paid))
         rc, said = out_of(ANA, program, "resolve", sock, slow[:12], "--failed", "the bank has no such payment")
         ok("ana looks at the bank and says how it ended", rc == 0 and "now failed" in said, said)
+
+        # four signed payments in one broker: each signature is checked once, however often the log is read
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, os, json, tempfile; sys.path.insert(0, {code + '/broker'!r}); import broker
+            s = broker.load_setup({setup!r}); s.LOG = tempfile.mkdtemp(dir={state!r}) + "/log.json"
+            s.TOOLS["pay"]["fn"], secret = lambda args: "paid", "11" * 32
+            s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}
+            b, real, n = broker.Broker(s), broker.signature._same, [0]
+            def counted(*a): n[0] += 1; return real(*a)
+            broker.signature._same = counted
+            def pay(i): return b.handle({AGENT}, json.dumps(dict(op="call", tool="pay", args={{}}, key=str(i))).encode())
+            for i in range(4):
+                rid, when = pay(i)["id"], broker.keeper.now(())
+                sig = broker.signature.sign(broker.gate.approval_message("approval", rid, "person:ana", when), secret)
+                b.handle({ANA}, json.dumps(dict(op="answer", kind="approve", id=rid, when=when, sig=sig)).encode())
+                assert pay(i)["status"] == "done"
+            print("checks", n[0])""")
+        ok("four signed payments need four checks of a signature, not one for each look at the log", "checks 4\n" in said, said)
+
+        # the system is short of files, and then of threads, for a moment: the broker goes on
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, os, errno, tempfile, threading; sys.path.insert(0, {code + '/broker'!r}); import broker
+            s, where = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r})
+            s.LOG, s.SOCKET, s.AGENTS = where + "/log.json", where + "/s", {{os.getuid(): "agent:x"}}
+            accept, begin, files, threads = broker.socket.socket.accept, threading.Thread.start, [1, 1, 1], []
+            def short_of_files(self):
+                if files: files.pop(); raise OSError(errno.EMFILE, "Too many open files")
+                return accept(self)
+            def short_of_threads(self):
+                if threads: threads.pop(); raise RuntimeError("can't start new thread")
+                begin(self)
+            heard = threading.Event()
+            server = threading.Thread(target=broker.Broker(s).serve, args=(heard.set,), daemon=True)
+            server.start(); heard.wait(10)
+            broker.socket.socket.accept, threading.Thread.start = short_of_files, short_of_threads
+            call = lambda key: broker.ask(s.SOCKET, op="call", tool="rate", args={{}}, key=key)["status"]
+            print("one", call("a"), len(files)); files += [1, 1]; print("two", call("b")); print("three", call("c"), len(files)); threads.append(1)
+            try: print("four", call("d"))
+            except (broker.Refused, OSError) as err: print("four", type(err).__name__, err)
+            print("five", call("d"), server.is_alive())""")
+        ok("short of files for a moment, the broker hears the caller a little later", "one done" in said and "two done" in said and "three done 0" in said, said)
+        ok("short of threads, it sends one caller away and goes on", "four done" not in said and "four" in said and "five done True" in said, said)
 
         # an agent that speaks MCP
         talk = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
@@ -346,9 +500,15 @@ def main():
         said, err = p.communicate("".join(json.dumps(dict(jsonrpc="2.0", **m)) + "\n" for m in talk), timeout=60)
         got = {m["id"]: m for m in map(json.loads, said.splitlines())}
         ok("MCP: six answers, none to the notification", sorted(got) == [1, 2, 3, 4, 5, 6], said + err)
-        ok("MCP: the tools are listed, and whose yes one needs", [t["name"] for t in got[2]["result"]["tools"]] == ["pay", "rate", "leak"] and "person:ana" in got[2]["result"]["tools"][0]["description"], got[2])
+        ok("MCP: the tools are listed, and whose yes one needs", [t["name"] for t in got[2]["result"]["tools"]] == ["pay", "rate", "leak", "leave", "loop", "quit"] and "person:ana" in got[2]["result"]["tools"][0]["description"], got[2])
         ok("MCP: a free tool runs", "Result: 7" in got[3]["result"]["content"][0]["text"], got[3])
         ok("MCP: a payment waits and says what to do", "waits for a person's yes" in got[4]["result"]["content"][0]["text"], got[4])
+        odd = ['{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [1]}', '{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rate", "arguments": [1]}}',
+               '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": "rate"}', "[" * 200_000, '{"jsonrpc": "2.0", "id": 5, "method": "ping"}']
+        p = as_user(AGENT, code + "/broker/agent.py", "mcp", sock, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        said, err = p.communicate("\n".join(odd) + "\n", timeout=60)
+        answers = [(m["id"], m.get("error", {}).get("code")) for m in map(json.loads, said.splitlines())]
+        ok("MCP: an odd message is answered with an error, and the next one is still heard", answers == [(1, -32602), (2, -32602), (3, -32602), (None, -32700), (5, None)], (answers, err[-300:]))
         ok("MCP: a call without a key is refused", got[5]["result"]["isError"] and "key" in got[5]["result"]["content"][0]["text"], got[5])
 
         # an agent that asks without end
@@ -356,10 +516,17 @@ def main():
             import sys; sys.path.insert(0, {code + '/broker'!r}); import agent
             b, said = agent.Broker({sock!r}), []
             for i in range(130):
-                try: b.call("pay", {{}}, key=f"k{{i}}") if i < 55 else b.tools()
+                try:
+                    if i == 0: rid = b.call("pay", {{}}, key="k0")["id"]
+                    elif i < 55: b.call("pay", {{}}, key=f"k{{i}}")
+                    elif i < 65: b.call("pay", {{}}, key=rid[:i - 49])  # a key that is the start of an id is a new key too
+                    elif i == 65: again = b.call("pay", {{}}, key="k0")["status"]
+                    else: b.tools()
                 except agent.BrokerError as err: said.append(str(err))
-            print(len(said), said[0], said[-1], sep="|")""")
+            print(len(said), said[0], said[-1], again, sep="|")""")
         ok("fifty calls of an agent may wait, not more, and it gets 120 answers a minute", "50 of your requests wait" in said and "messages in a minute" in said, said)
+        rows = json.loads(out_of(ANA, "-c", person("broker.ask(sock, op='pending')"))[1])
+        ok("no key gets past the fifty, and a key it has used goes on", sum(q["entry"]["who"] == "agent:other" for q in rows) == 50 and said.strip().endswith("|waiting"), (len(rows), said))
         rc, said = agent(AGENT, "b.tools()")
         ok("which does not stop the first agent", rc == 0, said)
 

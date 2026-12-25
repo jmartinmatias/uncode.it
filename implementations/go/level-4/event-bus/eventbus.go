@@ -41,9 +41,9 @@ func WithPersistence(enabled bool) Option {
 	return func(b *EventBus) { b.persistent = enabled }
 }
 
-// WithMaxRetries sets handler retry count.
+// WithMaxRetries sets handler retry count. Less than 0 is 0: a handler is always tried once.
 func WithMaxRetries(n int) Option {
-	return func(b *EventBus) { b.maxRetries = n }
+	return func(b *EventBus) { b.maxRetries = max(n, 0) }
 }
 
 // WithDeadLetter enables dead-letter capture.
@@ -74,7 +74,9 @@ type EventBus struct {
 
 	nextSubID int
 
-	pending sync.WaitGroup // deliveries queued and not yet ended
+	pendingMu sync.Mutex
+	pending   int           // deliveries queued and not yet ended
+	idle      chan struct{} // closed when pending is 0 again; nil when nobody waits
 }
 
 type metaListenerEntry struct {
@@ -137,15 +139,7 @@ func (b *EventBus) Publish(topic string, payload any) {
 	var handlers []*subscription
 	for pattern, subs := range b.subscriptions {
 		if matchTopic(pattern, topic) {
-			for _, s := range subs {
-				// A one-event subscription takes the first event that matches, whatever its
-				// handler then does (until 29 Nov 2026 it stayed until a delivery succeeded,
-				// so a failing one got every later event too).
-				if s.once && !atomic.CompareAndSwapInt32(&s.fired, 0, 1) {
-					continue
-				}
-				handlers = append(handlers, s)
-			}
+			handlers = append(handlers, b.takers(pattern, subs)...)
 		}
 	}
 	b.mu.Unlock()
@@ -158,13 +152,35 @@ func (b *EventBus) Publish(topic string, payload any) {
 	}
 }
 
+// takers gives the subscriptions of a pattern that get the next event. A one-event subscription takes
+// the first event that matches, whatever its handler then does (until 29 Nov 2026 it stayed until a
+// delivery succeeded, so a failing one got every later event too), and goes. The caller holds b.mu.
+// Until 25 Dec 2026 it stayed in the list for ever, passed over at every later event.
+func (b *EventBus) takers(pattern string, subs []*subscription) (takers []*subscription) {
+	var stay []*subscription
+	for _, s := range subs {
+		if !s.once {
+			stay = append(stay, s)
+		} else if !atomic.CompareAndSwapInt32(&s.fired, 0, 1) {
+			continue
+		}
+		takers = append(takers, s)
+	}
+	if len(stay) < len(subs) {
+		b.subscriptions[pattern] = stay
+	}
+	return takers
+}
+
 type letter struct {
 	event Event
 	done  *sync.WaitGroup
 }
 
 func (b *EventBus) deliver(s *subscription, event Event, done *sync.WaitGroup) {
-	b.pending.Add(1)
+	b.pendingMu.Lock()
+	b.pending++
+	b.pendingMu.Unlock()
 	if done != nil {
 		done.Add(1)
 	}
@@ -193,12 +209,30 @@ func (b *EventBus) drain(s *subscription) {
 		if l.done != nil {
 			l.done.Done()
 		}
-		b.pending.Done()
+		b.pendingMu.Lock()
+		if b.pending--; b.pending == 0 && b.idle != nil {
+			close(b.idle)
+			b.idle = nil
+		}
+		b.pendingMu.Unlock()
 	}
 }
 
-// Flush waits until every delivery started so far has ended (added 29 Nov 2026).
-func (b *EventBus) Flush() { b.pending.Wait() }
+// Flush waits until every delivery started so far has ended (added 29 Nov 2026). Until 25 Dec 2026 it
+// was a WaitGroup's Wait, which ends the whole program when a Publish comes as it wakes.
+func (b *EventBus) Flush() {
+	b.pendingMu.Lock()
+	if b.pending == 0 {
+		b.pendingMu.Unlock()
+		return
+	}
+	if b.idle == nil {
+		b.idle = make(chan struct{})
+	}
+	idle := b.idle
+	b.pendingMu.Unlock()
+	<-idle
+}
 
 // Subscribe registers a handler for a topic pattern. Supports wildcards: "user.*".
 // Returns an unsubscribe function.
@@ -254,7 +288,16 @@ func (b *EventBus) Request(ctx context.Context, topic string, payload any, timeo
 		resultCh <- e.Payload
 		return nil
 	})
-	defer unsub()
+	defer func() {
+		unsub()
+		// Nobody else uses this topic. Until 25 Dec 2026 its empty entry stayed, one for each request, and
+		// every Publish looked through them all.
+		b.mu.Lock()
+		if len(b.subscriptions[replyTopic]) == 0 {
+			delete(b.subscriptions, replyTopic)
+		}
+		b.mu.Unlock()
+	}()
 
 	// Include reply topic in the payload.
 	b.Publish(topic, map[string]any{
@@ -269,6 +312,9 @@ func (b *EventBus) Request(ctx context.Context, topic string, payload any, timeo
 	case result := <-resultCh:
 		return result, nil
 	case <-timeoutCtx.Done():
+		if err := ctx.Err(); err != nil { // the caller gave up; it was not the time limit
+			return nil, fmt.Errorf("request on topic %q: %w", topic, err)
+		}
 		return nil, fmt.Errorf("request timeout on topic %q", topic)
 	}
 }
@@ -300,14 +346,16 @@ func (b *EventBus) Replay(topic string, from, to time.Time) {
 	}
 
 	for _, e := range events {
-		b.mu.RLock()
+		// As published: a one-event subscription takes one. (Until 25 Dec 2026 it got every replayed
+		// event, even when it had had its own.)
+		b.mu.Lock()
 		var handlers []*subscription
 		for pattern, subs := range b.subscriptions {
 			if matchTopic(pattern, e.Topic) {
-				handlers = append(handlers, subs...)
+				handlers = append(handlers, b.takers(pattern, subs)...)
 			}
 		}
-		b.mu.RUnlock()
+		b.mu.Unlock()
 
 		for _, h := range handlers {
 			b.deliver(h, e, nil)

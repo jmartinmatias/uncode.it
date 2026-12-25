@@ -506,6 +506,38 @@ async function run() {
     return r.kind === 'err' && Date.now() - started < 1500
   })
 
+  // Added 25 Dec 2026. SPEC: after kill "nothing starts the worker again, runs a task or changes what
+  // it completed"; a killed task that failed was tried again until its tries were used up.
+  await test('kill: a killed task is not tried, nor tried again', async () => {
+    let tries = 0
+    let fail: () => void = () => {}
+    const w = worker<number, number>(() => { tries++; return new Promise((_, no) => { fail = () => no(new Error('no')) }) }, { retries: 3 })
+    w.start()
+    const answer = w.submit(1)
+    w.kill()
+    fail()
+    const r = await answer
+    await new Promise((x) => setTimeout(x, 5))
+    let ran = 0
+    const own = worker<number, number>((x) => { ran++; return x })
+    own.on('task:start', () => own.kill())
+    own.start()
+    const q = await own.submit(1)
+    return tries === 1 && ran === 0 && r.kind === 'err' && q.kind === 'err'
+  })
+
+  await test('an async onProgress that rejects ends nothing', async () => {
+    const lost: unknown[] = []
+    const hear = (e: unknown) => { lost.push(e) }
+    process.on('unhandledRejection', hear)
+    const w = worker<number, number>((x) => x, { onProgress: async () => { throw new Error('no') } })
+    w.start()
+    const r = await w.submit(1)
+    await new Promise((x) => setTimeout(x, 5))
+    process.off('unhandledRejection', hear)
+    return r.kind === 'ok' && lost.length === 0
+  })
+
   // Added 29 Nov 2026: the waiting tasks were an array taken off with shift (see the queue).
   await test('a backlog of 100,000 tasks is worked off in time', async () => {
     const w = worker<number, number>(async (x) => x, { concurrency: 4 })

@@ -8,7 +8,7 @@
 /** Map of event names to their payload types. */
 export type EventMap = Record<string, unknown>
 
-/** Listener function for a given event payload. */
+/** Listener function for a given event payload. It may be async: emit does not wait for it. */
 export type Listener<T> = (data: T) => void
 
 /** Unsubscribe function returned by on/once. */
@@ -16,7 +16,8 @@ export type Unsubscribe = () => void
 
 /** Options for an emitter. */
 export interface EmitterOptions {
-  /** Told when a listener throws: the error and the event. Without it the error is dropped. */
+  /** Told when a listener throws, or an async one rejects: the error and the event. Without it the
+   *  error is dropped. */
   readonly onError?: (error: unknown, event: string) => void
 }
 
@@ -97,11 +98,19 @@ export function emitter<E extends EventMap = Record<string, unknown>>(options: E
           entry.fired = true
           remove(event, entry)
         }
+        // One listener that fails must not stop the others from being told.
+        const failed = (error: unknown): void => {
+          try { Promise.resolve(options.onError?.(error, event)).catch(() => {}) } catch { /* the reporter's own failure has nowhere to go */ }
+        }
         try {
-          entry.handler(data)
+          // Until 25 Dec 2026 an async listener that rejected ended the whole program: nobody held
+          // its promise.
+          const out: unknown = entry.handler(data)
+          if (out instanceof Promise || typeof (out as { then?: unknown } | null | undefined)?.then === 'function') {
+            Promise.resolve(out).catch(failed)
+          }
         } catch (error) {
-          // One listener that fails must not stop the others from being told.
-          try { options.onError?.(error, event) } catch { /* the reporter's own failure has nowhere to go */ }
+          failed(error)
         }
       }
     },

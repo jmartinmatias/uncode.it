@@ -457,6 +457,19 @@ async function run() {
     return n === 1
   })
 
+  // Until 25 Dec 2026 this ended the whole program with an unhandled rejection.
+  await test('an async listener that rejects is like one that throws', async () => {
+    const lost: unknown[] = []
+    const hear = (e: unknown) => { lost.push(e) }
+    process.on('unhandledRejection', hear)
+    const a = agent(minimalConfig())
+    a.on('tool:call', async () => { throw new Error('the log server is down') })
+    const r = await a.run('test')
+    await new Promise((r) => setTimeout(r, 5))
+    process.off('unhandledRejection', hear)
+    return r.ok && lost.length === 0
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

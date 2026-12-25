@@ -236,7 +236,7 @@ export const createTranscender = (config: TranscenderConfig = {}): Transcender =
       // (level 2); and the list is copied, so a listener that unsubscribes does not make the next
       // one skipped.
       for (const h of [...handlers]) {
-        try { h(data) } catch { /* dropped, as the emitter does without onError */ }
+        try { Promise.resolve(h(data)).catch(() => {}) } catch { /* dropped, as the emitter does without onError, an async listener's error too */ }
       }
     }
   }

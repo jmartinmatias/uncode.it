@@ -40,14 +40,14 @@ Events: 'step:start', 'step:complete', 'step:error', 'workflow:complete', 'workf
 ```
 
 ## Behavior
-- Workflows are DAGs of steps (not just linear pipelines)
+- Workflows are DAGs of steps (not just linear pipelines). One of no steps succeeds
 - Steps with dependsOn only run after all dependencies complete
 - Step output is available to dependent steps as input
 - Parallel steps without dependencies run concurrently
 - Human steps pause the workflow until inject() provides data
 - Retry: failed steps retry N times before workflow fails
-- Pause/resume: stops execution, preserves state for later continuation
-- Cancel: stops execution, marks workflow as cancelled
+- Pause/resume: stops execution, preserves state for later continuation. A step that runs goes on; no other starts until the resume (25 Dec 2026: in Python too, where the rest of a wave started all the same). A run whose last step ends while it is paused has ended, as completed or failed
+- Cancel: stops execution, marks workflow as cancelled. It stays cancelled, with no `workflow:failed`, and a step that fails is not tried again (25 Dec 2026: Go and Python ended it as failed). A run that has ended stays as it ended
 - Persistent mode: workflow state survives process restarts
 - Each workflow run gets a unique ID for tracking
 

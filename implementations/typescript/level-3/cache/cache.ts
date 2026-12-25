@@ -82,7 +82,7 @@ export class Cache<K = string, V = unknown> {
     this.defaultTtl = ttl && ttl > 0 ? ttl : null
     if (opts.onEvict) {
       const onEvict = opts.onEvict
-      this.events.on('evict', (d: unknown) => { const e = d as { key: unknown; value: unknown }; try { onEvict(e.key, e.value) } catch { /* as a listener */ } })
+      this.events.on('evict', (d: unknown) => { const e = d as { key: unknown; value: unknown }; return onEvict(e.key, e.value) }) // what it throws goes where a listener's error goes
     }
   }
 
@@ -191,14 +191,22 @@ export class Cache<K = string, V = unknown> {
    * Wrap a function so its results are cached.
    *
    * @param fn    The function to memoize.
-   * @param keyFn Derive a cache key from the arguments (default: first arg as string).
+   * @param keyFn Derive a cache key from the arguments (default: the first argument itself).
+   *
+   * An object, a list or a function as first argument is not cached unless a keyFn is given: another
+   * object with the same contents would be another key, held for good and never found again. Until
+   * 25 Dec 2026 the key was the first argument as text. Every plain object reads "[object Object]",
+   * so f({ id: 2 }) was answered with what f({ id: 1 }) had got.
+   * Two functions wrapped by one cache share its keys: give each its own cache, or a keyFn.
    */
   wrap<A extends unknown[], R extends V>(
     fn: (...args: A) => R | Promise<R>,
     keyFn?: (...args: A) => K,
   ): (...args: A) => Promise<R> {
     return async (...args: A): Promise<R> => {
-      const key = keyFn ? keyFn(...args) : (String(args[0]) as unknown as K)
+      const first = args[0]
+      if (!keyFn && (typeof first === 'function' || (typeof first === 'object' && first !== null))) return fn(...args)
+      const key = keyFn ? keyFn(...args) : (first as K)
       const cached = this.get(key)
       if (cached.kind === 'some') return cached.value as R
       const value = await fn(...args)

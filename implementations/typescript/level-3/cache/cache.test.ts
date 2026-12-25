@@ -167,6 +167,40 @@ async function run() {
     return calls === 1
   })
 
+  // Until 25 Dec 2026 the default key was the first argument as text: every plain object reads
+  // "[object Object]", so the second caller was given the first caller's data.
+  await test('wrap(): two objects, or 1 and "1", are not one key', async () => {
+    const byObject = createCache<unknown, string>().wrap(async (q: { id: number }) => `user-${q.id}`)
+    const byType = createCache<unknown, string>().wrap(async (x: unknown) => typeof x)
+    return (await byObject({ id: 1 })) === 'user-1' && (await byObject({ id: 2 })) === 'user-2'
+      && (await byType(1)) === 'number' && (await byType('1')) === 'string'
+  })
+
+  await test('wrap(): an object is not cached without a keyFn, and is with one', async () => {
+    let calls = 0
+    const cache = createCache<unknown, string>()
+    const f = cache.wrap(async (q: { id: number }) => `${++calls}: user-${q.id}`)
+    const q = { id: 1 }
+    const first = await f(q)
+    q.id = 2 // the same object, now another question
+    const second = await f(q)
+    const g = createCache<unknown, number>().wrap(async (_q: { id: number }) => ++calls, (q) => q.id)
+    return first === '1: user-1' && second === '2: user-2' && cache.size() === 0
+      && (await g({ id: 1 })) === 3 && (await g({ id: 1 })) === 3
+  })
+
+  // Until 25 Dec 2026 this ended the whole program with an unhandled rejection.
+  await test('an async onEvict that rejects is like one that throws', async () => {
+    const lost: unknown[] = []
+    const hear = (e: unknown) => { lost.push(e) }
+    process.on('unhandledRejection', hear)
+    const c = createCache<string, number>({ maxSize: 1, onEvict: async () => { throw new Error('the disk is full') } })
+    c.set('a', 1); c.set('b', 2)
+    await new Promise((r) => setTimeout(r, 5))
+    process.off('unhandledRejection', hear)
+    return c.size() === 1 && lost.length === 0
+  })
+
   // S15: on('hit') fires on cache hit
   await test('S15: on("hit") event fires on cache hit', () => {
     const hits: string[] = []

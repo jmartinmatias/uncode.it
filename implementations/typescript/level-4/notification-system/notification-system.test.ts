@@ -344,7 +344,7 @@ async function run() {
       ...createTestConfig(),
       channels: {
         email: {
-          send: async () => { throw new Error('SMTP error') },
+          retryDelayMs: 1, send: async () => { throw new Error('SMTP error') },
         },
       },
     })
@@ -449,7 +449,7 @@ async function run() {
       ...createTestConfig(),
       channels: {
         email: {
-          send: async () => { throw new Error('fail') },
+          retryDelayMs: 1, send: async () => { throw new Error('fail') },
         },
       },
     })
@@ -617,6 +617,79 @@ async function run() {
     if (r.got.length !== 0) return false
     r.setNow(new Date(2026, 10, 30, 7, 0).getTime()); await r.ns.runDue(); await r.ns.runDue()
     return (r.got.length as number) === 1 && r.got[0]!.to === 'u'
+  })
+
+  // Added 25 Dec 2026, each failing on the code before.
+  await test('two messages whose data is the same as JSON keep their own text', async () => {
+    const bodies: string[] = []
+    const ns = notificationSystem({
+      channels: { mail: { send: async (_to, _subject, body) => { bodies.push(body); return { status: 'sent' as const } } } },
+      templates: { alert: { subject: 'alert', body: 'failed: {{error}}' } },
+      defaults: { channel: 'mail', priority: 'normal' },
+    })
+    for (const error of [new Error('disk full'), new Error('login refused'), NaN, null, 10n]) {
+      await ns.send({ to: 'ann', template: 'alert', data: { error } })
+    }
+    return bodies.join(' | ') === 'failed: Error: disk full | failed: Error: login refused | failed: NaN | failed: null | failed: 10'
+  })
+
+  await test('a failed delivery is tried again, as often as maxRetries says, with a growing wait', async () => {
+    const seen: string[] = []
+    const failing: [string, () => Promise<{ status: 'sent' | 'failed' | 'bounced'; error?: string }>][] = [
+      ['throws', async () => { throw new Error('busy') }],
+      ['failed', async () => ({ status: 'failed', error: 'busy' })],
+      ['bounced', async () => ({ status: 'bounced', error: 'no such address' })],
+    ]
+    for (const [name, send] of failing) {
+      for (const maxRetries of [undefined, 2, 0, -1, NaN]) {
+        let tries = 0
+        const at: number[] = []
+        const ns = notificationSystem({
+          channels: { mail: { maxRetries, retryDelayMs: 4, send: async () => { tries++; at.push(performance.now()); return send() } } },
+          templates: {}, defaults: { channel: 'mail', priority: 'normal' },
+        })
+        const r = await ns.send({ to: 'ann', template: 't', data: {} })
+        const waited = at.length < 3 || at[2] - at[1] >= 7
+        seen.push(`${name} ${tries} ${r.kind}${waited ? '' : ' too soon'}`)
+      }
+    }
+    let tries = 0
+    const events: string[] = []
+    const ns = notificationSystem({
+      channels: { mail: { retryDelayMs: 1, send: async () => { if (++tries < 3) throw new Error('busy'); return { status: 'sent' as const } } } },
+      templates: {}, defaults: { channel: 'mail', priority: 'normal' },
+    })
+    ns.on('sent', () => { events.push('sent') })
+    ns.on('failed', () => { events.push('failed') })
+    const r = await ns.send({ to: 'ann', template: 't', data: {} })
+    return seen.join() === ['throws 4 err', 'throws 3 err', 'throws 1 err', 'throws 1 err', 'throws 1 err',
+      'failed 4 err', 'failed 3 err', 'failed 1 err', 'failed 1 err', 'failed 1 err',
+      'bounced 1 err', 'bounced 1 err', 'bounced 1 err', 'bounced 1 err', 'bounced 1 err'].join()
+      && r.kind === 'ok' && tries === 3 && events.join() === 'sent' && ns.history('ann').length === 1
+  })
+
+  await test('the tries for one recipient do not hold back the others', async () => {
+    const calls: string[] = []
+    const ns = notificationSystem({
+      channels: { mail: { maxRetries: 1, retryDelayMs: 1, send: async (to) => { calls.push(to); if (to === 'gone') throw new Error('no'); return { status: 'sent' as const } } } },
+      templates: {}, defaults: { channel: 'mail', priority: 'normal' },
+    })
+    const r = await ns.send({ to: ['gone', 'ann', 'bob'], template: 't', data: {} })
+    return r.kind === 'ok' && calls.join() === 'gone,ann,bob,gone'
+  })
+
+  await test('schedule refuses what is not a time', async () => {
+    let sent = 0
+    const ns = notificationSystem({
+      channels: { mail: { send: async () => { sent++; return { status: 'sent' as const } } } },
+      templates: {}, defaults: { channel: 'mail', priority: 'normal' },
+    })
+    let refused = 0
+    for (const at of [new Date('no date'), NaN]) {
+      try { ns.schedule({ to: 'ann', template: 't', data: {} }, at) } catch { refused++ }
+    }
+    await new Promise((r) => setTimeout(r, 10))
+    return refused === 2 && sent === 0
   })
 
   await test('a schedule a month ahead does not fire at once', async () => {

@@ -2,6 +2,7 @@ package clitool
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -662,5 +663,90 @@ func TestRunOSRunsTheProcessLine(t *testing.T) {
 	defer func() { os.Args = saved }()
 	if code, err := treeCLI(&seen).RunOS(); code != ExitSuccess || err != nil || len(seen) != 1 {
 		t.Fatalf("code %d, err %v, %d commands ran", code, err, len(seen))
+	}
+}
+
+// 25 Dec 2026: a name was that of the first command to have it, and every other command's was refused;
+// a command's own -f was read as the format.
+func TestSeveralCommandsMayHaveAnOptionOfTheSameName(t *testing.T) {
+	var got string
+	show := func(ctx *Context) error {
+		got = strings.TrimSpace(fmt.Sprintf("%s user=%s file=%s level=%s force=%v %v", ctx.Command.Name,
+			ctx.String("user"), ctx.String("file"), ctx.String("level"), ctx.Flag("force"), ctx.Args))
+		return nil
+	}
+	user := Option{Name: "user", Short: "u", Required: true}
+	cli := newTestCLI()
+	cli.AddGlobalOption(Option{Name: "level", Short: "l", Default: "low"})
+	cli.AddCommand(&Command{Name: "add", Options: []Option{user, {Name: "force", Short: "f", IsFlag: true}}, Run: show})
+	cli.AddCommand(&Command{Name: "remove", Options: []Option{user, {Name: "file", Short: "f"}}, Run: show,
+		Subcommands: []*Command{{Name: "all", Options: []Option{{Name: "user", Short: "u", Default: "everyone"}, {Name: "level", Short: "l"}}, Run: show}}})
+	for _, c := range [][2]string{
+		{"add --user ann", "add user=ann file= level=low force=false []"},
+		{"remove --user ann", "remove user=ann file= level=low force=false []"},
+		{"--user ann remove", "remove user=ann file= level=low force=false []"},
+		{"remove -u ann -f x", "remove user=ann file=x level=low force=false []"},
+		{"add -u ann -f x", "add user=ann file= level=low force=true [x]"},
+		{"remove all -l high", "all user=everyone file= level=high force=false []"},
+		{"remove", "required option --user is missing"},
+		{"remove -u ann --force", "option --force is not for remove"},
+	} {
+		got = ""
+		if _, err := cli.Run(strings.Fields(c[0])); err != nil {
+			got = err.Error()
+		}
+		if got != c[1] {
+			t.Errorf("%s: %s, not %s", c[0], got, c[1])
+		}
+	}
+}
+
+// A command that lists --format among its own options, for its help, still sets the output format, as in
+// TypeScript and Python.
+func TestACommandsOwnFormatOptionSetsTheFormat(t *testing.T) {
+	var got OutputFormat
+	cli := newTestCLI()
+	cli.AddCommand(&Command{Name: "export", Options: []Option{{Name: "format", Short: "f"}},
+		Run: func(ctx *Context) error { got = ctx.Format; return nil }})
+	for line, want := range map[string]OutputFormat{"export": FormatPlain, "export --format json": FormatJSON, "-f table export": FormatTable} {
+		if _, err := cli.Run(strings.Fields(line)); err != nil || got != want {
+			t.Errorf("%s: %s, not %s (%v)", line, got, want, err)
+		}
+	}
+}
+
+// Until 25 Dec 2026 a panic ended the program with exit 2, which stands for a usage error.
+func TestAHandlerOrMiddlewareThatPanicsHasFailed(t *testing.T) {
+	cli := newTestCLI()
+	var after []string
+	cli.AfterAll(func(ctx *Context, err error) { after = append(after, err.Error()) })
+	cli.AddCommand(&Command{Name: "pay", Run: func(ctx *Context) error { panic("no db") }})
+	cli.AddCommand(&Command{Name: "list", Run: func(ctx *Context) error { return nil },
+		Middleware: []MiddlewareFunc{func(ctx *Context, next func() error) error { panic("no log") }}})
+	for name, want := range map[string]string{"pay": "panic: no db", "list": "panic: no log"} {
+		after = nil
+		code, err := cli.Run([]string{name})
+		if code != ExitError || err == nil || err.Error() != want || len(after) != 1 || after[0] != want {
+			t.Errorf("%s: exit %d, %v, AfterAll heard %q", name, code, err, after)
+		}
+	}
+	if told := cli.Stderr.(*bytes.Buffer).String(); !strings.Contains(told, "cli_test.go") {
+		t.Errorf("where it panicked is not told: %s", told)
+	}
+}
+
+func TestAHookThatPanicsHasFailed(t *testing.T) {
+	ran, heard := 0, error(nil)
+	cli := newTestCLI()
+	cli.AddCommand(&Command{Name: "pay", Run: func(ctx *Context) error { ran++; return nil }})
+	cli.BeforeAll(func(ctx *Context) { panic("no config") })
+	cli.AfterAll(func(ctx *Context, err error) { heard = err })
+	if code, err := cli.Run([]string{"pay"}); code != ExitError || err == nil || ran != 0 || heard != err {
+		t.Errorf("before: exit %d, %v, the handler ran %d times, AfterAll heard %v", code, err, ran, heard)
+	}
+	cli.BeforeAll(nil)
+	cli.AfterAll(func(ctx *Context, err error) { panic("no log") })
+	if code, err := cli.Run([]string{"pay"}); code != ExitError || err == nil || err.Error() != "panic: no log" || ran != 1 {
+		t.Errorf("after: exit %d, %v, the handler ran %d times", code, err, ran)
 	}
 }

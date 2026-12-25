@@ -208,6 +208,24 @@ async function run() {
     e.off('x', h); e.emit('x', 1)
     return afterOne === 3 && n === 3 && e.listenerCount('x') === 0
   })
+  // Until 25 Dec 2026 this ended the whole program with an unhandled rejection.
+  await test('R8: an async listener that rejects is like one that throws', async () => {
+    const lost: unknown[] = []
+    const hear = (e: unknown) => { lost.push(e) }
+    process.on('unhandledRejection', hear)
+    const told: string[] = []
+    const e = emitter<Any>({ onError: (error, event) => { told.push(`${event}: ${(error as Error).message}`) } })
+    const silent = emitter<Any>()
+    const reporter = emitter<Any>({ onError: async () => { throw new Error('the reporter fails too') } })
+    for (const one of [e, silent, reporter]) {
+      one.on('x', async () => { throw new Error('async') })
+      one.on('x', () => { told.push('next') })
+      one.emit('x', 1)
+    }
+    await new Promise((r) => setTimeout(r, 5))
+    process.off('unhandledRejection', hear)
+    return told.join() === 'next,next,next,x: async' && lost.length === 0
+  })
   await test('R6: off finds a listener registered with once', () => {
     const e = emitter<Any>(); let n = 0; const h = () => { n++ }
     e.once('x', h); e.off('x', h); e.emit('x', 1)

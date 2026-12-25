@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-274 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 133 faults fixed, 66 behaviours chosen where the spec was silent,
-41 parts added, 31 spec statements corrected, 3 found and not fixed.
+302 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 155 faults fixed, 71 behaviours chosen where the spec was silent,
+41 parts added, 31 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
 
@@ -145,8 +145,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python): Past the limit a plain function ran on and could not know, where a coroutine was cancelled. [788]
 - found, not fixed (Python): A coroutine that blocks its event loop is not limited: 1.0 s under a limit of 50 ms. [789]
 - fixed (Go): `TimeoutWithContext`: when the machine stalls at the wrong moment, work that watches its context can hand back "context deadline exceeded" in place of TimeoutError. [790]
-- chosen (Python): A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. [805]
-- added (Python, TypeScript, Rust): At the limit nothing told a plain function to stop. [806]
+- chosen (Python): A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. [833]
+- added (Python, TypeScript, Rust): At the limit nothing told a plain function to stop. [834]
 
 ### Level 1 to 8
 
@@ -249,6 +249,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **keeper**
 - fixed (Go): A rules file with `null` for a whole rule, or for its `approval`, was read as a rule that needs no approval, so the action ran with nobody asked; and an `"Approval": false` behind `"approval": true` opened the rule. [703]
+
+### Level 3
+
+**queue**
+- chosen (Python): Reading the queue with `async for` gave a copy and left the message in the line. [831]
+- fixed (Python): A push or a close from another thread did not wake a loop that waited in `async for`: it slept until something else woke the event loop. [832]
 
 ### Level 3, 4, 5
 
@@ -490,6 +496,30 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **README**
 - spec corrected (the program for agents): The program in section 6 named two functions it did not define and opened its log with `keeper.init`, which refuses a log that exists, so it ended in an error at its first restart. [742]
 
+### Tools
+
+**broker**
+- fixed (Python): `check` looked at where the paths of the setup lead and not at the links on the way. [805]
+- fixed (Python): A broker stopped while it wrote to the log left the lock behind, and after the restart every call was refused until the file was deleted by hand. [806]
+- fixed (Python): `check` said ok to `"needs": "2"`, which the gate reads as one yes, to 0 or more yeses than there are approvers, to a key nobody could have made, to a misspelt option of a tool and to a password that cannot be taken out. [807]
+- fixed (Python): A tool that ended the program (`sys.exit`) left its call started and the agent without an answer. [808]
+- fixed (Python): An agent got past its limit of 50 waiting requests by using the start of its own request ids as keys. [809]
+- fixed (Python): On the person's side: a call that was still running could be resolved when only the start of its id was sent, an empty id fitted whichever request was open, a program in the broker's place could write over the screen, and a time in the future was signed. [810]
+- chosen (Python): Every signature in the file of the log was checked again at every step, so after 240 approvals one payment took about 9 seconds and calls at the same moment were refused. [811]
+- chosen (Python): A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. [812]
+- chosen (Python): `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. [813]
+- chosen (Python): When the system was short of files or threads for a moment, the loop that takes callers ended and the broker with it: every later call was turned away, and a call that ran was left started. [814]
+- fixed (Python): The broker refused a rule that names the one log it is for, which the gate had learned the same day in another branch: [829]
+- found, not fixed (Python): When an older copy of the log is put back, such as a backup, a call that ran after that copy was made runs again when it is asked for with the same key. **Not fixed:** the log alone cannot show it; the README now says so, and to compare the head before a ... [830]
+
+### L3
+
+**cache**
+- fixed (Python, TypeScript): `wrap` gave one caller the answer that belongs to another. [815]
+- fixed (Go): A handler for `hit`, `miss`, `set`, `evict` or `expire`, or `OnEvict`, that asked the cache anything waited for itself for ever, and everybody after it; one that panicked left the cache over its size. [816]
+
+### Documents
+
 **catalog**
 - spec corrected (the sheets): Sixteen sheets had no interface, though the README says that each sheet gives it: the builder knew one heading of the four in use. [745]
 
@@ -501,10 +531,23 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **checkers**
 - chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
 
+### L5
+
+**cli-tool**
+- fixed (Python, TypeScript, Go): Two commands with an option of the same name: only one of them could use it. [817]
+- fixed (Go): A handler, a middleware or a hook that panicked ended the program with exit 2, which stands for a usage error, and `AfterAll` was not called. [827]
+- fixed (Python, TypeScript): `run` itself failed where it should answer. [828]
+
 ### Tools
 
 **council.yml**
 - added (the workflow): The Council Evaluation workflow let a model rewrite bricks and pushed the result to the branch without running a test. [756]
+
+### L4
+
+**data-pipeline**
+- fixed (Python, TypeScript, Go): The memory for records already loaded held 10,000 (Go 100,000): 100,001 records sent twice were loaded twice, and in TypeScript a source of 10,001 that gives its whole batch on every call never ended. [818]
+- fixed (Python, TypeScript, Go): What the caller's own functions do ended the program or the pipeline. [819]
 
 ### Documents
 
@@ -516,6 +559,17 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **docs/taxonomy.html**
 - fixed (the map): The map told the owner to decide four faults that were decided on 30 Nov 2026, and left out 35 of the faults without a word. [748]
+
+### L2
+
+**emitter**
+- fixed (Python, TypeScript): An async listener that failed ended the whole Node program, since nobody held its promise. [822]
+
+### L4
+
+**event-bus**
+- fixed (Python): One handler that was cancelled inside stopped its subscription for good: of six events the first arrived and no later one. [820]
+- fixed (Go, TypeScript): Go: `Flush` while others publish ended the program (WaitGroup reused) in 20 of 20 runs; every request left its reply topic behind, so 5,000 requests made `Publish` 1,700 times slower; `Replay` to a one-event subscription gave more than one. [821]
 
 ### Examples
 
@@ -543,6 +597,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (two intents): A file with two intents could not be built when an example or a law named the second one. [761]
 - fixed (format, edit): `nolo format` could break a working program (a control character, a small decimal), and `nolo edit rename` changed words in an agent's goal. [762]
 
+### L4
+
+**notification-system**
+- fixed (Python, TypeScript, Go): TypeScript kept finished texts by the JSON of their data, and every Error is `{}` in JSON: the second alert went out with the text of the first. [824]
+
 ### N/a
 
 **package**
@@ -566,6 +625,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **storage**
 - spec corrected (spec): STORAGE.md gave as a rule that the next `ingest` "counts it as known and removes the file". [671]
 
+### L4
+
+**task-engine**
+- fixed (Python, TypeScript, Go): Go: `Resume` woke one of the steps that waited, so a paused run with several never ended; reading results during a run could end the program; `Cancel` ended as failed. [823]
+
 ### Tools
 
 **test suite**
@@ -582,6 +646,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **verify.sh**
 - fixed (the command): A stamp given with `--head` that was empty, cut short, misspelled, joined with `=` or put before the files was passed over, and a log with its newest records cut off came out as verified with exit code 0. [735]
 - fixed (agree.py): A checker that was started and died without a word was dropped, and the log was verified by the two that were left. [736]
+
+### L3
+
+**worker, queue**
+- fixed (Python): A task or a message whose inner wait was cancelled was never answered: its place was lost, the ones after it stood still, and `stop` and `drain` never ended. [825]
+- fixed (TypeScript, Go, Python): TypeScript worker: the tries went on after `kill` (6 more), and a task killed by a listener of its own start ran all the same, in Python too. [826]
 
 ## 0.1.1 (2026-12-06)
 
