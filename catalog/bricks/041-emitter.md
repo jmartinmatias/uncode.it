@@ -79,7 +79,7 @@ No comparison with the Lean definitions runs for this brick; it is held by its t
 
 ## Faults found
 
-9 rows in `BUGS.md`: 3 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 120 to 127, 470.
+10 rows in `BUGS.md`: 4 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 120 to 127, 470, 784.
 
 ## Spec
 
