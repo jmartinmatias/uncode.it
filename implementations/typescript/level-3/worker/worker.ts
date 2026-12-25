@@ -131,9 +131,10 @@ export function worker<T, R>(
     item.answered = true
     item.resolve(result)
   }
-  // A listener or progress callback that throws must not lose the task or stop the worker.
-  const safely = (fn: () => void): void => {
-    try { fn() } catch { /* the caller's own code failed; the task goes on */ }
+  // A listener or progress callback that throws must not lose the task or stop the worker. An async
+  // one that rejects neither: until 25 Dec 2026 nobody held its promise, which ends the program.
+  const safely = (fn: () => unknown): void => {
+    try { Promise.resolve(fn()).catch(() => {}) } catch { /* the caller's own code failed; the task goes on */ }
   }
   let stopResolve: (() => void) | null = null
   let stopPromise: Promise<void> | null = null
@@ -163,13 +164,16 @@ export function worker<T, R>(
     const start = Date.now()
     let outcome: Result<R, unknown>
     try {
+      // A killed task is not tried, nor tried again. Until 25 Dec 2026 its tries went on after kill.
+      const alive = () => running.has(item)
+      if (!alive()) return
       const run = () => taskFn(item.task)
       let resultValue: R
 
       if (retries > 0) {
         resultValue = timeoutMs !== undefined
-          ? await retry(() => timeout(run, timeoutMs), { maxAttempts: retries + 1, delayMs: 0 })
-          : await retry(run, { maxAttempts: retries + 1, delayMs: 0 })
+          ? await retry(() => timeout(run, timeoutMs), { maxAttempts: retries + 1, delayMs: 0, shouldRetry: alive })
+          : await retry(run, { maxAttempts: retries + 1, delayMs: 0, shouldRetry: alive })
       } else {
         resultValue = timeoutMs !== undefined
           ? await timeout(run, timeoutMs)

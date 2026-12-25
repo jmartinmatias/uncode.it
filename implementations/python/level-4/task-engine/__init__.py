@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import os
 import sys
 import time
@@ -117,6 +118,12 @@ class TaskEngineConfig:
     persistence: bool = False
 
 
+def _being_cancelled(e: BaseException) -> bool:
+    """True when this step's task itself is being cancelled, not something the step waited for."""
+    cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on; before, no telling
+    return isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0)
+
+
 # ─── Task Engine ──────────────────────────────────────────────────────────────
 
 class TaskEngine:
@@ -194,6 +201,9 @@ class TaskEngine:
                 wf_status.output = result.value
                 wf_status.completed_at = time.time()
                 self._emitter.emit('workflow:complete', {'id': run_id, 'output': result.value})
+            elif wf_status.status == 'cancelled':
+                # Until 25 Dec 2026 a cancelled run ended as failed, with 'workflow:failed'.
+                wf_status.completed_at = time.time()
             else:
                 wf_status.status = 'failed'
                 wf_status.completed_at = time.time()
@@ -364,10 +374,9 @@ class TaskEngine:
             if wf_status.status == 'cancelled':
                 return err(Exception('Workflow cancelled'))
 
-            while wf_status.status == 'paused':
-                await asyncio.sleep(0.05)
-                if wf_status.status == 'cancelled':
-                    return err(Exception('Workflow cancelled'))
+            await self._while_paused(wf_status)
+            if wf_status.status == 'cancelled':
+                return err(Exception('Workflow cancelled'))
 
             ready = self._find_ready_steps(wf_def, wf_status, completed_steps)
 
@@ -409,6 +418,11 @@ class TaskEngine:
             if step.name in step_outputs:
                 last_output = step_outputs[step.name]
         return ok(last_output)
+
+    @staticmethod
+    async def _while_paused(wf_status: WorkflowStatus) -> None:
+        while wf_status.status == 'paused':
+            await asyncio.sleep(0.05)
 
     def _a_step_failed(self, wf_status: WorkflowStatus) -> bool:
         return any(s.status == 'failed' for s in wf_status.steps.values())
@@ -454,20 +468,31 @@ class TaskEngine:
         last_error = None
         # A step holds its place among the `concurrency` running ones for all its tries, and looks
         # for a failure once it has that place.
-        async with self._semaphore:
-            if self._a_step_failed(wf_status):
-                return _NOT_STARTED
-            self._begin(run_id, step)
-            for attempt in range(max_attempts):
-                try:
-                    if asyncio.iscoroutinefunction(step.fn):
-                        result = await step.fn(input_data)
-                    else:
+        # A paused run starts no step, as in TypeScript and Go (until 25 Dec 2026 the rest of a wave
+        # started all the same), and it waits without a place, which another run may need.
+        while True:
+            await self._while_paused(wf_status)
+            async with self._semaphore:
+                if self._a_step_failed(wf_status):
+                    return _NOT_STARTED
+                if wf_status.status == 'paused':
+                    continue
+                self._begin(run_id, step)
+                for attempt in range(max_attempts):
+                    try:
+                        # Waited for when it must be, whatever gave it. Until 25 Dec 2026 only what an
+                        # `async def` gave was: a lambda round one "completed" with a coroutine that had
+                        # never run as its output.
                         result = step.fn(input_data)
-                    self._emitter.emit('step:complete', {'run_id': run_id, 'step': step.name, 'output': result})
-                    return ok(result)
-                except Exception as e:
-                    last_error = e
+                        if inspect.isawaitable(result):
+                            result = await result
+                        self._emitter.emit('step:complete', {'run_id': run_id, 'step': step.name, 'output': result})
+                        return ok(result)
+                    except (Exception, asyncio.CancelledError) as e:
+                        if _being_cancelled(e):
+                            raise
+                        last_error = e
+                break
 
         # Marked failed at once, so the steps after it see the failure before they start.
         wf_status.steps[step.name].status = 'failed'

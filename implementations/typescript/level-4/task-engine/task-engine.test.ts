@@ -218,6 +218,42 @@ async function run() {
     return result.kind === 'ok' && result.value === 'published' && waitingFired
   })
 
+  // ── Added 25 Dec 2026, each failing on the code before ─────────────────────
+
+  await test('cancel: a step that fails is not tried again', async () => {
+    const engine = taskEngine({ retries: 3 })
+    let tries = 0
+    let fail: () => void = () => {}
+    engine.define('w', [{ name: 'a', fn: () => { tries++; return new Promise((_, no) => { fail = () => no(new Error('no')) }) } }])
+    const run = engine.run('w', {})
+    engine.cancel(engine.list()[0].id)
+    fail()
+    await run
+    await new Promise((r) => setTimeout(r, 5))
+    return tries === 1 && engine.list()[0].state === 'cancelled'
+  })
+
+  await test('pause: a run whose last step ends has completed, or failed', async () => {
+    const states: string[] = []
+    for (const good of [true, false]) {
+      const engine = taskEngine()
+      let end: () => void = () => {}
+      engine.define('w', [{ name: 'a', fn: () => new Promise((yes, no) => { end = () => good ? yes(1) : no(new Error('no')) }) }])
+      const run = engine.run('w', {})
+      engine.pause(engine.list()[0].id)
+      end()
+      await run
+      states.push(engine.list()[0].state)
+    }
+    return states.join() === 'completed,failed'
+  })
+
+  await test('a workflow of no steps succeeds', async () => {
+    const engine = taskEngine()
+    engine.define('w', [])
+    return (await engine.run('w', {})).kind === 'ok'
+  })
+
   // ── Cancel ─────────────────────────────────────────────────────────────────
 
   await test('cancel: stops workflow execution', async () => {

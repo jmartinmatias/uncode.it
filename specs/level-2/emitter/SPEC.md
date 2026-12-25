@@ -62,6 +62,7 @@ SCENARIOS.md asks for more than this file: `off`, a wildcard `"*"`, `listeners`,
 
 ### Choices made where this spec was silent
 - **TypeScript drops a listener's error unless `onError` is given.** Python writes it to the log; Go drops it.
+- **A listener may be async (TypeScript, Python); `emit` does not wait for it** (25 Dec 2026). Its error goes where any listener's error goes. Until then, in TypeScript, an async listener that rejected ended the whole program, and in Python it never ran. In Python it needs a running event loop; without one the log says it did not run. `emit_async` waits.
 - **An emit tells those who were subscribed when it started.** A listener removed by an earlier listener during the same emit is still told that once; a listener added during an emit is told from the next one. All three languages already did this.
 
 ### Still different between languages, not changed

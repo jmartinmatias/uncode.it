@@ -38,11 +38,13 @@ Events: 'publish', 'deliver', 'dead-letter', 'error'
   - Python (decided 30 Nov 2026): with an event loop running, a plain handler runs after `publish` has returned, like an async one; with no loop it runs in `publish`, since nothing could run it later. `settle()` waits for the plain handlers, `flush()` for all. The bricks that own a bus (agent, cli-tool, web-service, council, evolver, factory) end each async operation with `settle()`, so whoever awaited the operation finds its plain listeners told.
 - Failed handlers retry up to maxRetries, then event goes to dead-letter
 - Request-reply: publish expects exactly one response within timeout
+  - A request is delivered as `publish` delivers: after the subscription's earlier events, tried again, then the dead letter. The timeout holds whatever the handlers do (25 Dec 2026; until then Python ran them inside `request`, once each, and a slow one held the caller past it)
 - Persistent mode: all events stored chronologically for replay
 - Replay re-emits events to current subscribers (for rebuilding state)
 - Ordering guaranteed within a topic (not across topics)
 - Multiple handlers per topic: all receive the event (fan-out)
 - Events are immutable objects: { topic, payload, timestamp, id }
+  - The event itself is: Python and TypeScript refuse a change, Go hands each handler a copy. What the payload points to is shared by every handler
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`bus_*` in `proofs/lean/Uncode/Level4.lean`) on a model: a topic is the list of its
@@ -77,6 +79,8 @@ few (483), a one-event subscription kept (91), an empty part fitting a star (96)
 - **The wildcard rule above, in all three** (Python had `fnmatch`, Go no `**`).
 - **A one-event subscription takes the first event that matches,** whether its handler then succeeds or not.
 - **Replay delivers as publish does** (tried again, then the dead letter), and `replay` and `history` take a pattern.
+- **A replayed event counts for a one-event subscription** like a published one: it takes the first that matches (25 Dec 2026).
+- **`deadLetters()` (Python `get_dead_letter()`, Go `DeadLetters()`) gives the events that failed every try** (TypeScript's added 25 Dec 2026).
 - **`flush()` (Python, TypeScript) and `Flush()` (Go) wait for the deliveries started so far** (added).
 - TypeScript no longer runs deliveries on the level-3 worker: one queue per subscription keeps the order; the worker had none.
 

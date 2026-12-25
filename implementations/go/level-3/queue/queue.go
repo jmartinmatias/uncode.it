@@ -6,10 +6,14 @@ package queue
 import (
 	"container/list"
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 )
+
+// ErrClosed is Drain's answer when the queue was closed before it was empty.
+var ErrClosed = errors.New("queue: closed")
 
 // HandlerFunc processes a single message. Return an error to trigger retry.
 type HandlerFunc[T any] func(item T) error
@@ -106,6 +110,7 @@ type Queue[T any] struct {
 	drainChs []chan struct{}
 
 	closed bool
+	done   chan struct{} // closed by Close
 	wg     sync.WaitGroup
 }
 
@@ -132,14 +137,15 @@ func New[T any](opts *Options) *Queue[T] {
 		items:  list.New(),
 		notify: make(chan struct{}, 1),
 		wake:   make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 }
 
 // Push adds a message to the queue. Returns false if MaxSize > 0 and the
-// queue is full (backpressure).
+// queue is full (backpressure), or when it was closed: nothing would handle the message.
 func (q *Queue[T]) Push(item T) bool {
 	q.mu.Lock()
-	if q.opts.MaxSize > 0 && q.items.Len() >= q.opts.MaxSize {
+	if q.closed || q.opts.MaxSize > 0 && q.items.Len() >= q.opts.MaxSize {
 		q.mu.Unlock()
 		return false
 	}
@@ -151,10 +157,10 @@ func (q *Queue[T]) Push(item T) bool {
 	return true
 }
 
-// PushBatch adds multiple messages. Returns false if any would exceed MaxSize.
+// PushBatch adds multiple messages. Returns false if any would exceed MaxSize, or when the queue was closed.
 func (q *Queue[T]) PushBatch(items []T) bool {
 	q.mu.Lock()
-	if q.opts.MaxSize > 0 && q.items.Len()+len(items) > q.opts.MaxSize {
+	if q.closed || q.opts.MaxSize > 0 && q.items.Len()+len(items) > q.opts.MaxSize {
 		q.mu.Unlock()
 		return false
 	}
@@ -258,7 +264,7 @@ func (q *Queue[T]) Clear() {
 }
 
 // Drain blocks until the queue is empty and no message is being handled
-// or waiting for a retry, or until the context is cancelled.
+// or waiting for a retry, or until the context is cancelled. A queue closed before that gives ErrClosed.
 func (q *Queue[T]) Drain(ctx context.Context) error {
 	q.mu.Lock()
 	if q.items.Len() == 0 && q.busy == 0 {
@@ -276,6 +282,8 @@ func (q *Queue[T]) Drain(ctx context.Context) error {
 	select {
 	case <-ch:
 		return nil
+	case <-q.done:
+		return ErrClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -316,11 +324,14 @@ func (q *Queue[T]) OnDrain(fn func()) func() {
 	return func() { once.Do(func() { q.onDrain.remove(id) }) }
 }
 
-// Close stops the processing loop and waits for it to exit.
+// Close stops the processing loop and waits for it to exit: a handler that runs is waited for, a wait for
+// a retry is not. What was not handled stays in the line. Not to be called from a handler or a listener:
+// it would wait for itself.
 func (q *Queue[T]) Close() {
 	q.mu.Lock()
 	if !q.closed {
 		q.closed = true
+		close(q.done)
 		close(q.wake)
 		q.wake = make(chan struct{})
 	}
@@ -361,13 +372,15 @@ func (q *Queue[T]) processLoop() {
 			q.nextCon = (q.nextCon + 1) % len(q.consumers)
 			q.busy++
 			taken := q.epoch
+			// Read now, not after the handler: until 25 Dec 2026 a Close that came while it ran was missed,
+			// and waited for the whole retry delay.
+			wake := q.wake
 			q.mu.Unlock()
 
 			err := safeHandle(c.handler, msg.item)
 
 			q.mu.Lock()
 			cleared := q.epoch != taken
-			wake := q.wake
 			q.mu.Unlock()
 
 			if cleared {
@@ -393,7 +406,7 @@ func (q *Queue[T]) processLoop() {
 					}
 					q.mu.Lock()
 					q.busy--
-					if q.epoch == taken && !q.closed {
+					if q.epoch == taken {
 						q.items.PushFront(msg)
 					}
 					idle := q.items.Len() == 0 && q.busy == 0

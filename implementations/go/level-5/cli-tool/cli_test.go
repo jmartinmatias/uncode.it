@@ -2,6 +2,7 @@ package clitool
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -662,5 +663,40 @@ func TestRunOSRunsTheProcessLine(t *testing.T) {
 	defer func() { os.Args = saved }()
 	if code, err := treeCLI(&seen).RunOS(); code != ExitSuccess || err != nil || len(seen) != 1 {
 		t.Fatalf("code %d, err %v, %d commands ran", code, err, len(seen))
+	}
+}
+
+// 25 Dec 2026: a name was that of the first command to have it, and every other command's was refused;
+// a command's own -f was read as the format.
+func TestSeveralCommandsMayHaveAnOptionOfTheSameName(t *testing.T) {
+	var got string
+	show := func(ctx *Context) error {
+		got = strings.TrimSpace(fmt.Sprintf("%s user=%s file=%s level=%s force=%v %v", ctx.Command.Name,
+			ctx.String("user"), ctx.String("file"), ctx.String("level"), ctx.Flag("force"), ctx.Args))
+		return nil
+	}
+	user := Option{Name: "user", Short: "u", Required: true}
+	cli := newTestCLI()
+	cli.AddGlobalOption(Option{Name: "level", Short: "l", Default: "low"})
+	cli.AddCommand(&Command{Name: "add", Options: []Option{user, {Name: "force", Short: "f", IsFlag: true}}, Run: show})
+	cli.AddCommand(&Command{Name: "remove", Options: []Option{user, {Name: "file", Short: "f"}}, Run: show,
+		Subcommands: []*Command{{Name: "all", Options: []Option{{Name: "user", Short: "u", Default: "everyone"}, {Name: "level", Short: "l"}}, Run: show}}})
+	for _, c := range [][2]string{
+		{"add --user ann", "add user=ann file= level=low force=false []"},
+		{"remove --user ann", "remove user=ann file= level=low force=false []"},
+		{"--user ann remove", "remove user=ann file= level=low force=false []"},
+		{"remove -u ann -f x", "remove user=ann file=x level=low force=false []"},
+		{"add -u ann -f x", "add user=ann file= level=low force=true [x]"},
+		{"remove all -l high", "all user=everyone file= level=high force=false []"},
+		{"remove", "required option --user is missing"},
+		{"remove -u ann --force", "option --force is not for remove"},
+	} {
+		got = ""
+		if _, err := cli.Run(strings.Fields(c[0])); err != nil {
+			got = err.Error()
+		}
+		if got != c[1] {
+			t.Errorf("%s: %s, not %s", c[0], got, c[1])
+		}
 	}
 }

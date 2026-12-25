@@ -14,6 +14,7 @@ import asyncio
 import dataclasses
 import datetime
 import importlib.util
+import inspect
 import os
 import re
 import sys
@@ -66,7 +67,7 @@ class ChannelConfig:
     name: str
     send: Callable[[str, str, Dict[str, Any]], Any]  # (to, rendered, data) -> result
     max_retries: int = 3
-    retry_delay_s: float = 1.0
+    retry_delay_s: float = 1.0  # before the first retry; twice as long before each next one
 
 
 @dataclass
@@ -204,6 +205,8 @@ class NotificationSystem:
 
     def schedule(self, notification: Notification, at: float) -> str:
         """Schedule a notification for future delivery. Returns scheduled ID."""
+        if at != at:
+            raise ValueError('schedule: that is not a time')
         sched_id = str(uuid.uuid4())
         self._scheduled[sched_id] = {
             'notification': notification,
@@ -234,23 +237,27 @@ class NotificationSystem:
         if self._scheduler_running:
             return
         self._scheduler_running = True
+        stopped = self._scheduler_stopped = asyncio.Event()
 
         async def _scheduler_loop():
-            while self._scheduler_running:
-                await asyncio.sleep(interval_s)
+            while not stopped.is_set():
                 try:
-                    await self.process_scheduled()
-                except Exception:
-                    pass
+                    await asyncio.wait_for(stopped.wait(), interval_s)
+                except asyncio.TimeoutError:
+                    try:
+                        await self.process_scheduled()
+                    except Exception:
+                        pass
 
         loop = asyncio.get_running_loop()
         self._scheduler_task = loop.create_task(_scheduler_loop())
 
     def stop_scheduler(self) -> None:
-        """Stop background scheduled notification processing."""
+        """Stop background scheduled notification processing. A round of sending that has begun is
+        finished: until 25 Dec 2026 it was cut off, and the message being sent was lost."""
         self._scheduler_running = False
         if self._scheduler_task:
-            self._scheduler_task.cancel()
+            self._scheduler_stopped.set()
             self._scheduler_task = None
 
     def history(self, user_id: Optional[str] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -330,11 +337,14 @@ class NotificationSystem:
             rendered = _render_template(template.body, notification.data)
 
         # Send with retry
-        last_error = None
-        for attempt in range(channel.max_retries + 1):
+        last_error: Optional[BaseException] = None
+        retries = max(0, channel.max_retries)  # below zero counts as none; until 25 Dec 2026 nothing was sent
+        for attempt in range(retries + 1):
             try:
+                # Waited for when it must be, a future too: until 25 Dec 2026 a channel that sent from a
+                # thread (run_in_executor) was reported 'sent' at once, and its failure was never seen.
                 result = channel.send(recipient, rendered, notification.data)
-                if asyncio.iscoroutine(result):
+                if inspect.isawaitable(result):
                     await result
 
                 report = DeliveryReport(
@@ -346,17 +356,22 @@ class NotificationSystem:
                 self._emitter.emit('sent', report)
                 return report
 
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
+                # A channel may raise CancelledError because something it waited for was cancelled; until
+                # 25 Dec 2026 that ended the scheduler without a word.
+                cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on
+                if isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0):
+                    raise
                 last_error = e
-                if attempt < channel.max_retries:
-                    await asyncio.sleep(channel.retry_delay_s)
+                if attempt < retries:
+                    await asyncio.sleep(channel.retry_delay_s * 2 ** attempt)
 
         report = DeliveryReport(
             notification_id=notification.id,
             channel=channel_name,
             status='failed',
             recipient=recipient,
-            error=str(last_error),
+            error=str(last_error) or repr(last_error),
         )
         self._emitter.emit('failed', report)
         return report

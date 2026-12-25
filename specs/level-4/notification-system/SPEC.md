@@ -47,9 +47,10 @@ Events: 'sent', 'failed', 'bounced', 'opened', 'clicked'
 - User preferences: per-user channel preferences and quiet hours
 - Quiet hours: non-urgent notifications delayed until quiet hours end
 - Retry: failed deliveries retry with backoff per channel
+  - Three retries unless the channel (in Go the system) says otherwise; below zero counts as none. The wait before the first is 1 second unless set (`retryDelayMs`, `retry_delay_s`, `WithRetryDelay`), and twice as long before each next one. A bounce is not tried again (25 Dec 2026; until then TypeScript never tried again, Go did so at once, Python with the same wait each time)
 - History: all sent notifications stored for audit and status tracking
 - Delivery report: confirmation per channel (sent, failed, bounced)
-- Schedule: send at a future time, cancellable
+- Schedule: send at a future time, cancellable. What is not a time (NaN, an invalid Date) is refused
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`notify_*` in `proofs/lean/Uncode/Level4.lean`) on a model: time in minutes; a

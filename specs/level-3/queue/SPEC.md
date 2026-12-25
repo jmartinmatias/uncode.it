@@ -38,6 +38,8 @@ Events: 'push', 'consume', 'retry', 'dead-letter', 'drain'
 - FIFO ordering: first pushed, first consumed
 - Consumer handler receives one message at a time
 - If handler throws: message retries after retryDelayMs
+  - In Python a handler that raises `CancelledError` because something it waited for was cancelled has thrown like any other
+- Go's `Close` waits for a handler that runs, not for a retry. The messages not handled stay in the line, `Drain` gives `ErrClosed`, and a push is refused
 - After maxRetries: message moves to dead-letter queue
 - Multiple consumers: round-robin distribution
 - Pause stops consumption: messages accumulate

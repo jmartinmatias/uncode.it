@@ -222,6 +222,61 @@ class TestWrap:
         await wrapped('b')
         assert calls[0] == 2
 
+    # Until 25 Dec 2026 the default key was str(args[0]), and one fixed word when every argument was
+    # given by name: each of these answered the second caller with the first caller's result.
+    def test_wrap_tells_arguments_given_by_name_apart(self):
+        wrapped = create_cache().wrap(lambda user_id, lang='en': f'user-{user_id}')
+        assert wrapped(user_id=1) == 'user-1'
+        assert wrapped(user_id=2) == 'user-2'
+        assert wrapped(lang='es', user_id=3) == 'user-3'
+
+    def test_wrap_takes_the_same_argument_by_place_and_by_name_as_one(self):
+        calls = []
+
+        def fetch(user_id):
+            calls.append(user_id)
+            return user_id
+
+        wrapped = create_cache().wrap(fetch)
+        assert [wrapped(1), wrapped(user_id=1)] == [1, 1]
+        assert calls == [1]
+
+    def test_wrap_tells_values_with_the_same_text_apart(self):
+        class User:
+            def __init__(self, name):
+                self.name = name
+
+            def __str__(self):
+                return 'a user'
+
+        wrapped = create_cache().wrap(lambda x: x.name if isinstance(x, User) else type(x).__name__)
+        assert [wrapped(1), wrapped('1')] == ['int', 'str']
+        assert [wrapped(User('ann')), wrapped(User('bob'))] == ['ann', 'bob']
+
+    def test_wrap_does_not_cache_what_cannot_be_a_key(self):
+        numbers = [1]
+        wrapped = create_cache().wrap(lambda items: sum(items))
+        assert wrapped(numbers) == 1
+        numbers.append(2)
+        assert wrapped(numbers) == 3
+        assert create_cache().wrap(lambda items: sum(items), key_fn=tuple)(numbers) == 3
+
+    def test_wrap_lets_a_wrong_call_fail_as_the_function_does(self):
+        with pytest.raises(TypeError, match="argument 'user'"):
+            create_cache().wrap(lambda user_id: user_id)(user=1)
+
+    @pytest.mark.asyncio
+    async def test_wrap_of_a_plain_function_that_gives_a_coroutine(self):
+        calls = []
+
+        async def fetch(user_id):
+            calls.append(user_id)
+            return f'user-{user_id}'
+
+        wrapped = create_cache().wrap(lambda user_id: fetch(user_id))
+        assert [await wrapped(1), await wrapped(1), await wrapped(2)] == ['user-1', 'user-1', 'user-2']
+        assert calls == [1, 2]
+
 
 # ─── Events ──────────────────────────────────────────────────────────────────
 

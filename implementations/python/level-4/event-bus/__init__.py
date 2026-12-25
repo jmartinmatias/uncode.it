@@ -58,7 +58,7 @@ err = _result_mod.err
 
 # ─── Data types ───────────────────────────────────────────────────────────────
 
-@dataclass
+@dataclass(frozen=True)  # every subscription and the history hold this one object (25 Dec 2026)
 class Event:
     topic: str
     payload: Any
@@ -106,6 +106,13 @@ class _Subscription:
     once: bool = False
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     pending: Optional[Any] = None  # the last async delivery to this subscription
+    running: Optional[Any] = None  # the task its handler runs in now
+
+
+def _being_cancelled(e: BaseException) -> bool:
+    """True when this task itself is being cancelled, not something its handler waited for."""
+    cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on; before, no telling
+    return isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0)
 
 
 # ─── Event Bus ────────────────────────────────────────────────────────────────
@@ -125,7 +132,7 @@ class EventBus:
     def __init__(self, options: Optional[EventBusOptions] = None):
         opts = options or EventBusOptions()
         self._persistent = opts.persistent
-        self._max_retries = opts.max_retries
+        self._max_retries = max(0, opts.max_retries)  # a handler is always tried once
         self._use_dead_letter = opts.dead_letter
         self._max_history = opts.max_history
 
@@ -133,7 +140,6 @@ class EventBus:
         self._event_log: Deque[Event] = deque(maxlen=opts.max_history)
         self._dead_letter: List[Dict[str, Any]] = []
         self._emitter = Emitter()
-        self._reply_handlers: Dict[str, asyncio.Future] = {}
         self._tasks: set = set()
         self._plain_tasks: set = set()
 
@@ -146,32 +152,39 @@ class EventBus:
 
         self._emitter.emit('publish', event)
 
-        # Check for request-reply
-        reply_fut = self._reply_handlers.pop(event.id, None)
-
-        # Find matching subscribers
-        to_remove: List[_Subscription] = []
-        for sub in list(self._subscriptions):
-            if self._matches(sub.topic_pattern, topic):
-                self._deliver(sub, event, reply_fut)
-                if sub.once:
-                    to_remove.append(sub)
-
-        for sub in to_remove:
-            if sub in self._subscriptions:
-                self._subscriptions.remove(sub)
+        for sub in self._takers(topic):
+            self._deliver(sub, event)
 
         return event
 
-    def _deliver(self, sub: _Subscription, event: Event, reply_fut: Optional[asyncio.Future] = None) -> None:
+    def _takers(self, topic: str) -> List[_Subscription]:
+        """The subscriptions that get an event on this topic. A one-event subscription takes it and goes."""
+        takers: List[_Subscription] = []
+        stay: List[_Subscription] = []
+        for sub in self._subscriptions:
+            matches = self._matches(sub.topic_pattern, topic)
+            if matches:
+                takers.append(sub)
+            if not (matches and sub.once):
+                stay.append(sub)
+        if len(stay) < len(self._subscriptions):
+            self._subscriptions = stay
+        return takers
+
+    def _deliver(self, sub: _Subscription, event: Event, returned: Optional[Callable] = None) -> None:
         """Hand one event to one subscription: tried up to max_retries + 1 times, then the dead
         letter. Until 29 Nov 2026 a plain (not async) handler was never tried again: its first
-        failure went to the dead letter."""
+        failure went to the dead letter. `returned` hears what the handler gives back."""
+        if sub.pending is not None and not self._loop_running():
+            if not sub.pending.done():  # published from a thread, while the loop still has earlier events
+                sub.pending.get_loop().call_soon_threadsafe(self._deliver, sub, event, returned)
+                return
+            sub.pending = None  # the loop it ran in is over: until 25 Dec 2026 every later publish raised
         if inspect.iscoroutinefunction(sub.handler) or sub.pending is not None or self._loop_running():
             # Decision 6, 30 Nov 2026 (BUGS row 264): with an event loop running, a plain handler too
             # runs after publish has returned, as the spec says ("publish doesn't wait for
             # handlers"). With no loop there is nothing to run it later, so it runs here, below.
-            self._schedule(sub, event, reply_fut, None, plain=not inspect.iscoroutinefunction(sub.handler))
+            self._schedule(sub, event, returned, None, plain=not inspect.iscoroutinefunction(sub.handler))
             return
         last: Optional[Exception] = None
         for _ in range(self._max_retries + 1):
@@ -182,9 +195,9 @@ class EventBus:
                 continue
             if inspect.isawaitable(result):
                 # A plain function that gave back an awaitable: that try goes on as async.
-                self._schedule(sub, event, reply_fut, result)
+                self._schedule(sub, event, returned, result)
                 return
-            self._delivered(sub, event, result, reply_fut)
+            self._delivered(sub, event, result, returned)
             return
         self._handle_delivery_failure(sub, event, last)
 
@@ -196,11 +209,11 @@ class EventBus:
         except RuntimeError:
             return False
 
-    def _schedule(self, sub: _Subscription, event: Event, reply_fut: Optional[asyncio.Future], first: Any,
+    def _schedule(self, sub: _Subscription, event: Event, returned: Optional[Callable], first: Any,
                   plain: bool = False) -> None:
         # After this subscription's earlier events, so it gets them in the order published (until
         # 29 Nov 2026 each async delivery ran on its own, and a retry could pass a later event).
-        task = asyncio.ensure_future(self._deliver_async(sub, event, sub.pending, reply_fut, first))
+        task = asyncio.ensure_future(self._deliver_async(sub, event, sub.pending, returned, first))
         sub.pending = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -208,28 +221,31 @@ class EventBus:
             self._plain_tasks.add(task)
             task.add_done_callback(self._plain_tasks.discard)
 
-    def _delivered(self, sub: _Subscription, event: Event, result: Any, reply_fut: Optional[asyncio.Future]) -> None:
+    def _delivered(self, sub: _Subscription, event: Event, result: Any, returned: Optional[Callable]) -> None:
+        if returned is not None:
+            returned(sub, result)
         self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
-        if reply_fut and not reply_fut.done():
-            reply_fut.set_result(result)
 
     async def _deliver_async(self, sub: _Subscription, event: Event, before: Optional[asyncio.Future],
-                             reply_fut: Optional[asyncio.Future], first: Any) -> None:
-        if before is not None:
-            try:
-                await before
-            except Exception:
-                pass
-        last: Optional[Exception] = None
+                             returned: Optional[Callable], first: Any) -> None:
+        if before is not None and not before.done():
+            await asyncio.wait([before])
+        sub.running = asyncio.current_task()
+        last: Optional[BaseException] = None
         for attempt in range(self._max_retries + 1):
             try:
                 result = first if attempt == 0 and first is not None else sub.handler(event)
                 if inspect.isawaitable(result):
                     result = await result
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
+                # A handler may also raise CancelledError because something it waited for was cancelled.
+                # Until 25 Dec 2026 that event was lost without a word, and so was every later event of
+                # this subscription.
+                if _being_cancelled(e):
+                    raise
                 last = e
                 continue
-            self._delivered(sub, event, result, reply_fut)
+            self._delivered(sub, event, result, returned)
             return
         self._handle_delivery_failure(sub, event, last)
 
@@ -246,7 +262,7 @@ class EventBus:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
-    def _handle_delivery_failure(self, sub: _Subscription, event: Event, error: Exception) -> None:
+    def _handle_delivery_failure(self, sub: _Subscription, event: Event, error: Optional[BaseException]) -> None:
         if self._use_dead_letter:
             entry = {
                 'event': event,
@@ -295,6 +311,9 @@ class EventBus:
         # request. A return value is now kept aside until every matching handler has run and the
         # plain deliveries, the reply among them, have settled; it is used only if no reply came.
         # Among return values, that of a handler subscribed to exactly this topic comes first.)
+        # The request is delivered as publish delivers: tried again, after the subscription's earlier
+        # events. Until 25 Dec 2026 its handlers ran inside this call, one after another and once each: a
+        # slow one held the caller past the timeout, one that never ended held it for ever.
         deadline = loop.time() + timeout
         reply_topic = f'__reply__.{uuid.uuid4()}'
         event = Event(topic=topic, payload=payload, reply_topic=reply_topic)
@@ -307,44 +326,36 @@ class EventBus:
         if self._persistent:
             self._event_log.append(event)
 
-        self._reply_handlers[event.id] = fut
         self._emitter.emit('publish', event)
 
         returned: List[Any] = []        # return values of handlers subscribed to exactly this topic
         returned_wild: List[Any] = []   # and of handlers subscribed to a pattern that matches it
+
+        def gave_back(sub: _Subscription, result: Any) -> None:
+            if result is not None:
+                (returned if sub.topic_pattern == topic else returned_wild).append(result)
+
         try:
-            # Deliver to subscribers
-            for sub in list(self._subscriptions):
-                if self._matches(sub.topic_pattern, topic):
-                    try:
-                        result = sub.handler(event)
-                        if asyncio.iscoroutine(result):
-                            result = await result
-                        if result is not None:
-                            (returned if sub.topic_pattern == topic else returned_wild).append(result)
-                        self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
-                    except Exception as e:
-                        self._handle_delivery_failure(sub, event, e)
-
-                    if sub.once and sub in self._subscriptions:
-                        self._subscriptions.remove(sub)
-
-            # Let the plain deliveries published so far reach their handlers: a reply is one of them.
             me = asyncio.current_task()
+            deliveries = []
+            for sub in self._takers(topic):
+                self._deliver(sub, event, gave_back)
+                if sub.running is not me:  # else it is this caller's own, and comes after it
+                    deliveries.append(sub.pending)
+
+            # Until they have ended, and the plain deliveries too: a reply is one of those.
             while not fut.done():
-                waiting = [t for t in self._plain_tasks if t is not me]
+                waiting = [t for t in [*deliveries, *self._plain_tasks] if t is not me and not t.done()]
                 left = deadline - loop.time()
                 if not waiting or left <= 0:
                     break
-                await asyncio.wait(waiting, timeout=left)
+                await asyncio.wait([fut, *waiting], timeout=left, return_when=asyncio.FIRST_COMPLETED)
             if not fut.done() and (returned or returned_wild):
                 fut.set_result((returned or returned_wild)[0])
             return await asyncio.wait_for(fut, timeout=max(0.0, deadline - loop.time()))
         except asyncio.TimeoutError:
-            self._reply_handlers.pop(event.id, None)
             raise TimeoutError(f'Request to {topic} timed out after {timeout}s')
         finally:
-            self._reply_handlers.pop(event.id, None)
             stop_listening()
 
     def reply(self, request: Any, payload: Any = None) -> None:
@@ -358,7 +369,7 @@ class EventBus:
     def replay(self, topic: str, from_ts: Optional[float] = None, to_ts: Optional[float] = None) -> List[Event]:
         """Re-emit historical events to current subscribers."""
         replayed = []
-        for event in self._event_log:
+        for event in list(self._event_log):  # a handler may publish
             if not self._matches(topic, event.topic):
                 continue
             if from_ts is not None and event.timestamp < from_ts:
@@ -368,9 +379,9 @@ class EventBus:
 
             # Delivered as when published: tried again, then the dead letter (until 29 Nov 2026 a
             # failure was dropped without a word).
-            for sub in list(self._subscriptions):
-                if self._matches(sub.topic_pattern, event.topic):
-                    self._deliver(sub, event)
+            # A one-event subscription takes one (until 25 Dec 2026 it got every replayed event).
+            for sub in self._takers(event.topic):
+                self._deliver(sub, event)
             replayed.append(event)
 
         return replayed

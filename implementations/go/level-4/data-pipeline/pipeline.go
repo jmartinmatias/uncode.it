@@ -40,8 +40,9 @@ type Record struct {
 // StageFunc processes a record and returns the transformed record or error.
 type StageFunc func(ctx context.Context, record Record) (Record, error)
 
-// SourceFunc produces records. It should send records to the output channel
-// and close it when done. The context signals cancellation.
+// SourceFunc produces records. It sends them to the output channel and returns when done. It may
+// close the channel itself, and need not. The context signals cancellation. A source that panics is
+// reported as "stage:error" of the stage "source", like one that returns an error.
 type SourceFunc func(ctx context.Context, out chan<- Record) error
 
 // DestinationFunc consumes processed records.
@@ -66,14 +67,21 @@ func WithErrorPolicy(p ErrorPolicy) Option {
 	return func(dp *DataPipeline) { dp.errorPolicy = p }
 }
 
-// WithBufferSize sets the channel buffer size between stages.
+// WithBufferSize sets the channel buffer size between stages. Less than 0 is 0: no buffer.
 func WithBufferSize(n int) Option {
-	return func(dp *DataPipeline) { dp.bufferSize = n }
+	return func(dp *DataPipeline) { dp.bufferSize = max(n, 0) }
 }
 
 // WithDeduplication enables deduplication by record ID using L3 cache.
 func WithDeduplication(enabled bool) Option {
 	return func(dp *DataPipeline) { dp.dedup = enabled }
+}
+
+// WithDedupSize makes deduplication remember only the last n record IDs, for a pipeline that lives
+// long and must not grow. A record seen longer ago is then processed again. 0 or less, the default,
+// remembers all of them.
+func WithDedupSize(n int) Option {
+	return func(dp *DataPipeline) { dp.dedupSize = n }
 }
 
 // PipelineStatus holds runtime statistics.
@@ -94,6 +102,7 @@ type DataPipeline struct {
 	errorPolicy ErrorPolicy
 	bufferSize  int
 	dedup       bool
+	dedupSize   int
 
 	// L3 cache for deduplication
 	dedupCache *cache.Cache[string, struct{}]
@@ -145,11 +154,10 @@ func New(source SourceFunc, stages []StageConfig, dest DestinationFunc, opts ...
 		o(dp)
 	}
 
+	// Until 25 Dec 2026 it remembered the last 100,000 records, each for an hour, and said so nowhere.
+	// Beyond that a record went in twice.
 	if dp.dedup {
-		dp.dedupCache = cache.New(cache.Options[string, struct{}]{
-			MaxSize:      100000,
-			DefaultTTLMs: 3600000, // 1 hour
-		})
+		dp.dedupCache = cache.New(cache.Options[string, struct{}]{MaxSize: max(dp.dedupSize, 0)})
 	}
 
 	return dp
@@ -316,8 +324,8 @@ func (dp *DataPipeline) run() {
 	dp.wg.Add(1)
 	go func() {
 		defer dp.wg.Done()
-		defer close(sourceCh)
-		if err := dp.source(srcCtx, sourceCh); err != nil {
+		defer closeOnce(sourceCh)
+		if err := dp.extract(srcCtx, sourceCh); err != nil {
 			if srcCtx.Err() == nil {
 				dp.emit("stage:error", map[string]any{"stage": "source", "error": err})
 			}
@@ -408,12 +416,39 @@ func (dp *DataPipeline) load(record Record) {
 	if dp.stopped.Load() {
 		return
 	}
-	if err := dp.destination(dp.ctx, record); err != nil {
+	if err := dp.deliver(record); err != nil {
 		dp.handleError("destination", record, err)
 		return
 	}
 	atomic.AddInt64(&dp.processed, 1)
 	dp.emit("record:processed", record)
+}
+
+// Until 25 Dec 2026 a panic in the source or in the destination ended the whole program; only a
+// stage's was caught. Now it is the source's or the destination's error.
+func (dp *DataPipeline) extract(ctx context.Context, out chan<- Record) (e error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e = fmt.Errorf("source panic: %v", rec)
+		}
+	}()
+	return dp.source(ctx, out)
+}
+
+func (dp *DataPipeline) deliver(record Record) (e error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e = fmt.Errorf("destination panic: %v", rec)
+		}
+	}()
+	return dp.destination(dp.ctx, record)
+}
+
+// closeOnce closes the source's channel, unless the source did. Until 25 Dec 2026 SourceFunc told the
+// source to close it, and a source that did so ended the whole program.
+func closeOnce(ch chan Record) {
+	defer func() { _ = recover() }()
+	close(ch)
 }
 
 func (dp *DataPipeline) runStage(s StageConfig, record Record) (r Record, e error) {

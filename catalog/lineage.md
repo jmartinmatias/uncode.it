@@ -9,13 +9,13 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [hash](bricks/090-hash.md) | 0 | none | chain, signature, record, gate, keeper, kept-machine, toolbox |
 | [store](bricks/062-store.md) | 3 | lens | auth-system, event-bus, notification-system, task-engine, agent, cli-tool |
 | [chain](bricks/091-chain.md) | 1 | hash | record, gate, keeper, kept-machine, toolbox |
-| [cache](bricks/055-cache.md) | 3 | emitter, option | api-gateway, auth-system, data-pipeline, notification-system, agent |
 | [state-machine](bricks/061-state-machine.md) | 3 | emitter, result | api-gateway, bug-detector, task-engine, agent, kept-machine |
 | [event-bus](bricks/068-event-bus.md) | 4 | emitter, queue, store | agent, cli-tool, web-service, council, factory |
 | [task-engine](bricks/070-task-engine.md) | 4 | emitter, result, state-machine, store | agent, web-service, council, evolver, factory |
 | [retry](bricks/032-retry.md) | 1 | none | fetcher, api-client, pipeline, worker |
 | [signature](bricks/092-signature.md) | 1 | hash | gate, keeper, kept-machine, toolbox |
 | [timeout](bricks/037-timeout.md) | 1 | none | fetcher, api-client, pipeline, worker |
+| [cache](bricks/055-cache.md) | 3 | emitter, option | api-gateway, auth-system, data-pipeline, agent |
 | [middleware](bricks/056-middleware.md) | 3 | result | api-gateway, auth-system, agent, cli-tool |
 | [gate](bricks/094-gate.md) | 3 | hash, chain, signature, record | keeper, kept-machine, toolbox |
 | [agent](bricks/071-agent.md) | 5 | cache, middleware, state-machine, store, event-bus, notification-system, task-engine | council, evolver, factory |
@@ -23,7 +23,7 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [record](bricks/093-record.md) | 2 | hash, valid-text, chain | gate, keeper |
 | [monitor](bricks/057-monitor.md) | 3 | emitter, result | api-gateway, bug-detector |
 | [keeper](bricks/095-keeper.md) | 4 | hash, valid-text, chain, signature, record, gate | kept-machine, toolbox |
-| [notification-system](bricks/069-notification-system.md) | 4 | emitter, result, cache, store | agent, web-service |
+| [notification-system](bricks/069-notification-system.md) | 4 | emitter, result, store | agent, web-service |
 | [factory](bricks/076-factory.md) | 6 | event-bus, task-engine, agent | federation, genesis |
 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | none | api-client |
 | [fetcher](bricks/042-fetcher.md) | 2 | retry, timeout | api-client |

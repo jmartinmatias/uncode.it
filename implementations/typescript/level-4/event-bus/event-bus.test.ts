@@ -177,6 +177,38 @@ async function run() {
     return replayed.length === 2 && replayed[0] === 'old1' && replayed[1] === 'old2'
   })
 
+  // ── Added 25 Dec 2026, each failing on the code before ─────────────────────
+
+  await test('one handler cannot change what the others and the history see', async () => {
+    const bus = eventBus({ persistent: true })
+    const got: unknown[] = []
+    bus.subscribe('t', (_p: unknown, e: BusEvent) => { try { (e as { payload: unknown }).payload = 'changed' } catch { /* frozen */ } })
+    bus.subscribe('t', (_p: unknown, e: BusEvent) => { got.push(e.payload) })
+    bus.publish('t', 'sent')
+    await bus.flush()
+    return got.join() === 'sent' && bus.history('t')[0].payload === 'sent'
+  })
+
+  await test('the dead letter can be read, and a handler is always tried once', async () => {
+    const got: string[] = []
+    for (const maxRetries of [NaN, -1, 1]) {
+      const bus = eventBus({ maxRetries, deadLetter: true })
+      let tries = 0
+      bus.subscribe('t', () => { tries++; throw new Error('no') })
+      bus.publish('t', 1); bus.publish('t', 2)
+      await bus.flush()
+      got.push(tries + ':' + bus.deadLetters().map((d) => `${d.event.payload} ${(d.error as Error).message}`).join())
+    }
+    return got.join(' | ') === '2:1 no,2 no | 2:1 no,2 no | 4:1 no,2 no'
+  })
+
+  await test('a request leaves no topic behind', async () => {
+    const bus = eventBus()
+    bus.subscribe('q', (r: unknown) => { bus.publish((r as { replyTopic: string }).replyTopic, 'a') })
+    for (let i = 0; i < 20; i++) await bus.request('q', i)
+    return bus.topics().join() === 'q'
+  })
+
   // ── topics() ───────────────────────────────────────────────────────────────
 
   await test('topics() returns all topics that have been published', async () => {

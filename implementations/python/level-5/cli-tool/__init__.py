@@ -232,10 +232,14 @@ class CLI:
         return o.action in ('store_true', 'store_false')
 
     def _parse(self, argv: List[str]) -> Any:
-        """('help',) or ('usage', message) or ('ok', words, given)."""
-        specs = self._options()
-        long = {o.name: (o, s) for o, s in specs}
-        short = {o.short: (o, s) for o, s in specs if o.short}
+        """('help',) or ('usage', message) or ('ok', words, given). What is given has all the options
+        of that name, for several commands may have one, whether it is a flag, and the value."""
+        long: Dict[str, List[Any]] = {}
+        short: Dict[str, List[Any]] = {}
+        for o, s in self._options():
+            long.setdefault(o.name, []).append((o, s))
+            if o.short:
+                short.setdefault(o.short, []).append((o, s))
         words: List[str] = []
         given: List[Any] = []
         i, after = 0, False
@@ -252,17 +256,20 @@ class CLI:
                 return ('version',)
             elif tok.startswith('-') and tok != '-':
                 name, eq, val = tok.partition('=') if tok.startswith('--') else (tok, '', '')
-                ent = (long if tok.startswith('--') else short).get(name)
-                if ent is None:
+                named = (long if tok.startswith('--') else short).get(name)
+                if named is None:
                     return ('usage', f'unknown option: {name}')
+                # The one of the command the words name so far says whether a value follows.
+                path = (self._resolve(words) or ([],))[0]
+                flag = self._flag(([o for o, s in named if s is None or s in path] or [named[0][0]])[-1])
                 if eq:
-                    if self._flag(ent[0]):
+                    if flag:
                         return ('usage', f'option {name} takes no value')
-                    given.append((ent, val))
-                elif self._flag(ent[0]):
-                    given.append((ent, ent[0].action == 'store_true'))
+                    given.append((named, flag, val))
+                elif flag:
+                    given.append((named, flag, None))
                 elif i < len(argv):
-                    given.append((ent, argv[i]))
+                    given.append((named, flag, argv[i]))
                     i += 1
                 else:
                     return ('usage', f'option {name} needs a value')
@@ -310,17 +317,23 @@ class CLI:
         path, cmd_config, arguments = resolved
         command_name = path[-1]
 
-        on_path = [(o, s) for o, s in self._options() if s is None or s in path]
-        for (o, s), _ in given:
-            if s is not None and s not in path:
-                return {'exit_code': EXIT_USAGE, 'output': f'Error: option {o.name} is not for {command_name}', 'data': None}
-        names = {id(o) for (o, _), _ in given}
-        for o, _ in on_path:
-            if o.required and id(o) not in names:
+        # Of two on the path with one name, the innermost command's is meant. Until 25 Dec 2026 a name was
+        # that of the last command to have it, and every other command's was refused.
+        own = {o.name: (o, s) for o, s in self._options() if s is None or s in path}
+        values = []
+        for named, flag, value in given:
+            mine = [(o, s) for o, s in named if own.get(o.name) == (o, s) and self._flag(o) == flag]
+            if not mine:
+                return {'exit_code': EXIT_USAGE, 'output': f'Error: option {named[0][0].name} is not for {command_name}', 'data': None}
+            o = mine[-1][0]
+            values.append((o, o.action == 'store_true' if flag else value))
+        names = {o.name for o, _ in values}
+        for o, _ in own.values():
+            if o.required and o.name not in names:
                 return {'exit_code': EXIT_USAGE, 'output': f'Error: missing required option {o.name}', 'data': None}
 
         ns = argparse.Namespace(command=path[0])
-        for o, _ in on_path:
+        for o, _ in own.values():
             dest = o.name.lstrip('-').replace('-', '_')
             default = o.default
             if default is None and o.action == 'store_true':
@@ -328,7 +341,7 @@ class CLI:
             if default is None and o.name == '--format':
                 default = self._output_format
             setattr(ns, dest, default)
-        for (o, _), value in given:
+        for o, value in values:
             if not self._flag(o) and o.type is not str:
                 try:
                     value = o.type(value)

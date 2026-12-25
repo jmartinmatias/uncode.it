@@ -39,8 +39,13 @@ Events: 'hit', 'miss', 'set', 'evict', 'expire'
 - set with explicit ttl overrides defaultTTL for that entry
 - wrap(fn) creates a cached version: first call fetches and caches, subsequent calls return cached
 - wrap keyFn: derives cache key from arguments (default: first arg)
+- The default key is the first argument itself, not its text (25 Dec 2026). In TypeScript an object is
+  its own key, so two objects with the same contents are two keys. In Python it may be given by name,
+  and one that cannot be a key (a list, a dict) is not cached. Give a keyFn for those. Two functions
+  wrapped by one cache share its keys: give each its own cache, or a keyFn
 - Expired items are lazily cleaned (on access) or eagerly (via background scheduler)
 - Events enable monitoring: hit rate, eviction patterns
+- A handler (and onEvict) may use the cache it hears from: it is called when no lock is held against it
 - Cache is in-memory, not persistent across restarts
 - Thread-safe: concurrent get/set handled correctly
 - delete returns true if key existed, false if not

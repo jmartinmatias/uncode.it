@@ -65,6 +65,9 @@ export interface EventBus {
   replay(topic: string, from?: number, to?: number): void
   history(topic?: string, limit?: number): BusEvent[]
   topics(): string[]
+  /** The events that failed every try, in order, with `deadLetter: true` (added 25 Dec 2026: they were
+   *  kept but could not be read). */
+  deadLetters(): { event: BusEvent; error: unknown }[]
   /** Wait until every delivery started so far has ended (added 29 Nov 2026). */
   flush(): Promise<void>
   on<E extends BusEventName>(event: E, fn: (data: EventBusEventMap[E]) => void): Unsubscribe
@@ -143,6 +146,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
 
   // Dead-letter queue (L3 queue)
   const dlq: Queue<{ event: BusEvent; error: unknown }> = queue<{ event: BusEvent; error: unknown }>()
+  const dead: { event: BusEvent; error: unknown }[] = []  // the same, to read: a queue shows only its first
 
   // Delivery: each subscription gets its events one after another, in the order published, each
   // tried up to maxRetries + 1 times, then the dead letter. Until 29 Nov 2026 every delivery went
@@ -154,7 +158,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
 
   async function deliverNow(sub: Subscription, evt: BusEvent): Promise<void> {
     let lastError: unknown
-    for (let attempt = 0; attempt <= Math.max(0, maxRetries); attempt++) {
+    for (let attempt = 0; attempt === 0 || attempt <= maxRetries; attempt++) {
       try {
         await Promise.resolve(sub.handler(evt.payload, evt))
         busEmitter.emit('deliver', { event: evt, handler: sub.id })
@@ -166,6 +170,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
     busEmitter.emit('error', { event: evt, error: lastError })
     if (deadLetterEnabled) {
       dlq.push({ event: evt, error: lastError })
+      dead.push({ event: evt, error: lastError })
       busEmitter.emit('dead-letter', { event: evt, error: lastError })
     }
   }
@@ -233,14 +238,16 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
 
   const bus: EventBus = {
     publish<T = unknown>(topic: string, payload: T): void {
-      const evt: BusEvent<T> = {
+      // Frozen: every subscription and the history hold this one object (25 Dec 2026).
+      const evt: BusEvent<T> = Object.freeze({
         id: generateId(),
         topic,
         payload,
         timestamp: Date.now(),
-      }
+      })
 
-      knownTopics.add(topic)
+      // A request's reply topic is used once: kept, it was one more for ever with every request.
+      if (!pendingRequests.has(topic)) knownTopics.add(topic)
 
       // Persist if enabled
       if (persistent) {
@@ -334,6 +341,10 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
       }
 
       return events
+    },
+
+    deadLetters() {
+      return [...dead]
     },
 
     topics(): string[] {

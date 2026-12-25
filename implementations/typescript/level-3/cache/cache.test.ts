@@ -167,6 +167,22 @@ async function run() {
     return calls === 1
   })
 
+  // Until 25 Dec 2026 the default key was the first argument as text: every plain object reads
+  // "[object Object]", so the second caller was given the first caller's data.
+  await test('wrap(): two objects, or 1 and "1", are not one key', async () => {
+    const byObject = createCache<unknown, string>().wrap(async (q: { id: number }) => `user-${q.id}`)
+    const byType = createCache<unknown, string>().wrap(async (x: unknown) => typeof x)
+    return (await byObject({ id: 1 })) === 'user-1' && (await byObject({ id: 2 })) === 'user-2'
+      && (await byType(1)) === 'number' && (await byType('1')) === 'string'
+  })
+
+  await test('wrap(): the same object is the same key', async () => {
+    let calls = 0
+    const f = createCache<unknown, number>().wrap(async (_q: { id: number }) => ++calls)
+    const q = { id: 1 }
+    return (await f(q)) === 1 && (await f(q)) === 1 && calls === 1
+  })
+
   // S15: on('hit') fires on cache hit
   await test('S15: on("hit") event fires on cache hit', () => {
     const hits: string[] = []

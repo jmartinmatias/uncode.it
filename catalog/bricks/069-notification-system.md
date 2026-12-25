@@ -37,7 +37,7 @@ Events: 'sent', 'failed', 'bounced', 'opened', 'clicked'
 
 ## Built from
 
-Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](049-result.md) (level 2), [cache](055-cache.md) (level 3), [store](062-store.md) (level 3).
+Imports, in the TypeScript code: [emitter](041-emitter.md) (level 2), [result](049-result.md) (level 2), [store](062-store.md) (level 3).
 
 ## Used by
 

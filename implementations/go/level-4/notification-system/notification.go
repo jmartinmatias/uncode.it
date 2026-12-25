@@ -96,9 +96,15 @@ func WithDefaultPriority(p Priority) Option {
 	return func(ns *NotificationSystem) { ns.defaultPriority = p }
 }
 
-// WithRetries sets the delivery retry count.
+// WithRetries sets the delivery retry count (default 3). Less than 0 is 0.
 func WithRetries(n int) Option {
-	return func(ns *NotificationSystem) { ns.maxRetries = n }
+	return func(ns *NotificationSystem) { ns.maxRetries = max(n, 0) }
+}
+
+// WithRetryDelay sets the wait before the first retry (default 1 s); it is twice as long before each
+// next one. Until 25 Dec 2026 there was none, and the tries came at once, one after another.
+func WithRetryDelay(d time.Duration) Option {
+	return func(ns *NotificationSystem) { ns.retryDelay = d }
 }
 
 // WithClock sets the clock (added 29 Nov 2026). Quiet hours are read in the clock's location,
@@ -116,6 +122,7 @@ type NotificationSystem struct {
 	defaultChannel  string
 	defaultPriority Priority
 	maxRetries      int
+	retryDelay      time.Duration
 
 	// User preferences
 	preferences map[string]UserPreferences
@@ -162,6 +169,7 @@ func New(opts ...Option) *NotificationSystem {
 		defaultChannel:  "email",
 		defaultPriority: PriorityNormal,
 		maxRetries:      3,
+		retryDelay:      time.Second,
 		preferences:     make(map[string]UserPreferences),
 		templateCache:   cache.New(cache.Options[string, *template.Template]{MaxSize: 1000}),
 		scheduled:       make(map[string]*scheduledNotification),
@@ -282,9 +290,27 @@ func (ns *NotificationSystem) runOne(ctx context.Context, id string) {
 		delete(ns.scheduled, id)
 	}
 	ns.scheduleMu.Unlock()
-	if ok {
-		ns.Send(ctx, s.Notification)
+	if !ok {
+		return
 	}
+	if _, err := ns.Send(ctx, s.Notification); err != nil {
+		// Nobody waits for this answer. Until 25 Dec 2026 such a message (its template unknown, say) was
+		// gone without a word.
+		for _, to := range s.Notification.To {
+			ns.record("failed", DeliveryReport{
+				ID: generateNID(), To: to, Channel: ns.resolveChannel(to, s.Notification.Channel),
+				Status: StatusFailed, Error: err, Timestamp: ns.now(),
+			})
+		}
+	}
+}
+
+// record tells the listeners of a delivery and keeps it in the history.
+func (ns *NotificationSystem) record(event string, report DeliveryReport) {
+	ns.emit(event, report)
+	ns.historyMu.Lock()
+	ns.history = append(ns.history, report)
+	ns.historyMu.Unlock()
 }
 
 // RunDue sends every scheduled or held message whose time has come by the clock, in the order
@@ -451,7 +477,17 @@ func (ns *NotificationSystem) deliverToRecipient(ctx context.Context, to string,
 
 	// Deliver with retry.
 	var lastErr error
-	for attempt := 0; attempt <= ns.maxRetries; attempt++ {
+	for attempt, wait := 0, ns.retryDelay; attempt <= ns.maxRetries; attempt++ {
+		if attempt > 0 && wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done(): // the caller gave up: the last error is the answer
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			wait *= 2
+		}
 		err := func() (retErr error) {
 			defer func() {
 				if r := recover(); r != nil {

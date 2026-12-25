@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import os
+import pickle
+import re
 import sys
 import time
 import hashlib
@@ -62,14 +65,14 @@ Emitter = _emitter_mod.Emitter
 class StageConfig:
     name: str
     fn: Callable[[Any], Any]  # sync or async
-    filter_fn: Optional[Callable[[Any], bool]] = None
+    filter_fn: Optional[Callable[[Any], Any]] = None  # sync or async; says whether the record stays
     concurrency: int = 1
 
 
 @dataclass
 class SourceConfig:
     name: str
-    extract: Callable[[], Any]  # returns list or async iterable
+    extract: Callable[[], Any]  # returns a list, an async iterable, or one record; sync or async
 
 
 @dataclass
@@ -85,6 +88,12 @@ class DataPipelineConfig:
     destinations: Dict[str, DestConfig] = field(default_factory=dict)
     error_policy: str = 'skip'  # 'stop', 'skip', 'dead-letter'
     dedup: bool = False
+    # What makes two records the same. Default: their repr, or their pickle when the repr only shows an
+    # address. A record that has neither is never a duplicate.
+    dedup_key: Optional[Callable[[Any], Any]] = None
+    # Remember only the last n records, for a pipeline that lives long and must not grow: a record seen
+    # longer ago is then processed again. None remembers all of them.
+    dedup_size: Optional[int] = None
 
 
 @dataclass
@@ -98,6 +107,33 @@ class PipelineStats:
 
 
 # ─── Data Pipeline ────────────────────────────────────────────────────────────
+
+async def _settled(value: Any) -> Any:
+    """The value, or what it gives when it must be waited for (a coroutine, a future, a task). Until
+    25 Dec 2026 only a coroutine was waited for: a load that gave a future was counted as done before it
+    was, and one that then failed was never known of. A filter was not waited for at all, so an async
+    one let every record through."""
+    return await value if inspect.isawaitable(value) else value
+
+
+async def _each(data: Any):
+    """The records of what a source gave: a list, an async iterable, or one record. Until 25 Dec 2026 an
+    async generator went in as one record."""
+    if hasattr(data, '__aiter__'):
+        async for record in data:
+            yield record
+    else:
+        for record in (data if isinstance(data, list) else [data]):
+            yield record
+
+
+def _being_cancelled(e: BaseException) -> bool:
+    """True when this task itself is being cancelled. A stage may also raise CancelledError because
+    something it waited for was cancelled: that is a failure of the record. Until 25 Dec 2026 it ended the
+    run without a word, and the pipeline said for ever that it was running."""
+    cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on; before, no telling
+    return isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0)
+
 
 class DataPipeline:
     """
@@ -121,8 +157,9 @@ class DataPipeline:
         self._stopped = False  # set by a failure under the 'stop' policy
         self._task: Optional[asyncio.Task] = None
         self._start_time: Optional[float] = None
-        self._dedup_cache = Cache(max_size=10000) if config.dedup else None
-        self._replaying = False
+        # Until 25 Dec 2026 it remembered the last 10,000 records and said so nowhere: a source of 10,001
+        # records, read twice, was loaded twice.
+        self._dedup_cache = Cache(max_size=config.dedup_size) if config.dedup else None
         self._semaphore = asyncio.Semaphore(max(s.concurrency for s in config.stages) if config.stages else 1)
 
     async def __aenter__(self) -> 'DataPipeline':
@@ -164,17 +201,21 @@ class DataPipeline:
             'dead_letter_count': len(self._stats.dead_letter),
         }
 
-    async def process_record(self, record: Any) -> Union[Ok, Err]:
+    async def process_record(self, record: Any, *, _replaying: bool = False) -> Union[Ok, Err]:
         """Process a single record through all stages and destinations."""
         if self._stopped:  # under 'stop', nothing after the first failure is looked at
             return err(RuntimeError('pipeline stopped by a failure'))
         # Dedup check
         if self._dedup_cache is not None:
-            record_key = hashlib.sha256(repr(record).encode()).hexdigest()
-            if not self._replaying and self._dedup_cache.has(record_key):
-                self._stats.skipped += 1
-                return ok({'skipped': True, 'reason': 'duplicate'})
-            self._dedup_cache.set(record_key, True)
+            try:
+                record_key = self._dedup_key(record)
+            except Exception as e:
+                return self._failed(record, 'dedup_key', e)
+            if record_key is not None:
+                if not _replaying and self._dedup_cache.has(record_key):
+                    self._stats.skipped += 1
+                    return ok({'skipped': True, 'reason': 'duplicate'})
+                self._dedup_cache.set(record_key, True)
 
         current = record
 
@@ -183,31 +224,44 @@ class DataPipeline:
             # Until 29 Nov 2026 a filter that raised let the record through; it is now a failure
             # of the stage, like the transform raising.
             try:
-                if stage.filter_fn is not None and not stage.filter_fn(current):
+                if stage.filter_fn is not None and not await _settled(stage.filter_fn(current)):
                     self._stats.skipped += 1
                     self._emitter.emit('record:skipped', {'record': record, 'stage': stage.name})
                     return ok({'skipped': True, 'stage': stage.name})
                 async with self._semaphore:
-                    result = stage.fn(current)
-                    if asyncio.iscoroutine(result):
-                        result = await result
-                    current = result
-            except Exception as e:
+                    current = await _settled(stage.fn(current))
+            except (Exception, asyncio.CancelledError) as e:
+                if _being_cancelled(e):
+                    raise
                 return self._failed(record, stage.name, e)
 
         # Load to destinations. Until 29 Nov 2026 a failed load was counted as failed and as
         # processed both, went to no dead letter, and under 'skip' the record was reported done.
         for dest_name, dest in self._config.destinations.items():
             try:
-                result = dest.load(current)
-                if asyncio.iscoroutine(result):
-                    await result
-            except Exception as e:
+                await _settled(dest.load(current))
+            except (Exception, asyncio.CancelledError) as e:
+                if _being_cancelled(e):
+                    raise
                 return self._failed(record, f'load:{dest_name}', e)
 
         self._stats.processed += 1
         self._emitter.emit('record:processed', {'record': record, 'output': current})
         return ok(current)
+
+    def _dedup_key(self, record: Any) -> Any:
+        """What the record is remembered by, or None when nothing tells it from another. Until 25 Dec 2026
+        it was always the repr. An object without its own repr shows its address, and Python gives the
+        address of an object that is gone to a new one: new records were dropped as duplicates."""
+        if self._config.dedup_key is not None:
+            return self._config.dedup_key(record)
+        text = repr(record).encode('utf-8', 'surrogatepass')
+        if re.search(rb' at 0x[0-9a-fA-F]+', text):
+            try:
+                text = pickle.dumps(record)
+            except Exception:
+                return None
+        return hashlib.sha256(text).hexdigest()
 
     def _failed(self, record: Any, stage: str, e: Exception) -> Union[Ok, Err]:
         """One failure of a record, handled by the error policy: 'stop' ends the run."""
@@ -222,20 +276,20 @@ class DataPipeline:
             return err(e)
         return ok({'skipped': True, 'error': str(e)})
 
-    async def process_batch(self, records: List[Any]) -> List[Union[Ok, Err]]:
+    async def process_batch(self, records: List[Any], *, _replaying: bool = False) -> List[Union[Ok, Err]]:
         """Process a batch of records, parallelized with semaphore-limited concurrency."""
         if self._config.error_policy == 'stop':
             # Sequential for stop policy — must halt on first error
             results = []
             for record in records:
-                result = await self.process_record(record)
+                result = await self.process_record(record, _replaying=_replaying)
                 results.append(result)
                 if isinstance(result, Err):
                     break
             return results
 
         # Parallel for skip / dead-letter policies
-        tasks = [self.process_record(record) for record in records]
+        tasks = [self.process_record(record, _replaying=_replaying) for record in records]
         return list(await asyncio.gather(*tasks))
 
     async def replay(self, records: List[Any], start: int = 0, end: Optional[int] = None) -> List[Union[Ok, Err]]:
@@ -248,13 +302,10 @@ class DataPipeline:
         records, so the source's output is the list itself). Without them the whole list is replayed."""
         if start < 0 or (end is not None and end < 0):
             raise ValueError('replay: a position is 0 or more')
-        records = records[start:end]
-        self._replaying = True
+        # Only these records go past the check. Until 25 Dec 2026 a run going on at the same time did
+        # too, so it loaded its duplicates again.
         self._stopped = False
-        try:
-            return await self.process_batch(records)
-        finally:
-            self._replaying = False
+        return await self.process_batch(records[start:end], _replaying=True)
 
     def on(self, event: str, fn: Callable) -> Callable:
         return self._emitter.on(event, fn)
@@ -271,16 +322,16 @@ class DataPipeline:
                 if not self._running:
                     break
                 try:
-                    data = source.extract()
-                    if asyncio.iscoroutine(data):
-                        data = await data
+                    data = await _settled(source.extract())
 
                     # Until 29 Nov 2026 the run went on after a failure under 'stop'.
-                    for record in (data if isinstance(data, list) else [data]):
+                    async for record in _each(data):
                         if not self._running or self._stopped:
                             break
                         await self.process_record(record)
-                except Exception as e:
+                except (Exception, asyncio.CancelledError) as e:
+                    if _being_cancelled(e):
+                        raise
                     self._emitter.emit('stage:error', {'stage': f'extract:{source_name}', 'error': e})
                 if self._stopped:
                     break

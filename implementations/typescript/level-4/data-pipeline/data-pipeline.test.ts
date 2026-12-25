@@ -669,6 +669,118 @@ async function run() {
   })
 
   // -- Summary --
+  // Added 25 Dec 2026, each failing on the code before.
+  const within = <T>(p: Promise<T>, ms = 5000): Promise<T | 'waits for ever'> =>
+    Promise.race([p, new Promise<'waits for ever'>((r) => setTimeout(() => r('waits for ever'), ms).unref())])
+
+  await test('no record goes in twice, however many there are', async () => {
+    const all = Array.from({ length: 10_001 }, (_, i) => i)
+    let loaded = 0
+    const dp = dataPipeline({
+      sources: { main: { extract: () => all } },  // the whole batch on every call
+      stages: [], errorPolicy: 'skip', dedupKey: (r: unknown) => String(r),
+      destinations: { out: { load: () => { if (++loaded > 25_000) void dp.stop() } } },
+    })
+    await dp.start()
+    return loaded === 10_001
+  })
+
+  await test('dedupSize bounds what is remembered', async () => {
+    const loaded: unknown[] = []
+    let batch: number[] | null = [1, 2, 3, 1, 3]
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      stages: [], errorPolicy: 'skip', dedupKey: (r: unknown) => String(r), dedupSize: 2,
+      destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
+    })
+    await dp.start()
+    return loaded.join() === '1,2,3,1'
+  })
+
+  await test('a dedupKey that throws is a failure of that record', async () => {
+    const loaded: unknown[] = []
+    let batch: unknown[] | null = [{ id: 1 }, null, { id: 2 }]
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      stages: [], errorPolicy: 'dead-letter', dedupKey: (r: unknown) => String((r as { id: number }).id),
+      destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
+    })
+    await dp.start()
+    return loaded.length === 2 && dp.status().failed === 1 && !dp.status().running
+      && dp.deadLetters()[0].stage === 'dedupKey'
+  })
+
+  await test('a setup that fails leaves the pipeline able to start again', async () => {
+    let up = false, tornDown = 0
+    const loaded: unknown[] = []
+    let batch: number[] | null = [1]
+    const dp = dataPipeline({
+      sources: {
+        first: { extract: () => [], teardown: () => { tornDown++ } },
+        main: { setup: () => { if (!up) throw new Error('no db') }, extract: () => { const b = batch ?? []; batch = null; return b } },
+      },
+      stages: [], errorPolicy: 'skip', destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
+    })
+    const refused = await dp.start().then(() => false, (e) => (e as Error).message === 'no db')
+    const running = dp.status().running
+    const torn = tornDown
+    up = true
+    await dp.stop()
+    await dp.start()
+    return refused && !running && torn === 1 && loaded.join() === '1'
+  })
+
+  await test('a source that fails is told as a stage:error', async () => {
+    const told: string[] = []
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { throw new Error('no db') } } },
+      stages: [], errorPolicy: 'skip', destinations: {},
+    })
+    dp.on('stage:error', (e) => { told.push(e.stage) })
+    await dp.start()
+    return told.join() === 'extract:main'
+  })
+
+  await test('a replay during a run is refused, and stop waits for a replay', async () => {
+    const loaded: unknown[] = []
+    let batch: number[] | null = [1, 2, 3]
+    let go: () => void = () => {}
+    let gate = new Promise<void>((r) => { go = r })
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      stages: [{ name: 'wait', transform: async (r: unknown) => { await gate; return r } }],
+      errorPolicy: 'skip', destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
+    })
+    const run = dp.start()
+    const refused = await within(dp.replay(0, 1).then(() => false, () => true), 200)
+    go(); await run
+    const all = loaded.join()
+    batch = [4]; gate = new Promise<void>((r) => { go = r })
+    const replay = dp.replay(0, 1)
+    await new Promise((r) => setImmediate(r))
+    let stopped = false
+    const stop = dp.stop().then(() => { stopped = true })
+    await new Promise((r) => setTimeout(r, 5))
+    const early = stopped
+    go(); await replay; await stop
+    return refused === true && all === '1,2,3' && !early && loaded.join() === '1,2,3,4'
+  })
+
+  await test('each stage counts and times its own records', async () => {
+    let batch: number[] | null = [1, 2, 3]
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      stages: [
+        { name: 'first', transform: async (r: unknown) => { await new Promise((x) => setTimeout(x, 15)); return r === 1 ? null : r } },
+        { name: 'second', transform: (r: unknown) => { if (r === 2) throw new Error('bad'); return r } },
+      ],
+      errorPolicy: 'skip', destinations: {},
+    })
+    await dp.start()
+    const { first, second } = dp.status().stageMetrics
+    return first.processed === 3 && first.failed === 0 && first.avgMs >= 10 && second.processed === 1 && second.failed === 1
+  })
+
   // Decision 12, 30 Nov 2026: replay(from, to) takes positions in what the sources hand out.
   await test('replay(from, to) takes positions in the sources\' output', async () => {
     const loaded: unknown[] = []

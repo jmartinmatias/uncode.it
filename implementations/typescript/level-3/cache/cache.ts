@@ -191,14 +191,19 @@ export class Cache<K = string, V = unknown> {
    * Wrap a function so its results are cached.
    *
    * @param fn    The function to memoize.
-   * @param keyFn Derive a cache key from the arguments (default: first arg as string).
+   * @param keyFn Derive a cache key from the arguments (default: the first argument itself).
+   *
+   * An object is its own key: another object with the same contents is another key, so give a keyFn
+   * for those. Until 25 Dec 2026 the key was the first argument as text. Every plain object reads
+   * "[object Object]", so f({ id: 2 }) was answered with what f({ id: 1 }) had got.
+   * Two functions wrapped by one cache share its keys: give each its own cache, or a keyFn.
    */
   wrap<A extends unknown[], R extends V>(
     fn: (...args: A) => R | Promise<R>,
     keyFn?: (...args: A) => K,
   ): (...args: A) => Promise<R> {
     return async (...args: A): Promise<R> => {
-      const key = keyFn ? keyFn(...args) : (String(args[0]) as unknown as K)
+      const key = keyFn ? keyFn(...args) : (args[0] as K)
       const cached = this.get(key)
       if (cached.kind === 'some') return cached.value as R
       const value = await fn(...args)

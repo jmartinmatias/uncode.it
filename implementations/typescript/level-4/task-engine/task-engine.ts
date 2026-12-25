@@ -207,6 +207,9 @@ function createWorkflowMachine(): Machine<Context> {
         on: {
           RESUME: 'running',
           CANCEL: 'cancelled',
+          // Its last steps ended after the pause. Until 25 Dec 2026 such a run stayed paused for ever.
+          COMPLETE: 'completed',
+          FAIL: 'failed',
         },
       },
       completed: {},
@@ -359,6 +362,8 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
         return
       } catch (e) {
         lastError = e
+        // Until 25 Dec 2026 a cancelled workflow went on trying the step.
+        if (run.machine.state() === 'cancelled') break
         if (attempt < maxAttempts) {
           // Will retry
           continue
@@ -451,7 +456,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
       // All steps completed
       if (run.machine.state() !== 'cancelled') {
         // Find the last completed step results as output
-        const lastLayer = layers[layers.length - 1]
+        const lastLayer = layers[layers.length - 1] ?? []  // a workflow of no steps has none
         const output = lastLayer.length === 1
           ? stepResults[lastLayer[0]]
           : Object.fromEntries(lastLayer.map(n => [n, stepResults[n]]))

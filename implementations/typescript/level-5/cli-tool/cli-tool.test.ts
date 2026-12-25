@@ -294,6 +294,36 @@ async function run() {
     return r.exitCode === 2 && seen.length === 0
   })
 
+  // Added 25 Dec 2026: a name was that of the first command to have it, and every other command's was refused.
+  await test('several commands may have an option of the same name', async () => {
+    const opt = (name: string, alias: string, type: 'string' | 'boolean', more = {}) => ({ name, alias, type, description: '', ...more })
+    const show = async (ctx: any) => JSON.stringify([ctx.command.join(' '), { ...ctx.options, format: undefined }, ctx.args])
+    const cli = cliTool({
+      name: 't', version: '1', globalOptions: [opt('level', 'l', 'string', { default: 'low' })],
+      commands: [
+        { name: 'add', description: '', options: [opt('user', 'u', 'string', { required: true }), opt('force', 'f', 'boolean')], handler: show },
+        { name: 'remove', description: '', options: [opt('user', 'u', 'string', { required: true }), opt('file', 'f', 'string')], handler: show,
+          subcommands: [{ name: 'all', description: '', options: [opt('user', 'u', 'string', { default: 'everyone' }), opt('level', 'l', 'string')], handler: show }] },
+      ],
+    })
+    const lines: [string, string][] = [
+      ['add --user ann', '["add",{"level":"low","user":"ann"},[]]'],
+      ['remove --user ann', '["remove",{"level":"low","user":"ann"},[]]'],
+      ['--user ann remove', '["remove",{"level":"low","user":"ann"},[]]'],
+      ['remove -u ann -f x', '["remove",{"level":"low","user":"ann","file":"x"},[]]'],
+      ['add -u ann -f x', '["add",{"level":"low","user":"ann","force":true},["x"]]'],
+      ['remove all -l high', '["remove all",{"user":"everyone","level":"high"},[]]'],
+      ['remove', 'Missing required option: --user'],
+      ['-f plain add -u ann', '["add",{"level":"low","user":"ann"},[]]'],
+      ['remove -u ann --force', 'Option --force is not for remove'],
+    ]
+    for (const [line, want] of lines) {
+      const r = await cli.run(line.split(' '))
+      if ((r.output ?? r.error) !== want) { console.log(`    ${line} -> ${r.output ?? r.error}`); return false }
+    }
+    return true
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

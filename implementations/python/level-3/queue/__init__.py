@@ -67,6 +67,13 @@ class _Entry:
         self.attempts = attempts
 
 
+def _being_cancelled(e: BaseException) -> bool:
+    """True when this task itself is being cancelled (as the event loop ends), not something the
+    handler waited for."""
+    cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on; before, no telling
+    return isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0)
+
+
 # ─── Queue ────────────────────────────────────────────────────────────────────
 
 class Queue:
@@ -308,7 +315,13 @@ class Queue:
                     # Any handler may hand back async work, declared async or not: wait for it.
                     if inspect.isawaitable(result):
                         await result
-                except Exception:
+                except (Exception, asyncio.CancelledError) as e:
+                    # A handler may raise CancelledError because something it waited for was cancelled: it has
+                    # failed. Until 25 Dec 2026 the message was lost, and the rest of the line stood still.
+                    if _being_cancelled(e):
+                        if taken == self._epoch:
+                            self._items.appendleft(entry)
+                        raise
                     failed = True
 
                 if taken != self._epoch:

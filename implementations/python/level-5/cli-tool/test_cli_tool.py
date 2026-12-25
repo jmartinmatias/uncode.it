@@ -359,3 +359,35 @@ async def test_an_abbreviated_option_is_a_usage_error():
 async def test_the_help_is_in_the_result():
     r = await _tree([]).run(['--help'])
     assert r['exit_code'] == 0 and 'Commands:' in r['output']
+
+
+@pytest.mark.asyncio
+async def test_several_commands_may_have_an_option_of_the_same_name():
+    """Added 25 Dec 2026: a name was that of the last command to have it, and every other command's was refused."""
+    def show(name):
+        return lambda args, ctx: ' '.join([name, *(f'{k}={v}' for k, v in sorted(vars(args).items()) if k in ('user', 'force', 'file', 'level')), *ctx.arguments])
+
+    def user(**more):
+        return OptionConfig(name='--user', short='-u', **more)
+
+    cli = cli_tool(CLIConfig(name='t', global_options=[OptionConfig(name='--level', short='-l', default='low')], commands=[
+        CommandConfig(name='add', handler=show('add'), options=[
+            user(required=True), OptionConfig(name='--force', short='-f', action='store_true')]),
+        CommandConfig(name='remove', handler=show('remove'), options=[user(required=True), OptionConfig(name='--file', short='-f')],
+                      subcommands=[CommandConfig(name='all', handler=show('all'), options=[
+                          user(default='everyone'), OptionConfig(name='--level', short='-l')])]),
+        CommandConfig(name='list', handler=show('list')),
+    ]))
+    for line, want in [
+        ('add --user ann', 'add force=False level=low user=ann'),
+        ('remove --user ann', 'remove file=None level=low user=ann'),
+        ('--user ann add', 'add force=False level=low user=ann'),
+        ('remove -u ann -f x', 'remove file=x level=low user=ann'),
+        ('add -u ann -f x', 'add force=True level=low user=ann x'),
+        ('remove all -l high', 'all file=None level=high user=everyone'),
+        ('add', 'Error: missing required option --user'),
+        ('-f add -u ann', 'add force=True level=low user=ann'),
+        ('remove -u ann --force', 'Error: option --force is not for remove'),
+        ('list --user ann', 'Error: option --user is not for list'),
+    ]:
+        assert (await cli.run(line.split()))['output'] == want, line

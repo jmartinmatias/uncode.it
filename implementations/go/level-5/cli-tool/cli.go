@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -221,7 +222,7 @@ func (c *CLI) Run(argv []string) (int, error) {
 		return ExitUsageError, err
 	}
 	known := c.knownOptions()
-	words, given, verdict, err := parseLine(argv, known)
+	words, given, verdict, err := parseLine(argv, c.Commands, known)
 	switch verdict {
 	case "help":
 		// The help of the command named so far, or of the whole tool.
@@ -258,25 +259,23 @@ func (c *CLI) Run(argv []string) (int, error) {
 		return ExitUsageError, err
 	}
 	cmd := path[len(path)-1]
-	onPath := func(scope *Command) bool {
-		if scope == nil {
-			return true
-		}
-		for _, p := range path {
-			if p == scope {
-				return true
-			}
-		}
-		return false
-	}
 
 	// An option belongs to every command or to one on the path; a required one must be given.
 	// Until 29 Nov 2026 a global option after the command name was an unknown option, a command's
 	// option was not taken by its subcommand, and a required option given empty was missing.
+	// Of two on the path with one name, the innermost command's is meant. Until 25 Dec 2026 a name was
+	// that of the first command to have it, and every other command's was refused; `-f` was always
+	// the format, so a command could have no `-f` of its own.
+	own := map[string]knownOption{}
+	for _, k := range known {
+		if k.isOn(path) {
+			own[k.opt.Name] = k // a command comes after its parent, and after the global options
+		}
+	}
 	opts, flags := map[string]string{}, map[string]bool{}
 	globalOpts, globalFlags := map[string]string{}, map[string]bool{}
-	for _, k := range known {
-		if onPath(k.scope) && k.opt.Default != "" {
+	for _, k := range own {
+		if k.opt.Default != "" {
 			opts[k.opt.Name] = k.opt.Default
 			if k.scope == nil {
 				globalOpts[k.opt.Name] = k.opt.Default
@@ -285,7 +284,13 @@ func (c *CLI) Run(argv []string) (int, error) {
 	}
 	isGiven := map[*Option]bool{}
 	for _, g := range given {
-		if !onPath(g.scope) {
+		meant := false
+		for _, k := range g.named {
+			if own[k.opt.Name] == k && k.opt.IsFlag == g.opt.IsFlag {
+				g.knownOption, meant = k, true
+			}
+		}
+		if !meant {
 			return usage(fmt.Errorf("option --%s is not for %s", g.opt.Name, cmd.Name))
 		}
 		isGiven[g.opt] = true
@@ -302,7 +307,7 @@ func (c *CLI) Run(argv []string) (int, error) {
 		}
 	}
 	for _, k := range known {
-		if onPath(k.scope) && k.opt.Required && !isGiven[k.opt] {
+		if own[k.opt.Name] == k && k.opt.Required && !isGiven[k.opt] {
 			return usage(fmt.Errorf("required option --%s is missing", k.opt.Name))
 		}
 	}
@@ -441,6 +446,11 @@ type knownOption struct {
 	scope *Command // nil: every command
 }
 
+// isOn tells whether the option is for every command or for one of the path.
+func (k knownOption) isOn(path []*Command) bool {
+	return k.scope == nil || slices.Contains(path, k.scope)
+}
+
 var formatOption = Option{Name: "format", Short: "f", Description: "Output format: plain, json, table"}
 
 // knownOptions lists every option with the command it belongs to.
@@ -464,8 +474,9 @@ func (c *CLI) knownOptions() []knownOption {
 }
 
 type givenOption struct {
-	knownOption
-	value string
+	knownOption               // how it was read
+	named       []knownOption // all options of that name: several commands may have one
+	value       string
 }
 
 // parseLine reads a command line left to right: the rules proved in Lean (Level5.lean, `cli_*`).
@@ -473,7 +484,10 @@ type givenOption struct {
 // value. An unknown option, a flag given a value or a missing value is a usage error. Until 29 Nov
 // 2026 `--` was read as an option with no name (an error), any number of dashes was accepted
 // (`---name`, `-name`), and a long name matched a short one (`--v` for `-v`).
-func parseLine(argv []string, known []knownOption) (words []string, given []givenOption, verdict string, err error) {
+//
+// Several commands may have an option of the same name. The one of the command the words name so far
+// says whether a value follows; whose it is in the end, Run decides.
+func parseLine(argv []string, commands []*Command, known []knownOption) (words []string, given []givenOption, verdict string, err error) {
 	after := false
 	for i := 0; i < len(argv); i++ {
 		tok := argv[i]
@@ -492,26 +506,30 @@ func parseLine(argv []string, known []knownOption) (words []string, given []give
 			if long {
 				name, value, hasValue = strings.Cut(tok[2:], "=")
 			}
-			var found *knownOption
-			for k := range known {
-				if (long && known[k].opt.Name == name) || (!long && known[k].opt.Short != "" && known[k].opt.Short == name) {
-					found = &known[k]
-					break
+			path, _ := resolve(commands, words)
+			var named []knownOption
+			var found knownOption
+			for _, k := range known {
+				if (long && k.opt.Name == name) || (!long && k.opt.Short != "" && k.opt.Short == name) {
+					named = append(named, k)
+					if len(named) == 1 || k.isOn(path) {
+						found = k
+					}
 				}
 			}
-			if found == nil {
+			if len(named) == 0 {
 				return nil, nil, "usage", fmt.Errorf("unknown option: %s", strings.SplitN(tok, "=", 2)[0])
 			}
 			switch {
 			case hasValue && found.opt.IsFlag:
 				return nil, nil, "usage", fmt.Errorf("option --%s takes no value", found.opt.Name)
 			case hasValue:
-				given = append(given, givenOption{*found, value})
+				given = append(given, givenOption{found, named, value})
 			case found.opt.IsFlag:
-				given = append(given, givenOption{*found, "true"})
+				given = append(given, givenOption{found, named, "true"})
 			case i+1 < len(argv):
 				i++
-				given = append(given, givenOption{*found, argv[i]})
+				given = append(given, givenOption{found, named, argv[i]})
 			default:
 				return nil, nil, "usage", fmt.Errorf("option --%s requires a value", found.opt.Name)
 			}

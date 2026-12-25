@@ -4,11 +4,10 @@
  * quiet hours, scheduling, and delivery tracking.
  *
  * Composes from:
- *   L3: router, queue, cache, worker, store
+ *   L3: router, queue, worker, store
  *   L2: result, emitter
  */
 
-import { createCache } from '../../level-3/cache/cache'
 import { store as createStore } from '../../level-3/store/store'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
 import { emitter as createEmitter, type Emitter } from '../../level-2/emitter/index'
@@ -23,8 +22,10 @@ export interface ChannelConfig {
   send: (to: string, subject: string, body: string, metadata?: Record<string, unknown>) => Promise<DeliveryResult>
   /** Max sends per second. Default unlimited. */
   rateLimit?: number
-  /** Max retries on failure. Default 3. */
+  /** Max retries on failure (a throw, a rejection, or the status 'failed'; not 'bounced'). Default 3. */
   maxRetries?: number
+  /** The wait before the first retry, in ms; twice as long before each next one. Default 1000. */
+  retryDelayMs?: number
 }
 
 export interface DeliveryResult {
@@ -113,6 +114,7 @@ type Unsubscribe = () => void
 export interface NotificationSystem {
   send(notification: Notification): Promise<Result<DeliveryReport, Error>>
   sendBatch(notifications: Notification[]): Promise<Result<DeliveryReport[], Error>>
+  /** Throws when `at` is no time (an invalid Date, NaN). */
   schedule(notification: Notification, at: Date | number): string
   cancel(scheduledId: string): void
   /** Send every scheduled or held message whose time has come by the clock (added 29 Nov 2026). */
@@ -145,6 +147,8 @@ function isInQuietHours(quietHours: QuietHours, at: number): boolean {
   }
 }
 
+const MAX_TIMER = 2_147_483_647  // the longest wait one timer can hold
+
 // ---- Implementation ------------------------------------------------------
 
 /** Create a multi-channel notification system with templates, preferences, and scheduling. */
@@ -163,9 +167,6 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
   // Preferences store (L3 store)
   // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
   const prefsStore = createStore<Record<string, UserPreferences>>({}, { maxHistory: 1 })
-
-  // Template cache (L3 cache)
-  const templateCache = createCache<string, { subject: string; body: string }>({ maxSize: 1000 })
 
   // Notification history store (L3 store)
   const historyStore = createStore<Record<string, NotificationRecord[]>>({}, { maxHistory: 1 })
@@ -190,24 +191,34 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     return defaults.channel
   }
 
+  // Until 25 Dec 2026 the finished text was cached under the data as JSON. JSON writes every Error as
+  // {}, so a second alert, about another error, went out with the first one's text.
   function renderTemplate(templateName: string, data: Record<string, unknown>): { subject: string; body: string } {
-    // Check cache first
-    const cacheKey = `${templateName}:${JSON.stringify(data)}`
-    const cached = templateCache.get(cacheKey)
-    if (cached.kind === 'some') return cached.value
-
     const tmpl = templates[templateName]
     if (!tmpl) {
       return { subject: 'Notification', body: JSON.stringify(data) }
     }
 
-    const result = {
+    return {
       subject: interpolate(tmpl.subject, data),
       body: interpolate(tmpl.body, data),
     }
+  }
 
-    templateCache.set(cacheKey, result)
-    return result
+  // Until 25 Dec 2026 maxRetries was not read: a channel was tried once.
+  async function trySend(channel: ChannelConfig, ...message: Parameters<ChannelConfig['send']>): Promise<DeliveryResult> {
+    const retries = channel.maxRetries ?? 3
+    let wait = channel.retryDelayMs ?? 1000
+    for (let attempt = 0; ; attempt++, wait *= 2) {
+      const last = !(attempt < retries)
+      try {
+        const result = await channel.send(...message)
+        if (last || result.status !== 'failed') return result
+      } catch (e) {
+        if (last) throw e
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(wait, MAX_TIMER)))
+    }
   }
 
   function addToHistory(record: NotificationRecord): void {
@@ -318,7 +329,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     })
 
     try {
-      const result = await channel.send(recipient, subject, body, notification.data)
+      const result = await trySend(channel, recipient, subject, body, notification.data)
 
       const report: DeliveryReport = {
         notificationId: id,
@@ -381,7 +392,6 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
   // A scheduled or held message waits here until its time; a timer, or runDue, sends it once.
   // Timers are re-armed in steps of at most 2^31 - 1 ms: until 29 Nov 2026 a time more than 24.8
   // days ahead overflowed setTimeout and the message went at once.
-  const MAX_TIMER = 2_147_483_647
   function arm(id: string): void {
     const s = _scheduled.get(id)
     if (!s) return
@@ -460,7 +470,10 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     },
 
     schedule(notification: Notification, at: Date | number): string {
-      return scheduleAt(notification, at instanceof Date ? at.getTime() : at, true)
+      const time = at instanceof Date ? at.getTime() : at
+      // Until 25 Dec 2026 such a message went at once.
+      if (Number.isNaN(time)) throw new TypeError('schedule: that is not a time')
+      return scheduleAt(notification, time, true)
     },
 
     async runDue(): Promise<void> {
