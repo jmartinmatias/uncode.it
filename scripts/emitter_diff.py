@@ -5,9 +5,9 @@ the order they subscribed, and nobody else; a once-only listener is gone afterwa
 out is never told again, and nobody else notices; a listener of every event is told each event once,
 after the listeners of that event) are about `eOn`, `eOff`, `eCalled`, `eAfter`, `eCalledAll` and
 `wCalled`. This runs those definitions, through Lean's interpreter (proofs/lean/diff/EmitterDiff.lean),
-beside the real emitter in Python (`emit`, and `emit_async` with listeners that wait), TypeScript and
-Go, and beside the models in Rust and lunna. Compared: every call in order, with its data and, for a
-listener of every event, the name of the event; every count, asked from outside and by a listener; every
+beside the real emitter in Python (`emit`, that of `TypedEmitter`, and `emit_async` with listeners that
+wait), TypeScript and Go, and beside the models in Rust and lunna. Compared: every call in order, with its
+data and, for a listener of every event, the name of the event; every count, asked from outside and by a listener; every
 error the emitter reports, and when; and who is left at the end, shown by emitting every event twice.
 Not a proof that the code is right: a check that they agree on every case tried.
 
@@ -21,7 +21,8 @@ case ends by counting who listens to each event it uses. In about seven cases of
 steps themselves while they are being told, and emit from inside, up to 3 times each. A quarter of the
 listeners throw, whatever else they do, and not all the same kind of error. Python's listeners are functions
 and methods; for `emit_async` some are plain, some are coroutine functions and some hand back a task. In
-TypeScript one emitter in three has no `onError`. Answers are read when all cases are over, so that a
+TypeScript one emitter in three has no `onError`. Go's are closures of one loop, and one method of several
+objects that is written again for each `On` and `Off`. Answers are read when all cases are over, so that a
 listener told by another case's emitter shows.
 
 What a listener does while it is being told is outside the Lean definitions, and no theorem is about it.
@@ -45,12 +46,11 @@ down itself. No data and null count as the same to a listener of every event.
 
 Left out, and a user can meet each of them:
 - Emits that overlap (two tasks, two goroutines).
-- Python's `TypedEmitter`, which passes None when there is no data, where `Emitter` passes no argument.
 - Python: a listener of `emit_async` that waits for work that was cancelled. The CancelledError comes out of
   `emit_async` and the listeners after it are not told.
 - TypeScript: a listener that is an async function and fails. `onError` is not told, and Node ends the program.
-- Go: `Off` with one of several functions made by the same piece of code (closures made in a loop, one method
-  of two objects) can take them all out. The Go driver writes its functions out one by one.
+- Go: `Off` with a function made anew (a closure, a method of a plain value or of an interface). It takes
+  out nobody; SPEC.md says so.
 """
 import asyncio
 import logging
@@ -155,8 +155,9 @@ ERRORS = [RuntimeError, ValueError, KeyError, TypeError, OSError, ZeroDivisionEr
 
 
 class PythonEmitter:
-    def __init__(self, module, waits):
-        self.m, self.waits, self.e, self.turn = module, waits, module.AsyncEmitter() if waits else module.emitter(), 0
+    def __init__(self, module, waits, typed=False):
+        self.m, self.waits, self.turn = module, waits, 0
+        self.e = module.AsyncEmitter() if waits else module.TypedEmitter({name: int for name in NAMES}) if typed else module.emitter()
 
     def spec(self):
         """Every other time the functions the spec names, and between them the methods."""
@@ -370,7 +371,7 @@ def play_all(plays):
     return [play.answer() if play else None for play in plays]
 
 
-def run_python(cases, waits):
+def run_python(cases, waits, typed=False):
     module = python_brick(2, "emitter")
 
     class Log(logging.Handler):
@@ -380,7 +381,7 @@ def run_python(cases, waits):
     module.logger.propagate = False
     module.logger.handlers = [Log()]
 
-    return play_all([Play(c, lambda p: PythonEmitter(module, waits), waits) if for_python(c) else None for c in cases])
+    return play_all([Play(c, lambda p: PythonEmitter(module, waits, typed), waits) if for_python(c) else None for c in cases])
 
 
 def run_lunna(cases):
@@ -401,7 +402,7 @@ def main():
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261225)
     cases = [some_case(rng) for _ in range(n)]
     lines = [line(c) for c in cases]
-    langs = {"python": run_python(cases, False), "python (async)": run_python(cases, True)}
+    langs = {"python": run_python(cases, False), "python (typed)": run_python(cases, False, typed=True), "python (async)": run_python(cases, True)}
     if shutil.which("node"):
         langs["typescript"] = some_of(cases, for_typescript, lambda cs: run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "emitter_diff_ts.ts")], ROOT, cs))
     if shutil.which("go"):

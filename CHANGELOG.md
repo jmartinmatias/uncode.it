@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-310 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 157 faults fixed, 76 behaviours chosen where the spec was silent,
+315 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 162 faults fixed, 76 behaviours chosen where the spec was silent,
 41 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -29,9 +29,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Comparison with the Lean definitions: 95 of the 98 bricks have one since 25 Dec 2026 (rows 769 to 804 are what the last 13 showed); hash, record and signature are compared between the languages. Three faults found then are not fixed, rows 773, 774 and 789: each is in its SPEC with the reason. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
+- Comparison with the Lean definitions: 95 of the 98 bricks have one since 25 Dec 2026 (rows 769 to 804 are what the last 13 showed); hash, record and signature are compared between the languages. The three faults found then and left open, rows 773, 774 and 789, were fixed later the same day (rows 844 to 846). Left: inside an event loop Python's `timeout_async` cannot limit a coroutine that blocks that loop; Go's `Off` takes out nobody when it is given a closure, or a method of a plain value or of an interface, that is made anew. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
-- Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
+- Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
@@ -130,6 +130,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **signature**
 - fixed (TypeScript): The TypeScript signature check takes its answer from the OpenSSL inside Node. [693]
+- fixed (TypeScript): Row 693 fixed: the answer no longer depends on the machine. [843]
 
 **throttle**
 - chosen (Go): Seen from inside the throttled function, two runs could be closer than the interval by the time between deciding to fire and running (29.998 ms on 30 measured). [702]
@@ -147,6 +148,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Go): `TimeoutWithContext`: when the machine stalls at the wrong moment, work that watches its context can hand back "context deadline exceeded" in place of TimeoutError. [790]
 - chosen (Python): A limit inside a limit, or a call of `timeout_async` that was itself cancelled, left the inner work running: 0.4 s of work ran to its end after an outer limit of 50 ms. [835]
 - added (Python, TypeScript, Rust): At the limit nothing told a plain function to stop. [836]
+- fixed (Python): Row 789 fixed for `timeout` and `race_with_timeout`: a coroutine function runs on an event loop on a thread of its own, so one that blocks it, or that waits for `asyncio.to_thread`, is limited. [846]
 
 ### Level 1 to 8
 
@@ -174,6 +176,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - found, not fixed (Python): `TypedEmitter.emit` with no data calls the listener with None. **Not fixed:** listeners of one argument that get None today would then fail. [773]
 - found, not fixed (Go): `Off` with a handler takes out other listeners made by the same code: a method of another object, or all closures of a loop. **Not fixed:** Go cannot compare functions. [774]
 - spec corrected (documents): The SPEC still said that in TypeScript the error of an async listener is not caught, a few lines below the rule that says where it goes. [834]
+- fixed (Python): Row 773 fixed: `TypedEmitter.emit` with no data calls the listener with no argument, as `Emitter` does. [844]
+- fixed (Go): Row 774 fixed: `Off` with a handler takes out that function and nobody else's. [845]
 
 **fetcher**
 - fixed (TypeScript): With `attemptTimeout`, a `TimeoutError` of the request itself was called "Attempt timed out". [797]
@@ -533,6 +537,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - found, not fixed (Python): When an older copy of the log is put back, such as a backup, a call that ran after that copy was made runs again when it is asked for with the same key. **Not fixed:** the log alone cannot show it; the README now says so, and to compare the head before a ... [830]
 - chosen (Python): Row 830 fixed: an older copy of the log is noticed. [837]
 - fixed (Python): `copy` counted the files whose names look like files of the log and tried again until the count was right. [838]
+- fixed (Python): A call that ran before an older log was accepted could still wait in that log for a yes, and nobody was told that it had run. [847]
 
 ### L3
 

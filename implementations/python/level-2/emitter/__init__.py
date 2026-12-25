@@ -286,13 +286,14 @@ class TypedEmitter(Emitter):
         super().__init__()
         self._event_types: Dict[str, type] = event_types or {}
 
-    def emit(self, event: str, data: Any = None) -> None:
-        """Emit with optional type checking.
+    def emit(self, event: str, data: Any = _NO_DATA) -> None:
+        """Emit with optional type checking. With no data the listeners are called with no argument, as
+        ``Emitter`` calls them (until 25 Dec 2026: with None). Neither that nor a None is checked.
 
         Raises:
             TypeError: If *data* does not match the registered type for *event*.
         """
-        if event in self._event_types and data is not None:
+        if event in self._event_types and data is not _NO_DATA and data is not None:
             expected = self._event_types[event]
             if not isinstance(data, expected):
                 raise TypeError(

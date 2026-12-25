@@ -21,8 +21,8 @@ One case in four is a race of 1 to 3 works under one limit (`race_with_timeout`,
 compared with `settleAll`. Works that end at the same instant arrive one right after the other.
 
 Every form of the brick plays every case: in Python `timeout`, `timeout_async`, `with_timeout` and
-`timeout_with_cleanup` on plain functions, coroutine functions and functions that give back a
-coroutine; in Go `Timeout` and `TimeoutWithContext`, whose work watches its context or does not; in
+`timeout_with_cleanup` on plain functions, coroutine functions, coroutine functions that block their
+event loop (the synchronous forms) and functions that give back a coroutine; in Go `Timeout` and `TimeoutWithContext`, whose work watches its context or does not; in
 Rust `timeout` and `timeout_with`, and the two that give the work a `Cancel`. A form that answers differently is named in the row.
 
 Not in the model, checked by the drivers against SPEC.md and shown in the row when wrong:
@@ -42,8 +42,9 @@ Held to common ground:
   Rust's a `Cancel`. Go's `Timeout` and Rust's `timeout` and `timeout_with` give the work nothing to look
   at, so there it is not compared. Nor is it in a race: a loser that ends at the instant of the winner
   may be told or not.
-- No work blocks an event loop. Python cannot interrupt a coroutine function that blocks (time.sleep in
-  an async def): the call then ends when the work does, limit or not.
+- Python's `timeout_async`, and `with_timeout` on a coroutine function, are given no work that blocks its
+  event loop (time.sleep in an async def): the caller waits on that very loop, so the call then ends when
+  the work does, limit or not. In a race one coroutine at most blocks, and the others are plain functions.
 - A limit of 25 days that passes is played on the clocks moved by hand only, not in Go and Rust.
 The clock in Python and TypeScript is moved by hand (scripts/diff_clock.py, and `Stage` here for
 threads and event loops); in Go and Rust it is the real one, and an answer counts when two playings
@@ -210,13 +211,14 @@ asyncio.base_events.MAXIMUM_SELECT_TIMEOUT = math.inf  # asyncio looks up once a
 class Loop(asyncio.SelectorEventLoop):
     def __init__(self, stage):
         super().__init__()
-        self._stage, self._thread, real = stage, None, self._selector.select
+        self._stage, self._thread, real = stage, None, self._selector.select  # _thread: the one that sleeps in select
 
         def select(timeout=None):
             events = real(0)
-            self._thread = getattr(stage._here, "thread", None)
             if not events and timeout != 0:
+                self._thread = getattr(stage._here, "thread", None)
                 stage.until(lambda: events or events.extend(real(0)) or events, timeout)
+                self._thread = None
                 # A timer runs when it is due before the time plus this; asyncio's own billionth of a second is
                 # lost in rounding once the time is years, and the timer would never run.
                 self._clock_resolution = math.ulp(stage.now_s)
@@ -229,8 +231,8 @@ class Loop(asyncio.SelectorEventLoop):
 
     def call_soon_threadsafe(self, *args, **kwargs):
         handle = super().call_soon_threadsafe(*args, **kwargs)
-        if self._thread:
-            self._thread.wake()  # when it sleeps
+        if self._thread:  # else a coroutine runs, or blocks: that is not ended from outside
+            self._thread.wake()
         return handle
 
 
@@ -239,8 +241,8 @@ class Stop(BaseException):
 
 
 class Played:
-    """One work and one clean-up, and what became of them. `plain`, `coroutine` and `gives_coroutine` are
-    the three kinds of function a work can be."""
+    """One work and one clean-up, and what became of them. `plain`, `coroutine`, `blocks` and
+    `gives_coroutine` are the four kinds of function a work can be."""
     VALUES = [0, None, False, "", ValueError("given back, not raised"), "five"]
 
     def __init__(self, stage, module, work, limit, cleanup=0, message=None):
@@ -273,6 +275,9 @@ class Played:
         self.started += 1
         await self._run()
         return self._end()
+
+    async def blocks(self):
+        return self.plain()
 
     async def _given(self):
         await self._run()
@@ -328,6 +333,7 @@ class Played:
 SYNC = {
     "timeout(plain)": lambda m, p, ms: m.timeout(p.plain, ms, p.options()),
     "timeout(coroutine function)": lambda m, p, ms: m.timeout(p.coroutine, ms, p.options()),
+    "timeout(coroutine function that blocks)": lambda m, p, ms: m.timeout(p.blocks, ms, p.options()),
     "timeout(gives a coroutine)": lambda m, p, ms: m.timeout(p.gives_coroutine, ms, p.options()),
     "with_timeout or timeout_with_cleanup": lambda m, p, ms: m.timeout_with_cleanup(p.plain, ms, p._clean, p.message) if p.cleanup else m.with_timeout(ms, p.message)(p.plain_with)(1, b=2),
 }
@@ -376,7 +382,8 @@ def play_calls(module, c, name):
 def play_race(module, c, turn):
     """The works' kinds change with the turn; two that end at the same instant are of one kind, so that the
     one listed first ends first. In turn 3 they are listed the other way round, and the n-th ends n turns
-    of the event loop after its instant: it is still the first to end that wins."""
+    of the event loop after its instant: it is still the first to end that wins. From turn 4 on, one is a
+    coroutine that blocks its loop, and the others are plain."""
     stage = Stage().install(module)
     works = [Played(stage, module, w, c["limit"]) for w in c["works"]]
     kinds = [lambda p: p.plain, lambda p: p.coroutine, lambda p: p.gives_coroutine]
@@ -386,6 +393,8 @@ def play_race(module, c, turn):
         for n, p in enumerate(works):
             p.turns = n
         given = [p.coroutine for p in reversed(works)]
+    elif turn > 3:
+        given = [p.blocks if mixed and n == turn - 4 else p.plain for n, p in enumerate(works)]
     else:
         given = [kinds[(turn + n * mixed) % 3](p) for n, p in enumerate(works)]
     began = stage.now_s
@@ -414,7 +423,7 @@ def one_row(rows):
 def run_python(cases):
     warnings.filterwarnings("ignore", "coroutine .* was never awaited", RuntimeWarning)  # the same: a race won before
     module = python_brick(1, "timeout")
-    return [one_row({"race, turn %d" % n: play_race(module, c, n) for n in range(4)} if c["race"] else
+    return [one_row({"race, turn %d" % n: play_race(module, c, n) for n in range(4 + len(c["works"]))} if c["race"] else
                     {name: play_calls(module, c, name) for name in itertools.chain(SYNC, ASYNC)}) for c in cases]
 
 

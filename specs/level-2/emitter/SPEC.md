@@ -65,6 +65,10 @@ Found on 25 Dec 2026, while running the Lean definition beside the code (`script
 - **`off` did not find a method of an object.**
 - **`emit_async(event, None)` counted as "no data"**, where `emit(event, None)` passes None.
 - **`emit` with no data gave an `on_any` listener a private marker.** It gives None, as `emit_async` did.
+- **`TypedEmitter.emit` with no data called the listener with None.** It calls it with no argument, as `Emitter` does, and says no more that the marker is of the wrong type when the function `emit` is used. A listener that needs an argument now fails when there is no data, as it does with `Emitter`: the log says so, and the others are told. Give it a default (`def ready(data=None)`), or emit None: a None that is given is passed on, and not checked.
+
+And in Go:
+- **`Off` with a handler took out other listeners too:** all closures of a loop, or one method of every object. It takes out the function it is given and nobody else.
 
 ### Choices made where this spec was silent
 - **TypeScript drops a listener's error unless `onError` is given.** Python writes it to the log; Go drops it.
@@ -74,7 +78,7 @@ Found on 25 Dec 2026, while running the Lean definition beside the code (`script
 ### Still different between languages, not changed
 - **Wildcard:** Go tells `"*"` listeners about every event, passing the event name and the data together. Python has `on_any` for that; `on("*")` there is an ordinary event. TypeScript has no wildcard.
 - **TypeScript has no `listeners` and its `off` needs a handler; Go's `Once` returns no unsubscribe function.**
-- **Emitting with no data:** Python calls the listener with no argument, except `TypedEmitter`, which passes None; TypeScript and Go pass an empty value.
-- **Go's `Off` with a handler can take out other listeners:** Go cannot tell apart functions made by one piece of code (closures of a loop, one method of two objects). Use the function `On` gives back.
+- **Emitting with no data:** Python calls the listener with no argument; TypeScript and Go pass an empty value.
+- **A function made anew is another function to `off`,** which then takes out nobody. In TypeScript that is every method bound again; Python knows a method of an object. Go knows a method taken through a pointer (`p.Handle`), and not a method with a value receiver, one taken through an interface or inside a generic function, or a closure: Go gives those no identity. Keep such a function in a variable and give the same one to `On` and `Off`, or use the function `On` gives back.
 
 Rust and lunna hold the model. In Rust `emit` gives back the numbers of the listeners to call, in order, and the caller runs them.

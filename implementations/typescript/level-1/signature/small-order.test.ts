@@ -1,7 +1,7 @@
 /** Added 29 Nov 2026: with a public key of small order, a fixed signature (R the neutral point,
  *  S = 0) passed for many messages, so an approver listed with such a key (the all-zero key
  *  included) could be impersonated. The shared list is in specs/level-1/signature/small-order-keys.json. */
-import { verify, smallOrder, publicKey, sign } from './index'
+import { verify, holds, smallOrder, messageOf, publicKey, sign } from './index'
 
 // The list of specs/level-1/signature/small-order-keys.json, written out here: the published package
 // runs this test without the specs folder.
@@ -68,5 +68,16 @@ const edge: Array<{ name: string; public: string; signature: string; valid: bool
     }
 ]
 for (const c of edge) if (verify(edgeValue, c.signature, c.public) !== c.valid) { failed++; console.log('edge case wrong:', c.name) }
+// Node's own check says no to "R neutral, canonical" since versions 24.19 and 26.5 (BUGS.md row 693), so what
+// Node refuses is worked out by the brick. That part is asked directly here: whichever Node runs this test,
+// the brick must know the answer without it. Added 25 Dec 2026.
+const bytes = (hex: string) => Buffer.from(hex, 'hex')
+for (const c of edge) if (holds(bytes(c.public), messageOf(edgeValue), bytes(c.signature)) !== c.valid) { failed++; console.log('edge case wrong without Node:', c.name) }
+for (let i = 0; i < 25; i++) {
+  const key = i.toString(16).padStart(2, '0').repeat(32), good = bytes(sign({ i }, key)), its = bytes(publicKey(key)), message = messageOf({ i })
+  const bent = Buffer.from(good), other = messageOf({ i: i + 1 })
+  bent[(i * 7) % 64] ^= 1 << i % 8
+  if (!holds(its, message, good) || holds(its, message, bent) || holds(its, other, good) || holds(bytes(pub), message, good)) { failed++; console.log('wrong without Node: key', i) }
+}
 console.log(failed === 0 ? `small-order keys: ${shared.keys.length} refused, ordinary key fine` : `${failed} failed`)
 if (failed) process.exit(1)

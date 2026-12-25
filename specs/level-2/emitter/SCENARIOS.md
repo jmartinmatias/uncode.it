@@ -36,3 +36,6 @@
 
 ## S12: clear
 - const e = emitter(); e.on("x", () => {}); e.on("y", () => {}); e.clear(); e.listeners("x") → []; e.listeners("y") → []
+
+## S13: off touches nobody else
+- const e = emitter(); let told = []; const fns = [1, 2, 3].map((n) => () => told.push(n)); fns.forEach((fn) => e.on("x", fn)); e.off("x", fns[1]); e.emit("x"); told → [1, 3]

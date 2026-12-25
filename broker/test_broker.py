@@ -722,9 +722,9 @@ def main():
 
             s, where, ran, b = fresh(); secret = "11" * 32; s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}
             s.TOOLS["again"] = dict(fn=lambda args: ran.append(args["k"]) or 7, rule="pay", repeatable=True); b = broker.Broker(s)
-            def yes(b):
+            def yes(b, kind="approve", word="approval"):
                 rid, when = b.boxes["agent:payer"].story("R")["id"], broker.keeper.now(())
-                b.handle({ANA}, json.dumps(dict(op="answer", kind="approve", id=rid, when=when, sig=broker.signature.sign(broker.gate.approval_message("approval", rid, "person:ana", when), secret))).encode())
+                b.handle({ANA}, json.dumps(dict(op="answer", kind=kind, id=rid, when=when, sig=broker.signature.sign(broker.gate.approval_message(word, rid, "person:ana", when), secret))).encode())
             call(b, "R", "again"); yes(b); note = b.note
             def killed(): note(); raise broker.DoesNotRun("the broker was killed here")
             b.note = killed; call(b, "R", "again"); b = broker.Broker(s); said = [call(b, "R", "again")]; yes(b)
@@ -849,7 +849,16 @@ def main():
                 if sys._getframe(1).f_code.co_name == "accept_log": got.append(meanwhile(lambda: got.append(call(b, "K"))))
                 return rows
             broker.keeper.pending = then_a_start; broker.accept_log(s); broker.keeper.pending = looks; next(t for t in got if isinstance(t, threading.Thread)).join(20)
-            print("[34]", [x for x in got if isinstance(x, str)], ran, broker.problems(s))""")
+            print("[34]", [x for x in got if isinstance(x, str)], ran, broker.problems(s))
+
+            s, where, ran, b = fresh(); s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}
+            s.TOOLS["pay"] = dict(fn=lambda args: ran.append(args["k"]) or 7, rule="pay"); b = broker.Broker(s)
+            call(b, "R", "pay"); keep(where, "waits"); yes(b); call(b, "R", "pay"); back(where, "waits"); broker.accept_log(s); b = broker.Broker(s); call(b, "S", "pay")
+            def told():
+                try: return b.handle({AGENT}, json.dumps(dict(op="story", key="R")).encode())["status"]
+                except broker.Refused as err: return str(err)
+            rows, said = b.handle({ANA}, b'{{"op": "pending"}}'), [told()]; yes(b, "deny", "denial"); said += [told(), call(b, "R", "pay")]
+            print("[35]", ["before an older log" in broker.show(q) for q in rows], ["ran before" in text for text in said], ran)""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
@@ -879,7 +888,8 @@ def main():
                               (31, "a start that waits too long for the record says for what", "True"),
                               (32, "accept-log refuses while a call runs: it says to stop every broker, and the call goes on", "[True] done ['a', 'K'] [] []"),
                               (33, "older files are read only for a call that the record lacks, and then name it", "True True  True True"),
-                              (34, "a call that begins between the looks of accept-log at the log goes on", "['done'] ['a', 'K'] []")):
+                              (34, "a call that begins between the looks of accept-log at the log goes on", "['done'] ['a', 'K'] []"),
+                              (35, "a payment made before an older log was accepted, which waits there: the person sees that it ran, and after their no the agent is not told that it was not done", "[True, False] [True, True, True] ['R']")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")

@@ -89,9 +89,10 @@ sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py accept-log /var/li
 ```
 
 It lists every call that is in the broker's file and not in that log: look outside at what came of
-each. The same key never runs them again, unless their tool is `repeatable`. A log made by an earlier
-broker has no such file yet, so it needs `accept-log` once too. Do it while the log is the newest: what
-ran after an older one cannot be named then.
+each. The same key never runs them again, unless their tool is `repeatable`. One that still waits in
+the older log is marked in `pending` as one that ran: your no only takes it off that list. A log made
+by an earlier broker has no such file yet, so it needs `accept-log` once too. Do it while the log is
+the newest: what ran after an older one cannot be named then.
 
 ## Change a rule or a tool
 

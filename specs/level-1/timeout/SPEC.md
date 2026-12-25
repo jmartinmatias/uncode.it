@@ -57,5 +57,13 @@ The owner's decision. Until then this file said that the operation keeps running
 - Python, Go, TypeScript: abandoned work never delays the limit of other work.
 - Python's `race_with_timeout` follows the rules above: the first work to end wins, its own error comes out as it is, and with ms <= 0 nothing is started.
 
+### Where Python runs a coroutine function (25 Dec 2026)
+`timeout` and `race_with_timeout` run it on an event loop on a daemon thread, no longer on the caller's own thread. So the limit holds also when it blocks that loop (a `time.sleep` inside an `async def`) or waits for a thread it started with `asyncio.to_thread`. Such a function can ask `cancelled()` and end. What follows from it:
+- At the limit the caller does not wait for the coroutine to clean up, nor does a race wait for those that lost. For a plain function it was always so. A coroutine that ends in time has its loop closed before `timeout` gives its answer, as before.
+- Work that is tied to the caller's own thread (a `sqlite3` connection opened there, say), or whose cleaning up must be over before the call returns, takes `asyncio.run(timeout_async(operation, ms))`.
+- The coroutine functions of one race share an event loop, since they may wait for each other. One that blocks it holds up the others, but neither the plain functions nor the limit.
+- As before, a coroutine function sees the caller's context variables, and is refused with a RuntimeError where an event loop is running already: `timeout_async` is for that.
+
 ### Still different from the rules, not changed
-- **Python cannot limit a coroutine function that blocks its event loop** (a `time.sleep` inside an `async def`): the caller waits until it ends. In the synchronous form the caller also waits for a thread that the coroutine started with `asyncio.to_thread`; a function there can ask `cancelled()` and end.
+- **Inside an event loop, Python cannot limit a coroutine function that blocks that loop.** `timeout_async`, and `with_timeout` on a coroutine function, wait on the very loop that is blocked, so no limit can pass there until the work ends. Hand the blocking part over as a plain function: that runs on a thread of its own.
+- A Python program that ends waits for every thread started with `asyncio.to_thread`, whatever limit was on it. That is Python's rule, not this brick's.

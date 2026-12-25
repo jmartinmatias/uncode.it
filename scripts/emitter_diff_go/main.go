@@ -28,6 +28,7 @@ type play struct {
 	kase
 	e        *emitter.Emitter
 	fns      []emitter.HandlerFunc
+	people   []*person
 	out      []string
 	offs     []func() // the unsubscribe function of each subscription; nil for Once, which gives none
 	now      []int    // the events being emitted, the innermost last
@@ -37,16 +38,28 @@ type play struct {
 	cannot   bool // the case asks for the unsubscribe function of a Once
 }
 
-// listeners gives the listener functions of a case. Off knows a function by its code, so that two made
-// by one piece of code are the same to it: each is written out on its own.
-func (p *play) listeners() []emitter.HandlerFunc {
-	return []emitter.HandlerFunc{
-		func(d any) { p.heard(0, d) },
-		func(d any) { p.heard(1, d) },
-		func(d any) { p.heard(2, d) },
-		func(d any) { p.heard(3, d) },
-		func(d any) { p.heard(4, d) },
-		func(d any) { p.heard(5, d) },
+// person is someone whose method listens: Go makes a new function each time it is asked for.
+type person struct {
+	p *play
+	f int
+}
+
+func (who *person) listen(d any) { who.p.heard(who.f, d) }
+
+// listeners makes the listener functions of a case, all by one piece of code: closures of a loop, and
+// one method of several people.
+func (p *play) listeners() {
+	for f := range 6 {
+		p.fns = append(p.fns, func(d any) { p.heard(f, d) })
+		p.people = append(p.people, &person{p, f})
+	}
+}
+
+func (p *play) handler(digit byte) emitter.HandlerFunc {
+	if f := digit - '0'; f%2 == 0 {
+		return p.fns[f]
+	} else {
+		return p.people[f].listen
 	}
 }
 
@@ -104,9 +117,9 @@ func (p *play) step(s string) {
 	}
 	switch s[0] {
 	case '+':
-		p.offs = append(p.offs, p.e.On(names[event], p.fns[s[1]-'0']))
+		p.offs = append(p.offs, p.e.On(names[event], p.handler(s[1])))
 	case '1':
-		p.e.Once(names[event], p.fns[s[1]-'0'])
+		p.e.Once(names[event], p.handler(s[1]))
 		p.offs = append(p.offs, nil)
 	case '-':
 		if i, _ := strconv.Atoi(s[1:]); i >= len(p.offs) {
@@ -117,7 +130,7 @@ func (p *play) step(s string) {
 			p.offs[i]()
 		}
 	case 'x':
-		p.e.Off(names[event], p.fns[s[1]-'0'])
+		p.e.Off(names[event], p.handler(s[1]))
 	case 'X':
 		if p.emits%2 == 0 {
 			p.e.Off(names[event])
@@ -162,7 +175,7 @@ func main() {
 	plays := []*play{}
 	for i, c := range cases {
 		p := &play{kase: c, e: emitter.NewEmitter()}
-		p.fns = p.listeners()
+		p.listeners()
 		for _, s := range c.Ops {
 			p.step(s)
 		}
