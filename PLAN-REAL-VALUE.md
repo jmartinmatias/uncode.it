@@ -46,7 +46,7 @@ uncode.it has 90 primitives × 3 languages = 270 implementations across 11 level
    - Re-exports L0-L2 as a single install
 
 #### Key files to modify
-- `scripts/publish.py` — add import rewriting + npm publish step
+- `scripts/publish.py` — add import rewriting + npm publish step (that script was removed on 25 Dec 2026; `scripts/build_packages.py` builds the packages)
 - `package.json` (root) — add workspace config
 
 ### Track 2: Dark Factory CLI (`uncode` command)
