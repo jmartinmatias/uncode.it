@@ -21,6 +21,9 @@ export interface TimeoutOptions {
   readonly message?: string
 }
 
+/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 /**
  * Execute `operation` with a time limit of `ms` milliseconds.
  *
@@ -44,7 +47,9 @@ export const timeout = async <T>(
   return new Promise<T>((resolve, reject) => {
     let settled = false
 
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const limitPassed = (): void => {
       if (settled) return
       settled = true
       // A cleanup that throws must not leave the caller without an outcome: the call then
@@ -56,7 +61,18 @@ export const timeout = async <T>(
         return
       }
       reject(new TimeoutError(options?.message))
-    }, ms)
+    }
+
+    // A limit longer than one timer can hold is waited in slices; an infinite one never passes.
+    const arm = (remaining: number): void => {
+      if (remaining === Infinity) return
+      const slice = Math.min(remaining, MAX_TIMER_MS)
+      timer = setTimeout(() => {
+        if (remaining > slice) arm(remaining - slice)
+        else limitPassed()
+      }, slice)
+    }
+    arm(ms)
 
     Promise.resolve()
       .then(operation)

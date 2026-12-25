@@ -269,6 +269,33 @@ async function run() {
     return afterClosedReset && cb.getState() === 'closed' && cb.getFailureCount() === 0
   })
 
+  // Until 25 Dec 2026 the counts were wiped after the listener was told: it saw a closed breaker with
+  // as many failures as the limit, and one failed call it made then opened the breaker again.
+  await test('rule: a listener told that it closed finds nothing counted, after good trials and after a reset', () => {
+    for (const how of ['trial', 'reset']) {
+      let fail = true; const seen: string[] = []; let calls = false
+      const cb = circuitBreaker(() => { if (fail) throw new Error('x'); return 1 }, { failureThreshold: 3, timeout: 0, onStateChange: (_, to) => {
+        seen.push(`${to} ${cb.getFailureCount()}`)
+        if (to === 'closed' && calls) { fail = true; tryCall(cb) }
+      } })
+      for (let i = 0; i < 3; i++) tryCall(cb)
+      calls = true; fail = false
+      if (how === 'trial') tryCall(cb); else cb.reset()
+      if (seen[seen.length - 1] !== 'closed 0' || cb.getState() !== 'closed' || cb.getFailureCount() !== 1) return false
+    }
+    return true
+  })
+
+  await test('rule: a trial the listener makes is the first of its half-open', () => {
+    let fail = true; let probing = false
+    const cb = circuitBreaker(() => { if (fail) throw new Error('x'); return 1 }, { failureThreshold: 1, successThreshold: 2, timeout: 0, onStateChange: (_, to) => { if (to === 'half-open' && probing) cb.call() } })
+    tryCall(cb); fail = false; tryCall(cb) // one good trial of two
+    fail = true; tryCall(cb); fail = false; probing = true // open again
+    const half = cb.getState() === 'half-open' // one good trial, the listener's
+    tryCall(cb)
+    return half && cb.getState() === 'closed'
+  })
+
   await test('outside the model: in half-open only one trial runs at a time', async () => {
     let t = 0; let inFlight = 0; let most = 0
     const cb = circuitBreaker(async () => { inFlight++; most = Math.max(most, inFlight); await new Promise(r => setTimeout(r, 5)); inFlight--; return 1 }, { failureThreshold: 1, timeout: 10, now: () => t })

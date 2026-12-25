@@ -88,6 +88,7 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
   // In half-open, one trial at a time. Others are refused as if the breaker were open.
   let trialInFlight = false
 
+  // Wipe the counts before calling this: the listener may look at the breaker, or use it.
   const changeState = (next: CircuitState): void => {
     const prev = state
     if (prev === next) return
@@ -100,8 +101,8 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
 
   const checkState = (): void => {
     if (state === 'open' && now() - lastStateChangeTime >= wait) {
-      changeState('half-open')
       successCount = 0
+      changeState('half-open')
     }
   }
 
@@ -109,8 +110,8 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     if (state === 'half-open') {
       successCount++
       if (successCount >= succMax) {
-        changeState('closed')
         failureCount = 0
+        changeState('closed')
       }
     } else if (state === 'closed') {
       failureCount = 0
@@ -172,11 +173,11 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     },
     getFailureCount: () => failureCount,
         reset(): void {
-      changeState('closed')
       failureCount = 0
       successCount = 0
       epoch++ // calls still in flight belong to before the reset
       trialInFlight = false
+      changeState('closed')
     },
     forceOpen(): void {
       changeState('open')

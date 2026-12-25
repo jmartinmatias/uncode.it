@@ -33,7 +33,7 @@ class _Promise:
     running loop there is nothing to start it on, so it starts at the first ``await``.
     """
 
-    __slots__ = ("_fn", "_delay_s", "_future", "_handle", "_cancelled")
+    __slots__ = ("_fn", "_delay_s", "_future", "_handle", "_cancelled", "_begun")
 
     def __init__(self, fn: Callable[[], Any], delay_s: Optional[float]) -> None:
         self._fn = fn
@@ -41,6 +41,7 @@ class _Promise:
         self._future: Optional[asyncio.Future[Any]] = None
         self._handle: Optional[asyncio.TimerHandle] = None
         self._cancelled = False
+        self._begun = False  # fn has been called: from here on a cancel changes nothing
         try:
             self._start(asyncio.get_running_loop())
         except RuntimeError:
@@ -55,9 +56,17 @@ class _Promise:
         future = self._future
         if future is None or future.done():
             return
+        self._begun = True
         try:
             result = self._fn()
-        except Exception as error:  # the function's own error, unchanged
+        except (KeyboardInterrupt, SystemExit):
+            raise  # these end the program
+        except BaseException as error:  # the function's own error, unchanged
+            if isinstance(error, StopIteration):
+                # Nothing that is awaited can raise this one. A future refuses it, and before
+                # Python 3.13 it did so with an error of its own, so the promise never settled.
+                stopped, error = error, RuntimeError("the deferred function raised StopIteration")
+                error.__cause__ = stopped
             future.set_exception(error)
             return
         if inspect.isawaitable(result):
@@ -78,6 +87,8 @@ class _Promise:
             future.set_result(task.result())
 
     def cancel(self) -> None:
+        if self._begun:
+            return
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
@@ -100,7 +111,9 @@ class _Promise:
                 raise DeferCancelledError("Deferred execution was cancelled")
             self._start(asyncio.get_running_loop())
         assert self._future is not None
-        return self._future.__await__()
+        # A waiter that is itself cancelled (`asyncio.wait_for` running out does that) stops waiting.
+        # Without the shield it would cancel the work too, and everyone else who waits for it.
+        return asyncio.shield(self._future).__await__()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +155,7 @@ def defer(fn: Callable[[], A], delay_ms: float = 0) -> DeferredResult:
     ran changes nothing.
 
     The delay counts from this call, and *fn* runs whether or not the promise is awaited.
+    A waiter that is itself cancelled only stops waiting; *fn* still runs.
     """
     promise = _Promise(fn, _clean_delay(delay_ms))
     return DeferredResult(promise=promise, cancel=promise.cancel)

@@ -805,3 +805,63 @@ class TestRulesWildcard:
         for name in ('a', 'b', '*'):
             await a.emit_async(name, 0)
         assert async_log == sync_log and len(async_log) == 7
+
+
+class TestFoundByTheComparison:
+    """Found on 25 Dec 2026 by running the emitter beside its Lean definitions (scripts/emitter_diff.py)."""
+
+    @staticmethod
+    def _emit(waits, e, *data):
+        if waits:
+            asyncio.run(e.emit_async(*data))
+        else:
+            e.emit(*data)
+
+    @pytest.mark.parametrize('waits', [False, True])
+    def test_a_wildcard_listener_added_during_an_emit_is_told_from_the_next_one(self, waits):
+        e, log = AsyncEmitter(), []
+        e.once('x', lambda d: e.on_any(lambda ev: log.append(ev['data'])))
+        self._emit(waits, e, 'x', 1)
+        assert log == []
+        self._emit(waits, e, 'x', 2)
+        assert log == [2]
+
+    @pytest.mark.parametrize('waits', [False, True])
+    def test_a_wildcard_listener_removed_during_an_emit_is_still_told_that_once(self, waits):
+        e, log = AsyncEmitter(), []
+        e.on('x', lambda d: off())
+        off = e.on_any(lambda ev: log.append(ev['data']))
+        self._emit(waits, e, 'x', 1)
+        self._emit(waits, e, 'x', 2)
+        assert log == [1]
+
+    def test_off_finds_a_method(self):
+        class Person:
+            heard = 0
+
+            def listen(self, d):
+                self.heard += 1
+
+        e, ann, bob = Emitter(), Person(), Person()
+        for person in (ann, bob):
+            e.on('x', person.listen)
+            e.once('x', person.listen)
+        e.off('x', ann.listen)
+        e.emit('x', 1)
+        assert (ann.heard, bob.heard) == (0, 2) and e.listener_count('x') == 1
+
+    @pytest.mark.parametrize('waits', [False, True])
+    def test_a_wildcard_listener_is_told_none_when_there_is_no_data(self, waits):
+        e, log = AsyncEmitter(), []
+        e.on_any(log.append)
+        self._emit(waits, e, 'x')
+        self._emit(waits, e, 'x', None)
+        assert log == [{'event': 'x', 'data': None}] * 2
+
+    @pytest.mark.parametrize('waits', [False, True])
+    def test_none_is_data_and_no_data_is_no_argument(self, waits):
+        e, log = AsyncEmitter(), []
+        e.on('x', lambda *args: log.append(args))
+        self._emit(waits, e, 'x', None)
+        self._emit(waits, e, 'x')
+        assert log == [(None,), ()]

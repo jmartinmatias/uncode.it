@@ -70,13 +70,13 @@ class ThrottledFunction:
                 # The interval is over but its timer has not run yet: the waiting call goes
                 # first, and this one waits in the interval that firing opens.
                 late = self._take_waiting(now)
-                self._wait(args, kwargs, self._interval_s)
+                self._wait(args, kwargs, self._window_end - now)
+            elif self._leading:
+                self._open(now)
+                fire_now = True
             else:
                 self._window_end = now + self._interval_s
-                if self._leading:
-                    fire_now = True
-                else:
-                    self._wait(args, kwargs, self._interval_s)
+                self._wait(args, kwargs, self._interval_s)
         if late is not None:
             self._run(late[0], late[1])
         if fire_now:
@@ -89,6 +89,12 @@ class ThrottledFunction:
             self._pending = None
 
     # -- internals -----------------------------------------------------------
+
+    def _open(self, now: float) -> None:
+        """Open the interval of a call that fires. It has no end until the function has come back and
+        ``_run`` sets one. An interval of 0 holds nothing back, not even a call that *fn* makes
+        (caller holds lock)."""
+        self._window_end = math.inf if self._interval_s else now
 
     def _wait(self, args: tuple[Any, ...], kwargs: dict[str, Any], remaining_s: float) -> None:
         """Keep this call for the end of the interval (caller holds lock)."""
@@ -111,7 +117,7 @@ class ThrottledFunction:
         pending = self._pending
         self._pending = None
         if pending is not None:
-            self._window_end = now + self._interval_s
+            self._open(now)
         return pending
 
     def _expire(self, gen: int) -> None:
@@ -121,7 +127,7 @@ class ThrottledFunction:
                 return
             now = time.monotonic()
             if self._window_end is not None and now < self._window_end and self._pending is not None:
-                # The interval was moved on after this timer was set (see _run): wait out the rest.
+                # A timer can run a little early: wait out the rest.
                 self._timer = None
                 self._arm(self._window_end - now)
                 return
@@ -132,19 +138,18 @@ class ThrottledFunction:
     def _run(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
         """Call the function, then count the interval from the moment it came back.
 
-        The interval is opened when the firing is decided, so calls that arrive while the
-        function runs are held back. Deciding and running are not the same instant, though,
-        and seen from inside the function two runs could be a hair closer than the interval
-        (29.93 ms on 30 was measured). Moving the end of the interval to "return + interval"
-        closes that: the next run cannot start sooner than one interval after this one ended,
-        so never sooner than one interval after it started."""
+        Deciding to fire and running are not the same instant: seen from inside the function two
+        runs could be a hair closer than the interval (29.93 ms on 30 was measured), and a function
+        slower than the interval ran twice at once. So the interval opened by ``_open`` ends one
+        interval after the function came back, and the next run cannot start before that. The calls
+        that arrive while the function runs are held back like any other inside the interval."""
         try:
             self._fn(*args, **kwargs)
         finally:
             with self._lock:
-                end = time.monotonic() + self._interval_s
-                if self._window_end is None or end > self._window_end:
-                    self._window_end = end
+                self._window_end = time.monotonic() + self._interval_s
+                if self._pending is not None:
+                    self._arm(self._interval_s)
 
     def _stop_timer(self) -> None:
         self._gen += 1

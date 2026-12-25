@@ -2,6 +2,7 @@ package circuitbreaker
 
 import (
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -344,6 +345,36 @@ func TestProvedRules(t *testing.T) {
 		wg.Wait()
 		if most != 1 || ran != 1 || refused != 2 || cb.State() != Closed {
 			t.Errorf("most=%d ran=%d refused=%d state=%v", most, ran, refused, cb.State())
+		}
+	})
+
+	t.Run("outside the model: a trial that ends its goroutine counts as a failure and does not block later trials", func(t *testing.T) {
+		leaving := true
+		cb := New(func(any) (any, error) {
+			if leaving {
+				runtime.Goexit()
+			}
+			return 1, nil
+		}, Options{FailureThreshold: 5, TimeoutMs: 10})
+		now := clock(cb)
+		cb.mu.Lock()
+		cb.transitionTo(Open)
+		cb.lastFail = *now
+		cb.mu.Unlock()
+		*now = now.Add(time.Second)
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			cb.Call(1)
+		}()
+		<-over
+		if cb.State() != Open {
+			t.Fatalf("after a trial that left: %v", cb.State())
+		}
+		*now = now.Add(time.Second)
+		leaving = false
+		if v, err := cb.Call(1); err != nil || v != 1 || cb.State() != Closed {
+			t.Errorf("v=%v err=%v state=%v", v, err, cb.State())
 		}
 	})
 

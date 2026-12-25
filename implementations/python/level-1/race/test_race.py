@@ -4,8 +4,10 @@ Tests for race primitive.
 
 import pytest
 import asyncio
+import gc
 import sys
 import os
+import weakref
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import race, race_settled
 
@@ -264,3 +266,123 @@ class TestProvedRules:
         done, _ = await asyncio.wait({waiting}, timeout=0.1)
         assert not done
         waiting.cancel()
+
+
+class TestFoundByTheComparison:
+    """Faults found 25 Dec 2026 while comparing race with its Lean definitions (scripts/race_diff.py).
+    Spec: "the first to finish wins, result or error", "the first success wins, whatever the others do"
+    and, of the losers, "their results, or failures, are ignored"."""
+
+    @staticmethod
+    def _reports():
+        """What the event loop has to complain about; asyncio says "exception was never retrieved" there."""
+        said = []
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: said.append(context["message"]))
+        return said
+
+    @staticmethod
+    async def _let_all_end():
+        for _ in range(10):
+            await asyncio.sleep(0)
+        gc.collect()  # a failure nobody read is reported when its task is thrown away
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("make", [race, race_settled])
+    async def test_a_failure_in_the_same_instant_as_the_winner(self, make):
+        async def ok(x):
+            return "ok"
+
+        async def fails(x):
+            raise ValueError("loser")
+
+        said = self._reports()
+        assert await make(ok, fails)(1) == "ok"
+        await self._let_all_end()
+        assert said == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("make", [race, race_settled])
+    async def test_a_failure_after_the_race_was_given_up(self, make):
+        # The spec: "Put a timeout around a race that must end." The timeout cancels the race, not the work.
+        go, ended = asyncio.Event(), []
+
+        async def fails_later(x):
+            await go.wait()
+            ended.append("fails_later")
+            raise ValueError("late")
+
+        said = self._reports()
+        waiting = asyncio.ensure_future(make(fails_later)(1))
+        await self._let_all_end()
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        go.set()
+        await self._let_all_end()
+        assert ended == ["fails_later"]
+        assert said == []
+
+    @pytest.mark.asyncio
+    async def test_settled_goes_on_when_the_work_of_one_was_cancelled(self):
+        go, cut = asyncio.Event(), asyncio.CancelledError("its own work was cancelled")
+
+        async def cancelled(x):
+            raise cut
+
+        async def ok(x):
+            await go.wait()
+            return "ok"
+
+        waiting = asyncio.ensure_future(race_settled(cancelled, ok)(1))
+        await self._let_all_end()
+        go.set()
+        assert await waiting == "ok"
+
+        async def fails(x):
+            raise ValueError("first")
+
+        # It is a failure like any other: the last to arrive comes out.
+        with pytest.raises(asyncio.CancelledError):
+            await race_settled(fails, cancelled)(1)
+        with pytest.raises(ValueError, match="first"):
+            await race_settled(cancelled, fails)(1)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("make", [race, race_settled])
+    async def test_the_first_to_finish_wins_when_both_end_in_one_turn_of_the_loop(self, make):
+        # As when the program was busy while two timers ran out: both end before the race looks again.
+        gates = [asyncio.get_running_loop().create_future() for _ in range(2)]
+        finished = []
+
+        def work(place):
+            async def fn(x):
+                await gates[place]
+                finished.append(place)
+                return place
+            return fn
+
+        waiting = asyncio.ensure_future(make(work(0), work(1))(1))
+        await self._let_all_end()
+        gates[1].set_result(None)
+        gates[0].set_result(None)
+        assert await waiting == 1
+        assert finished == [1, 0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("make", [race, race_settled])
+    async def test_a_loser_that_never_ends_does_not_keep_the_result(self, make):
+        # The first repair of the faults above kept it: every loser knew all the tasks that had ended.
+        class Result:
+            pass
+
+        never = asyncio.Event()
+
+        async def wins(x):
+            return Result()
+
+        async def hangs(x):
+            await never.wait()
+
+        held = weakref.ref(await make(wins, hangs)(1))
+        await self._let_all_end()
+        assert held() is None

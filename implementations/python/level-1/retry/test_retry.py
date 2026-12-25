@@ -454,3 +454,33 @@ class TestProvedRules:
         with pytest.raises(ValueError, match="boom"):
             retry(fails, RetryOptions(max_attempts=2, delay_ms=-5))
         assert len(calls) == 2
+
+    @pytest.mark.parametrize("name, waits", [("fixed", [100, 100, 100]), ("linear", [100, 200, 300]), ("exponential", [100, 200, 400])])
+    def test_s4_s5_s6_a_strategy_given_by_the_specs_word_for_it(self, name, waits):
+        """backoff="fixed" and "linear" used to wait 100, 200, 400 without a word (25 Dec 2026)."""
+        import unittest.mock
+
+        def fails():
+            raise ValueError("x")
+
+        for backoff in (name, BackoffStrategy(name)):
+            with unittest.mock.patch("time.sleep") as slept, pytest.raises(ValueError):
+                retry(fails, RetryOptions(max_attempts=4, delay_ms=100, backoff=backoff))
+            assert [c.args[0] * 1000 for c in slept.call_args_list] == waits
+            with unittest.mock.patch("asyncio.sleep") as slept, pytest.raises(ValueError):
+                asyncio.run(retry_async(fails, RetryOptions(max_attempts=4, delay_ms=100, backoff=backoff)))
+            assert [c.args[0] * 1000 for c in slept.call_args_list] == waits
+
+    @pytest.mark.parametrize("max_attempts", [float("nan"), float("inf"), None])
+    def test_s13_a_limit_that_is_not_a_number_is_the_default(self, max_attempts):
+        """int() refused it before the first attempt, so the work never ran (25 Dec 2026). TypeScript: 3."""
+        def fails():
+            calls.append(1)
+            raise ValueError("boom")
+
+        for run in (retry, lambda work, options: asyncio.run(retry_async(work, options))):
+            calls = []
+            assert run(lambda: "ran", RetryOptions(max_attempts=max_attempts)) == "ran"
+            with pytest.raises(ValueError, match="boom"):
+                run(fails, RetryOptions(max_attempts=max_attempts, delay_ms=0))
+            assert len(calls) == 3

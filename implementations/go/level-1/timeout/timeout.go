@@ -5,6 +5,7 @@ package timeout
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -19,6 +20,15 @@ func (e *TimeoutError) Error() string {
 	return e.Message
 }
 
+// limit is ms as a wait. Above about 292 years the multiplication wraps round, often to a wait below
+// zero, and the call timed out at once (until 25 Dec 2026): such a limit waits as long as a timer can.
+func limit(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // Timeout runs operation concurrently and returns its result if it completes
 // within ms milliseconds. If the timer fires first, a TimeoutError is returned
 // and onTimeout (if provided) is called.
@@ -29,7 +39,7 @@ func (e *TimeoutError) Error() string {
 // For cancellable operations, use TimeoutWithContext.
 func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
-	dur := time.Duration(ms) * time.Millisecond
+	dur := limit(ms)
 
 	if ms <= 0 {
 		if len(onTimeout) > 0 {
@@ -73,7 +83,7 @@ func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T
 // When the timeout expires, the context is cancelled for cooperative cancellation.
 func TimeoutWithContext[T any](ctx context.Context, operation func(context.Context) (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
-	dur := time.Duration(ms) * time.Millisecond
+	dur := limit(ms)
 
 	if ms <= 0 {
 		if len(onTimeout) > 0 {

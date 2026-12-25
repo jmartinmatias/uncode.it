@@ -301,6 +301,17 @@ async function run() {
     return idleDestroyed && refused && made.length === 3 && destroyed.length === 3 && made.every((r) => destroyed.filter((d) => d === r).length === 1) && p.stats().available === 0
   })
 
+  // Before 25 Dec 2026 the first that failed ended the closing, and the others were never destroyed.
+  await test('rule: close destroys every idle resource, though one fails to go', async () => {
+    const destroyed: object[] = []
+    const p = pool(() => ({}), { size: 3, onDestroy: (r) => { destroyed.push(r); if (destroyed.length === 1) throw new Error('bad') } })
+    const held = await Promise.all([p.acquire(), p.acquire(), p.acquire()])
+    held.forEach((r) => p.release(r))
+    let said = ''
+    try { await p.close() } catch (e) { said = (e as Error).message }
+    return said === 'bad' && destroyed.length === 3 && p.stats().available === 0
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`pool: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

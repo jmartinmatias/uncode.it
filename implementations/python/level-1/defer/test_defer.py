@@ -254,6 +254,100 @@ class TestProvedRules:
         with pytest.raises(ValueError, match="boom"):
             await defer(bad).promise
 
+    # The next six were found on 25 Dec 2026 beside the comparison with the Lean definition
+    # (scripts/defer_diff.py) and failed before the fix of that day, the last one on Python 3.12 and older.
+    @pytest.mark.asyncio
+    async def test_spec_s8_a_cancel_while_the_work_runs_changes_nothing(self):
+        steps, go_on = [], asyncio.Event()
+
+        async def work():
+            steps.append("begun")
+            await go_on.wait()
+            steps.append("done")
+            return 7
+
+        d = defer(work)
+        while not steps:
+            await asyncio.sleep(0)
+        d.cancel()  # too late: the work has begun, and it goes on to its end
+        go_on.set()
+        assert await d.promise == 7
+        assert steps == ["begun", "done"]
+
+    @pytest.mark.asyncio
+    async def test_spec_s8_work_that_cancels_itself_still_gives_its_value(self):
+        problems = []
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: problems.append(context))
+
+        def work():
+            d.cancel()
+            return 7
+
+        d = defer(work)
+        assert await d.promise == 7
+        loop.set_exception_handler(None)
+        assert problems == []
+
+    @pytest.mark.asyncio
+    async def test_spec_s17_a_waiter_that_gives_up_does_not_stop_the_work(self):
+        # Awaiting is not cancelling: with a waiter gone, the work still runs, once, and everyone
+        # else gets its value.
+        ran = []
+        d = defer(lambda: ran.append(1) or 7, delay_ms=20)
+        gone, stays = asyncio.ensure_future(_await(d.promise)), asyncio.ensure_future(_await(d.promise))
+        await asyncio.sleep(0)
+        gone.cancel()
+        assert await stays == 7
+        assert await d.promise == 7
+        assert ran == [1]
+        assert gone.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_spec_s5_work_that_raises_cancelled_error_does_not_leave_the_promise_open(self):
+        # asyncio.CancelledError is a BaseException: what `result()` of a cancelled task raises.
+        async def nothing():
+            pass
+
+        task = asyncio.ensure_future(nothing())
+        task.cancel()
+        await asyncio.wait([task])
+        d = defer(task.result)
+        waiter = asyncio.ensure_future(_await(d.promise))
+        await asyncio.sleep(0.02)
+        assert waiter.done()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+    @pytest.mark.asyncio
+    async def test_spec_s5_an_error_outside_exception_comes_out_too(self):
+        # What `pytest.fail` and `pytest.skip` raise is a BaseException as well, and no Exception.
+        class Stop(BaseException):
+            pass
+
+        stop = Stop()
+
+        def work():
+            raise stop
+
+        d = defer(work)
+        waiter = asyncio.ensure_future(_await(d.promise))
+        await asyncio.sleep(0.02)
+        assert waiter.done()
+        assert waiter.exception() is stop
+
+    @pytest.mark.asyncio
+    async def test_spec_s5_work_that_raises_stop_iteration_does_not_leave_the_promise_open(self):
+        # `next` on an empty iterator. Nothing awaited can raise StopIteration, so it comes out as the
+        # cause of a RuntimeError. Before Python 3.13 the promise never settled.
+        d = defer(lambda: next(iter([])))
+        waiter = asyncio.ensure_future(_await(d.promise))
+        await asyncio.sleep(0.02)
+        assert waiter.done()
+        with pytest.raises(RuntimeError) as told:
+            await waiter
+        assert isinstance(told.value.__cause__, StopIteration)
+
     def test_spec_s19_outside_a_running_loop_it_starts_at_the_first_await(self):
         ran = []
         d = defer(lambda: ran.append(1) or "late", delay_ms=1)

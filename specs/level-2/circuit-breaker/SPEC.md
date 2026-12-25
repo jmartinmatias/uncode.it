@@ -39,11 +39,16 @@ Outside the model, and fixed by each implementation (TypeScript, Python, Go):
 - **In half-open, one trial at a time.** Other calls are refused as if the breaker were open ("Half-open: test single request"). Before, every call that arrived during half-open ran.
 - **A call that started before the breaker changed state is not counted afterwards.** Its result is passed on. Before, a slow call from the closed period that finished during half-open closed the breaker without any trial.
 - **TypeScript:** a limit that is not a number, or below 1, counts as 1; a wait that is not a number, or below 0, counts as 0. Before, a NaN limit made a breaker that never opened.
-- **Go:** a panic in the work counts as a failure and is passed on.
+- **Go:** a panic in the work counts as a failure and is passed on. So does work that ends its goroutine (`runtime.Goexit`, 25 Dec 2026); before, such a trial blocked the breaker for good.
+- **The listener is told after the counts are wiped** (Python, TypeScript, 25 Dec 2026), so it may look at the breaker or use it. Before, a listener that did could leave a breaker open that had just been closed.
+- **Python:** a trial ended by KeyboardInterrupt or SystemExit is over and is not counted. Before, the breaker waited for it for good.
 
 Still different between languages, not changed:
 - **Python also keeps a time window**: a failure older than `failure_timeout` (10 s by default) is forgotten. Since 24 Nov 2026 a success also wipes the count there, as the rules say; the window remains as an extra.
 - **Python reads the wall clock** (`time.time()`), which can jump; TypeScript takes a clock as an option, Go uses its own.
+- **Python tells the listener "closed, closed"** when a closed breaker is reset; the others say nothing.
+- **Forcing open a breaker that is already open** starts the wait again in Python and Rust, not in TypeScript.
+- **Python: work that a plain function hands back through `call`, cancelled before its first step, still blocks the breaker** while it is half-open.
 - **Python has no lock**: one breaker shared by several threads is not safe.
 - **The scenarios use another style**: `cb(x)` returning a result that never throws, `cb.state()`, `resetTimeMs`. Every implementation throws or returns an error instead and names the wait `timeout`. Read the scenarios for the behaviour, not the spelling.
 

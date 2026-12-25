@@ -33,3 +33,12 @@ Where:
 - **Settled never ends** when nothing succeeds and at least one function never finishes.
 - **Whatever a function returns is waited for**: a plain function that returns a promise or coroutine is run to its end.
 - When several finish in the same instant, any of them may win.
+
+## Outside the model, and fixed by each implementation (25 Dec 2026)
+- A function whose own work was cancelled counts as failed (Python).
+- A race that its caller gives up on, by a timeout say, leaves its functions running, and nothing they do later is reported (Python).
+- A loser that never ends does not keep the winner's result in memory (Python).
+
+### Still different between languages, not changed
+- **Go: a loser that panics ends the program**, also after the race is won. In Rust the race goes on without it.
+- **Python: when a function gives back a Task and the program is busy at the moment it ends**, a coroutine that ended a little later can still win.

@@ -64,7 +64,7 @@ func RaceWithContext[T any](fns ...func(ctx context.Context, input any) (T, erro
 }
 
 // RaceSettled runs all functions concurrently and returns the first
-// successful result. If all fail, returns the last error wrapped for context.
+// successful result. If all fail, returns the last error to arrive, as it is.
 func RaceSettled[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 	return func(input any) (T, error) {
 		if len(fns) == 0 {

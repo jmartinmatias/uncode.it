@@ -295,6 +295,29 @@ async function run() {
     return calls === 0
   })
 
+  // Found 25 Dec 2026 by scripts/throttle_diff.py. When the timer is late, the call that finds the
+  // waiting call "waits in the interval that firing opens" (SPEC.md). It began to wait only after the
+  // waiting call had run, so a throw there lost it, and it came after what the function did as it ran.
+  for (const [does, want] of [['throws', '1,2,3'], ['calls again', '1,2,4'], ['cancels', '1,2']]) {
+    await test(`spec: a late timer, and the waiting call ${does} as it runs: ${want}`, async () => {
+      const calls: number[] = []
+      const t = throttle((x: number) => {
+        calls.push(x)
+        if (x !== 2) return
+        if (does === 'throws') throw new Error('boom')
+        if (does === 'calls again') t(4)
+        if (does === 'cancels') t.cancel()
+      }, 20, { trailing: true })
+      t(1); t(2)
+      const end = performance.now() + 25
+      while (performance.now() < end) { /* the interval ends, and no timer can run */ }
+      try { t(3) } catch { /* the error of call 2 */ }
+      const now = calls.join()
+      await delay(60)
+      return now === '1,2' && calls.join() === want
+    })
+  }
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`throttle: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

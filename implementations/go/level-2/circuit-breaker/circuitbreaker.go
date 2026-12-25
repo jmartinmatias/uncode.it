@@ -198,15 +198,21 @@ func (cb *CircuitBreaker) Call(input any) (result any, err error) {
 		cb.mu.Unlock()
 		fireCBs(cb.onChange, post)
 	}
-	// A panic in fn is a failure too. Without this a panicking trial would leave the
-	// breaker waiting for a trial that never ends.
+	// A panic in fn is a failure too, and so is runtime.Goexit, which ends the goroutine without
+	// one. Without this such a trial would leave the breaker waiting for a trial that never ends.
+	came := false
 	defer func() {
-		if p := recover(); p != nil {
-			settle(true)
+		if came {
+			return
+		}
+		p := recover()
+		settle(true)
+		if p != nil {
 			panic(p)
 		}
 	}()
 	result, err = cb.fn(input)
+	came = true
 	settle(err != nil)
 	return result, err
 }

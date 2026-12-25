@@ -140,7 +140,7 @@ class CircuitBreaker:
         except self.options.failure_exceptions as exc:
             self._settle(started, is_trial, False, exc)
             raise
-        except Exception:
+        except BaseException:
             self._settle(started, is_trial, None, None)
             raise
         if inspect.isawaitable(result):
@@ -156,7 +156,7 @@ class CircuitBreaker:
         except self.options.failure_exceptions as exc:
             self._settle(started, is_trial, False, exc)
             raise
-        except Exception:
+        except BaseException:
             self._settle(started, is_trial, None, None)
             raise
         return await self._finish(awaitable, started, is_trial)
@@ -213,16 +213,17 @@ class CircuitBreaker:
 
         elif self.state == CircuitBreakerState.OPEN:
             if now - self.state_change_time >= self.options.timeout:
-                self._change_state(CircuitBreakerState.HALF_OPEN)
                 self.success_count = 0
+                self._change_state(CircuitBreakerState.HALF_OPEN)
 
     def _on_success(self, result: Any) -> None:
         """Handle a successful execution."""
         if self.state == CircuitBreakerState.HALF_OPEN:
             self.success_count += 1
             if self.success_count >= self.options.success_threshold:
-                self._change_state(CircuitBreakerState.CLOSED)
                 self.failure_times.clear()
+                self.success_count = 0
+                self._change_state(CircuitBreakerState.CLOSED)
         elif self.state == CircuitBreakerState.CLOSED:
             # A success wipes the count: only failures in a row (and inside the window) count.
             # Until 24 Nov 2026 a success did not, so fail, success, fail opened a breaker
@@ -248,6 +249,7 @@ class CircuitBreaker:
             self.options.on_failure(exception)
 
     def _change_state(self, new_state: CircuitBreakerState) -> None:
+        # Wipe the counts before calling this: the listener may look at the breaker, or use it.
         old_state = self.state
         self.state = new_state
         self.state_change_time = time.time()
@@ -273,9 +275,9 @@ class CircuitBreaker:
 
     def reset(self) -> None:
         """Manually reset the circuit breaker to closed."""
-        self._change_state(CircuitBreakerState.CLOSED)
         self.failure_times.clear()
         self.success_count = 0
+        self._change_state(CircuitBreakerState.CLOSED)
 
     def force_open(self) -> None:
         """Manually force the circuit breaker to open."""

@@ -127,11 +127,13 @@ export function createFetcher(
     let abandoned = false
     const NOT_SET = Symbol('not set')
     let chainError: unknown = NOT_SET
+    let attemptCut = false // whether the last attempt was cut at its own limit
 
     const request = (): Promise<FetcherResponse> => {
+      attemptCut = false
       const attemptLimit = opts.attemptTimeout
       const sent = () => requestFn(url, { method, headers, body: bodyStr })
-      return attemptLimit && attemptLimit > 0 ? withTimeout(sent, attemptLimit) : sent()
+      return attemptLimit && attemptLimit > 0 ? withTimeout(sent, attemptLimit, { onTimeout: () => { attemptCut = true } }) : sent()
     }
 
     const operation = async (): Promise<FetcherResponse<T>> => {
@@ -181,7 +183,7 @@ export function createFetcher(
         abandoned = true
         return new FetcherError('Request timed out', e)
       }
-      if (e instanceof TimeoutError && opts.attemptTimeout && opts.attemptTimeout > 0) {
+      if (attemptCut && e instanceof TimeoutError) { // not from the kind of error alone: the request may raise a TimeoutError too
         return new FetcherError('Attempt timed out', e)
       }
       return new FetcherError('Fetch failed', e)

@@ -23,6 +23,7 @@ RELEASES = [
     ("0.1.1", "2026-12-06", 503, 532, "the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices)"),
     ("0.1.0", "2026-11-30", FIRST, 502, "25 Nov 2026 (commit 508a12c)"),
 ]
+NOT_FIXED = "**Not fixed:**"  # a row that says so is not called fixed
 # What is known and not done in the newest release. Edit here.
 STILL_OPEN = [
     "Storage, after the fixes of rows 649 to 654: the rule for Windows has never been run on Windows; `submit` into an inbox that already exists does not sync the folder above it, so an inbox left by a `submit` whose sync above failed is used as if its name were on disk (closing it changes what three tests assert); a lock file whose process number is beyond 2^31 makes Python raise a bare OverflowError, where Go calls the process dead and TypeScript alive for ever.",
@@ -40,7 +41,7 @@ STILL_OPEN = [
     "Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.",
     "Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).",
     "Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident (\"crash\" finds \"without crashing\"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.",
-    "Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers \"never overwritten\".",
+    "Comparison with the Lean definitions: every brick has one since 25 Dec 2026 (rows 698 to 763 are what the last 13 showed). Eight faults found then are not fixed, rows 696, 702, 703, 726 to 728, 736 and 746: each is in its SPEC with the reason. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers \"never overwritten\".",
     "Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, \"What one call reads\".",
     "Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.",
     "Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.",
@@ -84,7 +85,7 @@ def section(rs, level_heading="####"):
             out += [f"{level_heading} {'Level ' + level if re.match(r'-?[0-9]', level) else level.capitalize()}", ""]
             last = level
         out.append(f"**{brick}**")
-        out += [f"- {CLASS[r['class']]} ({r['langs']}): {first_sentence(r['text'])} [{r['n']}]" for r in items]
+        out += [f"- {'found, not fixed' if NOT_FIXED in r['text'] else CLASS[r['class']]} ({r['langs']}): {first_sentence(r['text'])} [{r['n']}]" for r in items]
         out.append("")
     return out
 
@@ -96,7 +97,8 @@ def changelog(rs):
            "Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.", ""]
     for i, (version, date, first, last, since) in enumerate(RELEASES):
         mine = [r for r in rs if r["n"] >= first and (last is None or r["n"] <= last)]
-        counts = {c: sum(r["class"] == c for r in mine) for c in CLASS}
+        left = sum(NOT_FIXED in r["text"] for r in mine)
+        counts = {c: sum(r["class"] == c and NOT_FIXED not in r["text"] for r in mine) for c in CLASS}
         before = RELEASES[i + 1][0] if i + 1 < len(RELEASES) else "0.0.1"
         if version == "Unreleased":
             out += ["## Unreleased", "", "On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.", ""]
@@ -105,7 +107,7 @@ def changelog(rs):
                     f"Packages: `@uncode/core` {version} (TypeScript) and `uncode` {version} (Python), built in `packages/`; the Go and Rust code is",
                     f"used from the repository at branch `release-{version}` (tag `v{version}`). The version before was {before}.", ""]
         out += [f"{len(mine)} changes since {since}: {counts['A']} faults fixed, {counts['B']} behaviours chosen where the spec was silent,",
-                f"{counts['C']} parts added, {counts['L']} spec statements corrected.", ""]
+                f"{counts['C']} parts added, {counts['L']} spec statements corrected" + (f", {left} found and not fixed." if left else "."), ""]
         if i == 0:
             out += ["### Not in this release", ""] + ["- " + line for line in STILL_OPEN] + [""]
         out += section(mine, "###")

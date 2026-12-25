@@ -32,3 +32,13 @@ Where:
 - **ms <= 0 does not start the operation.**
 - **A failing onTimeout still ends the call.** The call then fails with onTimeout's error. (Go: a panic in onTimeout propagates, as panics do.)
 - A tie, the operation finishing at the very instant of the limit, may go either way.
+
+## Outside the model, and fixed by each implementation (25 Dec 2026)
+- A limit longer than a timer can hold is waited in full (TypeScript, above about 24.8 days) or as long as the timer can (Go, Python: 292 years on Linux).
+- Python, Go, TypeScript: abandoned work never delays the limit of other work.
+- Python's `race_with_timeout` follows the rules above: the first work to end wins, its own error comes out as it is, and with ms <= 0 nothing is started.
+
+### Still different from the rules, not changed
+- **Python cancels a coroutine at the limit**; a plain function runs on in its thread, as the rules say. `implementations/reasoning/level-1/timeout/SCENARIOS.md` S4 asks for the cancelling, this file for the running on. Waits on the owner.
+- **Python cannot limit a coroutine that blocks its event loop** (a `time.sleep` inside an `async def`): the caller waits until it ends.
+- **Go, TimeoutWithContext:** on a machine that stalls at the wrong moment, work that watches its context can hand back the context's error in place of TimeoutError. Seen 1 to 5 times in 20,000 calls of 1 ms made at once.

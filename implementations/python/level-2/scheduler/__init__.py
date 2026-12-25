@@ -139,7 +139,7 @@ def schedule(task: Task, delay_ms: float) -> ScheduledTask:
             st._started = True
         try:
             st._value = _execute_task(task)
-        except Exception as exc:
+        except BaseException as exc:  # asyncio.CancelledError is no Exception: it was lost until 25 Dec 2026
             st._error = exc
             logger.warning("Error in scheduled task: %s", exc)
         finally:
@@ -187,7 +187,7 @@ def schedule_repeating(task: Task, interval_ms: float) -> UnsubscribeFn:
             return
         try:
             _execute_task(task)
-        except Exception as exc:
+        except BaseException as exc:  # until 25 Dec 2026 an asyncio.CancelledError ended the repeating
             logger.warning("Error in repeating task: %s", exc)
         if not state["cancelled"]:
             _plan()
@@ -236,14 +236,16 @@ class Scheduler:
         self._tasks[tid] = st
 
         def _run() -> None:
-            if tid not in self._tasks or self._tasks[tid].cancelled:
-                return
+            with st._lock:
+                if tid not in self._tasks or self._tasks[tid].cancelled:
+                    return
+                st._started = True
             try:
                 if inspect.iscoroutinefunction(task):
                     self._executor.submit(asyncio.run, task())
                 else:
-                    task()
-            except Exception as exc:
+                    _execute_task(task)  # until 25 Dec 2026 async work handed back was thrown away here
+            except BaseException as exc:
                 logger.warning("Error in scheduled task %s: %s", tid, exc)
             finally:
                 self._tasks.pop(tid, None)
@@ -274,16 +276,19 @@ class Scheduler:
         return tid
 
     def cancel(self, task_id: str) -> bool:
-        """Cancel a scheduled task by ID."""
-        st = self._tasks.pop(task_id, None)
-        if st is not None:
-            st.cancel()
-            return True
-        return False
+        """Cancel a scheduled task by ID. True if it was cancelled: a one-shot task that has started
+        is not, and runs to its end (until 25 Dec 2026 this said True about it)."""
+        st = self._tasks.get(task_id)
+        if st is None:
+            return False
+        st.cancel()
+        if st.cancelled:
+            self._tasks.pop(task_id, None)
+        return st.cancelled
 
     def cancel_all(self) -> None:
         """Cancel all scheduled tasks."""
-        for st in self._tasks.values():
+        for st in list(self._tasks.values()):  # a copy: a task that ends just now leaves the table
             st.cancel()
         self._tasks.clear()
 

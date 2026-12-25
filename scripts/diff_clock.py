@@ -101,6 +101,9 @@ class HandLoop(asyncio.SelectorEventLoop):
     def __init__(self):
         super().__init__()
         self._now_s = 0.0
+        # asyncio's own 1e-9 s is lost in the float once the clock stands beyond about 194 days: a timer
+        # due now would then never run, and the loop would spin for ever.
+        self._clock_resolution = HAIR
         real = self._selector.select
 
         def select(timeout=None):

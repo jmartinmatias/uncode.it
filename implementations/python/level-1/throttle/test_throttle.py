@@ -173,6 +173,36 @@ class TestProvedRules:
             # the moment the function comes back, so two stamps cannot be closer than the interval.
             assert all(b - a >= 0.030 for a, b in zip(stamps, stamps[1:])), (options, stamps)
 
+    def test_spec_no_run_starts_while_the_last_one_still_runs(self):
+        # Found 25 Dec 2026 by scripts/throttle_diff.py. "The next run cannot start sooner than one
+        # interval after the last one ended" (SPEC.md). A function slower than the interval ran twice
+        # at once: the interval was over before the function came back.
+        import threading
+
+        for trailing in (False, True):
+            runs, began, may_end = [], threading.Event(), threading.Event()
+
+            def fn(x):
+                start = time.monotonic()
+                if x == 1:
+                    began.set()
+                    may_end.wait(5)
+                runs.append((x, start, time.monotonic()))
+
+            t = throttle(fn, interval_ms=10, trailing=trailing)
+            first = threading.Thread(target=t, args=(1,))
+            first.start()
+            began.wait(5)
+            time.sleep(0.04)  # longer than the interval, and call 1 still runs
+            t(2)
+            time.sleep(0.04)
+            assert runs == []
+            may_end.set()
+            first.join()
+            _eventually(lambda: len(runs) == 1 + trailing)
+            assert [x for x, _, _ in runs] == ([1, 2] if trailing else [1])
+            assert all(b[1] - a[2] >= 0.010 for a, b in zip(runs, runs[1:])), runs
+
     def test_spec_s12_the_trailing_firing_starts_the_next_interval(self):
         calls = []
         t = throttle(calls.append, interval_ms=200, trailing=True)

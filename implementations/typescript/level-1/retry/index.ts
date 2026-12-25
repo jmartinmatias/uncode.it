@@ -5,8 +5,11 @@
  * Supports fixed, linear, and exponential backoff.
  */
 
-/** Maximum allowed value for `maxAttempts` to prevent runaway retries. */
+/** The most attempts one call makes, whatever `maxAttempts` says. SPEC.md names this cap. */
 const MAX_ATTEMPTS_CAP = 50
+
+/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one ends after 1 ms. */
+const MAX_TIMER_MS = 2147483647
 
 /** Configuration for retry behavior. */
 export interface RetryOptions {
@@ -30,8 +33,12 @@ const backoffStrategies: Record<string, (base: number, attempt: number) => numbe
   linear: (base, attempt) => base * attempt,
 }
 
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms))
+/** Wait `ms` in full, in slices one timer can hold. */
+const sleep = async (ms: number): Promise<void> => {
+  for (let left = ms; left > 0; left -= MAX_TIMER_MS) {
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(left, MAX_TIMER_MS)))
+  }
+}
 
 /**
  * Execute `operation`, retrying on failure according to `options`.

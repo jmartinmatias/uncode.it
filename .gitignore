@@ -46,6 +46,19 @@ scripts/federation_diff_go/federation_diff_go
 scripts/genesis_diff_go/genesis_diff_go
 scripts/observer_diff_go/observer_diff_go
 scripts/governor_diff_go/governor_diff_go
+scripts/debounce_diff_go/debounce_diff_go
+scripts/throttle_diff_go/throttle_diff_go
+scripts/defer_diff_go/defer_diff_go
+scripts/retry_diff_go/retry_diff_go
+scripts/timeout_diff_go/timeout_diff_go
+scripts/race_diff_go/race_diff_go
+scripts/chain_diff_go/chain_diff_go
+scripts/emitter_diff_go/emitter_diff_go
+scripts/stream_diff_go/stream_diff_go
+scripts/circuit_breaker_diff_go/circuit_breaker_diff_go
+scripts/scheduler_diff_go/scheduler_diff_go
+scripts/pool_diff_go/pool_diff_go
+scripts/fetcher_diff_go/fetcher_diff_go
 # nolo writes these while a test runs and removes them after
 *.lunna.build.lunna
 mutation_sweep.json

@@ -98,9 +98,13 @@ export const throttle = <A extends unknown[]>(
     }
     if (pendingArgs !== null) {
       // The interval is over but its timer has not run yet: the waiting call goes first,
-      // and this one waits in the interval that firing opens.
-      fireWaiting()
+      // and this one waits in the interval that firing opens. It is put in line before fn runs,
+      // so that fn may throw, call again or cancel as it does in any other firing.
+      const late = pendingArgs
+      stop()
+      windowEnd = now + interval
       wait(args, interval)
+      fn(...late)
       return
     }
     windowEnd = now + interval

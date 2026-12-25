@@ -32,7 +32,7 @@ Where:
 - Change one entry and recompute its seal: the next link's `prev` no longer matches, so that link breaks.
 - Remove or swap links other than cutting the tail: `verify` is false.
 - An entry is compared by content, as level 0 `hash` does: `1` for `1.0`, or the same keys in another order, is not a change.
-- An entry can be any value `hash` accepts. A function has no hash, so appending one is an error.
+- An entry can be any value `hash` accepts, nested at most 199 lists deep: a seal is taken over a list that holds the entry, one level deeper, and `hash` stops at 200. A function has no hash, so appending one is an error.
 - The same entries in the same order give the same head in every language.
 
 ## What it does not do

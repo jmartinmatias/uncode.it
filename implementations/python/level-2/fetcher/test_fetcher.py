@@ -2,10 +2,14 @@
 Test suite for fetcher primitive - Resilient Async Data Fetching
 """
 
-import pytest
 import asyncio
+import os
+import threading
 import time
-from unittest.mock import patch
+from http.client import IncompleteRead, RemoteDisconnected
+
+import pytest
+from unittest.mock import MagicMock, patch
 
 from fetcher import (
     fetcher, retry, timeout, map_response, fallback, fetch_all,
@@ -1153,3 +1157,88 @@ async def test_retry_does_not_wait_after_the_last_attempt():
     took = _t.monotonic() - start
     assert result.is_err() and len(calls) == 2
     assert 0.45 < took < 0.95, took  # one wait between the two tries, none after the last. Changed 29 Nov 2026: a wall-clock limit failed on a busy machine (was 0.2 s)
+
+
+# ─── Found with scripts/fetcher_diff.py, and while writing it (25 Dec 2026) ───
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attempts", [0, -2])
+async def test_retry_with_a_limit_below_one_still_makes_one_attempt(attempts):
+    """"At least one attempt is made": `retry` made none and gave Err(None); `fetcher` made one."""
+    calls = []
+
+    async def works():
+        calls.append(1)
+        return Ok("v")
+
+    async def fails():
+        calls.append(1)
+        return Err("down")
+
+    options = RetryOptions(attempts=attempts, base_delay=0.001, jitter=False)
+    assert (await retry(works, options)).unwrap() == "v" and len(calls) == 1
+    assert (await retry(fails, options)).unwrap_err() == "down" and len(calls) == 2
+
+
+def _hanging(release, sent):
+    """A network where every request to /slow hangs until *release* is set, and the others answer at once."""
+    def send(url, options):
+        sent.append(url)
+        if url.endswith("/slow"):
+            release.wait(6)
+        return Ok(FetchResponse(data="v", status=200, headers={}, url=url))
+    return send
+
+
+@pytest.mark.asyncio
+async def test_abandoned_requests_do_not_keep_a_new_one_from_being_sent():
+    # Until 25 Dec 2026 the requests ran on the event loop's pool of threads. As many abandoned ones as it
+    # has threads filled it, and the next fetch "timed out" without having been sent.
+    release, sent = threading.Event(), []
+    with patch("fetcher._sync_fetch", _hanging(release, sent)):
+        threads = min(32, (os.cpu_count() or 1) + 4)
+        slow = await asyncio.gather(*(fetcher("http://x/slow", FetchOptions(total_timeout=0.05, retry=None)) for _ in range(threads)))
+        result = await fetcher("http://x/quick", FetchOptions(total_timeout=3, retry=None))
+        release.set()
+    assert all(r.unwrap_err().type == FetchErrorType.TIMEOUT for r in slow)
+    assert sent.count("http://x/quick") == 1 and result.unwrap().data == "v"
+
+
+@pytest.mark.asyncio
+async def test_the_answer_of_an_abandoned_request_is_dropped_without_a_word():
+    release, sent, said = threading.Event(), [], []
+    before = set(threading.enumerate())
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: said.append(context))
+    with patch("fetcher._sync_fetch", _hanging(release, sent)):
+        result = await fetcher("http://x/slow", FetchOptions(timeout=0.05, retry=None))
+        thread = [t for t in threading.enumerate() if t not in before]
+        daemon = [t.daemon for t in thread]  # so that the program can end before the request does
+        release.set()
+        for t in thread:
+            t.join(5)
+        await asyncio.sleep(0.01)  # what the thread handed to the loop runs
+    assert result.unwrap_err().type == FetchErrorType.TIMEOUT
+    assert daemon == [True] and said == []
+
+
+def test_the_event_loop_ends_without_waiting_for_an_abandoned_request():
+    # `asyncio.run` waits for the threads of the loop's pool: the program went on only when the request ended.
+    release, sent = threading.Event(), []
+    with patch("fetcher._sync_fetch", _hanging(release, sent)):
+        start = time.monotonic()
+        result = asyncio.run(fetcher("http://x/slow", FetchOptions(total_timeout=0.05, retry=None)))
+        took = time.monotonic() - start
+        release.set()
+    assert result.unwrap_err().type == FetchErrorType.TIMEOUT and took < 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", [RemoteDisconnected("closed without an answer"), ConnectionResetError("reset"), IncompleteRead(b"1", 9)])
+@pytest.mark.parametrize("in_the_body", [False, True])
+async def test_a_connection_that_breaks_after_it_was_made_is_a_network_error(broken, in_the_body):
+    """"Error type preservation: network vs validation vs timeout": it came out as UNKNOWN. Only a connection that was never made was NETWORK."""
+    response = MagicMock()
+    response.__enter__.return_value.read.side_effect = broken
+    with patch("fetcher.urlopen", **({"return_value": response} if in_the_body else {"side_effect": broken})):
+        error = (await fetcher("http://x", FetchOptions(retry=None))).unwrap_err()
+    assert error.type == FetchErrorType.NETWORK and error.original_error is broken

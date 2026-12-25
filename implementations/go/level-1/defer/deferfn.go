@@ -51,17 +51,21 @@ func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 		}
 	}
 
+	timer := time.NewTimer(delay) // here and not in the goroutine: the delay counts from the call
 	go func() {
-		timer := time.NewTimer(delay)
 		defer timer.Stop()
 
 		select {
 		case <-ctx.Done():
-			var zero T
-			d.ch <- outcome[T]{zero, ErrCancelled}
 		case <-timer.C:
-			d.ch <- runSafe(fn)
+			// Go picks either when both are ready, so ask whether a cancel has come as well.
+			if ctx.Err() == nil {
+				d.ch <- runSafe(fn)
+				return
+			}
 		}
+		var zero T
+		d.ch <- outcome[T]{zero, ErrCancelled}
 	}()
 
 	return d

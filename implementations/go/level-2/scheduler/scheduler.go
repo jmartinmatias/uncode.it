@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -38,6 +39,7 @@ func Schedule[T any](task func() T, delayMs int) *Scheduled[T] {
 		done:   make(chan struct{}),
 		cancel: cancel,
 	}
+	due := time.After(wait(delayMs)) // here and not in the goroutine: the delay counts from the call
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -46,9 +48,14 @@ func Schedule[T any](task func() T, delayMs int) *Scheduled[T] {
 				s.result = outcome[T]{zero, ErrCancelled}
 				close(s.done)
 			})
-		case <-time.After(time.Duration(delayMs) * time.Millisecond):
+		case <-due:
 			s.once.Do(func() {
-				s.result = runTask(task)
+				// The cancel may have come as well. Go picks either when both are ready, so ask.
+				if ctx.Err() != nil {
+					s.result.err = ErrCancelled
+				} else {
+					s.result = runTask(task)
+				}
 				close(s.done)
 			})
 		}
@@ -80,13 +87,19 @@ type RepeatingTask struct {
 // ScheduleRepeating runs task every intervalMs milliseconds until Stop is called.
 func ScheduleRepeating(task func(), intervalMs int) *RepeatingTask {
 	rt := &RepeatingTask{
-		ticker: time.NewTicker(time.Duration(atLeastOne(intervalMs)) * time.Millisecond),
+		ticker: time.NewTicker(wait(atLeastOne(intervalMs))),
 		done:   make(chan struct{}),
 	}
 	go func() {
 		for {
 			select {
 			case <-rt.ticker.C:
+				// A tick that waited behind a slow turn may stand here next to the stop.
+				select {
+				case <-rt.done:
+					return
+				default:
+				}
 				runQuietly(task)
 			case <-rt.done:
 				return
@@ -113,7 +126,7 @@ func (rt *RepeatingTask) Stop() {
 func Delay(ms int) <-chan struct{} {
 	ch := make(chan struct{})
 	go func() {
-		time.Sleep(time.Duration(ms) * time.Millisecond)
+		time.Sleep(wait(ms))
 		close(ch)
 	}()
 	return ch
@@ -149,4 +162,13 @@ func atLeastOne(ms int) int {
 		return 1
 	}
 	return ms
+}
+
+// wait gives ms milliseconds as a Duration. Above about 292 years they do not fit: until 25 Dec 2026
+// they wrapped round to a wait below zero, over at once. Now that is as long as a timer can wait.
+func wait(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

@@ -411,3 +411,124 @@ class TestProvedRules:
         with pytest.raises(RuntimeError, match="cleanup failed"):
             timeout(lambda: time.sleep(1.0), 50, TimeoutOptions(on_timeout=cleanup))
         assert time.time() - start < 0.5
+
+
+class TestEveryFormKeepsTheRules:
+    """The rules hold for every form of the brick, not only for `timeout` on a plain function (25 Dec 2026)."""
+
+    @staticmethod
+    def _late(value="late"):
+        async def work():
+            await asyncio.sleep(0.6)
+            return value
+        return work
+
+    @pytest.mark.parametrize("ms", [2 ** 31, 10 ** 13, sys.maxsize, float("inf")])
+    def test_a_very_wide_limit_takes_no_answer_away(self, ms):
+        def work():
+            time.sleep(0.05)
+            return 7
+
+        assert timeout(work, ms) == 7
+        assert asyncio.run(timeout_async(work, ms)) == 7
+
+    def test_a_plain_function_that_gives_back_a_coroutine_is_waited_for(self):
+        async def fetch(url):
+            await asyncio.sleep(0.01)
+            return "page " + url
+
+        assert timeout(lambda: fetch("a"), 2000) == "page a"
+        assert asyncio.run(timeout_async(lambda: fetch("b"), 2000)) == "page b"
+
+    def test_and_the_limit_holds_for_it(self):
+        with pytest.raises(TimeoutError):
+            timeout(lambda: self._late()(), 50)
+        with pytest.raises(TimeoutError):
+            asyncio.run(timeout_async(lambda: self._late()(), 50))
+
+    def test_with_timeout_limits_a_coroutine_function(self):
+        async def call(ms):
+            return await with_timeout(ms, "too slow")(self._late("done"))()
+
+        assert asyncio.run(call(5000)) == "done"
+        with pytest.raises(TimeoutError, match="too slow"):
+            asyncio.run(call(50))
+
+    def test_abandoned_work_does_not_keep_new_work_from_starting(self):
+        import threading
+        release = threading.Event()
+
+        async def main():
+            for _ in range(40):  # more than the event loop's own pool has threads
+                with pytest.raises(TimeoutError):
+                    await timeout_async(lambda: release.wait(20), 5)
+            return await timeout_async(lambda: "quick", 2000)
+
+        try:
+            assert asyncio.run(main()) == "quick"
+        finally:
+            release.set()
+
+    def test_race_the_limit_is_a_limit(self):
+        start = time.time()
+        with pytest.raises(TimeoutError):
+            race_with_timeout(lambda: time.sleep(1.0), ms=100)
+        assert time.time() - start < 0.5
+
+    def test_race_the_winner_does_not_wait_for_the_losers(self):
+        def fast():
+            time.sleep(0.05)
+            return "fast"
+
+        start = time.time()
+        assert race_with_timeout(fast, lambda: time.sleep(1.0), ms=5000) == "fast"
+        assert time.time() - start < 0.5
+
+    def test_race_the_works_own_timeout_error_is_not_renamed(self):
+        import builtins
+        own = builtins.TimeoutError("socket timed out")
+
+        def work():
+            raise own
+
+        with pytest.raises(builtins.TimeoutError) as caught:
+            race_with_timeout(work, ms=2000)
+        assert caught.value is own
+
+    @pytest.mark.parametrize("ms", [0, -5])
+    def test_race_zero_or_less_does_not_start_the_work(self, ms):
+        started = []
+
+        async def work():
+            started.append(1)
+            return 7
+
+        with pytest.raises(TimeoutError):
+            race_with_timeout(work, lambda: started.append(2), ms=ms)
+        time.sleep(0.05)
+        assert not started
+
+    def test_race_the_first_to_end_wins_though_another_ends_right_after(self):
+        async def first():
+            return "first"
+
+        async def next_turn():
+            await asyncio.sleep(0)  # ends one turn of the event loop later
+            raise ValueError("second")
+
+        for _ in range(20):
+            assert race_with_timeout(first, next_turn, ms=2000) == "first"
+            assert race_with_timeout(next_turn, first, ms=2000) == "first"
+
+    def test_race_a_failure_that_comes_second_is_not_reported(self, caplog):
+        import gc
+
+        async def fine():
+            return 7
+
+        async def fails():
+            raise ValueError("second")
+
+        assert race_with_timeout(fine, fails, ms=2000) == 7
+        gc.collect()
+        assert not caplog.records  # "Task exception was never retrieved", with a traceback

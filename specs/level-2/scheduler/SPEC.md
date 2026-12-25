@@ -52,15 +52,23 @@ This file describes `schedule`, `scheduleRepeating` and `delay`. SCENARIOS.md de
 - **Python: a repeating task was timed from the end of the last run**, so a 30 ms task on a 40 ms interval ran every 70 ms. Runs are now planned at start + k × interval.
 - **Go: a task that panicked ended the whole program**, and `Await` never returned. The panic is now the task's error; in a repeating task one bad turn is dropped and the later turns go on.
 
+Found on 25 Dec 2026, while running the Lean definition beside the code (`scripts/scheduler_diff.py`):
+- **Go: a repeating task could begin one more turn after `Stop`** when a tick had waited behind a slow turn, and a task with a delay of 0 ran although it was cancelled at once.
+- **Go: the delay counted from the moment the goroutine ran**, not from the call.
+- **Python: a task that ended with CancelledError or SystemExit gave None** as its result, and ended a repeating task. It is the task's own error now, and the later turns go on.
+- **Python, class `Scheduler`: async work handed back by a plain function was never run, `cancel` said yes for a task that was already running, and `cancel_all` could stop half way** when a task ended meanwhile.
+
 ### Choices made where this spec was silent
 - **TypeScript: a cancel that arrives while the task is running changes nothing.** Before, the waiter was told "cancelled" although the task ran to the end.
 - **TypeScript: a delay or interval longer than one timer can hold (about 24.8 days) is waited in full.** Before, a 30-day repeating task ran over a hundred times in the first fraction of a second.
 - **Go: an interval of zero or less counts as 1 ms.** Before, it panicked.
+- **Go: a delay or interval beyond what the clock holds (292 years) counts as that.** Before, it was over at once.
 - An interval below 1 ms (TypeScript) counts as 1 ms.
 
 ### Still different between languages, not changed
 - **A run that is slower than its interval:** TypeScript starts the next run on time, so runs can overlap; Python and Go wait for the run to end and then catch up, skipping the turns it missed.
 - **Python's `schedule` refuses a negative delay with an error; TypeScript and Go treat it as 0.**
-- **Go has no `immediate` option.**
+- **Python and Go have no `immediate` option.**
+- **Python, class `Scheduler`: an id used again while its first task still waits** mixes the two up; one of them is lost. Use an id once. Its `schedule` also takes a negative delay, as 0.
 
 Rust and lunna hold the models. In Rust the one-time schedule is the level 1 `defer` module, re-exported, as in the proofs.

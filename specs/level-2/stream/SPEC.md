@@ -63,6 +63,7 @@ This file describes a lazy sequence you pull from: `stream(initial, next)`, `tak
 - **TypeScript and Python: a stream made from something that can be read only once** (a generator, an iterator) gave different elements on the second read: 1, 2 and then 3. What has been read is now kept and replayed.
 - **TypeScript: `take(2.5)` gave three elements**, more than asked, and `skip(2.5)` skipped three. A count is now a whole number: 2.5 counts as 2, NaN and negatives as 0.
 - **TypeScript: `take` never told the source it was done**, so a generator's own clean-up (its `finally`) did not run.
+- **TypeScript: `zip`, `scan` and `merge` did not tell the source they were done either** (25 Dec 2026, `scripts/stream_diff.py`). They do now.
 - **Python: `cycle` of a stream with no end never gave a single element**, because it read the whole stream first. It now hands elements on as they come.
 
 ### Choices made where this spec was silent
@@ -71,6 +72,8 @@ This file describes a lazy sequence you pull from: `stream(initial, next)`, `tak
 
 ### Still different between languages, not changed
 - **A negative count for `take`: Python refuses it with an error; TypeScript and Go give no elements.**
+- **`zip` when the left stream ends:** TypeScript and Go ask the right stream once more, and wait for ever if it never answers. Python and Rust do not.
+- **A source that can be read once and fails** (TypeScript, Python): the first read gives the error, a second read ends quietly at that place.
 - **Go's `Zip` gives pairs as `[2]any`; TypeScript and Python give typed pairs.**
 - **Each language has extras the others lack:** Go has Reduce, Tap, TakeWhile, DropWhile, Merge, Concat, FlatMap; TypeScript has takeWhile, scan, merge; Python has take_while, enumerate, cycle, scan, concat, fibonacci, primes.
 

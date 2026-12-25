@@ -1176,23 +1176,9 @@ brick("batch", 2, ["L2.chunk", "L2.batchRun"],
       "batch::batch(&xs, size), batch::batch_by(&xs, size, work)")
 
 
-# The bricks of levels 0 to 2 that this driver does not compare, and why.
-NOT_COMPARED = {
-    "timeout": "the model is an outcome on a timeline; the code takes its time from a real clock and timers",
-    "race": "the model is a list of runs with finish times; the code races real promises, threads or goroutines",
-    "debounce": "the model is a list of timed events; the code is driven by real timers",
-    "throttle": "the model is a list of timed events; the code is driven by real timers",
-    "defer": "the model is a delay, an outcome and cancel times; the code is driven by real timers",
-    "retry": "not reached: the model is the outcome of each attempt, which the code could be given (the TypeScript "
-             "brick is async; since 7 Dec 2026 its runner waits for an answer that is a promise)",
-    "fetcher": "not reached: as retry",
-    "circuit-breaker": "not reached: state kept between calls and a clock",
-    "scheduler": "not reached: a clock and tasks that run later",
-    "pool": "not reached: work that runs at the same time",
-    "stream": "not reached: values over time",
-    "emitter": "not reached: listeners and state kept between calls",
-    "chain": "not reached: not in the list this driver was written for",
-}
+# The bricks of levels 0 to 2 that this driver does not compare: they wait, retry or keep state between
+# calls, or came later. Since 25 Dec 2026 each has a script of its own, scripts/<brick>_diff.py: timeout,
+# race, debounce, throttle, defer, retry, chain, fetcher, circuit-breaker, scheduler, pool, stream, emitter.
 
 # ================================================================ running
 

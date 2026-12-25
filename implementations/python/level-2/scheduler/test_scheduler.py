@@ -5,6 +5,7 @@ Test suite for scheduler primitive - Task Scheduling
 import pytest
 import time
 import asyncio
+import threading
 from scheduler import (
     schedule, schedule_repeating, delay, async_delay,
     Scheduler, CronScheduler, TaskCancelledException,
@@ -539,3 +540,96 @@ def test_the_module_ids_schedule_and_cancel():
     schedule_with_id(lambda: ran.append(2), 1000, task_id="later")
     cancel_all_tasks()
     assert get_active_task_ids() == []
+
+
+# ─── Found by comparing with the Lean definitions (scripts/scheduler_diff.py), 25 Dec 2026 ───
+
+async def _waits_for_something_cancelled():
+    inner = asyncio.ensure_future(asyncio.sleep(1))
+    inner.cancel()
+    await inner  # raises asyncio.CancelledError, which is no Exception
+
+
+def test_a_task_that_ends_with_a_cancelled_error_has_failed():
+    # result() gave None, as if the task had returned it: only an Exception was kept.
+    with pytest.raises(asyncio.CancelledError):
+        schedule(_waits_for_something_cancelled, 1).result(timeout=5)
+
+
+def test_a_repeating_turn_that_ends_with_a_cancelled_error_does_not_stop_the_later_ones():
+    turns = []
+
+    def turn():
+        turns.append(1)
+        return _waits_for_something_cancelled() if len(turns) == 1 else None
+
+    stop = schedule_repeating(turn, 10)
+    _wait_for(lambda: len(turns) >= 3, 2.0)  # there was one turn, and never another
+    stop()
+    assert len(turns) >= 3
+
+
+def test_the_scheduler_class_runs_async_work_that_a_plain_function_hands_back():
+    # The class had its own copy of the fault fixed in schedule() on 24 Nov 2026: the work was thrown away.
+    ran = []
+
+    async def work():
+        ran.append(1)
+
+    s = Scheduler()
+    s.schedule(lambda: work(), 1)
+    _wait_for(lambda: ran, 2.0)
+    s.shutdown()
+    assert ran == [1]
+
+
+def test_the_scheduler_class_says_cancelled_only_when_the_task_did_not_run():
+    # cancel() said True about a task that was running, and that then ran to its end.
+    started, go_on, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        go_on.wait(5)
+        ended.set()
+
+    s = Scheduler()
+    s.schedule(slow, 1, "slow")
+    s.schedule(slow, 60000, "later")
+    assert started.wait(5)
+    said = s.cancel("slow")
+    assert s.cancel("later") is True
+    go_on.set()
+    assert ended.wait(5)
+    assert said is False
+    _wait_for(lambda: not s.get_active_tasks())
+    assert s.get_active_tasks() == []
+    s.shutdown()
+
+
+def test_cancel_all_cancels_all_also_when_a_task_ends_meanwhile():
+    # It walked the live table. A task that ended just then left it, cancel_all raised "dictionary changed
+    # size during iteration", and the tasks after that point were not cancelled.
+    started, go_on, ran = threading.Event(), threading.Event(), []
+
+    def running():
+        started.set()
+        go_on.wait(5)
+
+    s = Scheduler()
+    s.schedule(running, 1, "running")
+    s.schedule(lambda: ran.append("first"), 60000, "first")
+    s.schedule(lambda: ran.append("second"), 200, "second")
+    assert started.wait(5)
+    timer = s._tasks["first"]._timer
+    stop = timer.cancel
+
+    def the_running_one_ends_here():
+        stop()
+        go_on.set()
+        _wait_for(lambda: "running" not in s._tasks)
+
+    timer.cancel = the_running_one_ends_here
+    s.cancel_all()
+    time.sleep(0.3)
+    assert ran == [] and s.get_active_tasks() == []
+    s.shutdown()

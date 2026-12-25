@@ -117,11 +117,16 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
       return createStream(function* () {
         const genA = parentA()
         const genB = other[Symbol.iterator]()
-        while (true) {
-          const a = genA.next()
-          const b = genB.next()
-          if (a.done || b.done) return
-          yield [a.value, b.value] as [T, U]
+        try {
+          while (true) {
+            const a = genA.next()
+            const b = genB.next()
+            if (a.done || b.done) return
+            yield [a.value, b.value] as [T, U]
+          }
+        } finally {
+          genA.return?.()
+          genB.return?.()
         }
       })
     },
@@ -129,12 +134,9 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
     scan<U>(fn: (acc: U, value: T) => U, initial: U): Stream<U> {
       const parent = generatorFn
       return createStream(function* () {
-        const gen = parent()
         let acc = initial
         yield acc
-        while (true) {
-          const { value, done } = gen.next()
-          if (done) return
+        for (const value of { [Symbol.iterator]: parent }) {
           acc = fn(acc, value)
           yield acc
         }
@@ -205,17 +207,21 @@ export function merge<T>(...streams: Stream<T>[]): Stream<T> {
     const done = new Uint8Array(gens.length)
     let activeCount = gens.length
 
-    while (activeCount > 0) {
-      for (let i = 0; i < gens.length; i++) {
-        if (done[i]) continue
-        const result = gens[i].next()
-        if (result.done) {
-          done[i] = 1
-          activeCount--
-        } else {
-          yield result.value
+    try {
+      while (activeCount > 0) {
+        for (let i = 0; i < gens.length; i++) {
+          if (done[i]) continue
+          const result = gens[i].next()
+          if (result.done) {
+            done[i] = 1
+            activeCount--
+          } else {
+            yield result.value
+          }
         }
       }
+    } finally {
+      for (const gen of gens) gen.return?.()
     }
   })
 }
