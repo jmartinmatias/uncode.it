@@ -2,7 +2,10 @@
 // functions, collecting all results. The inverse of join.
 package split
 
-import "sync"
+import (
+	"fmt"
+	"sync"
+)
 
 // Split applies two functions to the same input and returns both results.
 func Split[T, A, B any](fn1 func(T) A, fn2 func(T) B) func(T) (A, B) {
@@ -51,6 +54,7 @@ func SplitErr[T, R any](fns ...func(T) (R, error)) func(T) ([]R, error) {
 // SplitConcurrent runs all functions at once with the same input and waits for all of them.
 // The results are in the order of the functions, not the order they finished in. If any
 // function fails, the error of the first one by position comes out and there are no results.
+// A function that panics fails with an error that says so.
 func SplitConcurrent[T, R any](fns ...func(T) (R, error)) func(T) ([]R, error) {
 	return func(input T) ([]R, error) {
 		out := make([]R, len(fns))
@@ -60,7 +64,7 @@ func SplitConcurrent[T, R any](fns ...func(T) (R, error)) func(T) ([]R, error) {
 			wg.Add(1)
 			go func(i int, fn func(T) (R, error)) {
 				defer wg.Done()
-				out[i], errs[i] = fn(input)
+				out[i], errs[i] = runSafe(func() (R, error) { return fn(input) })
 			}(i, fn)
 		}
 		wg.Wait()
@@ -71,4 +75,21 @@ func SplitConcurrent[T, R any](fns ...func(T) (R, error)) func(T) ([]R, error) {
 		}
 		return out, nil
 	}
+}
+
+// runSafe calls f. A panic in it becomes f's error: f runs on a goroutine of its own, where nobody
+// could recover it, so it ended the whole program.
+func runSafe[T any](f func() (T, error)) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero T
+			v = zero
+			if e, ok := p.(error); ok {
+				err = fmt.Errorf("panic in split function: %w", e)
+			} else {
+				err = fmt.Errorf("panic in split function: %v", p)
+			}
+		}
+	}()
+	return f()
 }

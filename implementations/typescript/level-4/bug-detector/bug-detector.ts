@@ -13,6 +13,10 @@ import { stateMachine, type Machine } from '../../level-3/state-machine/state-ma
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
 import { emitter as createEmitter } from '../../level-2/emitter/index'
 
+/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one counts as this one:
+ *  given to the timer as it is, it would fire after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 // ---- Types ---------------------------------------------------------------
 
 export type Severity = 'info' | 'warn' | 'critical'
@@ -380,7 +384,7 @@ export function bugDetector(
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Probe timeout')), intervalMs * 2)
+        timer = setTimeout(() => reject(new Error('Probe timeout')), Math.min(intervalMs * 2, MAX_TIMER_MS))
       })
       return await Promise.race([rawProbe(), timeoutPromise])
     } catch (e) {
@@ -457,7 +461,7 @@ export function bugDetector(
         performProbe().catch(e => {
           emitterInst.emit('error', e instanceof Error ? e : new Error(String(e)))
         })
-      }, intervalMs)
+      }, Math.min(intervalMs, MAX_TIMER_MS))
     },
 
     stop(): void {

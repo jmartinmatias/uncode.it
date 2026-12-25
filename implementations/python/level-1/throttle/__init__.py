@@ -137,7 +137,9 @@ class ThrottledFunction:
         and seen from inside the function two runs could be a hair closer than the interval
         (29.93 ms on 30 was measured). Moving the end of the interval to "return + interval"
         closes that: the next run cannot start sooner than one interval after this one ended,
-        so never sooner than one interval after it started."""
+        so never sooner than one interval after it started. That holds for a function that takes
+        less than the interval; a slower one can start again while it still runs, and there the
+        hair stays."""
         try:
             self._fn(*args, **kwargs)
         finally:

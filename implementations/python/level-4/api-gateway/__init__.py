@@ -103,6 +103,8 @@ class Request:
     body: Any = None
     query: Dict[str, str] = field(default_factory=dict)
     client_id: str = ''
+    # Attached by the auth-system's middleware.
+    session: Any = None
 
     def __post_init__(self):
         # Who is asking, for the rate limit, is what the host program says (the connection's address,
@@ -118,6 +120,17 @@ class Response:
     status: int = 200
     body: Any = None
     headers: Dict[str, str] = field(default_factory=dict)
+
+
+def _as_response(value: Any) -> Response:
+    """What a middleware answered. A dict with a status and a body (and headers) is that answer: until
+    25 Dec 2026 a middleware's `{'status': 401, 'body': ...}` went out as a 200 with the dict in it."""
+    if isinstance(value, Response):
+        return value
+    if (isinstance(value, dict) and type(value.get('status')) is int and 'body' in value
+            and set(value) <= {'status', 'headers', 'body'}):
+        return Response(status=value['status'], body=value['body'], headers=dict(value.get('headers') or {}))
+    return Response(status=200, body=value)
 
 
 # ─── Rate limiter (sliding window) ───────────────────────────────────────────
@@ -171,7 +184,8 @@ class Gateway:
         self._active_connections = 0
 
         # Compose L3 primitives
-        self._route_table: Dict[str, Dict[str, Callable]] = {}  # method -> {path: handler}
+        self._route_table: Dict[str, Dict[str, Any]] = {}  # method -> {path: (handler, before)}
+        self._routers: Dict[str, Any] = {}  # method -> its routes compiled, until a route is added
         self._middleware_fns: List[Callable] = []
         self._cache = Cache(max_size=config.cache_max_size, ttl_ms=config.cache_ttl_ms)
         self._rate_limiter = _RateLimiter(config.rate_limit_window_ms, config.rate_limit_max)
@@ -198,11 +212,15 @@ class Gateway:
 
     # ── Route & middleware registration ───────────────────────────────────────
 
-    def route(self, method: str, path: str, handler: Callable) -> None:
+    def route(self, method: str, path: str, handler: Callable, before: Optional[Callable] = None) -> None:
+        """Register a route. `before(request, params)`, plain or async, is asked on every request for
+        it, a cached one too: a Response it gives is the answer, None lets the request go on. A check
+        made in the handler is not made for an answer from the cache (added 25 Dec 2026)."""
         method = method.upper()
         if method not in self._route_table:
             self._route_table[method] = {}
-        self._route_table[method][path] = handler
+        self._route_table[method][path] = (handler, before)
+        self._routers.pop(method, None)
 
     def use(self, middleware_fn: Callable) -> None:
         self._middleware_fns.append(middleware_fn)
@@ -279,8 +297,7 @@ class Gateway:
                 chain = Middleware.of(mw_fn).compose(chain)
             result = await chain.run(request)
             if _is_ok(result):
-                body = result.value
-                response = body if isinstance(body, Response) else Response(status=200, body=body)
+                response = _as_response(result.value)
             else:
                 self._error_count += 1
                 response = Response(status=500, body={'error': 'Internal server error'})
@@ -307,21 +324,32 @@ class Gateway:
             # was served the first caller's answer; and the query was joined with "&" and "=", so
             # {a: "1&b=2"} and {a: "1", b: "2"} shared a key.
             cache_key = (request.method, request.path, tuple(sorted(request.query.items())), self._caller_key(request))
-            cached = self._cache.get(cache_key, None)
-            if cached is not None:
-                return Response(status=cached.status, body=cached.body, headers={**cached.headers, 'X-Cache': 'HIT'})
 
-        method_routes = self._route_table.get(request.method, {})
-        builder = _router_mod.router()
-        for pattern, h in method_routes.items():
-            builder = builder.route(pattern, h)
-        match_result = builder.build().match(request.path)
+        # Compiled once, as a cached answer is routed too (its route's `before` is asked).
+        routes = self._routers.get(request.method)
+        if routes is None:
+            builder = _router_mod.router()
+            for pattern, h in self._route_table.get(request.method, {}).items():
+                builder = builder.route(pattern, h)
+            routes = builder.build()
+            if request.method in self._route_table:  # not one for every method a caller makes up
+                self._routers[request.method] = routes
+        match_result = routes.match(request.path)
         if not _is_ok(match_result):
             return Response(status=404, body={'error': 'Not found'})
-        handler = match_result.value['handler']
+        handler, before = match_result.value['handler']
         params = match_result.value['params']
 
         try:
+            if before is not None:
+                refused = before(request, params)
+                if asyncio.iscoroutine(refused):
+                    refused = await refused
+                if refused is not None:
+                    return refused
+            cached = self._cache.get(cache_key, None) if cache_key is not None else None
+            if cached is not None:
+                return Response(status=cached.status, body=cached.body, headers={**cached.headers, 'X-Cache': 'HIT'})
             result = handler(request, params)
             if asyncio.iscoroutine(result):
                 result = await result

@@ -202,6 +202,59 @@ export function createFetcher(
   }
 }
 
+// ─── Redirects ───────────────────────────────────────────────────────────────
+
+/** The headers that may follow a redirect to another place; every other may carry a credential. */
+const GO_ANYWHERE: ReadonlySet<string> = new Set(['accept', 'accept-language', 'content-type', 'user-agent'])
+/** fetch itself takes these off when a redirect leaves the origin. */
+const TAKEN_OFF_BY_FETCH: ReadonlySet<string> = new Set(['authorization', 'cookie', 'proxy-authorization'])
+
+/** The same origin; or the same host, from http to https on their usual ports. */
+const samePlace = (a: URL, b: URL): boolean => a.origin === b.origin ||
+  (a.hostname === b.hostname && a.protocol === 'http:' && b.protocol === 'https:' && a.port === '' && b.port === '')
+
+/**
+ * fetch, but when a redirect goes to another place the caller's headers do not go along. fetch
+ * itself takes off Authorization and Cookie there and leaves every other header on: until
+ * 25 Dec 2026 an API key in a header of its own went to whatever host the answer named.
+ */
+export async function carefulFetch(
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
+  url: string,
+  init: RequestInit & { headers: Record<string, string> },
+): Promise<Response> {
+  const risky = Object.keys(init.headers).map((n) => n.toLowerCase()).some((n) => !GO_ANYWHERE.has(n) && !TAKEN_OFF_BY_FETCH.has(n))
+  if (!risky) return fetchImpl(url, init)
+  let at = url
+  let sent = { ...init, redirect: 'manual' as const }
+  for (let hops = 0; ; hops++) {
+    const res = await fetchImpl(at, sent)
+    if (res.type === 'opaqueredirect') {
+      // A browser does not say where a redirect goes, so it is not followed with the header on.
+      throw new Error('Redirected, and not followed: the request carries a header that must not go to another place')
+    }
+    const to = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null
+    if (to === null) return res
+    if (hops === 20) throw new Error('More than 20 redirects')
+    const next = new URL(to, res.url || at)
+    validateUrl(next.href)
+    await res.body?.cancel()
+    let headers = sent.headers
+    if (!samePlace(new URL(res.url || at), next)) {
+      headers = Object.fromEntries(Object.entries(headers).filter(([n]) => GO_ANYWHERE.has(n.toLowerCase())))
+    }
+    const method = (sent.method ?? 'GET').toUpperCase()
+    const becomesGet = (res.status === 303 && method !== 'HEAD') || ((res.status === 301 || res.status === 302) && method === 'POST')
+    if (becomesGet) { // no body goes along, so its type does not either, as fetch does
+      headers = Object.fromEntries(Object.entries(headers).filter(([n]) => n.toLowerCase() !== 'content-type'))
+      sent = { ...sent, headers, method: 'GET', body: undefined }
+    } else {
+      sent = { ...sent, headers }
+    }
+    at = next.href
+  }
+}
+
 // ─── Standalone fetcher (uses globalThis.fetch when available) ───────────────
 
 async function defaultRequestFn(
@@ -211,7 +264,7 @@ async function defaultRequestFn(
   if (typeof globalThis.fetch !== 'function') {
     throw new FetcherError('No fetch implementation available')
   }
-  const res = await globalThis.fetch(url, {
+  const res = await carefulFetch(globalThis.fetch, url, {
     method: init.method,
     headers: init.headers,
     body: init.body,

@@ -12,7 +12,7 @@ Imports, in the TypeScript code: [retry](032-retry.md) (level 1), [timeout](037-
 
 ## Used by
 
-No other brick imports it.
+[api-client](054-api-client.md) (level 3).
 
 ## Rules proved
 
@@ -46,7 +46,7 @@ No comparison with the Lean definitions runs for this brick; it is held by its t
 
 ## Faults found
 
-7 rows in `BUGS.md`: 3 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 10, 89 to 93, 406.
+10 rows in `BUGS.md`: 5 failed the spec as it stood, 4 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 10, 89 to 93, 406, 715 to 716, 722.
 
 ## Spec
 

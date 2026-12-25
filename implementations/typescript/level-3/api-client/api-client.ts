@@ -15,6 +15,7 @@
 import { retry } from '../../level-1/retry/index'
 import { timeout, TimeoutError } from '../../level-1/timeout/index'
 import { type Result, ok, err } from '../../level-2/result/index'
+import { carefulFetch } from '../../level-2/fetcher/index'
 import {
   circuitBreaker as createCircuitBreaker,
   type CircuitBreakerHandle,
@@ -205,9 +206,29 @@ class TransientResult extends Error {
   }
 }
 
+/** An answer read to its end: the time limit covers the body too. */
+interface Answer {
+  readonly response: Response
+  readonly body: unknown
+  readonly unreadable: boolean
+}
+
+async function readWhole(response: Response): Promise<Answer> {
+  const contentType = response.headers.get('content-type') ?? ''
+  try {
+    if (contentType.includes('application/json')) return { response, body: await response.json(), unreadable: false }
+    const text = await response.text()
+    let body: unknown = text
+    try { body = JSON.parse(text) } catch { /* not JSON: the text itself */ }
+    return { response, body, unreadable: false }
+  } catch {
+    return { response, body: undefined, unreadable: true }
+  }
+}
+
 class TransientHttpError extends Error {
-  constructor(public readonly response: Response) {
-    super(`Transient HTTP ${response.status}`)
+  constructor(public readonly answer: Answer) {
+    super(`Transient HTTP ${answer.response.status}`)
     this.name = 'TransientHttpError'
   }
 }
@@ -230,19 +251,33 @@ export function apiClient(
 ): Client {
   const opts: ApiClientOptions = { ...options, baseUrl: baseUrl ?? options.baseUrl }
   const middlewares = [...existingMiddlewares]
-  const fetchImpl = opts.fetch ?? globalThis.fetch
+  // A redirect to another place does not take the API key along (25 Dec 2026).
+  const fetchImpl = (url: string, init?: RequestInit): Promise<Response> =>
+    carefulFetch(opts.fetch ?? globalThis.fetch, url, init as RequestInit & { headers: Record<string, string> })
 
-  type FetchFn = (url: string, init: RequestInit) => Promise<Response>
+  // One request within the time limit, its body read. Until 25 Dec 2026 the limit ended when the
+  // headers came: a service that then sent its body slowly, or stopped, held the call for as long as it
+  // liked. On a timeout the request itself is ended too.
+  const send = async (url: string, init?: RequestInit): Promise<Answer> => {
+    if (!opts.timeoutMs) return readWhole(await fetchImpl(url, init))
+    const stop = new AbortController()
+    try {
+      return await timeout(async () => readWhole(await fetchImpl(url, { ...init, signal: stop.signal })), opts.timeoutMs)
+    } catch (e) {
+      stop.abort()
+      throw e
+    }
+  }
+
+  type FetchFn = (url: string, init: RequestInit) => Promise<Answer>
   const cbHandle: CircuitBreakerHandle<FetchFn> | null = opts.circuitBreaker
     ? createCircuitBreaker<FetchFn>(
-        async (url: string, init?: RequestInit): Promise<Response> => {
+        async (url: string, init?: RequestInit): Promise<Answer> => {
           // The time limit is inside the breaker, so a timeout counts as a failure (until
           // 29 Nov 2026 it was outside, and the breaker never saw it).
-          const res = opts.timeoutMs
-            ? await timeout(() => fetchImpl(url, init), opts.timeoutMs)
-            : await fetchImpl(url, init)
-          if (res.status >= 500) throw new TransientHttpError(res)
-          return res
+          const answer = await send(url, init)
+          if (answer.response.status >= 500) throw new TransientHttpError(answer)
+          return answer
         },
         {
           failureThreshold: opts.circuitBreaker.failureThreshold,
@@ -288,7 +323,7 @@ export function apiClient(
     }
 
     const doSingleFetch = async (): Promise<Result<T, ApiError>> => {
-      let fetchResponse: Response
+      let answer: Answer
 
       try {
         const fetchBody = reqCtx.body !== undefined ? JSON.stringify(reqCtx.body) : undefined
@@ -298,16 +333,10 @@ export function apiClient(
           body: fetchBody,
         }
 
-        const doFetchCall = cbHandle
-          ? () => cbHandle.call(reqCtx.url, fetchInit)
-          : () => fetchImpl(reqCtx.url, fetchInit)
-
-        fetchResponse = opts.timeoutMs && !cbHandle
-          ? await timeout(doFetchCall, opts.timeoutMs)
-          : await doFetchCall()
+        answer = await (cbHandle ? cbHandle.call(reqCtx.url, fetchInit) : send(reqCtx.url, fetchInit))
       } catch (e) {
         if (e instanceof TransientHttpError) {
-          fetchResponse = e.response
+          answer = e.answer
         } else if (e instanceof CircuitBreakerOpenError) {
           return err<ApiError>({ code: 'CIRCUIT_OPEN', message: 'Circuit breaker is open — service unavailable' })
         } else if (e instanceof TimeoutError) {
@@ -317,16 +346,8 @@ export function apiClient(
         }
       }
 
-      let body: unknown
-      const contentType = fetchResponse.headers.get('content-type') ?? ''
-      try {
-        if (contentType.includes('application/json')) {
-          body = await fetchResponse.json()
-        } else {
-          const text = await fetchResponse.text()
-          try { body = JSON.parse(text) } catch { body = text }
-        }
-      } catch {
+      const { response: fetchResponse, body } = answer
+      if (answer.unreadable) {
         return err<ApiError>({ code: 'PARSE_ERROR', message: 'Failed to parse response body' })
       }
 

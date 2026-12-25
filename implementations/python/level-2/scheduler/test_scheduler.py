@@ -5,6 +5,7 @@ Test suite for scheduler primitive - Task Scheduling
 import pytest
 import time
 import asyncio
+import threading
 from scheduler import (
     schedule, schedule_repeating, delay, async_delay,
     Scheduler, CronScheduler, TaskCancelledException,
@@ -539,3 +540,88 @@ def test_the_module_ids_schedule_and_cancel():
     schedule_with_id(lambda: ran.append(2), 1000, task_id="later")
     cancel_all_tasks()
     assert get_active_task_ids() == []
+
+
+# ─── The two classes, held to the same rules (25 Dec 2026) ───
+
+def test_the_scheduler_class_runs_async_work_a_plain_function_hands_back():
+    s, ran = Scheduler(), []
+
+    async def work():
+        ran.append(1)
+
+    s.schedule(lambda: work(), 1)
+    _wait_for(lambda: ran)
+    _wait_for(lambda: not s.get_active_tasks())
+    assert ran == [1] and s.get_active_tasks() == []
+    s.shutdown()
+
+
+def test_the_scheduler_class_says_cancelled_only_when_the_task_did_not_run():
+    s, log = Scheduler(), []
+    go, started = threading.Event(), threading.Event()
+
+    def work():
+        started.set()
+        go.wait(5)
+        log.append("end")
+
+    tid = s.schedule(work, 0)
+    assert started.wait(5)
+    assert s.cancel(tid) is False and s.get_active_tasks() == [tid]
+    go.set()
+    _wait_for(lambda: not s.get_active_tasks())
+    assert log == ["end"] and s.get_active_tasks() == []
+    s.shutdown()
+
+
+def test_an_id_in_use_goes_to_the_new_task_and_the_old_one_is_cancelled():
+    s, ran = Scheduler(), []
+    s.schedule(lambda: ran.append("old"), 30, "x")
+    s.schedule(lambda: ran.append("new"), 80, "x")
+    _wait_for(lambda: ran)
+    time.sleep(0.05)
+    assert ran == ["new"] and s.get_active_tasks() == []
+    s.schedule(lambda: ran.append("mine"), 1000, "1")
+    assert s.schedule(lambda: None, 1000) != "1"  # an ID it makes up is a free one
+    s.shutdown()
+
+
+def test_a_cron_job_that_fails_waits_for_its_next_turn():
+    cron, runs = CronScheduler(), []
+
+    def bad():
+        runs.append(1)
+        raise ValueError("down")
+
+    async def later():
+        runs.append("async")
+
+    cron.add_job(bad, 3600)
+    cron.add_job(later, 3600)
+    cron.start()
+    time.sleep(0.45)
+    cron.stop()
+    assert runs == [1, "async"]
+
+
+def test_a_cron_job_keeps_its_place_when_another_was_removed():
+    cron = CronScheduler()
+    first, second = cron.add_job(lambda: None, 1), cron.add_job(lambda: None, 1)
+    assert cron.remove_job(first)
+    third = cron.add_job(lambda: None, 1)
+    assert third != second and cron.remove_job(second) and cron.remove_job(third)
+
+
+def test_a_stopped_cron_loop_stays_stopped_after_a_new_start():
+    cron, go = CronScheduler(), threading.Event()
+    cron.add_job(lambda: go.wait(5), 3600)
+    cron.start()
+    old = cron._thread
+    cron.stop()  # gives up after 1 s: the job still runs
+    cron.start()
+    go.set()
+    old.join(1.0)
+    still_there = old.is_alive()
+    cron.stop()
+    assert not still_there

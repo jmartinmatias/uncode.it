@@ -96,3 +96,9 @@ The law above says "timeout applies to entire retry chain". SCENARIOS.md S10 say
 - **Go's fetch sends only GET requests.**
 - **Nothing stops a request that is already in flight** when a limit passes. Its result is dropped.
 - The scenarios use another style (`fetcher(fn, { retries, timeoutMs, fallbackFn })` over any async function). Read them for the behaviour.
+
+### Redirects (25 Dec 2026)
+- **A redirect to another place does not take the caller's headers along.** Another place is another scheme, host or port; the same host from http to https on the usual ports is the same place. Only `Accept`, `Accept-Language`, `Content-Type` and `User-Agent` go on: any other header may carry a credential.
+- Until this date Python sent every header on, the `Authorization` token among them, to whatever host the answer named; TypeScript and Go sent on an API key in a header of its own (their libraries take off only `Authorization` and `Cookie`).
+- In a browser, where a page is not told where a redirect goes, a request with such a header is not followed and fails.
+- **Only http and https URLs are fetched,** in Python too, where a `file:` URL read a file of the machine; `follow_redirects=False`, which was read by nothing, is now kept.

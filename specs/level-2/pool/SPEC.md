@@ -51,12 +51,16 @@ This file describes a pool of resources: `acquire`, `release`, a size, a timeout
 
 ### Fixed
 - **TypeScript made more resources than the size** when several callers asked at once: a pool of size 2 asked five times made five. Room was checked before the wait for the new resource and counted after it.
+- **Python (both pools): the first in line could wait for ever.** A resource given back was put down and the first in line was woken to look for it. A caller that gave its resource back and asked again at once took it every time, and the one waiting ran into its limit. Now it is handed over directly, as in TypeScript and Go.
+- **Python: a closed pool could make a resource, and those waiting were not told of the close.** They are now told at once. `acquire(timeout=0)` does not wait; it used to wait the pool's own limit.
 
 ### Choices made where this spec was silent
 - **Go: a resource given back twice is ignored the second time.** Before, it went into the pool twice: two holders then got the same resource and another one was lost. A resource the pool never handed out is ignored too.
 - **Python (async): no fixed delay before making a resource.** Before, every acquire that had to make one first waited 0.1 s for an idle one, and the limit ran 0.1 s long.
 - **Python: a resource given back after close is destroyed** (`on_destroy` is called). Before, it was dropped.
+- **Python: a resource is made outside the lock**, so the others can take, give back and run out of time meanwhile. The function that makes resources can therefore run in two threads at once. When making one fails, the next in line may try.
 - **Python (async): a plain function that hands back something to wait for is waited for** when making a resource.
+- **TypeScript: an infinite `timeout` is no limit**, and one longer than one timer can hold is kept. Before, it ran out after 1 ms.
 
 ### Still different between languages, not changed
 - **Go makes every resource when the pool is created**; TypeScript and Python make them as they are asked for.

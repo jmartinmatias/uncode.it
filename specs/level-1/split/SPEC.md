@@ -35,4 +35,4 @@ Where:
 - **A failure always arrives the way failures arrive in that variant**: the async variant gives a rejected promise even when a plain function throws straight away.
 - **Whatever a function returns is waited for** in the async variant.
 - The brick does not change the input between calls. It cannot stop a function from changing an input the others also see: pass values that are not changed in place.
-- Go: `SplitAll` for functions that cannot fail, `SplitErr` one after the other, `SplitConcurrent` at once.
+- Go: `SplitAll` for functions that cannot fail, `SplitErr` one after the other, `SplitConcurrent` at once. In `SplitConcurrent` a function that panics fails with an error that says so: its goroutine is its own, so nobody else could recover the panic.

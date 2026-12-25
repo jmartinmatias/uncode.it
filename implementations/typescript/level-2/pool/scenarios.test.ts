@@ -301,6 +301,16 @@ async function run() {
     return idleDestroyed && refused && made.length === 3 && destroyed.length === 3 && made.every((r) => destroyed.filter((d) => d === r).length === 1) && p.stats().available === 0
   })
 
+  await test('a waiting limit longer than one timer can hold is kept, and Infinity is no limit', async () => {
+    for (const timeout of [2147483648, Infinity]) {
+      const p = pool(() => ({}), { size: 1, timeout })
+      const a = await p.acquire()
+      setTimeout(() => p.release(a), 20)
+      if (await p.acquire() !== a) return false
+    }
+    return !process.getActiveResourcesInfo().includes('Timeout')
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`pool: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

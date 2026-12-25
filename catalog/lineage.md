@@ -26,6 +26,7 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [factory](bricks/076-factory.md) | 6 | event-bus, task-engine, agent | federation, genesis |
 | [valid-text](bricks/098-valid-text.md) | 0 | none | record |
 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | none | api-client |
+| [fetcher](bricks/042-fetcher.md) | 2 | retry, timeout | api-client |
 | [lens](bricks/044-lens.md) | 2 | none | store |
 | [option](bricks/047-option.md) | 2 | none | cache |
 | [validator](bricks/053-validator.md) | 2 | none | pipeline |
@@ -73,7 +74,6 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [throttle](bricks/036-throttle.md) | 1 | none | none |
 | [try-catch](bricks/038-try-catch.md) | 1 | none | none |
 | [batch](bricks/039-batch.md) | 2 | none | none |
-| [fetcher](bricks/042-fetcher.md) | 2 | retry, timeout | none |
 | [iterator](bricks/043-iterator.md) | 2 | none | none |
 | [list](bricks/045-list.md) | 2 | none | none |
 | [matcher](bricks/046-matcher.md) | 2 | none | none |
@@ -81,7 +81,7 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [scheduler](bricks/050-scheduler.md) | 2 | none | none |
 | [stream](bricks/051-stream.md) | 2 | none | none |
 | [transformer](bricks/052-transformer.md) | 2 | none | none |
-| [api-client](bricks/054-api-client.md) | 3 | retry, timeout, circuit-breaker, result | none |
+| [api-client](bricks/054-api-client.md) | 3 | retry, timeout, circuit-breaker, fetcher, result | none |
 | [worker](bricks/063-worker.md) | 3 | retry, timeout, emitter, result | none |
 | [bug-detector](bricks/066-bug-detector.md) | 4 | emitter, result, monitor, state-machine | none |
 | [cli-tool](bricks/072-cli-tool.md) | 5 | middleware, store, event-bus | none |

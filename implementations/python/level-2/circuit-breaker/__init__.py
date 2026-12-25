@@ -15,12 +15,16 @@ Sliding-window tracking:
 
 from __future__ import annotations
 
+import logging
 import time
+import weakref
 from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
 from typing import Any, Callable, Dict, Optional, Tuple, TypeVar, Union
 import inspect
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar('T')
 R = TypeVar('R')
@@ -49,6 +53,9 @@ class CircuitBreakerOptions:
         on_state_change: Optional callback ``(old, new) -> None``.
         on_failure: Optional callback ``(exc) -> None``.
         on_success: Optional callback ``(result) -> None``.
+
+    A callback that raises changes nothing, neither the breaker nor the answer of the call: its
+    error goes to the log.
     """
     failure_threshold: int = 5
     success_threshold: int = 1
@@ -87,7 +94,7 @@ class CircuitBreaker:
     __slots__ = (
         'options', 'state', 'failure_count', 'success_count',
         'last_failure_time', 'state_change_time', 'failure_times',
-        '_epoch', '_trial_in_flight',
+        '_epoch', '_trial_in_flight', '_trial_work',
     )
 
     def __init__(self, options: Optional[CircuitBreakerOptions] = None) -> None:
@@ -105,6 +112,8 @@ class CircuitBreaker:
         self._epoch: int = 0
         # In half-open, one trial at a time. Others are refused as if the breaker were open.
         self._trial_in_flight: bool = False
+        # The trial's work while it is waited for (weak: dropped work must be able to go).
+        self._trial_work: Optional[weakref.ref] = None
 
     # ------------------------------------------------------------------
     # Decorator support
@@ -140,11 +149,14 @@ class CircuitBreaker:
         except self.options.failure_exceptions as exc:
             self._settle(started, is_trial, False, exc)
             raise
-        except Exception:
+        except BaseException:  # also KeyboardInterrupt and the like: the trial is over
             self._settle(started, is_trial, None, None)
             raise
         if inspect.isawaitable(result):
-            return self._finish(result, started, is_trial)  # type: ignore[return-value]
+            work = self._finish(result, started, is_trial)
+            if is_trial:
+                self._trial_work = weakref.ref(work)
+            return work  # type: ignore[return-value]
         self._settle(started, is_trial, True, result)
         return result
 
@@ -156,7 +168,7 @@ class CircuitBreaker:
         except self.options.failure_exceptions as exc:
             self._settle(started, is_trial, False, exc)
             raise
-        except Exception:
+        except BaseException:  # also KeyboardInterrupt and the like: the trial is over
             self._settle(started, is_trial, None, None)
             raise
         return await self._finish(awaitable, started, is_trial)
@@ -180,10 +192,19 @@ class CircuitBreaker:
             raise CircuitBreakerOpenError("Circuit breaker is open")
         is_trial = self.state == CircuitBreakerState.HALF_OPEN
         if is_trial:
-            if self._trial_in_flight:
+            if self._trial_in_flight and not self._trial_was_dropped():
                 raise CircuitBreakerOpenError("Circuit breaker is half-open and a trial is already running")
             self._trial_in_flight = True
+            self._trial_work = None
         return self._epoch, is_trial
+
+    def _trial_was_dropped(self) -> bool:
+        """Whether the trial's work was dropped, or cancelled before its first step. Then no line of
+        _finish ever ran to end the trial, and the breaker refused every call from then on."""
+        if self._trial_work is None:
+            return False
+        work = self._trial_work()
+        return work is None or inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
 
     def _settle(self, started: int, is_trial: bool, ok: Optional[bool], payload: Any) -> None:
         """Count a finished call. ok is None for an error that is not counted as a failure."""
@@ -214,7 +235,6 @@ class CircuitBreaker:
         elif self.state == CircuitBreakerState.OPEN:
             if now - self.state_change_time >= self.options.timeout:
                 self._change_state(CircuitBreakerState.HALF_OPEN)
-                self.success_count = 0
 
     def _on_success(self, result: Any) -> None:
         """Handle a successful execution."""
@@ -222,15 +242,13 @@ class CircuitBreaker:
             self.success_count += 1
             if self.success_count >= self.options.success_threshold:
                 self._change_state(CircuitBreakerState.CLOSED)
-                self.failure_times.clear()
         elif self.state == CircuitBreakerState.CLOSED:
             # A success wipes the count: only failures in a row (and inside the window) count.
             # Until 24 Nov 2026 a success did not, so fail, success, fail opened a breaker
             # whose limit was two failures.
             self.failure_times.clear()
 
-        if self.options.on_success is not None:
-            self.options.on_success(result)
+        self._tell(self.options.on_success, result)
 
     def _on_failure(self, exception: Exception) -> None:
         """Handle a failed execution."""
@@ -244,8 +262,7 @@ class CircuitBreaker:
             if len(self.failure_times) >= self.options.failure_threshold:
                 self._change_state(CircuitBreakerState.OPEN)
 
-        if self.options.on_failure is not None:
-            self.options.on_failure(exception)
+        self._tell(self.options.on_failure, exception)
 
     def _change_state(self, new_state: CircuitBreakerState) -> None:
         old_state = self.state
@@ -253,9 +270,23 @@ class CircuitBreaker:
         self.state_change_time = time.time()
         self._epoch += 1
         self._trial_in_flight = False
+        # The counts belong to the new state before anyone hears of the change. They were set
+        # after the callback: one that raised left a breaker just closed with its old failures
+        # counted, and it opened again without a new one.
+        if new_state != CircuitBreakerState.OPEN:
+            self.success_count = 0
+        if new_state == CircuitBreakerState.CLOSED:
+            self.failure_times.clear()
+        self._tell(self.options.on_state_change, old_state, new_state)
 
-        if self.options.on_state_change is not None:
-            self.options.on_state_change(old_state, new_state)
+    @staticmethod
+    def _tell(callback: Optional[Callable[..., Any]], *args: Any) -> None:
+        if callback is None:
+            return
+        try:
+            callback(*args)
+        except Exception as exc:
+            logger.warning("Error in circuit breaker callback: %s", exc)
 
     # ------------------------------------------------------------------
     # Query helpers
@@ -274,8 +305,6 @@ class CircuitBreaker:
     def reset(self) -> None:
         """Manually reset the circuit breaker to closed."""
         self._change_state(CircuitBreakerState.CLOSED)
-        self.failure_times.clear()
-        self.success_count = 0
 
     def force_open(self) -> None:
         """Manually force the circuit breaker to open."""

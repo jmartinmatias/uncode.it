@@ -303,6 +303,18 @@ async function run() {
     return unhandled === 0 && seen.length === 3 && seen[0] === 'later' && seen[1] === 7 && seen[2] === 8 && own === 'mine'
   })
 
+  await test('an interval longer than one timer can hold does not flush every millisecond', async () => {
+    for (const flushInterval of [2147483648, Infinity]) {
+      const batches: number[] = []
+      const bp = batchProcessor<number, void>({ size: 100, flushInterval, process: (items) => { batches.push(items.length) } })
+      for (let i = 0; i < 5; i++) { bp.add(i); await new Promise((r) => setTimeout(r, 4)) }
+      const early = batches.length
+      await bp.close()
+      if (early !== 0 || batches.join() !== '5') return false
+    }
+    return true
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`batch: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

@@ -33,3 +33,4 @@ Where:
 - **Settled never ends** when nothing succeeds and at least one function never finishes.
 - **Whatever a function returns is waited for**: a plain function that returns a promise or coroutine is run to its end.
 - When several finish in the same instant, any of them may win.
+- Go: a function that panics finishes with an error that says so. Its goroutine is its own, so nobody else could recover the panic.

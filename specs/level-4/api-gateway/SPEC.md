@@ -85,3 +85,5 @@ caught: a cache key without the credentials (166 of 800 disagreed), the rate lim
 - **Clocks:** `now` in Python and TypeScript, `WithClock` in Go; Go's `ServeHTTP` is public; TypeScript marks cached answers `X-Cache: HIT` (added).
 - Existing tests changed: one in Python (row 279).
 
+### What a middleware answers (25 Dec 2026)
+- **In Python a middleware may answer with a dict that holds a whole number `status`, a `body` and, if it wants, `headers`, and nothing else:** that is the answer, as a `Response` is. Until this date it went out as a 200 with the dict as its body, so a refusal by the auth-system's middleware read as a success. A handler's own dict is still a body, whatever its fields are called.

@@ -325,6 +325,26 @@ async def test_cache_vary_headers_narrows_what_tells_callers_apart():
 
 
 @pytest.mark.asyncio
+async def test_a_routes_check_is_asked_before_the_cache_and_a_new_route_is_seen():
+    """`before` (25 Dec 2026): a check in the handler is not made for an answer from the cache."""
+    gw, calls, may = api_gateway(), [], {'enter': True}
+
+    async def before(req, params):
+        return None if may['enter'] else Response(status=401, body=params)
+    gw.route('GET', '/page/:id', lambda req, params: calls.append(1) or {'page': params['id']}, before=before)
+    ask = lambda path: gw.handle(Request(method='GET', path=path))
+    async with gw:
+        first, second = await ask('/page/7'), await ask('/page/7')
+        assert (first.status, second.status, second.headers['X-Cache'], len(calls)) == (200, 200, 'HIT', 1)
+        may['enter'] = False
+        refused = await ask('/page/7')
+        assert (refused.status, refused.body, len(calls)) == (401, {'id': '7'}, 1)
+        assert (await ask('/new')).status == 404
+        gw.route('GET', '/new', lambda req, params: 'here')
+        assert (await ask('/new')).body == 'here'
+
+
+@pytest.mark.asyncio
 async def test_refused_credentials_are_rate_limited():
     """6 Dec 2026 (Lean: gateway_refused_logins_are_limited): the rate limit came after the middleware
     that checks credentials, so a client could try credentials at any rate."""
@@ -339,3 +359,37 @@ async def test_refused_credentials_are_rate_limited():
     async with gw:
         codes = [(await gw.handle(Request(method='GET', path='/t', headers={'Authorization': 'guess-%d' % i}, client_id='c1'))).status for i in range(8)]
     assert codes == [401, 401, 401, 429, 429, 429, 429, 429] and len(tried) == 3
+
+
+@pytest.mark.asyncio
+async def test_the_auth_systems_middleware_guards_the_gateway():
+    """25 Dec 2026 (S5): plugged in as the spec says, it let every request through, whatever its token."""
+    auth_mod = _load_module('test_gw_auth', os.path.join(_here, '..', 'auth-system', '__init__.py'))
+    auth = auth_mod.auth_system(auth_mod.AuthConfig(password_iterations=1))
+    auth.register_user('alice', 'pw')
+    session = (await auth.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})).value
+    gw = api_gateway(GatewayConfig(rate_limit_max=1000))
+    gw.use(auth.get_middleware())
+    gw.route('GET', '/protected', lambda req, params: {'user': req.session.user_id})
+
+    async def ask(headers):
+        return await gw.handle(Request(method='GET', path='/protected', headers=headers))
+    async with gw:
+        for headers in ({}, {'Authorization': ''}, {'Authorization': 'Bearer nonsense'}, {'Authorization': 'Basic x'}):
+            refused = await ask(headers)
+            assert refused.status == 401 and set(refused.body) == {'error'}, headers
+        for name in ('Authorization', 'authorization'):
+            answer = await ask({name: f'Bearer {session.token}'})
+            assert (answer.status, answer.body) == (200, {'user': 'alice'})
+        auth.revoke(session.session_id)
+        assert (await ask({'Authorization': f'Bearer {session.token}'})).status == 401
+
+
+@pytest.mark.asyncio
+async def test_a_handlers_own_dict_is_a_body_and_not_an_answer():
+    """Only a middleware's dict is read as an answer; a handler may have a field named status."""
+    gw = api_gateway()
+    gw.route('GET', '/order', lambda req, params: {'status': 404, 'body': 'of the parcel'})
+    async with gw:
+        answer = await gw.handle(Request(method='GET', path='/order'))
+        assert answer.status == 200 and answer.body == {'status': 404, 'body': 'of the parcel'}

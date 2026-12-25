@@ -21,8 +21,8 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 015 | [or](bricks/015-or.md) | 0 | Logic and comparison | 2026-03-03 | 11 | 6 | yes | 0 |
 | 016 | [pair](bricks/016-pair.md) | 0 | Values | 2026-03-03 | 4 | 6 | yes | 0 |
 | 017 | [partial](bricks/017-partial.md) | 0 | Functions | 2026-03-03 | 6 | 6 | yes | 0 |
-| 018 | [debounce](bricks/018-debounce.md) | 1 | Time | 2026-03-03 | 17 | 6 | no | 8 |
-| 019 | [defer](bricks/019-defer.md) | 1 | Time | 2026-03-03 | 10 | 6 | no | 8 |
+| 018 | [debounce](bricks/018-debounce.md) | 1 | Time | 2026-03-03 | 17 | 6 | no | 9 |
+| 019 | [defer](bricks/019-defer.md) | 1 | Time | 2026-03-03 | 10 | 6 | no | 10 |
 | 020 | [fallback](bricks/020-fallback.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
 | 021 | [filter](bricks/021-filter.md) | 1 | Collections | 2026-03-03 | 36 | 6 | yes | 4 |
 | 022 | [guard](bricks/022-guard.md) | 1 | Control flow | 2026-03-03 | 10 | 6 | yes | 3 |
@@ -33,50 +33,50 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 027 | [memo](bricks/027-memo.md) | 1 | Observation | 2026-03-03 | 6 | 6 | yes | 0 |
 | 028 | [merge](bricks/028-merge.md) | 1 | Collections | 2026-03-03 | 13 | 6 | yes | 4 |
 | 029 | [pipe](bricks/029-pipe.md) | 1 | Control flow | 2026-03-03 | 36 | 6 | yes | 3 |
-| 030 | [race](bricks/030-race.md) | 1 | Failure handling | 2026-03-03 | 13 | 6 | no | 5 |
+| 030 | [race](bricks/030-race.md) | 1 | Failure handling | 2026-03-03 | 13 | 6 | no | 6 |
 | 031 | [reduce](bricks/031-reduce.md) | 1 | Collections | 2026-03-03 | 36 | 6 | yes | 3 |
-| 032 | [retry](bricks/032-retry.md) | 1 | Failure handling | 2026-03-03 | 18 | 6 | no | 6 |
+| 032 | [retry](bricks/032-retry.md) | 1 | Failure handling | 2026-03-03 | 18 | 6 | no | 7 |
 | 033 | [select](bricks/033-select.md) | 1 | Control flow | 2026-03-03 | 11 | 6 | yes | 1 |
-| 034 | [split](bricks/034-split.md) | 1 | Collections | 2026-03-03 | 10 | 6 | yes | 3 |
+| 034 | [split](bricks/034-split.md) | 1 | Collections | 2026-03-03 | 10 | 6 | yes | 4 |
 | 035 | [tap](bricks/035-tap.md) | 1 | Observation | 2026-03-03 | 4 | 6 | yes | 0 |
-| 036 | [throttle](bricks/036-throttle.md) | 1 | Time | 2026-03-03 | 18 | 6 | no | 11 |
-| 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | no | 5 |
+| 036 | [throttle](bricks/036-throttle.md) | 1 | Time | 2026-03-03 | 18 | 6 | no | 13 |
+| 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | no | 8 |
 | 038 | [try-catch](bricks/038-try-catch.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
-| 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 6 |
-| 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | no | 7 |
+| 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 7 |
+| 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | no | 9 |
 | 041 | [emitter](bricks/041-emitter.md) | 2 | Observation | 2026-03-03 | 17 | 6 | no | 9 |
-| 042 | [fetcher](bricks/042-fetcher.md) | 2 | Outside world | 2026-03-03 | 12 | 6 | no | 7 |
+| 042 | [fetcher](bricks/042-fetcher.md) | 2 | Outside world | 2026-03-03 | 12 | 6 | no | 10 |
 | 043 | [iterator](bricks/043-iterator.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 8 |
 | 044 | [lens](bricks/044-lens.md) | 2 | Collections | 2026-03-03 | 13 | 6 | yes | 5 |
 | 045 | [list](bricks/045-list.md) | 2 | Collections | 2026-03-03 | 17 | 6 | yes | 7 |
 | 046 | [matcher](bricks/046-matcher.md) | 2 | Text and shape | 2026-03-03 | 19 | 6 | yes | 8 |
 | 047 | [option](bricks/047-option.md) | 2 | Values | 2026-03-03 | 23 | 6 | yes | 7 |
-| 048 | [pool](bricks/048-pool.md) | 2 | Flow of work | 2026-03-03 | 21 | 6 | no | 5 |
+| 048 | [pool](bricks/048-pool.md) | 2 | Flow of work | 2026-03-03 | 21 | 6 | no | 7 |
 | 049 | [result](bricks/049-result.md) | 2 | Values | 2026-03-03 | 22 | 6 | yes | 2 |
-| 050 | [scheduler](bricks/050-scheduler.md) | 2 | Time | 2026-03-03 | 12 | 6 | no | 10 |
+| 050 | [scheduler](bricks/050-scheduler.md) | 2 | Time | 2026-03-03 | 12 | 6 | no | 13 |
 | 051 | [stream](bricks/051-stream.md) | 2 | Collections | 2026-03-03 | 18 | 6 | no | 7 |
 | 052 | [transformer](bricks/052-transformer.md) | 2 | Text and shape | 2026-03-03 | 12 | 6 | yes | 11 |
 | 053 | [validator](bricks/053-validator.md) | 2 | Text and shape | 2026-03-03 | 21 | 6 | yes | 4 |
-| 054 | [api-client](bricks/054-api-client.md) | 3 | Outside world | 2026-03-03 | 7 | 6 | yes | 10 |
+| 054 | [api-client](bricks/054-api-client.md) | 3 | Outside world | 2026-03-03 | 7 | 6 | yes | 13 |
 | 055 | [cache](bricks/055-cache.md) | 3 | State | 2026-03-03 | 8 | 6 | yes | 3 |
 | 056 | [middleware](bricks/056-middleware.md) | 3 | Flow of work | 2026-03-03 | 4 | 6 | yes | 1 |
-| 057 | [monitor](bricks/057-monitor.md) | 3 | Observation | 2026-03-03 | 9 | 6 | yes | 11 |
+| 057 | [monitor](bricks/057-monitor.md) | 3 | Observation | 2026-03-03 | 9 | 6 | yes | 12 |
 | 058 | [pipeline](bricks/058-pipeline.md) | 3 | Flow of work | 2026-03-03 | 5 | 6 | yes | 8 |
 | 059 | [queue](bricks/059-queue.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 12 |
 | 060 | [router](bricks/060-router.md) | 3 | Flow of work | 2026-03-03 | 10 | 6 | yes | 8 |
 | 061 | [state-machine](bricks/061-state-machine.md) | 3 | State | 2026-03-03 | 12 | 6 | yes | 9 |
 | 062 | [store](bricks/062-store.md) | 3 | State | 2026-03-03 | 7 | 6 | yes | 8 |
 | 063 | [worker](bricks/063-worker.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 14 |
-| 064 | [api-gateway](bricks/064-api-gateway.md) | 4 | Systems | 2026-03-03 | 7 | 6 | yes | 17 |
-| 065 | [auth-system](bricks/065-auth-system.md) | 4 | Systems | 2026-03-03 | 11 | 6 | yes | 23 |
-| 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 19 | 6 | yes | 15 |
+| 064 | [api-gateway](bricks/064-api-gateway.md) | 4 | Systems | 2026-03-03 | 7 | 6 | yes | 20 |
+| 065 | [auth-system](bricks/065-auth-system.md) | 4 | Systems | 2026-03-03 | 11 | 6 | yes | 27 |
+| 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 19 | 6 | yes | 16 |
 | 067 | [data-pipeline](bricks/067-data-pipeline.md) | 4 | Systems | 2026-03-03 | 12 | 6 | yes | 12 |
-| 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 16 |
+| 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 17 |
 | 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 7 |
 | 070 | [task-engine](bricks/070-task-engine.md) | 4 | Systems | 2026-03-03 | 14 | 6 | yes | 13 |
 | 071 | [agent](bricks/071-agent.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 14 |
 | 072 | [cli-tool](bricks/072-cli-tool.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 15 |
-| 073 | [web-service](bricks/073-web-service.md) | 5 | Programs | 2026-03-03 | 6 | 6 | yes | 8 |
+| 073 | [web-service](bricks/073-web-service.md) | 5 | Programs | 2026-03-03 | 6 | 6 | yes | 10 |
 | 074 | [council](bricks/074-council.md) | 6 | Self-building | 2026-03-19 | 8 | 6 | yes | 11 |
 | 075 | [evolver](bricks/075-evolver.md) | 6 | Self-building | 2026-03-19 | 4 | 6 | yes | 7 |
 | 076 | [factory](bricks/076-factory.md) | 6 | Self-building | 2026-03-19 | 10 | 6 | yes | 13 |
@@ -85,7 +85,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 25 | 6 | yes | 18 |
 | 080 | [discoverer](bricks/080-discoverer.md) | 8 | Reflection | 2026-03-19 | 17 | 6 | yes | 10 |
 | 081 | [governor](bricks/081-governor.md) | 8 | Reflection | 2026-03-19 | 37 | 6 | yes | 15 |
-| 082 | [observer](bricks/082-observer.md) | 8 | Reflection | 2026-03-19 | 15 | 6 | yes | 13 |
+| 082 | [observer](bricks/082-observer.md) | 8 | Reflection | 2026-03-19 | 15 | 6 | yes | 14 |
 | 083 | [philosopher](bricks/083-philosopher.md) | 9 | Reflection | 2026-03-19 | 41 | 6 | yes | 20 |
 | 084 | [synthesizer](bricks/084-synthesizer.md) | 9 | Reflection | 2026-03-19 | 38 | 6 | yes | 15 |
 | 085 | [transcender](bricks/085-transcender.md) | 9 | Reflection | 2026-03-19 | 53 | 6 | yes | 14 |

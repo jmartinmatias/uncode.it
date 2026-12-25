@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -405,7 +406,7 @@ func (b *BugDetector) tick() {
 // Lean: bAsk, bLand, bd_no_second_trial, bd_late_result_changes_nothing.
 func (b *BugDetector) step(ctx context.Context) ProbeResult {
 	t := b.now()
-	reset := time.Duration(b.cbResetMs) * time.Millisecond
+	reset := millis(b.cbResetMs)
 
 	// the check asks to probe
 	b.mu.Lock()
@@ -663,4 +664,13 @@ func (b *BugDetector) safeProbe(ctx context.Context) ProbeResult {
 			Timestamp:  time.Now(),
 		}
 	}
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the circuit never stayed open. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

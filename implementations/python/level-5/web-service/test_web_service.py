@@ -321,3 +321,32 @@ async def test_a_failed_stop_still_stops_the_rest():
 async def test_a_stopped_service_says_stopped():
     svc = web_service(WebServiceConfig())
     assert svc.health().status == 'stopped'
+
+
+class TestAccessIsCheckedOnEveryRequest:
+    """25 Dec 2026: the check was made in the handler, which a cached answer does not reach."""
+
+    @pytest.mark.asyncio
+    async def test_a_revoked_session_gets_no_cached_page(self):
+        svc = web_service(WebServiceConfig(auth=AuthConfig(permissions={'user': ['read']}, password_iterations=1)))
+        svc.auth.register_user('alice', 'pw')
+        calls = []
+        svc.route('GET', '/me', lambda req, params: calls.append(1) or {'user': req.headers['x-user-id']},
+                  auth_required=True, auth_action='read')
+        async with svc:
+            session = (await svc.auth.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})).value
+
+            async def ask():
+                return await svc.handle(Request(method='GET', path='/me', headers={'Authorization': f'Bearer {session.token}'}))
+            first, second = await ask(), await ask()
+            assert (first.status, second.status, len(calls)) == (200, 200, 1) and second.headers['X-Cache'] == 'HIT'
+            svc.auth.revoke(session.session_id)
+            assert (await ask()).status == 401
+
+    @pytest.mark.asyncio
+    async def test_who_asks_is_never_taken_from_the_request(self):
+        svc = web_service(WebServiceConfig())
+        svc.route('GET', '/who', lambda req, params: {'user': req.headers.get('x-user-id')})
+        async with svc:
+            answer = await svc.handle(Request(method='GET', path='/who', headers={'x-user-id': 'admin'}))
+            assert answer.body == {'user': None}

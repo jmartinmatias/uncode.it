@@ -5,8 +5,10 @@ package fetcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -76,6 +78,51 @@ func validateURL(raw string) error {
 	return nil
 }
 
+// goAnywhere are the headers that may follow a redirect to another place; every other may carry a
+// credential.
+var goAnywhere = map[string]bool{"Accept": true, "Accept-Language": true, "Content-Type": true, "User-Agent": true, "Referer": true}
+
+// samePlace is the same scheme, host and port; or the same host, from http to https on their usual ports.
+func samePlace(a, b *url.URL) bool {
+	if a.Scheme == b.Scheme && a.Host == b.Host {
+		return true
+	}
+	return a.Hostname() == b.Hostname() && a.Scheme == "http" && b.Scheme == "https" &&
+		(a.Port() == "" || a.Port() == "80") && (b.Port() == "" || b.Port() == "443")
+}
+
+// carefulRedirects is the client given, but once a redirect goes to another place the caller's
+// headers do not go along. net/http takes off Authorization and Cookie there and leaves every other
+// header on: until 25 Dec 2026 an API key in a header of its own went to whatever host the answer
+// named. The client's own CheckRedirect is still asked.
+func carefulRedirects(client *http.Client) *http.Client {
+	careful := *client
+	careful.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		for i, from := range via {
+			to := req
+			if i+1 < len(via) {
+				to = via[i+1]
+			}
+			if !samePlace(from.URL, to.URL) {
+				for name := range req.Header {
+					if !goAnywhere[name] {
+						req.Header.Del(name)
+					}
+				}
+				break
+			}
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &careful
+}
+
 // Fetch performs an HTTP GET with resilience options.
 // Retries on network errors and 5xx; stops immediately on 4xx.
 // Rejects URLs that are not http or https.
@@ -96,6 +143,7 @@ func Fetch(rawURL string, opts ...Options) (*FetchResult, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
+	client = carefulRedirects(client)
 
 	var lastErr error
 	for attempt := 0; attempt <= opt.MaxRetries; attempt++ {
@@ -140,7 +188,7 @@ func doFetch(rawURL string, opt Options, client *http.Client) (*FetchResult, err
 	ctx := context.Background()
 	var cancel context.CancelFunc
 	if opt.TimeoutMs > 0 {
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(opt.TimeoutMs)*time.Millisecond)
+		ctx, cancel = context.WithTimeout(ctx, millis(opt.TimeoutMs))
 		defer cancel()
 	}
 
@@ -199,7 +247,7 @@ func FetchJSON(rawURL string, target any, opts ...Options) error {
 	return nil
 }
 
-// WithTimeout wraps a Fetch call with a global timeout over all retries.
+// WithTimeout wraps a Fetch call with a global timeout over all retries. A panic in fn is fn's error.
 func WithTimeout(timeoutMs int, fn func() (*FetchResult, error)) (*FetchResult, error) {
 	type outcome struct {
 		result *FetchResult
@@ -207,13 +255,13 @@ func WithTimeout(timeoutMs int, fn func() (*FetchResult, error)) (*FetchResult, 
 	}
 	ch := make(chan outcome, 1)
 	go func() {
-		r, e := fn()
+		r, e := runSafe(fn)
 		ch <- outcome{r, e}
 	}()
 	select {
 	case out := <-ch:
 		return out.result, out.err
-	case <-time.After(time.Duration(timeoutMs) * time.Millisecond):
+	case <-time.After(millis(timeoutMs)):
 		return nil, &FetchError{Message: "global timeout exceeded"}
 	}
 }
@@ -233,4 +281,30 @@ func Fallback(primaryFn, secondaryFn func() (*FetchResult, error)) (*FetchResult
 		return result, nil
 	}
 	return secondaryFn()
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the request timed out at once. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// runSafe calls f. A panic in it becomes f's error: f runs on a goroutine of its own, where nobody
+// could recover it, so it ended the whole program, also after the caller had its answer.
+func runSafe[T any](f func() (T, error)) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero T
+			v = zero
+			if e, ok := p.(error); ok {
+				err = fmt.Errorf("panic in timed fetch: %w", e)
+			} else {
+				err = fmt.Errorf("panic in timed fetch: %v", p)
+			}
+		}
+	}()
+	return f()
 }

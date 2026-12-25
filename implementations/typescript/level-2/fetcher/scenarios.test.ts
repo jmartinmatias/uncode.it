@@ -1,4 +1,6 @@
-import { createFetcher, mapResponse, fallback, FetcherError, type FetcherResponse } from './index'
+import { createServer, type IncomingMessage } from 'http'
+import type { AddressInfo } from 'net'
+import { createFetcher, fetcher as webFetcher, mapResponse, fallback, FetcherError, type FetcherResponse } from './index'
 import { TimeoutError } from '../../level-1/timeout/index'
 import { ok as okResult, err as errResult } from '../result/index'
 import { isOk, isErr, unwrap, unwrapErr } from '../result/index'
@@ -267,6 +269,29 @@ async function run() {
     const own = new (TimeoutError as any)('upstream gateway timed out', 1)
     const r = await createFetcher(async () => { throw own })('http://x', { timeout: 5000 })
     return isErr(r) && unwrapErr(r).message === 'Fetch failed' && unwrapErr(r).cause === own
+  })
+
+  await test('a redirect to another host does not take an API key along, and a POST becomes a GET as in fetch (25 Dec 2026)', async () => {
+    const got: Record<string, IncomingMessage> = {}
+    const server = createServer((req, res) => {
+      const { port } = server.address() as AddressInfo
+      const to = ({ '/away': `http://localhost:${port}/collect`, '/moved': '/here' } as Record<string, string>)[req.url!]
+      if (to) { res.writeHead(302, { location: to }); res.end(); return }
+      got[req.url!] = req
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}')
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const { port } = server.address() as AddressInfo
+      const headers = { 'X-API-Key': 'my-key', Authorization: 'my-token', 'Content-Type': 'application/json' }
+      for (const path of ['/away', '/moved']) {
+        if (isErr(await webFetcher(`http://127.0.0.1:${port}${path}`, { method: 'POST', body: { a: 1 }, headers }))) return false
+      }
+      const away = got['/collect'], moved = got['/here']
+      return away.headers['x-api-key'] === undefined && away.headers.authorization === undefined &&
+        moved.headers['x-api-key'] === 'my-key' && moved.headers.authorization === 'my-token' &&
+        moved.method === 'GET' && moved.headers['content-type'] === undefined
+    } finally { server.closeAllConnections(); server.close() }
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

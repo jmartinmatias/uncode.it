@@ -57,6 +57,8 @@ This file describes `schedule`, `scheduleRepeating` and `delay`. SCENARIOS.md de
 - **TypeScript: a delay or interval longer than one timer can hold (about 24.8 days) is waited in full.** Before, a 30-day repeating task ran over a hundred times in the first fraction of a second.
 - **Go: an interval of zero or less counts as 1 ms.** Before, it panicked.
 - An interval below 1 ms (TypeScript) counts as 1 ms.
+- **Python's `Scheduler` class: an ID names one task.** A task given an ID that is in use takes its place, and the earlier one is cancelled. Before, the second task never ran.
+- **Python's `CronScheduler`: a job that fails waits for its next turn**, like one that succeeds. Before, it ran again every 0.1 s.
 
 ### Still different between languages, not changed
 - **A run that is slower than its interval:** TypeScript starts the next run on time, so runs can overlap; Python and Go wait for the run to end and then catch up, skipping the turns it missed.

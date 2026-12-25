@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -41,17 +42,19 @@ func Schedule[T any](task func() T, delayMs int) *Scheduled[T] {
 	go func() {
 		select {
 		case <-ctx.Done():
-			s.once.Do(func() {
+		case <-time.After(millis(delayMs)):
+		}
+		s.once.Do(func() {
+			defer close(s.done)
+			// A select with both ready picks one at random, so a task cancelled in time could
+			// still run (one in two, with a delay of 0). The cancel is asked for on its own.
+			if ctx.Err() != nil {
 				var zero T
 				s.result = outcome[T]{zero, ErrCancelled}
-				close(s.done)
-			})
-		case <-time.After(time.Duration(delayMs) * time.Millisecond):
-			s.once.Do(func() {
-				s.result = runTask(task)
-				close(s.done)
-			})
-		}
+				return
+			}
+			s.result = runTask(task)
+		})
 	}()
 	return s
 }
@@ -80,13 +83,18 @@ type RepeatingTask struct {
 // ScheduleRepeating runs task every intervalMs milliseconds until Stop is called.
 func ScheduleRepeating(task func(), intervalMs int) *RepeatingTask {
 	rt := &RepeatingTask{
-		ticker: time.NewTicker(time.Duration(atLeastOne(intervalMs)) * time.Millisecond),
+		ticker: time.NewTicker(millis(atLeastOne(intervalMs))),
 		done:   make(chan struct{}),
 	}
 	go func() {
 		for {
 			select {
 			case <-rt.ticker.C:
+				select {
+				case <-rt.done: // stopped while this turn stood in line: nothing runs after Stop
+					return
+				default:
+				}
 				runQuietly(task)
 			case <-rt.done:
 				return
@@ -113,7 +121,7 @@ func (rt *RepeatingTask) Stop() {
 func Delay(ms int) <-chan struct{} {
 	ch := make(chan struct{})
 	go func() {
-		time.Sleep(time.Duration(ms) * time.Millisecond)
+		time.Sleep(millis(ms))
 		close(ch)
 	}()
 	return ch
@@ -149,4 +157,13 @@ func atLeastOne(ms int) int {
 		return 1
 	}
 	return ms
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the task ran at once. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

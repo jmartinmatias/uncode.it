@@ -30,8 +30,20 @@ const backoffStrategies: Record<string, (base: number, attempt: number) => numbe
   linear: (base, attempt) => base * attempt,
 }
 
+/** The longest wait one JavaScript timer can hold. A longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
+/** Waits in full, in slices one timer can hold; an endless delay never comes back. Before, a delay
+ * above about 24.8 days was no delay: the next attempt came after 1 ms. */
 const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms))
+  new Promise((resolve) => {
+    const arm = (remaining: number): void => {
+      if (remaining === Infinity) return
+      const slice = Math.min(remaining, MAX_TIMER_MS)
+      setTimeout(() => (remaining > slice ? arm(remaining - slice) : resolve()), slice)
+    }
+    arm(ms)
+  })
 
 /**
  * Execute `operation`, retrying on failure according to `options`.

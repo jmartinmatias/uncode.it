@@ -40,6 +40,8 @@ Outside the model, and fixed by each implementation (TypeScript, Python, Go):
 - **A call that started before the breaker changed state is not counted afterwards.** Its result is passed on. Before, a slow call from the closed period that finished during half-open closed the breaker without any trial.
 - **TypeScript:** a limit that is not a number, or below 1, counts as 1; a wait that is not a number, or below 0, counts as 0. Before, a NaN limit made a breaker that never opened.
 - **Go:** a panic in the work counts as a failure and is passed on.
+- **A callback that fails changes nothing**, neither the breaker nor the answer of the call. By the time it is called the state and the counts are already the new ones. Its error is dropped (Python: logged).
+- **A trial whose work never ends keeps the breaker half-open**, and every other call is refused. Put a timeout around the work. Python: work that is interrupted, or dropped before its first step, ends the trial and is not counted.
 
 Still different between languages, not changed:
 - **Python also keeps a time window**: a failure older than `failure_timeout` (10 s by default) is forgotten. Since 24 Nov 2026 a success also wipes the count there, as the rules say; the window remains as an extra.

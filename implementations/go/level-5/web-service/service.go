@@ -4,18 +4,17 @@
 // (internal pub/sub), task engine (workflow orchestration), and notification
 // system (multi-channel delivery).
 //
-// This is Level 5: pure composition, zero new primitives. Every capability is
-// built from the patterns established in Levels 0-4, using only the standard
-// library.
+// This is Level 5: pure composition, zero new primitives. Logins, tokens, sessions and permissions
+// are the level 4 auth-system's; the other parts are built here from the patterns established in
+// Levels 0-4, using only the standard library. Until 25 Dec 2026 this file also held a login and a
+// token check of its own, which none of the auth-system's fixes had reached: with no Secret given,
+// tokens were signed with a fixed text anyone can read here.
 package webservice
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -23,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	authsystem "github.com/jmartinmatias/uncode.it/implementations/go/level-4/auth-system"
 )
 
 // --- Health & Status Types ---
@@ -67,14 +68,18 @@ type ServiceStatus struct {
 
 // Config configures the web service.
 type Config struct {
-	Name    string
-	Port    int
-	Secret  string // JWT signing secret
+	Name string
+	Port int
+	// Secret signs the tokens. Without one a random secret is made when the service is created, so
+	// its tokens are good only for this process.
+	Secret  string
 	Auth    AuthConfig
 	Routes  []RouteConfig
 	Workers []WorkerConfig
 	// Organs are more parts, started after the built-in ones, in order (added 29 Nov 2026).
 	Organs []Organ
+	// MaxBodyBytes is the largest request body a route can read: 10 MB when 0, no limit when negative.
+	MaxBodyBytes int64
 }
 
 // Organ is a part of the service: started in order, stopped in reverse.
@@ -129,16 +134,10 @@ type AuthConfig struct {
 }
 
 // UserInfo stores user credentials and roles.
-type UserInfo struct {
-	Secret string
-	Roles  []string
-}
+type UserInfo = authsystem.UserInfo
 
 // APIKeyInfo associates an API key with a user and roles.
-type APIKeyInfo struct {
-	UserID string
-	Roles  []string
-}
+type APIKeyInfo = authsystem.APIKeyInfo
 
 // RouteConfig defines an HTTP route.
 type RouteConfig struct {
@@ -159,14 +158,7 @@ type WorkerConfig struct {
 // --- Session Types ---
 
 // Session represents an authenticated user session.
-type Session struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	Roles     []string  `json:"roles"`
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
-}
+type Session = authsystem.Session
 
 type contextKey string
 
@@ -234,52 +226,11 @@ func (b *eventBus) subscribe(topic string, fn func(any)) func() {
 // so that tests can make it short.
 var readHeaderTimeout = 10 * time.Second
 
-// --- JWT helpers ---
+// readTimeout is how long a client has to send its whole request, and maxBodyBytes the largest body
+// a route can read, as in the api-gateway (25 Dec 2026: only the headers and the login had a limit).
+var readTimeout = 60 * time.Second
 
-type jwtClaims struct {
-	Sub   string   `json:"sub"`
-	Roles []string `json:"roles"`
-	Exp   int64    `json:"exp"`
-	Iat   int64    `json:"iat"`
-}
-
-func signJWT(secret []byte, userID string, roles []string, exp time.Time) string {
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	claims := jwtClaims{Sub: userID, Roles: roles, Exp: exp.Unix(), Iat: time.Now().Unix()}
-	claimsJSON, _ := json.Marshal(claims)
-	claimsB64 := base64.RawURLEncoding.EncodeToString(claimsJSON)
-	sigInput := header + "." + claimsB64
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(sigInput))
-	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	return sigInput + "." + sig
-}
-
-func validateJWT(secret []byte, token string) (*jwtClaims, error) {
-	parts := strings.SplitN(token, ".", 3)
-	if len(parts) != 3 {
-		return nil, fmt.Errorf("invalid token")
-	}
-	sigInput := parts[0] + "." + parts[1]
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(sigInput))
-	expected := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	if expected != parts[2] {
-		return nil, fmt.Errorf("invalid signature")
-	}
-	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, fmt.Errorf("invalid claims")
-	}
-	var claims jwtClaims
-	if err := json.Unmarshal(claimsJSON, &claims); err != nil {
-		return nil, fmt.Errorf("invalid claims")
-	}
-	if claims.Exp > 0 && time.Now().Unix() > claims.Exp {
-		return nil, fmt.Errorf("token expired")
-	}
-	return &claims, nil
-}
+const maxBodyBytes = 10 << 20
 
 // --- Web Service ---
 
@@ -288,7 +239,7 @@ type WebService struct {
 	mu     sync.RWMutex
 	config Config
 	state  ServiceState
-	secret []byte
+	auth   *authsystem.AuthSystem // logins, tokens, sessions, permissions
 
 	// HTTP server
 	server   *http.Server
@@ -300,10 +251,6 @@ type WebService struct {
 	requests          int64
 	errors            int64
 	activeConnections int64
-
-	// Auth: sessions
-	sessionMu sync.RWMutex
-	sessions  map[string]*Session // token -> session
 
 	// Event bus
 	events *eventBus
@@ -323,20 +270,26 @@ type WebService struct {
 // New creates a WebService from configuration.
 func New(cfg Config) *WebService {
 	// Port 0 = OS picks a random available port. No default override.
-	if cfg.Secret == "" {
-		cfg.Secret = "default-secret"
-	}
 	if cfg.Auth.SessionTTL == 0 {
 		cfg.Auth.SessionTTL = time.Hour
 	}
-	ws := &WebService{
-		config:   cfg,
-		state:    StateStopped,
-		secret:   []byte(cfg.Secret),
-		sessions: make(map[string]*Session),
-		events:   newEventBus(),
-		routes:   cfg.Routes,
+	opts := []authsystem.Option{
+		authsystem.WithSessionTTL(cfg.Auth.SessionTTL),
+		authsystem.WithPermissions(cfg.Auth.Permissions),
+		authsystem.WithUsers(cfg.Auth.Users),
+		authsystem.WithAPIKeys(cfg.Auth.APIKeys),
 	}
+	if cfg.Secret != "" {
+		opts = append(opts, authsystem.WithSecret(cfg.Secret))
+	}
+	ws := &WebService{
+		config: cfg,
+		state:  StateStopped,
+		auth:   authsystem.New(opts...),
+		events: newEventBus(),
+		routes: cfg.Routes,
+	}
+	ws.config.Secret, ws.config.Auth.Users = "", nil // kept only by the auth system, the passwords as hashes
 	return ws
 }
 
@@ -373,7 +326,7 @@ func (ws *WebService) organs() []Organ {
 			return fmt.Errorf("listen: %w", err)
 		}
 		ws.listener = listener
-		ws.server = &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: 2 * time.Minute}
+		ws.server = &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout, IdleTimeout: 2 * time.Minute}
 		go func(srv *http.Server, l net.Listener) {
 			if err := srv.Serve(l); err != nil && err != http.ErrServerClosed {
 				ws.events.publish("error", err)
@@ -533,46 +486,26 @@ func (ws *WebService) Health() HealthReport {
 	return HealthReport{State: state, Status: status, Organs: organs}
 }
 
-// Authenticate validates credentials and returns a session token.
+// Authenticate validates credentials and returns a session. Wrong passwords count towards that
+// user's lockout, as in the auth-system (5 in a row, 5 minutes).
 func (ws *WebService) Authenticate(userID, secret string) (*Session, error) {
-	user, ok := ws.config.Auth.Users[userID]
-	if !ok || user.Secret != secret {
+	session, err := ws.auth.Authenticate(context.Background(), authsystem.Credentials{Type: "basic", UserID: userID, Secret: secret})
+	if err != nil {
 		ws.events.publish("auth:fail", userID)
-		return nil, fmt.Errorf("invalid credentials")
+		return nil, err
 	}
-
-	session := &Session{
-		ID:        generateID(),
-		UserID:    userID,
-		Roles:     user.Roles,
-		ExpiresAt: time.Now().Add(ws.config.Auth.SessionTTL),
-		CreatedAt: time.Now(),
-	}
-	session.Token = signJWT(ws.secret, userID, user.Roles, session.ExpiresAt)
-
-	ws.sessionMu.Lock()
-	ws.sessions[session.Token] = session
-	ws.sessionMu.Unlock()
-
 	ws.events.publish("auth:login", session)
 	return session, nil
 }
 
-// Authorize checks if a session permits an action.
+// Authorize checks if a session permits an action. The session is looked up by its id, so a revoked
+// one is refused and the roles are the ones the service gave it.
 func (ws *WebService) Authorize(session *Session, action string) bool {
-	if session == nil {
-		return false
-	}
-	perms := ws.config.Auth.Permissions
-	for _, role := range session.Roles {
-		for _, a := range perms[role] {
-			if a == action || a == "*" {
-				return true
-			}
-		}
-	}
-	return false
+	return ws.auth.Authorize(session, action) == nil
 }
+
+// Revoke ends a session at once: its token is refused from then on.
+func (ws *WebService) Revoke(sessionID string) { ws.auth.Revoke(sessionID) }
 
 // --- HTTP Handlers ---
 
@@ -603,6 +536,10 @@ func (ws *WebService) handleLogin(w http.ResponseWriter, r *http.Request) {
 	session, err := ws.Authenticate(creds.UserID, creds.Secret)
 	if err != nil {
 		atomic.AddInt64(&ws.errors, 1)
+		if errors.Is(err, authsystem.ErrLockedOut) {
+			http.Error(w, "too many wrong passwords", http.StatusTooManyRequests)
+			return
+		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -617,6 +554,13 @@ func (ws *WebService) handleRoutes(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&ws.requests, 1)
 
 	ws.events.publish("request", r)
+
+	if limit := ws.config.MaxBodyBytes; limit >= 0 {
+		if limit == 0 {
+			limit = maxBodyBytes
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
 
 	for _, rt := range ws.routes {
 		if rt.Method != "" && rt.Method != r.Method {
@@ -678,28 +622,11 @@ func (ws *WebService) extractSession(r *http.Request) *Session {
 		return nil // no Bearer prefix
 	}
 
-	// Check session store.
-	ws.sessionMu.RLock()
-	if s, ok := ws.sessions[token]; ok {
-		ws.sessionMu.RUnlock()
-		if time.Now().Before(s.ExpiresAt) {
-			return s
-		}
-		return nil
-	}
-	ws.sessionMu.RUnlock()
-
-	// Try JWT validation.
-	claims, err := validateJWT(ws.secret, token)
+	session, err := ws.auth.Session(token)
 	if err != nil {
 		return nil
 	}
-	return &Session{
-		ID:     generateID(),
-		UserID: claims.Sub,
-		Roles:  claims.Roles,
-		Token:  token,
-	}
+	return session
 }
 
 // --- Background Workers ---
@@ -750,12 +677,6 @@ func splitPath(path string) []string {
 		}
 	}
 	return parts
-}
-
-func generateID() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // ParamsFromContext retrieves URL params from request context.

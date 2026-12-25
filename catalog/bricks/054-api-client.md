@@ -30,7 +30,7 @@ client.clone(overrides)       → Client  (new client with merged options)
 
 ## Built from
 
-Imports, in the TypeScript code: [retry](032-retry.md) (level 1), [timeout](037-timeout.md) (level 1), [circuit-breaker](040-circuit-breaker.md) (level 2), [result](049-result.md) (level 2).
+Imports, in the TypeScript code: [retry](032-retry.md) (level 1), [timeout](037-timeout.md) (level 1), [circuit-breaker](040-circuit-breaker.md) (level 2), [fetcher](042-fetcher.md) (level 2), [result](049-result.md) (level 2).
 
 ## Used by
 
@@ -63,7 +63,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-10 rows in `BUGS.md`: 4 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 236 to 245.
+13 rows in `BUGS.md`: 6 failed the spec as it stood, 7 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 236 to 245, 715, 722, 725.
 
 ## Spec
 

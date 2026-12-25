@@ -1,9 +1,11 @@
 """Tests for auth-system — Level 4"""
 
 import asyncio
+import hashlib
 import importlib.util
 import os
 import sys
+import threading
 
 import pytest
 
@@ -223,15 +225,19 @@ async def test_middleware():
 
 @pytest.mark.asyncio
 async def test_middleware_no_token():
-    """Middleware passes through when no auth header."""
+    """With required=False a request with no auth header passes through, with no session.
+
+    Changed 25 Dec 2026: it passed through by default, where TypeScript answers 401."""
     auth = auth_system()
-    mw_fn = auth.get_middleware()
+    mw_fn = auth.get_middleware(required=False)
 
     async def next_fn(input_val):
         return input_val
 
-    result = await mw_fn({'headers': {}}, next_fn)
+    result = await mw_fn({'headers': {}, 'session': 'one the caller made up'}, next_fn)
     assert 'session' not in result
+    refused = await auth.get_middleware()({'headers': {}}, next_fn)
+    assert refused['status'] == 401
 
 
 @pytest.mark.asyncio
@@ -378,3 +384,32 @@ async def test_a_session_id_is_128_bits_from_the_secure_source_and_never_twice(m
     assert len(set(ids)) == 2000
     assert all(len(bytes.fromhex(i)) == 16 for i in ids)
     assert asked.count(16) >= 2000          # each id was asked of the secure source
+
+
+@pytest.mark.asyncio
+async def test_a_login_does_not_hold_up_other_tasks(monkeypatch):
+    """25 Dec 2026: the password was hashed on the event loop, so every other request waited for it."""
+    a, others_ran, real = _fast(), threading.Event(), hashlib.pbkdf2_hmac
+    a.register_user('alice', 'pw')
+
+    def slow(*args):
+        assert others_ran.wait(2), 'nothing else ran while a password was hashed'
+        return real(*args)
+    monkeypatch.setattr(hashlib, 'pbkdf2_hmac', slow)
+    login = asyncio.create_task(a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'}))
+    await asyncio.sleep(0.01)
+    others_ran.set()
+    assert is_ok(await login)
+
+
+@pytest.mark.asyncio
+async def test_guesses_sent_at_once_are_not_all_tried(monkeypatch):
+    a, tried, real = _fast(max_failed_attempts=3), [], hashlib.pbkdf2_hmac
+    a.register_user('alice', 'pw')
+    a.register_user('bob', 'pw')
+    monkeypatch.setattr(hashlib, 'pbkdf2_hmac', lambda *args: tried.append(1) or real(*args))
+    answers = await asyncio.gather(*(a.authenticate({'type': 'jwt', 'username': 'alice', 'password': f'guess-{i}'}) for i in range(50)))
+    assert len(tried) == 3 and [r.error.code for r in answers].count('LOCKED') == 47
+    assert a._in_flight == {}
+    assert is_err(await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'}))
+    assert is_ok(await a.authenticate({'type': 'jwt', 'username': 'bob', 'password': 'pw'}))

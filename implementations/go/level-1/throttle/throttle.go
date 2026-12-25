@@ -3,6 +3,7 @@
 package throttle
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -45,7 +46,7 @@ func Throttle(fn func(args ...any), intervalMs int, opts ...Options) *Throttled 
 	}
 	t := &Throttled{
 		fn:       fn,
-		interval: time.Duration(intervalMs) * time.Millisecond,
+		interval: millis(intervalMs),
 		leading:  true,
 	}
 	if len(opts) > 0 {
@@ -110,7 +111,8 @@ func (t *Throttled) wait(args []any, remaining time.Duration) {
 // (24 Nov 2026 there, 25 Dec 2026 here). Deciding to fire and running are not the same instant:
 // seen from inside the function, two firings could be a hair closer than the interval (29.998 ms
 // on 30, measured on GitHub). The next one cannot start sooner than one interval after this one
-// ended, so never sooner than one interval after it started.
+// ended, so never sooner than one interval after it started. That holds for a function that takes
+// less than the interval; a slower one can start again while it still runs, and there the hair stays.
 func (t *Throttled) run(args []any) {
 	defer func() {
 		t.mu.Lock()
@@ -176,4 +178,13 @@ func copyArgs(args []any) []any {
 	cp := make([]any, len(args))
 	copy(cp, args)
 	return cp
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and every call fired. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

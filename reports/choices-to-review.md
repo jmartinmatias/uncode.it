@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-177 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+179 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -184,3 +184,5 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 705 | gate | Python, TypeScript, lunna | `"Approval": true` was a remark here and a rule that wants approval in Go, so the same file asked for an approval in one language and for none in the others. One of the eight names in other letters is now refused everywhere. | gate SPEC: "a remark added to a rule changes nothing", silent about letters |
 | 706 | gate | Python, TypeScript, Go, lunna | A rule that lists approvers and forgets or misspells `approval` was read as "no approval needed", and the payment ran at once. Naming `approvers` or `needs` without `approval`, or `checkers` without `check`, is now refused. A log made under such a rule is refused from now on. | gate SPEC: silent; row 513 set the principle for values that are not true or false |
 | 707 | gate | Python, TypeScript, Go, Rust, lunna | A key listed under two names counted as two approvers, so one person could give both approvals of a rule that needs two. The gate compared an approver's key with the asker's and not with the other approvers'. The second is now refused: "already approved with this key". In Lean the keyed gate refuses it too, and three theorems say that the approvers' keys are all different. A log in which one key approved twice no longer checks out. | gate SPEC: "until n different people have approved"; it stated the reverse case only, one party with two keys |
+| 722 | fetcher, api-client | Python, TypeScript, Go | When a server answered with a redirect to another host, the caller's credentials went along. On a redirect to another scheme, host or port only four harmless headers now go on. | both SPECs: silent on redirects |
+| 726 | auth-system | Go, Python | Go held its lock while it hashed a password, and Python hashed on the event loop, so anyone sending wrong logins slowed down every other user (in Go from 2 us to 80 ms). `Refresh` in Go also left a revoked id behind each time. | auth-system SPEC: silent |

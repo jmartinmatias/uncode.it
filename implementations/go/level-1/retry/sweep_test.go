@@ -15,6 +15,6 @@ func TestSweepZeroDelayMeansNoWait(t *testing.T) {
 		t.Fatal("it fails")
 	}
 	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Fatalf("DelayMs 0 waits nothing (the default for a negative value is 1000 ms), took %v", d)
+		t.Fatalf("DelayMs 0 waits nothing, took %v", d)
 	}
 }

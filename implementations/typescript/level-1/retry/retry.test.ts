@@ -269,6 +269,23 @@ async function run() {
     catch (e) { return calls === 2 && (e as Error).message === 'boom' }
   })
 
+  await test('a delay longer than one timer can hold is waited in full; an endless one never ends', async () => {
+    let calls = 0
+    const boom = () => { calls++; throw new Error('boom') }
+    // A clock of our own: every timer is written down and comes back at once.
+    const real = globalThis.setTimeout
+    const asked: number[] = []
+    globalThis.setTimeout = ((fn: () => void, ms: number) => { asked.push(ms); queueMicrotask(fn); return 0 }) as unknown as typeof setTimeout
+    try { await retry(boom, { maxAttempts: 2, delayMs: 30 * 86400000 }) } catch { /* boom */ } finally { globalThis.setTimeout = real }
+    const inFull = calls === 2 && asked.every((ms) => ms <= 2147483647) && asked.reduce((a, b) => a + b, 0) === 30 * 86400000
+    calls = 0
+    const first = await Promise.race([
+      retry(boom, { maxAttempts: 3, delayMs: Infinity }).then(() => 'ended', () => 'ended'),
+      new Promise((r) => setTimeout(() => r('waiting'), 40)),
+    ])
+    return inFull && first === 'waiting' && calls === 1
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`retry: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

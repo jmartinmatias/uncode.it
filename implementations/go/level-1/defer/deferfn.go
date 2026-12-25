@@ -57,11 +57,16 @@ func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 
 		select {
 		case <-ctx.Done():
+		case <-timer.C:
+		}
+		// A select with both ready picks one at random, so a call cancelled in time could still
+		// run (one in two, with a delay of 0). The cancel is asked for on its own.
+		if ctx.Err() != nil {
 			var zero T
 			d.ch <- outcome[T]{zero, ErrCancelled}
-		case <-timer.C:
-			d.ch <- runSafe(fn)
+			return
 		}
+		d.ch <- runSafe(fn)
 	}()
 
 	return d

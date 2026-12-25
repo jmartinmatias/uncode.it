@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-177 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 73 faults fixed, 53 behaviours chosen where the spec was silent,
-33 parts added, 18 spec statements corrected.
+194 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 87 faults fixed, 55 behaviours chosen where the spec was silent,
+33 parts added, 19 spec statements corrected.
 
 ### Not in this release
 
@@ -80,22 +80,61 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 ### Level 1
 
+**defer**
+- fixed (Python): A waiter that gave up cancelled the work for everybody, and a cancel while the work ran answered "cancelled" although it ran to its end. [712]
+
+### Level 1, 2
+
+**defer, scheduler**
+- fixed (Go): A cancel right after `Defer` or `Schedule` with a delay of 0 still let the function run about half the time: two things were ready at once and Go picks one at random. [713]
+
+### Level 1
+
 **pipe**
 - added (Go): Go had no pipe of steps that return an error, though the pipe SPEC states the error rule (the first error comes out and no later step runs). [672]
 
 **race**
 - fixed (Python): When every function of `race_settled` failed, the failure given was the last in the order of the arguments whenever two failures landed between two looks of its loop, not the last to arrive. [664]
 
+### Level 1, 2
+
+**race, timeout, split, fetcher**
+- fixed (Go): A panic in a function given to race or timeout ended the whole program, even when it had lost the race or its limit was over, and the caller could not catch it. [716]
+
+### Level 1
+
 **signature**
 - fixed (TypeScript): The TypeScript signature check takes its answer from the OpenSSL inside Node. [693]
 
 **throttle**
 - chosen (Go): Seen from inside the throttled function, two runs could be closer than the interval by the time between deciding to fire and running (29.998 ms on 30 measured). [702]
+- spec corrected (Python, Go): Row 148 and row 702 said that a run cannot start sooner than one interval after the last one ended. [710]
+
+**timeout**
+- fixed (Python): The limit did not hold for an async function under the decorator, for a plain function that hands back a coroutine, or for quick work behind eight stuck calls (they shared one pool of threads). [711]
+
+### Level 1 to 8
+
+**timeout, retry, pool, batch, monitor, event-bus, bug-detector, observer, debounce, throttle, scheduler, fetcher, api-client, api-gateway, circuit-breaker**
+- fixed (TypeScript, Python, Go): A limit or wait longer than a timer can hold, or Infinity, became about 1 ms in TypeScript, a negative time in Go and an OverflowError in Python. [715]
+
+### Level 2
+
+**circuit-breaker**
+- fixed (TypeScript, Python, Go): A state-change callback that throws lost a good answer and left old failures counted; in Go, and in Python when a trial was interrupted, every later call was refused for ever. [714]
+
+### Level 2, 3
+
+**fetcher, api-client**
+- chosen (Python, TypeScript, Go): When a server answered with a redirect to another host, the caller's credentials went along. [722]
 
 ### Level 2
 
 **option**
 - added (Go, lunna): Go's option had no `from_nullable` and lunna's had no `equals`. [673]
+
+**pool**
+- fixed (Python): In both pools the first in line could wait until its limit ran out while the resource was given back 90 times: a waiter was woken and handed nothing. [717]
 
 **record**
 - fixed (lunna): `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. [645]
@@ -108,10 +147,16 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 ### Level 2
 
+**scheduler**
+- fixed (Python): The classes Scheduler and CronScheduler ran a failing hourly job every 0.1 s, never ran async tasks, and lost tasks whose id was in use. [718]
+
 **transformer**
 - added (Python): Python's chainable transformer had no tap. [675]
 
 ### Level 3
+
+**api-client**
+- fixed (Python, TypeScript): The time limit ended at the headers: a server that sent its body slowly held the call for as long as it liked. [725]
 
 **gate**
 - chosen (Python): `start`, `done`, `fail`, `approve` and `deny` checked the whole log twice: once to find the request and once to add the record. [681]
@@ -151,6 +196,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **auth-system**
 - chosen (Go): A failed read of the random source was not looked at when a session id was made, so the id was then sixteen zero bytes, the same for every session, and anyone could name it. [646]
 - chosen (Python): A session id was `uuid4`: 122 random bits, random in CPython today but not promised to come from the secure source. [647]
+- fixed (TypeScript): The middleware read a token issued elsewhere by rules of its own, so revoking it did not stop it and one without an expiry never ended. [721]
+- fixed (TypeScript): The lockout after wrong passwords was avoided by sending the username as a list, so guesses had no limit. [723]
+- chosen (Go, Python): Go held its lock while it hashed a password, and Python hashed on the event loop, so anyone sending wrong logins slowed down every other user (in Go from 2 us to 80 ms). [726]
+
+**auth-system, api-gateway**
+- fixed (Python, Go): In Python the auth middleware plugged into the gateway let every request through, a revoked token included: it looked inside a dict and got an object. [720]
 
 **bug-detector**
 - fixed (Python, TypeScript, Go): The circuit was looked at before the probe and never again: any check that asked while the one trial's probe was out probed too, and each result moved the circuit. [668]
@@ -186,6 +237,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python): With the two fields a cold toolbox call read 2 files instead of 11 and took longer than before: 163 ms against 120 ms with a known key, 430 ms against 231 ms with a new one (10 012 records, limit 1 000). [680]
 - added (Python, TypeScript, Go): Four gaps in the tests, each shown by a planted fault that went through: a failed step counted as a step of a machine (Python and Go; only `scripts/keeper_diff.py` saw it); the stamp of an older file not checked by the TypeScript toolbox; the last step a ... [685]
 
+**web-service, api-gateway**
+- fixed (Python): A revoked or expired session went on getting protected pages from the gateway's cache for up to 30 s, and a stranger could send an `x-user-id` of its own to a public route. [724]
+
 ### Level 5
 
 **toolbox**
@@ -195,6 +249,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **toolbox, kept-machine**
 - added (Python, TypeScript, Go): The toolbox and the kept machine read the whole history from the one file, so on a log in several files they stopped with an error (and would otherwise have run a finished call of the same key a second time). [678]
 - added (Python): On a full newest file the toolbox and the kept machine read that file a second time from disk under the lock, and the kept machine read one older file twice when its last step and the keyed step were two requests in it. [682]
+
+**web-service**
+- fixed (Go): The service had its own login and token code, which none of the fixes of auth-system reached: a token signed with a secret written in the source, or one with no expiry, opened every protected route. [719]
 
 ### Level 7
 

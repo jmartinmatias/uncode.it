@@ -5,6 +5,9 @@
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** The longest wait one JavaScript timer can hold. A longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 /** Strategy for handling buffer overflow. */
 export type OverflowStrategy = 'drop-newest' | 'drop-oldest' | 'error'
 
@@ -93,7 +96,9 @@ export function batchProcessor<T, R>(
   }
 
   if (flushInterval > 0) {
-    timer = setInterval(flushUnwatched, flushInterval)
+    // An interval longer than one timer can hold (Infinity too) counts as the longest one, about
+    // 24.8 days. Before, it flushed every millisecond.
+    timer = setInterval(flushUnwatched, Math.min(flushInterval, MAX_TIMER_MS))
   }
 
   return {

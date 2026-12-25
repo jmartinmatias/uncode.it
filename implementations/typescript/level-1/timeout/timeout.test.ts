@@ -184,6 +184,22 @@ async function run() {
     return r === 'cleanup failed'
   })
 
+  await test('a limit longer than one timer can hold is kept, and Infinity is no limit', async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+    const before = timers()
+    for (const ms of [2147483648, 30 * 86400000, Infinity]) {
+      if (await timeout(() => delay(20).then(() => 'ok'), ms) !== 'ok') return false
+    }
+    const own = await timeout(async () => { throw new Error('own') }, Infinity).catch((e: Error) => e.message)
+    return own === 'own' && timers() <= before
+  })
+
+  await test('a limit that is not a number fails at once, like 0', async () => {
+    let started = false
+    const e = await timeout(() => { started = true; return 1 }, NaN).catch((e: unknown) => e)
+    return e instanceof TimeoutError && !started
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`timeout: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
