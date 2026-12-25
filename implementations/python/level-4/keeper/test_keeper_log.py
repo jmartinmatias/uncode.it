@@ -63,17 +63,17 @@ def test_a_log_in_several_files_put_in_the_place_of_another_is_refused_by_the_ke
     shutil.copy(ours, theirs)
     shutil.copy(ours + ".1", theirs + ".1")
     assert k.audit(theirs, THEIRS) == {"ok": False, "at": 0, "reason": f"rule does not match its stamp (in {k._real(theirs)}.1)"}
-    # act does not read the older files: the carry record of the newest holds the stamp of the open request
+    # and the carry record of the newest holds the stamp of the open request
     assert g.audit(THEIRS, k.load(theirs, rolled=True)) == {"ok": False, "at": 0, "reason": "rule does not match its stamp"}
     ran = []
-    with pytest.raises(k.KeeperError, match="gate: the log does not check out"):
+    with pytest.raises(k.KeeperError, match="the log does not check out, and nothing was run: rule does not match its stamp"):
         k.act(theirs, THEIRS, rid, lambda q: ran.append(q["id"]) or "paid")
     assert ran == []
 
 
-def test_the_known_limit_a_carry_record_written_by_hand_is_believed_until_the_keepers_audit(tmp_path):
-    # The SPEC, "What this leaves open": a stamp is no secret, so whoever can write the file can write a
-    # carry record with the other log's stamp in it. The keeper's audit looks for the older file and refuses.
+def test_a_carry_record_written_by_hand_runs_nothing(tmp_path):
+    # A stamp is no secret, so whoever can write the file can write a carry record with the other log's
+    # stamp in it. Until 25 Dec 2026 act believed it and ran the request; only the keeper's audit refused.
     ours, theirs = str(tmp_path / "2026.json"), str(tmp_path / "2027.json")
     k.init(ours)
     rid = k.request(ours, OURS, BOT, "pay", "money", {"n": 1}, secret=SA)
@@ -86,4 +86,9 @@ def test_the_known_limit_a_carry_record_written_by_hand_is_believed_until_the_ke
         json.dump({"rolled": list(links), "head": g._chain.head(links)}, fh)
     ran = []
     assert "is missing" in k.audit(theirs, THEIRS)["reason"]
-    assert k.act(theirs, THEIRS, rid, lambda q: ran.append(q["id"]) or "paid")["ok"] and ran == [rid]
+    with pytest.raises(k.KeeperError, match="the log does not check out, and nothing was run: .* is missing"):
+        k.act(theirs, THEIRS, rid, lambda q: ran.append(q["id"]) or "paid")
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps(THEIRS))
+    assert ran == [] and k.main([theirs, str(rules), "start", rid[:12], "--as", BOT]) == 1
+    assert len(k.load(theirs, rolled=True)) == 1  # nothing was written either

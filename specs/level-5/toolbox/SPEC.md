@@ -205,6 +205,11 @@ the first file, and one whose key finished in the ninth, each read the newest fi
 file, in at most 8 reads of at most 7 records; a call with a new key read the newest file alone
 (and, when its own writes rolled the log over, the file it had just filled).
 
+That is what a call needs to know its answer. Since 25 Dec 2026 a call that then runs its tool also
+has the keeper check the whole log first, every file once (`specs/level-4/keeper/SPEC.md`, "Before
+anything runs"): when it does not check out the call fails, the tool does not run and nothing is
+written. A call that only gives an answer the log already holds reads what is said above and no more.
+
 A key with several finished requests (a repeatable tool asked again, a retry) costs one older
 file for each of them that ended in another file: the toolbox reads what each was asked with.
 
@@ -215,6 +220,7 @@ most once (`specs/level-4/keeper/SPEC.md`, "What one call reads", has the rule, 
 the measurements). So: a call with a new key that asks, starts and ends reads the newest file
 3 times (6 before); a call with a key whose call has ended reads it once, and the older file
 it ended in once (3 and 2 before); `run_allowed` of n requests reads it 2n + 2 times (4n + 1).
+Each run of a tool on a log in several files reads every file once more, first, to check it.
 The gate checks the newest file 7 times for a call that asks, starts and ends (12 before; 9 until the gate stopped checking twice for a start and an outcome),
 once for each file read for a call that has ended. Counted in `test_toolbox_reads.py`, at every position in a
 file and across roll-overs.
@@ -277,8 +283,9 @@ the stamp the carry record names).
   in the order of ending: "the newest request of the key" may then differ from a log in one file.
 - **`history()` and `timeline` read every file at every call.** They always read everything.
 - **What a process keeps of the older files is never dropped** while the process lives.
-- **The older files are trusted**, as the keeper's writers trust them: each must end at the
-  stamp the file after it names, and nothing more is checked at a call. `keeper.audit` checks.
+- **The older files are trusted for an answer**, as the keeper's writers trust them: each must end
+  at the stamp the file after it names, and nothing more is checked. Before a tool runs the keeper's
+  `act` checks all of them; `keeper.audit` does at any time.
 
 ### Rules proved (7 Dec 2026)
 Proved in Lean on a model (`toolbox_roll_*` in `proofs/lean/Uncode/Level5.lean`); the code is

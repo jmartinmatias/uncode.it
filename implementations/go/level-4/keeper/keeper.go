@@ -1222,13 +1222,20 @@ type Verdict struct {
 // one names; and that each carry record is exactly the one the file before it gives, computed
 // again here. At is then the position in the file the reason names.
 func Audit(path string, rules gate.Rules) Verdict {
+	verdict, _ := audited(path, rules)
+	return verdict
+}
+
+// audited gives what Audit says, and the newest file it read (nil when the files could not be read).
+func audited(path string, rules gate.Rules) (Verdict, []chain.Link) {
 	files, err := Parts(path)
 	if err != nil {
-		return Verdict{false, 0, err.Error()}
+		return Verdict{false, 0, err.Error()}, nil
 	}
+	newest := files[len(files)-1]
 	if len(files) == 1 {
-		c := gate.Audit(rules, files[0])
-		return Verdict{c.Ok, c.At, c.Reason}
+		c := gate.Audit(rules, newest)
+		return Verdict{c.Ok, c.At, c.Reason}, newest
 	}
 	real := RealPath(path)
 	for i, log := range files {
@@ -1243,10 +1250,68 @@ func Audit(path string, rules gate.Rules) Verdict {
 			if i+1 < len(files) {
 				name = fmt.Sprintf("%s.%d", real, i+1)
 			}
-			return Verdict{false, c.At, fmt.Sprintf("%s (in %s)", c.Reason, name)}
+			return Verdict{false, c.At, fmt.Sprintf("%s (in %s)", c.Reason, name)}, newest
 		}
 	}
-	return Verdict{true, -1, ""}
+	return Verdict{true, -1, ""}, newest
+}
+
+// carrySeal is the seal of the carry record this file starts with; "" for a log that is whole in one file.
+func carrySeal(log []chain.Link) string {
+	if gate.Carried(log) == nil {
+		return ""
+	}
+	return log[0].Seal
+}
+
+// wholeLog checks the whole log before anything is run, as Audit does. (25 Dec 2026, the owner's
+// decision. Until then Act believed the carry record, so whoever could write the file could put a
+// request there that nobody asked for, as allowed, and Act ran it.)
+//
+// It reads every file, so it is called before the lock is taken: other writers wait for a start,
+// not for the reading. What it gives is called inside the change, with the log as it is under the
+// lock. The gate judges every record of that file there, so all that is left is that its carry
+// record is still the one checked. When another writer has rolled the log over since, the whole
+// log is checked again, under the lock. A log in one file has no carry record and costs nothing.
+func wholeLog(path string, rules gate.Rules) (func([]chain.Link) error, error) {
+	check := func() (string, error) {
+		verdict, newest := audited(path, rules)
+		if !verdict.Ok {
+			return "", fmt.Errorf("keeper: the log does not check out, and nothing was run: %s", strings.TrimPrefix(verdict.Reason, "keeper: "))
+		}
+		return carrySeal(newest), nil
+	}
+	checked := ""
+	if _, err := os.Lstat(path + ".1"); err == nil {
+		if checked, err = check(); err != nil {
+			return nil, err
+		}
+	}
+	return func(log []chain.Link) error {
+		before := gate.Carried(log)
+		if before == nil || carrySeal(log) == checked {
+			return nil
+		}
+		// When this start rolls the log over, the new file was just made from the full one, which is
+		// still at the name of the log: that is the one to look at.
+		full, _, err := readFile(path)
+		if err != nil {
+			return err
+		}
+		seal := carrySeal(log)
+		if chain.Head(full) == before["from"] {
+			seal = carrySeal(full)
+		}
+		if seal == "" || seal == checked {
+			return nil
+		}
+		if again, err := check(); err != nil {
+			return err
+		} else if again != seal {
+			return errors.New("keeper: the log was changed while it was checked, and nothing was run")
+		}
+		return nil
+	}, nil
 }
 
 // Request records a request and returns its id. Under a rule that lists askers the request must
@@ -1373,7 +1438,8 @@ type Tries struct {
 	Wait     time.Duration
 }
 
-// Act carries out an allowed request, at most once. "start" is saved to the file before effect
+// Act carries out an allowed request, at most once. The whole log is checked first, every file of
+// it, as Audit does; when it does not check out nothing is run and nothing is written. "start" is saved to the file before effect
 // runs; effect gets the request and returns the result, or an error to report a failure. A
 // request found started, with no outcome, is not run: a person has to find out what happened and
 // call Resolve.
@@ -1437,7 +1503,11 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	// marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
 	// that no live process was running, and Stuck called a person.
 	marker, marked := "", ""
-	_, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
+	stillWhole, err := wholeLog(path, rules)
+	if err != nil {
+		return Outcome{}, err
+	}
+	_, err = UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		found, err := findIn(rules, log, prefix)
 		if err != nil {
 			return nil, err
@@ -1447,6 +1517,9 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 		}
 		if found.Status != gate.Allowed {
 			return nil, fmt.Errorf("keeper: that request is %s, not allowed", found.Status)
+		}
+		if err := stillWhole(log); err != nil {
+			return nil, err
 		}
 		q = found
 		if marked == "" {

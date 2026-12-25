@@ -46,7 +46,11 @@ def test_each_call_reads_the_newest_file_once_for_each_save_and_once_to_look(tmp
     assert reads(lambda: k.find(path, RULES, rid[:8]))[1] == ["log.json"]
     assert reads(lambda: k.answer(path, RULES, "approve", rid, "person:ana", at=when(21)))[1] == ["log.json"]
     out, n = reads(lambda: k.act(path, RULES, rid, lambda q: {"sent": q["what"]}, at=when(22)))
-    assert out == {"ok": True, "result": {"sent": "wire"}} and n == ["log.json"] * 2  # the start, the outcome
+    # every file once, before the lock is taken (25 Dec 2026: act checks the whole log before it runs
+    # anything), then the newest for the start and for the outcome
+    files = len(k.parts(path))
+    names = sorted(["log.json"] + ["log.json.%d" % i for i in range(1, files)])
+    assert out == {"ok": True, "result": {"sent": "wire"}} and sorted(n) == sorted(names + ["log.json"] * 2)
     left = k.request(path, RULES, "agent:a", "left", "notes", at=when(23))
     k.update(path, lambda log: k.gate.start(RULES, log, left, when(24)), rules=RULES)
     assert reads(lambda: k.resolve(path, RULES, left, "person:ana", done="seen", at=when(25)))[1] == ["log.json"]

@@ -56,7 +56,7 @@ When composing with retry, say which you mean. A timeout inside each attempt, `r
 ## Rules Proved (23 Nov 2026)
 Proved in `proofs/lean/Uncode/Level1.lean` (the timeout section) on a model; implementations are tested against them.
 - **One outcome.** A bounded task ends in exactly one of: its conclusion, its own failure, or "timed out". Whichever comes first stands; a conclusion that arrives after the deadline does not replace the timeout.
-- **The deadline is a deadline.** When the budget is spent you stop waiting, even if the work is still going. The work itself is not stopped by the deadline: it carries on in the background unless someone cancels it. Do not assume it has stopped.
+- **The deadline is a deadline.** When the budget is spent you stop waiting, even if the work is still going. At the deadline you tell the work to stop, exactly when it had started and was not done. Work that never looks for the signal carries on in the background, and what it finds is dropped. Do not assume it has stopped.
 - **A failure in time is the work's own failure.** If the work fails before the deadline, report that failure as it is, even when it looks like a timeout (a source that itself timed out). "Timed out" is decided by the clock, never by what the failure is called.
 - **No budget means no start.** A budget of zero or less is an immediate timeout, and the work is not begun.
 - **A longer budget never loses an answer** that a shorter one would have given.

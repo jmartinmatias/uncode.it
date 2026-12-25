@@ -12,7 +12,7 @@ Bounded execution primitive. Wraps an async operation with a time limit. If the 
 timeout(operation, ms, options?) → result (or throws TimeoutError)
 
 Where:
-  operation:   () → result (async/concurrent)
+  operation:   (stop) → result (async/concurrent); stop is how it is told to stop, below
   ms:          integer (milliseconds)
   options:
     onTimeout: () → void (cleanup callback)
@@ -31,7 +31,7 @@ A change here reaches 6 bricks in all. Beyond the ones above, through them: [dat
 
 ## Rules proved
 
-14 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+15 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `timeout_nonpositive`: A limit of zero or less fails at once, whatever the work would have done...
 - `timeout_nonpositive_not_started`: ...and the work is not even started.
@@ -42,6 +42,7 @@ A change here reaches 6 bricks in all. Beyond the ones above, through them: [dat
 - `timeout_value_sound`: A value is never invented: if the caller got `a`, the work really produced `a`, in time.
 - `timeout_failure_sound`: An error is never invented either: a reported failure is the work's own, in time.
 - `timeout_timedOut_iff`: So a timeout is reported exactly when the limit is not positive, the work never finishes, or it finishes too late.
+- `timeout_told_iff`: **At the limit the work is told to stop**: it is told exactly when it was started and the caller got a timeout.
 - `timeout_wider_keeps_answer`: A wider limit never takes an answer away: what came back in time under `ms` comes back the same under any larger limit.
 - `settle_first_wins`: One outcome: the first arrival wins, whatever arrives afterwards and however often.
 - `settle_some_of_nonempty`: Never neither: as soon as anything has arrived, there is an outcome.
@@ -62,7 +63,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-14 rows in `BUGS.md`: 14 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 6 to 8, 407, 410, 711, 715 to 716, 785 to 790.
+16 rows in `BUGS.md`: 14 failed the spec as it stood, 1 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 6 to 8, 407, 410, 711, 715 to 716, 785 to 790, 805 to 806.
 
 ## Spec
 

@@ -311,7 +311,8 @@ Two models, for the two things that can go wrong.
 2. **By arrival.** The work and the timer are two events that arrive in some order, possibly more
    than once. `settle` is the `settled` flag every implementation carries: the first arrival wins.
 
-What is not modelled: the real clock, and whether the abandoned work stops. It does not stop.
+What is not modelled: the real clock, and whether work that is told to stop does so. No language can
+make a plain function stop that never looks.
 A tie (`t = ms`) is counted as too late here; real implementations may go either way. -/
 
 section timeout
@@ -330,6 +331,12 @@ abbrev Run (ε : Type u) (α : Type v) := Option (Nat × Except ε α)
 
 /-- Is the work started at all? Only when the limit is positive. -/
 def timeoutStarts (ms : Int) : Bool := decide (0 < ms)
+
+/-- Is the work told to stop? At the limit, when it was started and has not ended by then. -/
+def timeoutTold (ms : Int) (run : Run ε α) : Bool :=
+  timeoutStarts ms && match run with
+    | none => true
+    | some (t, _) => decide (ms ≤ (t : Int))
 
 /-- The outcome by the clock. -/
 def timeoutAt (ms : Int) (run : Run ε α) : Outcome ε α :=
@@ -426,6 +433,14 @@ theorem timeout_timedOut_iff (ms : Int) (run : Run ε α) :
     · exact timeout_nonpositive ms h0 run
     · rw [hn]; exact timeout_never ms
     · rw [hr]; exact timeout_late ms t r ht
+
+/-- **At the limit the work is told to stop**: it is told exactly when it was started and the caller
+got a timeout. So work that ends in time is never told, and a timeout never leaves running work
+untold. -/
+theorem timeout_told_iff (ms : Int) (run : Run ε α) :
+    timeoutTold ms run = true ↔ timeoutStarts ms = true ∧ timeoutAt ms run = .timedOut := by
+  rw [timeout_timedOut_iff]
+  rcases run with _ | ⟨t, r⟩ <;> simp [timeoutTold, timeoutStarts] <;> omega
 
 /-- A wider limit never takes an answer away: what came back in time under `ms` comes back
 the same under any larger limit. -/

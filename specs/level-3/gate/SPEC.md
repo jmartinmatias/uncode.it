@@ -282,9 +282,9 @@ What this leaves open, on purpose:
   and a stamp is no secret: whoever can write the log file can write one by hand, without a key, with
   any request in it as allowed and the right stamp beside it, also where no log was ever rolled over.
   This is so since 7 Dec 2026, for every rule. The gate's `audit` of that file, and the keeper's
-  `find` and `act`, take it. The
-  keeper's `audit`, and so `verify.sh`, reads the older files and refuses it. So run the keeper's
-  `audit` on a file you did not write before you act on it.
+  `find`, take it. The keeper's `audit`, and so `verify.sh`, reads the older files and refuses it, and
+  since 25 Dec 2026 the keeper's `act` does so before it runs anything. A program that uses the gate
+  without the keeper has to compare the carry record itself.
 - **Rules that name no log keep the gap**, also in a table where another rule names one.
 - **A gate from before 25 Dec 2026 does not read `log`.** It takes the copy under any name and says
   nothing, and a request it writes under a rule with a name makes a newer gate refuse the log. Change

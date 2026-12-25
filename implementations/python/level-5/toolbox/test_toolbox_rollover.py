@@ -220,9 +220,9 @@ def test_an_approval_given_after_a_roll_over_lets_the_call_run_once(tmp_path):
 
 
 # ---- what a call reads ----
-def test_a_call_reads_the_newest_file_and_no_more_however_long_the_history(tmp_path, monkeypatch):
-    """Counted, not timed: once this process has read the older files, a call with a new key and
-    a call with an old one read the newest file a fixed number of times and no older file."""
+def test_a_call_reads_each_older_file_once_to_check_it_and_nothing_else_more_however_long_the_history(tmp_path, monkeypatch):
+    """Counted, not timed: a call with a new key and a call with an old one read the newest file a
+    fixed number of times. The new one runs a tool, so it reads each older file once first."""
     seen = {}
     for name, calls in (("short", 5), ("long", 41)):
         path, ran = new_log(tmp_path, limit=6, name=name + ".json"), []
@@ -236,13 +236,16 @@ def test_a_call_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
         box.call("note", "first", key="first", at=when(201))
         old = list(read)
         monkeypatch.undo()
-        assert {n for n, _ in new} == {name + ".json"} and all(count <= 7 for _, count in new)
+        # a call that runs a tool checks the whole log first, each older file once (25 Dec 2026)
+        older = [n for n, _ in new if n != name + ".json"]
+        assert sorted(older) == sorted("%s.json.%d" % (name, n) for n in range(1, files(path))) and all(count <= 7 for _, count in new)
+        new = [n for n, _ in new if n not in older]
         # the old call's story is read from the one file that holds it, the first
         assert {n for n, _ in old} <= {name + ".json", name + ".json.1"} and all(count <= 7 for _, count in old)
         seen[name] = (len(new), len(old))
     assert files(str(tmp_path / "short.json")) == 4 and files(str(tmp_path / "long.json")) == 26
-    # the same handful of reads of one small file, after 4 files or after 26 (one read more or
-    # less, by where in its newest file each log stood)
+    # besides that check, the same handful of reads of one small file, after 4 files or after 26 (one
+    # read more or less, by where in its newest file each log stood)
     assert all(new <= 8 and old <= 6 for new, old in seen.values())
 
 
@@ -254,7 +257,7 @@ def _cold(monkeypatch, name, path, tools=None):
     return box, ran, read
 
 
-def test_the_first_call_of_a_new_process_reads_the_newest_file_and_at_most_one_older_file(tmp_path, monkeypatch):
+def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_older_file(tmp_path, monkeypatch):
     """Counted from a cold start, at 20 files. The carry record names every finished call under
     its key with the file it ended in, so a new process reads the newest file, and for a key
     whose call ended in an older file that one file. Until 7 Dec 2026 it read every older file."""
@@ -282,8 +285,11 @@ def test_the_first_call_of_a_new_process_reads_the_newest_file_and_at_most_one_o
     new, ran2, read = _cold(monkeypatch, "toolbox_roll_cold_new", path)
     assert new.call("note", "new", key="never-used", at=when(901))["status"] == "done" and ran2 == ["new"]
     monkeypatch.undo()
-    # no older file, but for the one this very call filled and left behind it
-    assert {name for name, _ in read} <= {"log.json", "log.json.20"} and len(read) <= 8 and all(count <= 7 for _, count in read)
+    # this one runs a tool: each older file once, to check the whole log first (25 Dec 2026), and the
+    # one this very call filled and left behind it
+    names = [name for name, _ in read]
+    assert sorted(set(names) - {"log.json", "log.json.20"}) == sorted("log.json.%d" % n for n in range(1, 20))
+    assert all(names.count("log.json.%d" % n) == 1 for n in range(1, 20)) and names.count("log.json") <= 5
     assert k.audit(path, RULES)["ok"]
 
 
@@ -545,3 +551,19 @@ def test_asking_again_a_call_that_ended_in_an_older_file_writes_nothing(tmp_path
     size = sum(len(part) for part in k.parts(path))
     assert box._ask_again(done["id"], "note", 1, "k", when(50)) == done["id"]
     assert sum(len(part) for part in k.parts(path)) == size and ran.count(1) == 1
+
+
+def test_a_call_runs_nothing_on_a_log_that_does_not_check_out(tmp_path):
+    """The approval of a call stands in the carry record, put there by hand. Until 25 Dec 2026 the
+    toolbox believed it and ran the tool; now the whole log is checked first."""
+    path, ran = new_log(tmp_path, limit=6), []
+    waiting = box_with(path, ran).call("pay", 1, key="k", at=when(0))
+    assert waiting["status"] == "waiting"
+    fill(path, box_with(path, ran), 3, start=5)
+    assert files(path) >= 2
+    kit.forge(t._chain, path, lambda d: d["open"][0].update(status="allowed", approvals=["person:ana"]))
+    cold = fresh("toolbox_roll_forged_approval")
+    ran.clear()
+    with pytest.raises((cold.ToolboxError, cold.keeper.KeeperError), match="the log does not check out, and nothing was run"):
+        box_with(path, ran, mod=cold).call("pay", 1, key="k", at=when(60))
+    assert ran == []

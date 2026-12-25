@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 109,
-  "theorems": 1553,
-  "definitions": 946,
+  "theorems": 1554,
+  "definitions": 947,
   "links_between_bricks": 86
  },
  "bricks": [
@@ -4267,6 +4267,16 @@
     },
     {
      "kind": "definition",
+     "name": "timeoutTold",
+     "full": "Uncode.L1.timeoutTold",
+     "says": "Is the work told to stop? At the limit, when it was started and has not ended by then.",
+     "uses": [
+      "Uncode.L1.Run",
+      "Uncode.L1.timeoutStarts"
+     ]
+    },
+    {
+     "kind": "definition",
      "name": "timeoutAt",
      "full": "Uncode.L1.timeoutAt",
      "says": "The outcome by the clock.",
@@ -4373,6 +4383,20 @@
       "Uncode.L1.timeout_late",
       "Uncode.L1.timeout_never",
       "Uncode.L1.timeout_nonpositive"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "timeout_told_iff",
+     "full": "Uncode.L1.timeout_told_iff",
+     "says": "**At the limit the work is told to stop**: it is told exactly when it was started and the caller got a timeout.",
+     "uses": [
+      "Uncode.L1.Outcome",
+      "Uncode.L1.Run",
+      "Uncode.L1.timeoutAt",
+      "Uncode.L1.timeoutStarts",
+      "Uncode.L1.timeoutTold",
+      "Uncode.L1.timeout_timedOut_iff"
      ]
     },
     {

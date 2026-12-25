@@ -267,10 +267,20 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   });
 
   // ---- what a call reads ----
-  await test('roll: a call reads the newest file and no more however long the history', async () => {
-    // Counted, not timed: once this process has read the older files, a call with a new key and
-    // a call with an old one read the newest file a fixed number of times and no older file but
-    // the one that holds the old call.
+  /** The reads but for one of each older file, `count` of them: the check of the whole log that comes before a tool runs. */
+  const besidesTheCheck = (read: [string, number][], name: string, count: number): [string, number][] => {
+    const rest = [...read];
+    for (let n = 1; n <= count; n++) {
+      const at = rest.findIndex(([file]) => file === `${name}.${n}`);
+      must(at >= 0, `${name}.${n} was not read before the tool ran`);
+      rest.splice(at, 1);
+    }
+    return rest;
+  };
+  await test('roll: a call reads each older file once to check it and nothing else more however long the history', async () => {
+    // Counted, not timed: a call with a new key and a call with an old one read the newest file a
+    // fixed number of times. The new one runs a tool, so the whole log is checked first (25 Dec 2026).
+    // Besides that no older file is read but the one that holds the old call.
     const seen: Record<string, [number, number]> = {};
     const folder = mkdtempSync(join(tmpdir(), 'toolbox-roll-'));
     for (const [name, calls] of [['short', 5], ['long', 41]] as [string, number][]) {
@@ -278,7 +288,8 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       const box = boxWith(path, ran);
       await box.call('note', 'first', 'first', when(0));
       await fill(box, calls, 1);
-      const fresh = (await counting(path, () => box.call('note', 'new', 'new-key', when(200)))).read;
+      const all = (await counting(path, () => box.call('note', 'new', 'new-key', when(200)))).read;
+      const fresh = besidesTheCheck(all, name + '.json', files(path) - 1);
       const old = (await counting(path, () => box.call('note', 'first', 'first', when(201)))).read;
       must(namesRead(fresh) === name + '.json' && fresh.every(([, count]) => count <= 7), `a new key read ${JSON.stringify(fresh)}`);
       // the old call's story is read from the one file that holds it, the first
@@ -313,7 +324,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return said.includes('does not end at the stamp the file after it names') && same(ran.filter((a) => a === 'first'), ['first']);
   });
 
-  await test('roll: the first call of a new process reads the newest file and at most one older file', async () => {
+  await test('roll: the first look of a new process reads the newest file and at most one older file', async () => {
     // Counted from a cold start, at 20 files. The carry record names every finished call under
     // its key with the file it ended in, so a new process reads the newest file, and for a key
     // whose call ended in an older file that one file.
@@ -337,8 +348,9 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     }
     forget();
     const ran2: unknown[] = [];
-    const { got, read } = await counting(path, () => boxWith(path, ran2).call('note', 'new', 'never-used', when(901)));
-    // no older file, but for the one this very call filled and left behind it
+    const { got, read: all } = await counting(path, () => boxWith(path, ran2).call('note', 'new', 'never-used', when(901)));
+    const read = besidesTheCheck(all, 'log.json', 19); // this one runs a tool: the whole log is checked first
+    // besides that no older file, but for the one this very call filled and left behind it
     return got.status === 'done' && same(ran2, ['new']) && ['log.json', 'log.json,log.json.20'].includes(namesRead(read)) && read.length <= 10 && read.every(([, count]) => count <= 7)
       && keeper.audit(path, RULES).ok;
   });
@@ -391,6 +403,21 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const verdict = keeper.audit(path, RULES);
     return /does not hold the request .* the carry record names under a key/.test(said) && times(ran, 1) === 1
       && verdict.ok === false && verdict.reason.includes('names another file than the one a request ended in');
+  });
+
+  await test('roll: a call runs nothing on a log that does not check out', async () => {
+    // The approval of a call stands in the carry record, put there by hand. Until 25 Dec 2026 the
+    // toolbox believed it and ran the tool; now the whole log is checked first.
+    const path = newLog(6), ran: unknown[] = [];
+    const box = boxWith(path, ran);
+    must((await box.call('pay', 1, 'k', when(0))).status === 'waiting', 'it does not wait');
+    await fill(box, 3, 5);
+    must(files(path) >= 2, 'the log did not roll over');
+    forge(path, (d) => { Object.assign((d.open as object[])[0], { status: 'allowed', approvals: ['person:ana'] }); });
+    forget();
+    const said = await why(() => boxWith(path, ran).call('pay', 1, 'k', when(60)));
+    must(said.includes('the log does not check out, and nothing was run: the carry record alters an open request'), said);
+    return times(ran, 1) === 0;
   });
 
   await test('roll: a log rolled over in the first form of the carry record is refused', async () => {

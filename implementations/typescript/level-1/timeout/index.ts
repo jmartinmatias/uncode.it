@@ -1,7 +1,8 @@
 /**
  * timeout -- Level 1 Primitive
  *
- * Bounded execution: wraps an async operation with a time limit.
+ * Bounded execution: wraps an async operation with a time limit. When the limit passes the
+ * operation is told to stop, by the AbortSignal it was given.
  * Composable with retry: `retry(() => timeout(op, 1000))` works naturally.
  */
 
@@ -27,7 +28,10 @@ export interface TimeoutOptions {
 /**
  * Execute `operation` with a time limit of `ms` milliseconds.
  *
- * @param operation - The function to execute (sync or async)
+ * @param operation - The function to execute (sync or async). It is given an AbortSignal, which is
+ *   aborted when the limit passes, with the TimeoutError as its reason, and never otherwise. Hand it
+ *   on: `timeout((signal) => fetch(url, { signal }), 1000)`. Nothing can stop an operation that does
+ *   not look at it: that one runs to its end, and what it gives is dropped.
  * @param ms - Time limit in milliseconds. Values <= 0, and a limit that is not a number, fail
  *   immediately. A limit longer than one timer can hold (about 24.8 days) is kept in full;
  *   Infinity is no limit. Before, both failed after 1 ms.
@@ -37,7 +41,7 @@ export interface TimeoutOptions {
  * @throws The operation's own error if it fails before the timeout
  */
 export const timeout = async <T>(
-  operation: () => T | Promise<T>,
+  operation: (signal: AbortSignal) => T | Promise<T>,
   ms: number,
   options?: TimeoutOptions,
 ): Promise<T> => {
@@ -48,6 +52,7 @@ export const timeout = async <T>(
 
   return new Promise<T>((resolve, reject) => {
     let settled = false
+    const stop = new AbortController()
 
     let timer: ReturnType<typeof setTimeout> | undefined
     const arm = (remaining: number): void => {
@@ -59,6 +64,8 @@ export const timeout = async <T>(
     const expire = (): void => {
       if (settled) return
       settled = true
+      const late = new TimeoutError(options?.message)
+      stop.abort(late) // the answer is settled: what the operation does about it changes nothing
       // A cleanup that throws must not leave the caller without an outcome: the call then
       // fails with the cleanup's error, as it does on the ms <= 0 path above.
       try {
@@ -67,13 +74,13 @@ export const timeout = async <T>(
         reject(cleanupError)
         return
       }
-      reject(new TimeoutError(options?.message))
+      reject(late)
     }
 
     arm(ms)
 
     Promise.resolve()
-      .then(operation)
+      .then(() => operation(stop.signal))
       .then(
         (result) => {
           if (!settled) {

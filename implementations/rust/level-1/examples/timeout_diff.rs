@@ -1,7 +1,9 @@
 //! The Rust timeout on the cases of scripts/timeout_diff.py, one per line in the Lean driver's form with a
 //! 1 in front when the calls are made all at once: "<together> calls <limit>:<work>:<cleanup> ...", a
 //! work `n` (never ends) or `v` or `e`, the instant it ends, `,` and its value or error. Prints for each
-//! call its answer, the instant, whether the work was started and how often the clean-up ran.
+//! call its answer, the instant, whether the work was started, how often the clean-up ran and whether the
+//! work was told to stop. `timeout` and `timeout_with` give the work nothing to look at; each case is
+//! played with them and, side by side, with the two forms that give it a `Cancel`. They must agree.
 //!
 //! The brick waits on the real clock, so a case is played as scripts/diff_clock_go plays it: a tick of
 //! the model is two units, a limit runs out half a tick early (a tie goes to it), a playing that ran half
@@ -14,7 +16,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use uncode_level1::timeout::{timeout, timeout_with, TimeoutError};
+use uncode_level1::timeout::{timeout, timeout_cancellable, timeout_cancellable_with, timeout_with, Cancel, TimeoutError};
 
 const LONG: i64 = 17179870; // a limit from here on is given in real milliseconds, not in the clock's units
 const TICK_MS: i64 = 125;
@@ -60,10 +62,10 @@ struct CleanupFailed;
 
 /// Make one call at the tick `began`; what to print once everything is over, and the tick by which it is.
 /// Work that never ends waits for `over` to be dropped; `ended` is dropped when the work has ended.
-fn one(p: &Arc<Play>, c: &Call, began: u64, over: Receiver<()>, ended: Sender<()>) -> (impl FnOnce() -> String, u64) {
-    let (started, cleaned) = (Arc::new(AtomicU32::new(0)), AtomicU32::new(0));
-    let (play, begun, Call { limit, kind, end, value, cleanup }) = (p.clone(), started.clone(), c.clone());
-    let work = move || -> Result<u32, u32> {
+fn one(p: &Arc<Play>, c: &Call, cancellable: bool, began: u64, over: Receiver<()>, ended: Sender<()>) -> (impl FnOnce() -> (String, bool), u64) {
+    let (started, told, cleaned) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), AtomicU32::new(0));
+    let (play, begun, seen, Call { limit, kind, end, value, cleanup }) = (p.clone(), started.clone(), told.clone(), c.clone());
+    let work = move |cancel: &Cancel| -> Result<u32, u32> {
         let _ended = ended;
         begun.fetch_add(1, SeqCst);
         play.at(2 * began); // says so when the work began late
@@ -72,6 +74,7 @@ fn one(p: &Arc<Play>, c: &Call, began: u64, over: Receiver<()>, ended: Sender<()
         } else if end > 0 {
             play.at(2 * (began + end));
         }
+        seen.store(cancel.is_cancelled(), SeqCst);
         if kind == 'v' { Ok(value) } else { Err(value) }
     };
     let ms = match limit {
@@ -88,8 +91,10 @@ fn one(p: &Arc<Play>, c: &Call, began: u64, over: Receiver<()>, ended: Sender<()
         }
     };
     let got = catch_unwind(AssertUnwindSafe(|| match (cleanup, message) {
-        (0, None) => timeout(work, ms),
-        _ => timeout_with(work, ms, (cleanup > 0).then_some(clean), message),
+        (0, None) if cancellable => timeout_cancellable(work, ms),
+        (0, None) => timeout(move || work(&Cancel::default()), ms),
+        _ if cancellable => timeout_cancellable_with(work, ms, (cleanup > 0).then_some(clean), message),
+        _ => timeout_with(move || work(&Cancel::default()), ms, (cleanup > 0).then_some(clean), message),
     }));
     let at = p.tick();
     let answer = match got {
@@ -103,22 +108,36 @@ fn one(p: &Arc<Play>, c: &Call, began: u64, over: Receiver<()>, ended: Sender<()
         Err(panic) if panic.is::<CleanupFailed>() => "T".to_string(),
         Err(_) => "a panic".to_string(),
     };
-    (move || format!("{answer}@{} {} {}", at - began, started.load(SeqCst), cleaned.load(SeqCst)), at.max(began + end))
+    (move || (format!("{answer}@{} {} {}", at - began, started.load(SeqCst), cleaned.load(SeqCst)), told.load(SeqCst)), at.max(began + end))
 }
 
-fn play(p: &Arc<Play>, together: bool, calls: &[Call]) -> String {
+/// Both kinds of form side by side: the row they agree on, with whether each work was told.
+fn both(p: &Arc<Play>, together: bool, calls: &[Call]) -> String {
+    let (plain, asked) = thread::scope(|s| {
+        let plain = s.spawn(|| play(p, together, false, calls));
+        let asked = play(p, together, true, calls);
+        (plain.join().expect("the plain forms"), asked)
+    });
+    let join = |rows: &[(String, bool)]| rows.iter().map(|(row, _)| row.clone()).collect::<Vec<_>>().join(" ; ");
+    if join(&plain) != join(&asked) {
+        return format!("with a Cancel: {} (but without: {})", join(&asked), join(&plain));
+    }
+    asked.iter().map(|(row, told)| format!("{row} {}", *told as u8)).collect::<Vec<_>>().join(" ; ")
+}
+
+fn play(p: &Arc<Play>, together: bool, cancellable: bool, calls: &[Call]) -> Vec<(String, bool)> {
     let (ended, all_ended) = channel();
     let (overs, waits): (Vec<Sender<()>>, Vec<Receiver<()>>) = calls.iter().map(|_| channel()).unzip();
     let asked = calls.iter().zip(waits);
     let rows: Vec<_> = if together {
         thread::scope(|s| {
-            let calls: Vec<_> = asked.map(|(c, over)| (c, over, ended.clone())).map(|(c, over, ended)| s.spawn(move || one(p, c, 0, over, ended))).collect();
+            let calls: Vec<_> = asked.map(|(c, over)| (c, over, ended.clone())).map(|(c, over, ended)| s.spawn(move || one(p, c, cancellable, 0, over, ended))).collect();
             calls.into_iter().map(|t| t.join().expect("a call")).collect()
         })
     } else {
         let mut began = 0;
         asked.map(|(c, over)| {
-            let row = one(p, c, began, over, ended.clone());
+            let row = one(p, c, cancellable, began, over, ended.clone());
             began = p.tick();
             row
         }).collect()
@@ -126,7 +145,7 @@ fn play(p: &Arc<Play>, together: bool, calls: &[Call]) -> String {
     p.at(2 * rows.iter().map(|(_, last)| *last).max().unwrap_or(0) + 1);
     drop((overs, ended));
     let _ = all_ended.recv(); // an error, once every work has ended
-    rows.into_iter().map(|(row, _)| row()).collect::<Vec<_>>().join(" ; ")
+    rows.into_iter().map(|(row, _)| row()).collect()
 }
 
 fn parse(line: &str) -> (bool, Vec<Call>) {
@@ -160,7 +179,7 @@ fn main() {
                     let (cases, seen) = (&cases, &seen);
                     s.spawn(move || {
                         let p = Arc::new(Play { unit: Duration::from_millis(unit), start: Instant::now() + Duration::from_millis(20), late: AtomicBool::new(false) });
-                        let row = play(&p, cases[i].0, &cases[i].1);
+                        let row = both(&p, cases[i].0, &cases[i].1);
                         if !p.late.load(SeqCst) {
                             seen[i].lock().unwrap().push(row);
                         }

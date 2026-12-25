@@ -8,6 +8,8 @@ let timed_out = {kind: "timed_out"}
 fn done(at, value) = {at: at, ok: true, value: value}
 fn fails(at, error) = {at: at, ok: false, value: error}
 fn starts(ms) = ms > 0
+# Is the work told to stop? At the limit, when it was started and has not ended by then.
+fn told(ms, run) = starts(ms) && (run == nothing || !(run.at < ms))
 fn timeout_at(ms, run) = if ms <= 0 || run == nothing then timed_out else if run.at < ms then if run.ok then {kind: "value", value: run.value} else {error: run.value, kind: "failed"} else timed_out
 # The "settled" flag every implementation carries: the first arrival wins.
 fn settle(state, arrival) = if state == nothing then {outcome: arrival} else state
@@ -21,11 +23,14 @@ test "S9, S12: the work's own error comes out unchanged, whatever it is called" 
 test "work that never finishes still gives an answer" = timeout_at(100, nothing) == timed_out
 test "a tie counts as too late here" = timeout_at(100, done(100, 1)) == timed_out
 test "the first arrival wins, a late one changes nothing" = settle_all([timed_out, {kind: "value", value: 1}]) == {outcome: timed_out} && settle_all([]) == nothing
+test "S14: at the limit the work is told to stop" = told(100, done(500, "r")) && told(100, fails(500, "e")) && told(100, nothing)
+test "S15: work that ends in time is never told, nor work that was not started" = !told(200, done(50, "r")) && !told(200, fails(50, "e")) && !told(0, nothing) && !told(-5, done(9, 1))
 law zero_or_less_times_out(ms: Int, t: Int, v: Any) = ms > 0 || timeout_at(ms, done(nat(t), v)) == timed_out && !starts(ms) proved "timeout_nonpositive"
 law in_time_gives_the_value(ms: Int, t: Int, v: Any) = !(nat(t) < ms) || timeout_at(ms, done(nat(t), v)) == {kind: "value", value: v} proved "timeout_in_time_value"
 law in_time_gives_the_works_own_error(ms: Int, t: Int, e: Any) = !(nat(t) < ms) || timeout_at(ms, fails(nat(t), e)) == {error: e, kind: "failed"} proved "timeout_in_time_own_error"
 law late_times_out(ms: Int, t: Int, v: Any) = nat(t) < ms || timeout_at(ms, done(nat(t), v)) == timed_out proved "timeout_late"
 law never_times_out(ms: Int) = timeout_at(ms, nothing) == timed_out proved "timeout_never"
 law a_wider_limit_keeps_the_answer(ms: Int, more: Int, t: Int, v: Any) = let r = done(nat(t), v) in timeout_at(ms, r) == timed_out || timeout_at(ms + nat(more), r) == timeout_at(ms, r) proved "timeout_wider_keeps_answer"
+law told_when_started_and_timed_out(ms: Int, t: Int, v: Any) = told(ms, done(nat(t), v)) == (starts(ms) && timeout_at(ms, done(nat(t), v)) == timed_out) && told(ms, nothing) == starts(ms) proved "timeout_told_iff"
 law the_first_arrival_wins(first: Any, later: List) = settle_all([first] + later) == {outcome: first} proved "settle_first_wins"
 law late_arrivals_are_ignored(first: Any, later: List, more: List) = settle_all([first] + later + more) == settle_all([first] + later) proved "settle_late_arrivals_ignored"

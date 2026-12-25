@@ -406,13 +406,13 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | The call | Reads of the newest file | Before |
 |---|---|---|
 | `request`, `answer`, `resolve`, `pending`, `find`, `set_limit` | 1 | 1 |
-| `act` | 2: the start, the outcome | 2 |
+| `act` | 2: the start, the outcome. On a log in several files also every file once, first, to check the whole log ("Before anything runs", below) | 2 |
 | `check` | 2: the look that finds the request; then, after what it was handed has run outside the lock, the save | 2 |
 | `audit`, `requests`, `parts` | every file, each once | the same |
-| toolbox `call` with a new key (asks, starts, ends) | 3 | 6, and 7 for a repeatable tool |
+| toolbox `call` with a new key (asks, starts, ends) | 3, and the check of the whole log | 6, and 7 for a repeatable tool |
 | toolbox `call` with a key whose call has ended | 1, and the older file it ended in once | 3, and the older file twice |
 | toolbox `call` that waits for a person | 1 | 3 |
-| toolbox `run_allowed` of n requests | 2n + 2 | 4n + 1 |
+| toolbox `run_allowed` of n requests | 2n + 2, and n checks of the whole log | 4n + 1 |
 | toolbox `story`, `stuck`, `retry` | 1, 1, 2 | 2, 1 and one for each call left started, 3 |
 | kept machine `send`, `state`, `context`, `can` | 1, and an older file at most once | 1; 2 where `send` met a full file; an older file twice when the last step and the step under the key lie in it |
 
@@ -608,7 +608,44 @@ morning; both read such a log since, so no test holds it now.)
 
 The carry record is never believed: it is compared with what the file before it gives. A writer
 does believe it, as a writer believes the file it loads once its stamps hold: checking the older
-files at every call would bring back the cost this design removes.
+files at every call would bring back the cost this design removes. One thing is not a write: running
+an action. Before that the whole log is checked.
+
+### Before anything runs (25 Dec 2026)
+The owner's decision. Until then `act` believed the carry record too, so whoever could write the
+log file could write one by hand, without a key, with a request in it as allowed that nobody asked
+for, and `act` ran it, also where no log was ever rolled over (`BUGS.md`, row 767).
+
+- **`act` checks the whole log first, every file of it, as `audit` does.** When it does not check
+  out nothing is run and nothing is written:
+  `keeper: the log does not check out, and nothing was run: <what audit says>`. So does the command
+  line's `start` (Python), and everything that runs through `act`: the toolbox's `call`,
+  `run_allowed` and `retry`.
+- **The files are read before the lock is taken**, so other writers wait for the start and not for
+  the reading. Under the lock the gate judges the newest file again, and the keeper looks whether
+  its carry record is still the one it checked. When another writer has rolled the log over in
+  between, the whole log is checked again, under the lock. Should the file and what was checked still
+  differ (a writer that goes around the lock): `keeper: the log was changed while it was checked, and
+  nothing was run`.
+- **A log in one file costs nothing more:** the gate checks every record of it at each `act` anyway.
+- **A missing older file now stops every action**, where before it was found by `audit` alone. Move
+  or pack the older files and `act` refuses until they are back. Requests, approvals and looks go on.
+- **What it does not show:** that nobody wrote the whole log anew, every file of it. Signatures and
+  a head kept elsewhere show that (`specs/level-3/gate/SPEC.md`). `find`, `pending` and `requests`
+  still tell what the file says, and a program that writes `start` itself, through `update`, is not
+  stopped.
+
+What it costs, one `act` of a new process's first request (25 Dec 2026, the median of 7 after 2 not
+counted, the smallest and the largest in brackets; limit 1 000):
+
+| The log | Python, before | Python, now | TypeScript, before | TypeScript, now | Go, before | Go, now |
+|---|---|---|---|---|---|---|
+| 3 files, 2 004 records | 7 ms (6 to 9) | 180 ms (178 to 213) | 7 ms (7 to 8) | 91 ms (89 to 134) | 9 ms (8 to 12) | 69 ms (66 to 70) |
+| 11 files, 10 412 records | 60 ms (49 to 80) | 1 022 ms (1 009 to 1 063) | 44 ms (43 to 56) | 518 ms (476 to 552) | 52 ms (50 to 58) | 403 ms (399 to 418) |
+
+So the cost of an action grows with the whole history again, about 0.1 s for each 1 000 records in
+Python, half of that in TypeScript and less in Go, while a request, an answer or a look stays as cheap
+as before. The tables above were made before this and hold for everything that does not run an action.
 
 ### What it costs (Python, measured 7 Dec 2026 on the machine of the measurements)
 One request on a log of 10 000 records, by the method of `scripts/measure.py` (the file copied
@@ -637,10 +674,11 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
   of the file before it, with a walk back through the older files for an id it does not know,
   would not grow; it was not built, because every refusal of an unknown id would then read every
   file.
-- **The older files are trusted by a writer** once the newest file holds; only `audit` reads them.
-  So whoever can write the log file can write a carry record by hand, without a key, with a request
-  in it as allowed, and `act` carries it out; `audit` refuses the file. Run `audit` before you act on
-  a file you did not write. A missing older file is found by `requests`, `find` (for a request in it) and `audit`, not by a write.
+- **The older files are trusted by a writer** once the newest file holds; `audit` reads them, and
+  `act` before it runs anything ("Before anything runs", above). So a request, an answer or a
+  `resolve` on a log with a carry record written by hand is written, and `find` and `pending` tell
+  what that record says. A missing older file is found by `requests`, `find` (for a request in it),
+  `audit` and `act`, not by the other writes.
 - **Nothing removes or packs older files.** They are needed to check the log.
 - **One limit per log**, counted in records, not bytes.
 

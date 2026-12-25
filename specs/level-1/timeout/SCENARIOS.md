@@ -48,3 +48,15 @@
 ## S13: A failing onTimeout still ends the call
 - operation never finishes, timeout: 50ms, onTimeout throws "cleanup failed"
 - Expected: the call fails with "cleanup failed" (not applicable in Go, where a panic propagates)
+
+## S14: At the limit the work is told to stop
+- operation: would take 5000ms, and looks whether it is told to stop, timeout: 50ms
+- Expected: TimeoutError, and the operation ends long before 5000ms; also when onTimeout fails
+
+## S15: Work that ends in time is never told
+- operation: ends (with a result, or with its own error) before the limit
+- Expected: it was not told to stop, then or later
+
+## S16: A limit inside a limit
+- timeout(() => timeout(operation, 5000), 50), the operation as in S14
+- Expected: TimeoutError at 50ms, and the operation is told

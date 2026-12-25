@@ -23,7 +23,7 @@ const cleanupFailed = new Error('the clean-up failed');
 const play = (c: Call, atOnce: boolean): { go: () => Promise<void>; row: () => string } => {
   const [kind, end, n] = c.work;
   const own = [new Error('own'), Object.assign(new Error("the platform's"), { name: 'TimeoutError', code: 'ETIMEDOUT' }), new TimeoutError("the work's"), undefined][n % 4];
-  let started = 0, cleaned = 0, answer = 'no answer';
+  let started = 0, cleaned = 0, answer = 'no answer', told = '0';
   const over = (): unknown => { if (kind === 'e') throw own; return VALUES[n]; };
   const work = async (): Promise<unknown> => {
     if (kind === 'n') await new Promise<never>(() => {});
@@ -35,17 +35,18 @@ const play = (c: Call, atOnce: boolean): { go: () => Promise<void>; row: () => s
     const message = c.limit % 2 === 0 ? undefined : 'too slow';
     const onTimeout = c.cleanup === 0 ? undefined : () => { cleaned++; if (c.cleanup === 2) throw cleanupFailed; };
     const options = message || onTimeout ? { message, onTimeout } : undefined;
-    let got: string;
+    let got: string, signal: AbortSignal | undefined, abortedAt = -1;
     try {
-      const v = await timeout(() => { started++; return atOnce && kind !== 'n' && end === 0 ? over() : work(); }, c.limit * TICK_MS, options);
+      const v = await timeout((s) => { started++; signal = s; s.addEventListener('abort', () => { abortedAt = Math.floor(now() - began); told = '1'; }); return atOnce && kind !== 'n' && end === 0 ? over() : work(); }, c.limit * TICK_MS, options);
       got = kind === 'v' && Object.is(v, VALUES[n]) ? `v${n}` : `the value ${String(v)}`;
     } catch (e) {
       const limit = c.cleanup === 2 ? e === cleanupFailed : e instanceof TimeoutError && (message ? e.message === message : e.message !== '');
       got = kind === 'e' && e === own ? `e${n}` : limit ? 'T' : `the error ${String(e)}`;
+      if (signal?.aborted && !(abortedAt === c.limit && signal.reason instanceof TimeoutError && (c.cleanup === 2 || signal.reason === e))) told = 'told at another instant, or with another reason';
     }
     answer = `${got}@${Math.floor(now() - began)}`;
   };
-  return { go, row: () => `${answer} ${started} ${cleaned}` };
+  return { go, row: () => `${answer} ${started} ${cleaned} ${told}` };
 };
 
 const run = async (c: Case, atOnce: boolean): Promise<string> => {
