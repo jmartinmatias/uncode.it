@@ -434,6 +434,30 @@ def main():
             print("checks", n[0])""")
         ok("four signed payments need four checks of a signature, not one for each look at the log", "checks 4\n" in said, said)
 
+        # the system is short of files, and then of threads, for a moment: the broker goes on
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, os, errno, tempfile, threading; sys.path.insert(0, {code + '/broker'!r}); import broker
+            s, where = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r})
+            s.LOG, s.SOCKET, s.AGENTS = where + "/log.json", where + "/s", {{os.getuid(): "agent:x"}}
+            accept, begin, files, threads = broker.socket.socket.accept, threading.Thread.start, [1, 1, 1], []
+            def short_of_files(self):
+                if files: files.pop(); raise OSError(errno.EMFILE, "Too many open files")
+                return accept(self)
+            def short_of_threads(self):
+                if threads: threads.pop(); raise RuntimeError("can't start new thread")
+                begin(self)
+            heard = threading.Event()
+            server = threading.Thread(target=broker.Broker(s).serve, args=(heard.set,), daemon=True)
+            server.start(); heard.wait(10)
+            broker.socket.socket.accept, threading.Thread.start = short_of_files, short_of_threads
+            call = lambda key: broker.ask(s.SOCKET, op="call", tool="rate", args={{}}, key=key)["status"]
+            print("one", call("a"), len(files)); files += [1, 1]; print("two", call("b")); print("three", call("c"), len(files)); threads.append(1)
+            try: print("four", call("d"))
+            except (broker.Refused, OSError) as err: print("four", type(err).__name__, err)
+            print("five", call("d"), server.is_alive())""")
+        ok("short of files for a moment, the broker hears the caller a little later", "one done" in said and "two done" in said and "three done 0" in said, said)
+        ok("short of threads, it sends one caller away and goes on", "four done" not in said and "four" in said and "five done True" in said, said)
+
         # an agent that speaks MCP
         talk = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
                 {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"},

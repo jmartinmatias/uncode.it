@@ -935,6 +935,7 @@ From here on each brick's findings are written down in three classes at the time
 | 773 | broker | tools | Python | Every signature in the file of the log was checked again at every step, so after 240 approvals one payment took about 9 seconds and calls at the same moment were refused. The broker now keeps the answer of each check in memory. | `swarm-fixes` branch | B | broker README: silent on time | RC662 | the same round, by timing a log of 960 records. |
 | 774 | broker | tools | Python | A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. `check` now reads the log under the rules and names the record that does not fit; the README says to add a rule under a new name. | `swarm-fixes` branch | B | broker README: silent | RC663 | the same round, by eight changes of a setup in use. |
 | 775 | broker | tools | Python | `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. It now answers with an error and hears the next message. | `swarm-fixes` branch | B | broker README: silent; JSON-RPC asks for an error in reply | RC664 | the critic of the same search. |
+| 776 | broker | tools | Python | When the system was short of files or threads for a moment, the loop that takes callers ended and the broker with it: every later call was turned away, and a call that ran was left started. The broker now waits for files, and sends one caller away when there is no thread, with word that nothing was done. | `swarm-fixes` branch | B | broker README: silent | RC665 | 25 Dec 2026, by letting a tool take every file a real broker may open; the search by many agents had named it as not tried. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
@@ -997,4 +998,4 @@ A test fixed and not counted as an error, 13 Dec 2026: the Python kept-machine t
 
 A test fixed and not counted as an error, 24 Dec 2026: `scripts/mixed_writers.py` called it a problem when a killed writer's own file (`<log>.lock.<pid>.<hex>.<tag>`) was left beside the log. Such files are swept by the next `clear_dead_lock`, as the keeper SPEC says, and in a run where no kill hit a writer holding the lock nobody calls it. The script now calls it once before it looks.
 
-Running figures, every section counted: 775 items; A 362, B 297, C 65, L 51; 664 distinct root causes.
+Running figures, every section counted: 776 items; A 362, B 298, C 65, L 51; 665 distinct root causes.

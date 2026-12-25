@@ -15,6 +15,7 @@ Who is calling is never read from a message: the kernel says which user is at th
 socket. Tried on Linux only.
 """
 import collections
+import errno
 import functools
 import importlib.util
 import json
@@ -34,6 +35,7 @@ MAX_WAIT = 10.0           # seconds for a message to arrive
 MAX_AT_ONCE = 8           # connections of one user at a time
 MAX_A_MINUTE = 120        # messages of one agent in a minute
 MAX_OPEN = 50             # requests of one agent that wait for a person
+SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
 
 
@@ -388,9 +390,31 @@ class Broker:
             os.chmod(where, 0o666)  # anyone may knock; the kernel says who it is
             s.listen(64)
             ready()
+            short = False
             while True:
-                conn, _ = s.accept()
-                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+                # The system can be short of files or threads for a moment. The broker waits it out:
+                # if it ended, every call that runs now would be left started.
+                try:
+                    conn, _ = s.accept()
+                except OSError as err:
+                    if err.errno not in SHORT:
+                        raise
+                    if not short:
+                        print(f"broker: no new caller can be heard for now: {err}", file=sys.stderr, flush=True)
+                    short = True
+                    time.sleep(0.1)  # the caller is still in line
+                    continue
+                short = False
+                try:
+                    threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+                except RuntimeError as err:
+                    print(f"broker: a caller was sent away: {err}", file=sys.stderr, flush=True)
+                    try:
+                        conn.setblocking(False)
+                        conn.sendall(b'{"ok": false, "why": "the broker is too busy to hear this now, so nothing was done: ask again with the same key"}\n')
+                    except OSError:
+                        pass
+                    conn.close()
 
 
 def read_line(conn, until):

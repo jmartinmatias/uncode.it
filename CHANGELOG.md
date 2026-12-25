@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-243 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 113 faults fixed, 62 behaviours chosen where the spec was silent,
+244 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 113 faults fixed, 63 behaviours chosen where the spec was silent,
 40 parts added, 28 spec statements corrected.
 
 ### Not in this release
@@ -449,6 +449,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): Every signature in the file of the log was checked again at every step, so after 240 approvals one payment took about 9 seconds and calls at the same moment were refused. [773]
 - chosen (Python): A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. [774]
 - chosen (Python): `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. [775]
+- chosen (Python): When the system was short of files or threads for a moment, the loop that takes callers ended and the broker with it: every later call was turned away, and a call that ran was left started. [776]
 
 ### Documents
 
