@@ -1060,6 +1060,8 @@ A test fixed and not counted as an error, 13 Dec 2026: the Python kept-machine t
 
 A test fixed and not counted as an error, 24 Dec 2026: `scripts/mixed_writers.py` called it a problem when a killed writer's own file (`<log>.lock.<pid>.<hex>.<tag>`) was left beside the log. Such files are swept by the next `clear_dead_lock`, as the keeper SPEC says, and in a run where no kill hit a writer holding the lock nobody calls it. The script now calls it once before it looks.
 
+A test fixed and not counted as an error, 25 Dec 2026: the release bot's test kills the bot at random moments and asks that at least one kill lands for every two trials. The moments were 0.05 to 0.9 seconds, so on a fast machine the bot was done first: 2 kills in 6 trials on GitHub's runner, and exactly the 3 it asks for here with the bot's own pauses taken out. The moments now follow how long the bot takes on the machine at hand, and 13 to 15 kills land. What the test asks did not change.
+
 Found twice, 25 Dec 2026, and counted once: two pieces of work on the same day ran into the same faults without knowing of each other. The comparison of the last 13 bricks with Lean showed by itself the faults of rows 711 to 715, 717 and 718 (about 30 places: limits that did not hold, a cancel that came too late, counts wiped too late, waits too long for a timer, a pool that passed over the first in line, the class Scheduler). Where the two repairs differed, the one from rows 711 to 718 was kept, and the comparisons now pass on it. Rows 767 to 804 are what was still there: each was checked by running the new tests and comparisons on the code as it stood after row 766.
 
 Running figures, every section counted: 836 items; A 407, B 308, C 66, L 55; 710 distinct root causes.

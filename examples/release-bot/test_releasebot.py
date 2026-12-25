@@ -207,12 +207,20 @@ def t_random(trials):
     print("\n== 4b. SIGKILL at a random moment, %d trials, up to 3 kills each ==" % trials)
     rng = random.Random(20261125)
     seen, kills, where = collections.Counter(), 0, collections.Counter()
+    # The moments follow the speed of this machine: how long the bot takes when nobody kills it. They were
+    # 0.05 to 0.9 seconds until 25 Dec 2026, and a fast machine was done before most of the kills came.
+    slow = dict(os.environ, RB_SLOW="0.04")
+    w, took = World("kill-none"), []
+    w.sandbox("app")
+    for _ in range(2):  # up to the approval, and from there to the end
+        t0 = time.time(); subprocess.run(PY + w.args("app"), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=slow); took.append(time.time() - t0)
+        w.ana()
     for i in range(trials):
         w = World("kill-%02d" % i); w.sandbox("app")
         for k in range(3):
             child = subprocess.Popen(PY + w.args("app"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                     env=dict(os.environ, RB_SLOW="0.04"))
-            delay = rng.uniform(0.05, 0.9)
+                                     env=slow)
+            delay = rng.uniform(0.05, max(took))
             try:
                 child.wait(timeout=delay)
             except subprocess.TimeoutExpired:
