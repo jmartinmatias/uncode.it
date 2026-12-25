@@ -1,0 +1,36 @@
+"""An example of a setup. It is a Python file that only the broker's own user can read, because it
+holds the tools and their passwords. Copy it, put your own tools in, and see broker/README.md."""
+import json
+import os
+
+SOCKET = "/run/uncode/broker.sock"          # where the agent and the person knock
+LOG = "/var/lib/uncode/log.json"            # the log, out of the agent's reach
+
+AGENTS = {"agent": "agent:payer"}           # user of the operating system: name in the log
+PEOPLE = {"ana": "person:ana"}
+
+RULES = {
+    "free": {"approval": False, "approvers": []},
+    "money": {"approval": True, "approvers": ["person:ana"],
+              "keys": {"person:ana": "PUT THE KEY THAT keygen PRINTED HERE"}},
+}
+
+PASSWORD = os.environ.get("BANK_PASSWORD", "not a real password")
+HIDE = [PASSWORD]                           # taken out of every result and error before the agent sees it
+
+
+def pay(args):
+    """A tool gets what the agent wrote, so it checks it. A real one would call the bank here."""
+    if not isinstance(args.get("to"), str) or type(args.get("euros")) is not int or not 0 < args["euros"] <= 500:
+        raise ValueError("pay takes a name in `to` and 1 to 500 in `euros`")
+    with open("/var/lib/uncode/paid.txt", "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+    return "paid"
+
+
+TOOLS = {
+    "pay": {"fn": pay, "rule": "money", "about": "Pay an invoice, up to 500 euros.",
+            "args": {"type": "object", "required": ["to", "euros"],
+                     "properties": {"to": {"type": "string"}, "euros": {"type": "integer"}}}},
+    "rate": {"fn": lambda args: 1.08, "rule": "free", "about": "Euros to dollars, today."},
+}

@@ -95,7 +95,8 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **It does not keep a workflow.** Which step comes next is the caller's. The kept-machine brick
   keeps a workflow's state machine in the same log (see `examples/agent-harness/`).
 - **It cannot stop code that holds a tool's function from calling it directly.** It never does
-  so itself. Give the functions to the toolbox and to nothing else.
+  so itself. Give the functions to the toolbox and to nothing else. To keep them from the agent
+  altogether, run the toolbox in the broker (`broker/README.md`, 25 Dec 2026).
 - **The whole result goes into the log.** A tool that returns a large value makes every later
   write slower; return a summary or a fingerprint.
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.

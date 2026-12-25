@@ -19,7 +19,7 @@ t_typescript() { local dir t; npx tsc --noEmit -p . || { echo "typescript: the t
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
-    ruff check --select F -q implementations/python examples scripts verify || { echo "python: ruff found faults"; return 1; }
+    ruff check --select F -q implementations/python examples scripts verify broker || { echo "python: ruff found faults"; return 1; }
     # A coroutine never awaited, a file or socket left open, an error in a finaliser: each fails
     # the run (29 Nov 2026; before, a warning at the end of the output said so and nobody looked).
     local W="-W error::ResourceWarning -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning"
@@ -44,7 +44,12 @@ t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changel
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
     # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
-    { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; }; }
+    { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; } && broker; }
+# The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
+# That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
+broker() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"
+    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B broker/test_broker.py
+    else echo "broker: NOT RUN here, it needs Linux and root: sudo python3 broker/test_broker.py"; [ -z "$CI" ]; fi; }
 # Each comparison runs the Lean definitions a brick's theorems are about beside its code in every
 # language, on this many random cases: name, cases, options (28 Nov 2026 on; pure is one driver for 42
 # bricks of levels 0 to 2, 7 Dec 2026). They share no file, so they run COMPARE_JOBS at a time: every
