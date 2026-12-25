@@ -607,7 +607,7 @@ def main():
                 back("8"); note()
             b.note = swapped
             try: call("late")
-            except BaseException as err: print("swapped", type(err).__name__, len(ran))
+            except broker.Refused as err: print("swapped", len(ran), err)
             back("9"); b.note, lock = note, broker.fcntl.flock
             def full(*a): raise OSError(28, "No space left on device")
             broker.fcntl.flock = full
@@ -618,9 +618,92 @@ def main():
             rows = broker.read_started(s.STARTED)
             print("together", len(ran), len(rows), broker.problems(s))""")
         ok("a log in several files: every older copy is refused, the newest is not", "refused [" + "True, " * 9 + "False]" in said and "files 1 " not in said, said)
-        ok("a log put back between the start and the tool: the tool does not run", "swapped LogIsOlder 9" in said, said)
+        ok("a log put back between the start and the tool: the tool does not run", "swapped 9 the log is older" in said, said)
         ok("no room for the broker's own record: the tool does not run, and the call has failed", "full failed 9" in said, said)
-        ok("eight calls at once are all in the record", "together 17 17 []" in said, said)
+        ok("eight calls at once are all in the record", "together 17 18 []" in said, said)
+        # what a second reader of the same day found in the first version of that record
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, os, json, shutil, signal, tempfile, time; sys.path.insert(0, {code + '/broker'!r}); import broker
+            os.umask(0o077)
+            def fresh(limit=1000):
+                s, where, ran = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r}), []
+                os.mkdir(where + "/a")
+                s.LOG, s.STARTED, s.LIMIT = where + "/a/log.json", where + "/started.txt", limit
+                s.TOOLS["rate"] = dict(s.TOOLS["rate"], fn=lambda args: ran.append(args["k"]) or 7)
+                return s, where, ran, broker.Broker(s)
+            def call(b, key):
+                try: return b.handle({AGENT}, json.dumps(dict(op="call", tool="rate", args=dict(k=key), key=key)).encode())["status"]
+                except BaseException as err: return str(err)
+            keep = lambda where, name: shutil.copytree(where + "/a", where + "/" + name)
+            def back(where, name): shutil.rmtree(where + "/a"); shutil.copytree(where + "/" + name, where + "/a")
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "now"); note = b.note
+            def swapped(): back(where, "now"); note()
+            b.note = swapped; first = call(b, "K"); b.note = note
+            print("[1]", "did not run" in first, broker.problems(s), call(b, "K"), call(b, "K"), ran)
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); call(b, "K"); back(where, "older"); os.unlink(s.STARTED)
+            before, add = bool(broker.problems(s)), broker.add_line
+            def full(*a, **k): raise OSError(28, "No space left on device")
+            broker.add_line = full
+            try: broker.accept_log(s)
+            except OSError: pass
+            broker.add_line = add
+            print("[2]", before, bool(broker.problems(s))); open(s.STARTED, "w").close(); print("[2b]", bool(broker.problems(s)))
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); call(b, "K"); os.unlink(s.STARTED)
+            broker.accept_log(s); back(where, "older"); said = broker.problems(s)[0]; lost = broker.accept_log(s)[1]
+            print("[3]", "'K'" in said, [c[1] for c in lost], "ran before" in call(broker.Broker(s), "K"), ran)
+
+            s, where, ran, b = fresh(6); call(b, "a"); keep(where, "older"); [call(b, str(i)) for i in range(5)]
+            shutil.copytree(where + "/older", where + "/a", dirs_exist_ok=True)
+            print("[4]", ["does not go on from it" in broker.problems(s, accepting=how)[0] for how in (False, True)])
+            newest = max((n for n in os.listdir(where + "/a") if n[9:].isdigit()), key=lambda n: int(n[9:]))
+            os.replace(where + "/a/" + newest, s.LOG); print("[4b]", broker.problems(s, accepting=True))
+
+            s, where, ran, b = fresh(); call(b, "a"); reads = [broker.read_started, broker.keeper.load]; once = []
+            def then_a_call(read):
+                def reading(*a, **k):
+                    got = read(*a, **k)
+                    if not once: once.append(1); call(b, "meanwhile")
+                    return got
+                return reading
+            broker.read_started, broker.keeper.load = map(then_a_call, reads); said = broker.older(s)
+            broker.read_started, broker.keeper.load = reads
+            print("[6]", repr(said), ran)
+
+            s, where, ran, b = fresh(); call(b, "a"); kids = []
+            def forks(head):
+                kids.append(os.fork())
+                if not kids[0]: time.sleep(30); os._exit(0)
+                return {{"head": head, "when": ""}}
+            broker.add_line(s.STARTED, forks) if broker.add_line.__defaults__ == (False,) else broker.add_line(s.STARTED, lambda: forks(""))
+            signal.alarm(20); at = time.monotonic(); said = call(b, "b"); signal.alarm(0); os.kill(kids[0], 9)
+            print("[7]", said, time.monotonic() - at < 5)
+
+            s, where, ran, b = fresh(); call(b, "a"); write = broker.keeper._write
+            def full_disk(*a, **k): broker.keeper._write = full; raise OSError(28, "No space left on device")
+            def full(*a, **k): raise broker.keeper.KeeperError("keeper: cannot save: No space left on device")
+            broker.add_line = full_disk
+            try: said = call(b, "K")
+            except Exception as err: said = str(err)
+            broker.add_line, broker.keeper._write = add, write
+            print("[9]", "the tool did not run" in said and "the effect ran" not in said, ran)""")
+        for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
+                              (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
+                              (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
+                              (4, "newer files of the log beside an older one: neither served nor accepted", "[True, True]"), ("4b", "and the newest of them can take its place", "[]"),
+                              (6, "check beside a broker that works meanwhile is no false alarm", "'' ['a', 'meanwhile']"),
+                              (7, "a child that a tool left behind does not hold up the next call", "done True"),
+                              (9, "when neither the record nor the log can be written, nobody is told that the tool ran", "True ['a']")):
+            got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
+            ok(name, got == f"[{n}] {want}", got)
+        put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")
+        os.chmod(own, 0o700)
+        open(own + "/of-root", "w").close()
+        os.chmod(own + "/of-root", 0o644)
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("not served: a record the broker cannot write to", rc == 1 and "cannot write to its own record" in said, said)
         del Bank.paid[paid:]
 
         # an agent that speaks MCP

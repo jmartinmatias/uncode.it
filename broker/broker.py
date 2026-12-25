@@ -167,14 +167,17 @@ def started_file(s):
 
 
 def read_started(path):
-    """The lines of the record. A last one without its end was cut short by a crash, and its tool had not begun."""
+    """The lines of the record, none when there is no file. A last one without its end was cut short
+    by a crash, and its tool had not begun. A broker writes the first line before it takes a call."""
+    if not os.path.lexists(path):
+        return []
     with open(path, "rb") as fh:
         lines = fh.read().split(b"\n")[:-1]
     rows = []
     for n, line in enumerate(lines, 1):
         try:
             rows.append(json.loads(line))
-            rows[-1]["head"], rows[-1].get("lost")
+            rows[-1]["head"].lower(), rows[-1].get("lost")
         except (ValueError, TypeError, KeyError, AttributeError):
             raise Refused(f"the broker's own record {path} is damaged at line {n}: look at who could write it, move it away and then use accept-log") from None
     return rows
@@ -191,6 +194,34 @@ def last_line(fh):
         back *= 16
 
 
+def add_line(path, row, new=False):
+    """One line more, on disk before this returns. row gets the last head. There is one writer at a
+    time, so the last head is always the newest. The lock is given back by name: a tool that forks
+    hands its child this open file, and the lock would last as long as the child."""
+    with open(os.open(path, os.O_RDWR | (os.O_CREAT if new else 0), 0o600), "r+b", buffering=0) as fh:
+        until = time.monotonic() + MAX_WAIT
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.01)
+        try:
+            head, end = last_line(fh)
+            line = json.dumps(row(head)).encode() + b"\n"
+            fh.seek(end)
+            fh.truncate()
+            if fh.write(line) != len(line):
+                raise OSError(errno.ENOSPC, "the line was not written whole")
+            os.fsync(fh.fileno())
+            if new:
+                keeper._sync_dir(os.path.dirname(os.path.realpath(path)))
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def holds(path, log, head):
     """Whether the log, whose newest file is given, has the record with this seal: read from the newest file back."""
     while head and head != chain.head(()) and all(link["seal"] != head for link in log):
@@ -201,41 +232,48 @@ def holds(path, log, head):
     return True
 
 
-def add_line(path, row, check=lambda head: None):
-    """One line more, on disk before this returns. One writer at a time, so the last head is always the newest."""
-    with open(path, "r+b") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        head, end = last_line(fh)
-        check(head)
-        fh.seek(end)
-        fh.truncate()
-        fh.write(json.dumps(row()).encode() + b"\n")
-        fh.flush()
-        os.fsync(fh.fileno())
+def started_calls(path):
+    """Every call the log has as started, by asker and key: [who, key, tool, when]. Read from the
+    records as they are, and not judged: a rule that only an older file used may be gone."""
+    asked, out = {}, {}
+    for link in (link for part in (keeper.parts(path) if os.path.lexists(path) else []) for link in part):
+        entry, detail = link["entry"], link["entry"].get("detail") or {}
+        if detail.get("kind") == "request" and isinstance(detail.get("data"), dict):
+            asked[link["seal"]] = [entry["who"], detail["data"].get("key"), detail["data"].get("tool")]
+        elif detail.get("kind") == "start" and detail.get("ref") in asked:
+            who, key, tool = asked[detail["ref"]]
+            out[who, key] = [who, key, tool, entry["when"]]
+    return out
+
+
+def noted_calls(rows):
+    """Every call in the record, by asker and key, as started_calls gives them."""
+    return {(c[0], c[1]): c for r in rows for c in r.get("had", []) + ([[r["who"], r["key"], r["tool"], r["when"]]] if "key" in r else [])}
 
 
 def lost_calls(s, rows):
-    """The calls of the record that the log does not have as started, each once: (who, key, tool, when)."""
-    known = {(q["who"], q["key"]) for q in box.history(s.LOG, s.RULES) if q["started_at"]} if os.path.exists(s.LOG) else set()
-    return list({(r["who"], r["key"]): (r["who"], r["key"], r["tool"], r["when"]) for r in rows if "key" in r and (r["who"], r["key"]) not in known}.values())
+    """The calls of the record that the log does not have as started."""
+    has = started_calls(s.LOG)
+    return [c for of, c in noted_calls(rows).items() if of not in has]
 
 
 def named(calls):
-    """Calls for the screen. The agent chose the keys, so they are cut and spelled out."""
-    return "; ".join(f"{tool} for {who}, key {key[:60]!r}, {when}" for who, key, tool, when in calls[-10:]) + (f"; and {len(calls) - 10} before these" if len(calls) > 10 else "")
+    """The last ten of these calls for the screen. The agent chose the keys, so they are cut and spelled out."""
+    return "; ".join(f"{tool} for {who}, key {str(key)[:60]!r}, {when}" for who, key, tool, when in calls[-10:]) + (f"; and {len(calls) - 10} before these" if len(calls) > 10 else "")
 
 
 def older(s):
-    """Why the log cannot be the one this broker worked with last, or ''."""
+    """Why the log cannot be the one this broker worked with last, or ''. The record is read before
+    the log: a broker that runs meanwhile writes to the log first, so the log may only be newer."""
+    rows = read_started(started_file(s))
     there = os.path.lexists(s.LOG)
     log = keeper.load(s.LOG, rolled=True) if there else ()
-    if not os.path.lexists(started_file(s)):
+    if not rows:
         if gate.carried(log) is None and not any(link["entry"]["detail"].get("kind") == "start" for link in log):
             return ""
-        return (f"the log has calls that were started, and the broker's own record of them, {started_file(s)}, is not there, so nobody can tell whether this log is the newest. "
+        return (f"the log has calls that were started, and the broker's own record of them, {started_file(s)}, is not there or empty, so nobody can tell whether this log is the newest. "
                 f"Compare its head, {chain.head(log)}, with the last one that copy gave you; if it is the newest, use accept-log")
-    rows = read_started(started_file(s))
-    if not rows or there and holds(s.LOG, log, rows[-1]["head"]):
+    if there and holds(s.LOG, log, rows[-1]["head"]):
         return ""
     lost = lost_calls(s, rows)
     return (f"the log is {'older than what this broker has started, as when a backup is put back' if there else 'gone'}. "
@@ -243,23 +281,33 @@ def older(s):
             + "Put the newest log back; if there is none, use accept-log")
 
 
+def in_the_way(s):
+    """Why the log could not go on in a new file later, or '': a numbered file that it does not go
+    on from stands beside it, as when only the newest file was lost or a backup was copied over the others."""
+    folder, name = os.path.split(keeper._real(s.LOG))
+    log = keeper.load(s.LOG, rolled=True) if os.path.lexists(s.LOG) else ()
+    own = (gate.carried(log) or {"file": 0})["file"]
+    odd = [n for n in (f[len(name) + 1:] for f in os.listdir(folder) if f.startswith(name + ".")) if n.isascii() and n.isdigit() and int(n) > own]
+    if odd and log and [int(n) for n in odd] == [own + 1]:  # a roll-over that was stopped half way leaves this one, and the keeper goes on from it
+        file = f"{keeper._real(s.LOG)}.{odd[0]}"
+        if keeper._same_file(file, keeper._real(s.LOG)) or keeper._stale_copy(file, log):
+            return ""
+    return (f"{name}.{max(map(int, odd))} stands beside a log that does not go on from it, and is newer than that log. "
+            f"Let it take the place of {name}, or move it away if it is not of this log") if odd else ""
+
+
 def accept_log(s):
     """A person says that the broker goes on with this log. The calls it does not have are written
-    down as lost: what came of them is not in the log, so the same key never runs them again."""
+    down as lost: what came of them is not in the log, so the same key never runs them again. The
+    calls it has and the record does not are written down too, so that they can be missed later.
+    All of it is one line, written last: when anything fails before, nothing is accepted."""
     keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
-    make_started(s)
-    lost = lost_calls(s, read_started(started_file(s)))
-    head = chain.head(keeper.load(s.LOG, rolled=True))
-    add_line(started_file(s), lambda: {"head": head, "when": keeper.now(()), "lost": [call[:2] for call in lost]})
-    return head, lost
-
-
-def make_started(s):
-    try:
-        os.close(os.open(started_file(s), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        keeper._sync_dir(os.path.dirname(os.path.realpath(started_file(s))))
-    except FileExistsError:
-        pass
+    rows = read_started(started_file(s))
+    lost, noted = lost_calls(s, rows), noted_calls(rows)
+    row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "lost": [c[:2] for c in lost],
+           "had": [c for of, c in started_calls(s.LOG).items() if of not in noted]}
+    add_line(started_file(s), lambda head: row, new=True)
+    return row["head"], lost
 
 
 def problems(s, accepting=False):
@@ -339,7 +387,11 @@ def problems(s, accepting=False):
                 bad.append(f"rule {tool['rule']!r} lets the agent {who!r} approve")
             elif who not in s.PEOPLE.values():
                 bad.append(f"rule {tool['rule']!r} names {who!r}, who is not in PEOPLE and so could never answer")
-    if not bad and os.path.lexists(s.LOG):
+    if os.path.exists(started_file(s)) and not os.access(started_file(s), os.R_OK | os.W_OK):
+        bad.append(f"the broker cannot write to its own record {started_file(s)}, so no tool would run: give it to the broker's user")
+    if bad:
+        return bad
+    if os.path.lexists(s.LOG):
         # Every call reads the newest file of the log, under the rules as they are now: a rule changed
         # under that file stops them all. The older files are left to the checkers: reading them all
         # took 10 seconds for 1,000 signed payments, at every start.
@@ -347,8 +399,7 @@ def problems(s, accepting=False):
         if not told["ok"]:
             bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If you changed a rule, "
                        f"put it back as it was and give the tool a new rule under another name")
-    if not bad and not accepting:
-        bad += filter(None, [older(s)])
+    bad += filter(None, [in_the_way(s), "" if accepting else older(s)])
     return bad
 
 
@@ -359,8 +410,10 @@ class Broker:
         self.now_open, self.recent = collections.Counter(), collections.defaultdict(collections.deque)
         keeper.clear_dead_lock(s.LOG)  # left by a broker that was stopped while it wrote; what it had not finished is not in the log
         keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
-        make_started(s)
-        self.lost = {tuple(call) for row in read_started(started_file(s)) for call in row.get("lost", [])}
+        rows = read_started(started_file(s))
+        if not rows:  # nothing was started yet: problems has seen to that
+            add_line(started_file(s), lambda head: {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(())}, new=True)
+        self.lost = {tuple(call) for row in rows for call in row.get("lost", [])}
         self.here = threading.local()  # the call this thread carries out, until its line is in the broker's own record
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
         tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t["fn"])) for name, t in s.TOOLS.items()}
@@ -395,12 +448,22 @@ class Broker:
             raise Refused("the broker's own record of what it has started cannot be read, so nothing is done") from None
 
     def note(self):
-        """Write down that a tool begins. Its start is in the log already, so the head written here covers it."""
+        """Write down that a tool begins. One look at the log shows that it has the last head written
+        here and the start of this very call: a copy put back since the start was saved has not."""
         if self.here.call is None:
             return  # one more try within the same start
         who, key, tool = self.here.call
-        add_line(started_file(self.s), lambda: {"head": chain.head(self.newest("")), "when": keeper.now(()), "who": who, "key": key, "tool": tool}, self.newest)
-        self.here.call = None
+        self.here.unwritten = True
+
+        def row(head):
+            log = self.newest(head)
+            if not any(q["status"] == "started" and q["who"] == who and isinstance(q["data"], dict) and q["data"].get("key") == key
+                       for q in keeper._gate(lambda: gate.requests(self.s.RULES, log))):
+                raise LogIsOlder("the log was put back while this call began, so its tool did not run: ask again with the same key")
+            keeper._sync_dir(os.path.dirname(keeper._real(self.s.LOG)))  # that head may be of another call, whose save is not on disk yet
+            return {"head": chain.head(log), "when": keeper.now(()), "who": who, "key": key, "tool": tool}
+        add_line(started_file(self.s), row)
+        self.here.call, self.here.unwritten = None, False
 
     def guarded(self, fn):
         def run(args):
@@ -433,8 +496,17 @@ class Broker:
             raise Refused(f"{MAX_OPEN} of your requests wait for a person already")
         if (who, m["key"]) in self.lost and not (self.known(who, m["key"]) and self.boxes[who].story(m["key"])["started_at"]):
             raise Refused("this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look")
-        self.here.call = (who, m["key"], m.get("tool"))
-        return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
+        self.here.call, self.here.unwritten = (who, m["key"], m.get("tool")), False
+        try:
+            return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
+        except LogIsOlder as err:
+            raise Refused(str(err)) from None
+        except (keeper.KeeperError, box.ToolboxError):
+            if not self.here.unwritten:
+                raise
+            why = "the tool did not run, because the broker could not write down that it starts it. The log could not be written either and shows the call as started: a person can resolve it as failed"
+            print(f"broker: key {m['key'][:60]!r} of {who}: {why}", file=sys.stderr, flush=True)
+            raise Refused(why) from None
 
     def known(self, who, key):
         """Whether the agent has a call with this very key. A story is also found by the start of an
@@ -701,10 +773,14 @@ def main(argv):
             if what == "accept-log":
                 if answers(s.SOCKET):
                     raise Refused("a broker answers at the socket of this setup: stop it first")
+                first = not read_started(started_file(s))
                 head, lost = accept_log(s)
                 print(f"the broker goes on with the log whose head is {head}")
+                if first:
+                    print("the broker had no record of its own yet, so if that is not the newest log, nobody can tell which calls ran after it")
                 if lost:
-                    print(f"calls that ran and are not in it ({len(lost)}): {named(lost)}\nThey are not run again under the same key. Look outside at what came of each")
+                    print("\n".join([f"calls that ran and are not in it ({len(lost)}):", *(plain("  " + named([c])) for c in lost),
+                                     "They are not run again under the same key. Look outside at what came of each"]))
                 return 0
             Broker(s).serve(lambda: print(f"broker: listening at {s.SOCKET}", flush=True))
         elif what == "pending":
