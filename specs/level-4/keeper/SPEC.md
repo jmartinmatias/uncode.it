@@ -643,6 +643,11 @@ counted, the smallest and the largest in brackets; limit 1 000):
 | 3 files, 2 004 records | 7 ms (6 to 9) | 180 ms (178 to 213) | 7 ms (7 to 8) | 91 ms (89 to 134) | 9 ms (8 to 12) | 69 ms (66 to 70) |
 | 11 files, 10 412 records | 60 ms (49 to 80) | 1 022 ms (1 009 to 1 063) | 44 ms (43 to 56) | 518 ms (476 to 552) | 52 ms (50 to 58) | 403 ms (399 to 418) |
 
+Signed answers cost more. On a log of 5 files and 4 013 records, 1 000 of them signed yeses, one action
+takes 0.6 s in TypeScript and 0.3 s in Go. In Python the first action of a process takes 3.8 s and each
+later one 0.4 s: a program remembers the signatures it has checked, up to 65 536 of them, since whether
+one fits its message and its key never changes. The command line's `start` is a new process each time.
+
 So the cost of an action grows with the whole history again, about 0.1 s for each 1 000 records in
 Python, half of that in TypeScript and less in Go, while a request, an answer or a look stays as cheap
 as before. The tables above were made before this and hold for everything that does not run an action.

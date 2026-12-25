@@ -21,6 +21,7 @@ As a command (with the package installed: python -m uncode.keeper in place of py
 import bisect
 import datetime
 import errno
+import functools
 import hashlib
 import importlib.util
 import inspect
@@ -45,6 +46,11 @@ _spec = importlib.util.spec_from_file_location(
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 _chain, _signature = gate._chain, gate._signature
+# Whether a signature fits its message and key never changes, and in Python one check takes 3 to 4 ms.
+# An action checks the whole log first, some signatures more than once: with 1,000 signed yeses in the
+# log each action took 10 seconds. So a program remembers the signatures it has checked. A new process
+# starts with none, and its first action on that log takes 4 seconds.
+_signature.ed25519_verify = functools.lru_cache(maxsize=2 ** 16)(_signature.ed25519_verify)
 
 OPEN = ("waiting", "allowed", "started")
 

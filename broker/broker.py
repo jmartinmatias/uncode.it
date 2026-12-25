@@ -16,7 +16,6 @@ socket. Tried on Linux only.
 """
 import collections
 import errno
-import functools
 import importlib.util
 import json
 import os
@@ -48,11 +47,9 @@ def brick(level, name):
 
 box = brick(5, "toolbox")
 keeper, gate, chain, signature = box.keeper, box.keeper.gate, box.keeper._chain, box.keeper._signature
-# Every step of the gate checks every signature in the file of the log again, and in Python one
-# check takes about 3 ms: with 240 signed yeses in the file one payment took 9 seconds, and calls
-# made at the same moment were refused because the log was locked. Whether a signature fits its
-# message and key never changes, so the broker checks each one once and keeps the answer.
-signature.ed25519_verify = functools.lru_cache(maxsize=2 ** 16)(signature.ed25519_verify)
+# Every step of the gate checks every signature in the file of the log again: with 240 signed yeses in
+# the file one payment took 9 seconds, and calls made at the same moment were refused because the log
+# was locked. The keeper keeps the answer of each check since 25 Dec 2026, so the broker does not have to.
 
 
 class Refused(Exception):
@@ -222,10 +219,11 @@ def problems(s):
             elif who not in s.PEOPLE.values():
                 bad.append(f"rule {tool['rule']!r} names {who!r}, who is not in PEOPLE and so could never answer")
     if not bad and os.path.lexists(s.LOG):
-        # Every call reads the newest file of the log, under the rules as they are now: a rule changed
-        # under that file stops them all. The older files are left to the checkers: reading them all
-        # took 10 seconds for 1,000 signed payments, at every start.
-        told = gate.audit(s.RULES, keeper.load(s.LOG, rolled=True))
+        # Before it runs anything the keeper checks every file of the log, under the rules as they are
+        # now: a rule changed under any of them stops every call. So all of them are read here. That
+        # takes about 4 seconds for 1,000 signed payments; the signatures are then known, and a call
+        # does not check them again.
+        told = keeper.audit(s.LOG, s.RULES)
         if not told["ok"]:
             bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If you changed a rule, "
                        f"put it back as it was and give the tool a new rule under another name")

@@ -3,12 +3,12 @@
 //! work `n` (never ends) or `v` or `e`, the instant it ends, `,` and its value or error. Prints for each
 //! call its answer, the instant, whether the work was started, how often the clean-up ran and whether the
 //! work was told to stop. `timeout` and `timeout_with` give the work nothing to look at; each case is
-//! played with them and, side by side, with the two forms that give it a `Cancel`. They must agree.
+//! played with them and, on its own, with the two forms that give it a `Cancel`. They must agree.
 //!
 //! The brick waits on the real clock, so a case is played as scripts/diff_clock_go plays it: a tick of
 //! the model is two units, a limit runs out half a tick early (a tie goes to it), a playing that ran half
 //! a unit late is thrown away, and an answer counts when two playings, with units of different length,
-//! gave it. After ten playings the program fails and says so.
+//! gave it. After thirteen playings the program fails and says so.
 use std::io::{self, BufRead};
 use std::panic::{catch_unwind, panic_any, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
@@ -20,7 +20,7 @@ use uncode_level1::timeout::{timeout, timeout_cancellable, timeout_cancellable_w
 
 const LONG: i64 = 17179870; // a limit from here on is given in real milliseconds, not in the clock's units
 const TICK_MS: i64 = 125;
-const AT_ONCE: usize = 48; // cases played side by side
+const AT_ONCE: usize = 48; // playings side by side
 
 #[derive(Clone)]
 struct Call {
@@ -56,6 +56,9 @@ impl Play {
         ((since / unit) as u64).div_ceil(2)
     }
 }
+
+/// What a playing prints for each call, and whether its work was told to stop.
+type Rows = Vec<(String, bool)>;
 
 /// What a clean-up that fails panics with.
 struct CleanupFailed;
@@ -111,21 +114,16 @@ fn one(p: &Arc<Play>, c: &Call, cancellable: bool, began: u64, over: Receiver<()
     (move || (format!("{answer}@{} {} {}", at - began, started.load(SeqCst), cleaned.load(SeqCst)), told.load(SeqCst)), at.max(began + end))
 }
 
-/// Both kinds of form side by side: the row they agree on, with whether each work was told.
-fn both(p: &Arc<Play>, together: bool, calls: &[Call]) -> String {
-    let (plain, asked) = thread::scope(|s| {
-        let plain = s.spawn(|| play(p, together, false, calls));
-        let asked = play(p, together, true, calls);
-        (plain.join().expect("the plain forms"), asked)
-    });
+/// The row the two kinds of form agree on, with whether each work was told.
+fn agreed(plain: &[(String, bool)], asked: &[(String, bool)]) -> String {
     let join = |rows: &[(String, bool)]| rows.iter().map(|(row, _)| row.clone()).collect::<Vec<_>>().join(" ; ");
-    if join(&plain) != join(&asked) {
-        return format!("with a Cancel: {} (but without: {})", join(&asked), join(&plain));
+    if join(plain) != join(asked) {
+        return format!("with a Cancel: {} (but without: {})", join(asked), join(plain));
     }
     asked.iter().map(|(row, told)| format!("{row} {}", *told as u8)).collect::<Vec<_>>().join(" ; ")
 }
 
-fn play(p: &Arc<Play>, together: bool, cancellable: bool, calls: &[Call]) -> Vec<(String, bool)> {
+fn play(p: &Arc<Play>, together: bool, cancellable: bool, calls: &[Call]) -> Rows {
     let (ended, all_ended) = channel();
     let (overs, waits): (Vec<Sender<()>>, Vec<Receiver<()>>) = calls.iter().map(|_| channel()).unzip();
     let asked = calls.iter().zip(waits);
@@ -169,17 +167,19 @@ fn parse(line: &str) -> (bool, Vec<Call>) {
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // the clean-ups that fail are meant to
     let cases: Vec<_> = io::stdin().lock().lines().map(|l| parse(&l.expect("a line"))).collect();
-    let mut answers: Vec<Option<String>> = vec![None; cases.len()];
-    let seen: Vec<Mutex<Vec<String>>> = cases.iter().map(|_| Mutex::new(vec![])).collect();
-    for unit in [4, 5, 6, 8, 12, 16, 24, 32, 48, 64] {
-        let todo: Vec<usize> = (0..cases.len()).filter(|&i| answers[i].is_none()).collect();
+    // Each case twice, `2 * i` without a Cancel and `2 * i + 1` with one: a playing holds one form, so
+    // that a thread that comes late on a busy machine spoils one of them and not both.
+    let mut answers: Vec<Option<Rows>> = vec![None; 2 * cases.len()];
+    let seen: Vec<Mutex<Vec<Rows>>> = answers.iter().map(|_| Mutex::new(vec![])).collect();
+    for unit in [4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192] {
+        let todo: Vec<usize> = (0..answers.len()).filter(|&i| answers[i].is_none()).collect();
         for some in todo.chunks(AT_ONCE) {
             thread::scope(|s| {
                 for &i in some {
-                    let (cases, seen) = (&cases, &seen);
+                    let ((together, calls), seen) = (&cases[i / 2], &seen);
                     s.spawn(move || {
                         let p = Arc::new(Play { unit: Duration::from_millis(unit), start: Instant::now() + Duration::from_millis(20), late: AtomicBool::new(false) });
-                        let row = both(&p, cases[i].0, &cases[i].1);
+                        let row = play(&p, *together, i % 2 == 1, calls);
                         if !p.late.load(SeqCst) {
                             seen[i].lock().unwrap().push(row);
                         }
@@ -194,12 +194,13 @@ fn main() {
     }
     let none = answers.iter().filter(|a| a.is_none()).count();
     if none > 0 {
-        eprintln!("{none} cases gave no answer twice in ten playings; the machine is too busy, or the brick answers by chance");
+        eprintln!("{none} of {} playings gave no answer twice in thirteen; the machine is too busy, or the brick answers by chance", answers.len());
         std::process::exit(1);
     }
     let two = seen.iter().filter(|s| { let s = s.lock().unwrap(); s.iter().any(|r| r != &s[0]) }).count();
     if two > 0 {
-        eprintln!("{two} of {} cases gave more than one answer before one came twice", cases.len());
+        eprintln!("{two} of {} playings gave more than one answer before one came twice", answers.len());
     }
-    answers.into_iter().flatten().for_each(|a| println!("{a}"));
+    let answers: Vec<_> = answers.into_iter().flatten().collect();
+    answers.chunks(2).for_each(|pair| println!("{}", agreed(&pair[0], &pair[1])));
 }

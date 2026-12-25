@@ -1076,6 +1076,31 @@ def test_act_on_a_log_in_one_file_reads_it_no_more_than_before(tmp_path, monkeyp
     assert read == ["log.json"] * 2 and len(checks) == 3
 
 
+def test_a_signature_is_checked_once_by_a_program_that_stays(tmp_path):
+    """Before anything runs every file is checked, and in Python one signature takes 3 to 4 ms: with
+    1,000 signed yeses in the log each action took 10 seconds. Whether a signature fits its message and
+    its key never changes, so a program remembers the ones it has checked."""
+    log = str(tmp_path / "log.json")
+    k.init(log, 6)
+
+    def wire(n):
+        rid = k.request(log, RULES, "agent:a", "wire-%d" % n, "wires", {"n": n}, at=when(n))
+        assert k.answer(log, RULES, "approve", rid, "person:ana", SK, at=when(n))
+        assert k.act(log, RULES, rid, lambda q: q["data"]["n"], at=when(n)) == {"ok": True, "result": n}
+
+    for n in range(6):
+        wire(n)
+    assert len(k.parts(log)) > 3
+    before = k._signature.ed25519_verify.cache_info().misses
+    wire(6)
+    assert k._signature.ed25519_verify.cache_info().misses - before == 1  # the new yes, and none of the old ones
+    # a yes that does not fit is refused as before, however often the right one was checked
+    rid = k.request(log, RULES, "agent:a", "wire-7", "wires", {"n": 7}, at=when(7))
+    for _ in range(2):
+        with pytest.raises(k.KeeperError, match="bad signature"):
+            k.answer(log, RULES, "approve", rid, "person:ana", "22" * 32, at=when(7))
+
+
 def test_what_is_run_is_what_was_checked(tmp_path):
     """The log act has in hand is not the one in the file: a writer that goes around the lock."""
     log, _ = _allowed_over_files(tmp_path)

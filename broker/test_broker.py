@@ -402,8 +402,11 @@ def main():
             def call(tool, key): return broker.Broker(s).handle({AGENT}, json.dumps(dict(op="call", tool=tool, args={{}}, key=key)).encode())["status"]
             call("was", "a"), [call("rate", str(i)) for i in range(5)]
             del s.RULES["was"], s.TOOLS["was"]
-            print(len(broker.keeper.parts(s.LOG)), broker.problems(s), call("rate", "b"))""")
-        ok("a rule that is gone and that only an older file of the log used stops no call, and check does not say so", said.strip().endswith("[] done") and said[0] != "1", said)
+            files, told = len(broker.keeper.parts(s.LOG)), broker.problems(s)
+            try: ended = call("rate", "b")
+            except broker.box.ToolboxError as err: ended = str(err)
+            print(files > 1, len(told), "unknown rule (in " in told[0], "log.json." in told[0], "nothing was run: unknown rule" in ended)""")
+        ok("a rule that is gone and that only an older file of the log used stops every call, and check says so first", rc == 0 and said.strip() == "True 1 True True True", said)
         put(setup, text)
         rc, said = agent(AGENT, 'b.call("leak", {}, key="leak-1")["reason"]')
         ok("an error that holds the password comes without it", "[hidden]" in said and TOKEN not in said, said)

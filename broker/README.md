@@ -73,8 +73,9 @@ After a restart of the machine `/run/uncode` is gone and has to be made again.
 
 The whole log is read under the rules that are in the setup now. So a rule that was used stays in
 `RULES` as it was. For a new key, another approver or a second yes, add a rule under a new name and
-give the tool that one. `check` says so when the newest file of the log and the rules no longer fit; the
-checkers in `verify/` read the older files too. Start the broker again after a change.
+give the tool that one. `check` says so when a file of the log, an older one too, and the rules no longer
+fit; every call would then be refused. Reading them all takes `check`, and the start, about 4 seconds for
+each 1,000 signed yeses in the log. Start the broker again after a change.
 
 What was asked before stays under the old rule and its old key: a yes given then still counts, and a
 request that waits can still get one. If someone else may have the old key, say no with it to what
