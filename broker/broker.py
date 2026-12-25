@@ -16,6 +16,7 @@ Who is calling is never read from a message: the kernel says which user is at th
 socket. Tried on Linux only.
 """
 import collections
+import contextlib
 import errno
 import fcntl
 import functools
@@ -205,10 +206,11 @@ def last_line(fh):
         back *= 16
 
 
-def add_line(path, row, new=False):
-    """One line more, on disk before this returns. row gets the last head. There is one writer at a
-    time, so the last head is always the newest. The lock is given back by name: a tool that forks
-    hands its child this open file, and the lock would last as long as the child."""
+@contextlib.contextmanager
+def locked(path, new=False):
+    """The record, open for one thread at a time. Whoever keeps what it read holds this lock while it
+    reads: a line whose save fails is cut off again before the lock is given back. It is given back by
+    name: a tool that forks hands its child this open file, and the lock would last as long as the child."""
     with open(os.open(path, os.O_RDWR | (os.O_CREAT if new else 0), 0o600), "r+b", buffering=0) as fh:
         until = time.monotonic() + MAX_WAIT
         while True:
@@ -220,30 +222,45 @@ def add_line(path, row, new=False):
                     raise
                 time.sleep(0.01)
         try:
-            head, end = last_line(fh)
-            line = json.dumps(row(head)).encode() + b"\n"
-            fh.seek(end)
-            fh.truncate()
-            try:
-                if fh.write(line) != len(line):
-                    raise OSError(errno.ENOSPC, "the line was not written whole")
-                os.fsync(fh.fileno())
-            except OSError:
-                fh.truncate(end)  # the tool will not run, so its key may not stay
-                raise
-            if new:
-                keeper._sync_dir(os.path.dirname(os.path.realpath(path)))
+            yield fh
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def add_line(path, row, new=False):
+    """One line more, on disk before this returns. row gets the last head, and the lock makes it the newest."""
+    with locked(path, new) as fh:
+        head, end = last_line(fh)
+        line = json.dumps(row(head)).encode() + b"\n"
+        fh.seek(end)
+        fh.truncate()
+        try:
+            if fh.write(line) != len(line):
+                raise OSError(errno.ENOSPC, "the line was not written whole")
+            os.fsync(fh.fileno())
+        except OSError:
+            fh.truncate(end)  # the tool will not run, so its key may not stay
+            raise
+        if new:
+            keeper._sync_dir(os.path.dirname(os.path.realpath(path)))
+
+
+def file_before(path, log):
+    """The file of the log that this one goes on from."""
+    real, before = keeper._real(path), gate.carried(log)
+    try:
+        return keeper._older_file(real, before["file"], before["from"])
+    except keeper.KeeperError as err:
+        way_out = "move that one away" if os.path.lexists(f"{real}.{before['file']}") else "use accept-log"
+        raise keeper.KeeperError(f"{err}. Put the right file back or, if there is none, {way_out}") from None
 
 
 def holds(path, log, head):
     """Whether the log, whose newest file is given, has the record with this seal: read from the newest file back."""
     while head and head != chain.head(()) and all(link["seal"] != head for link in log):
-        before = gate.carried(log)
-        if before is None:
+        if gate.carried(log) is None:
             return False
-        log = keeper._older_file(keeper._real(path), before["file"], before["from"])
+        log = file_before(path, log)
     return True
 
 
@@ -254,8 +271,7 @@ def calls_in(path):
     Older files may have been moved away: the carry record of the oldest one there names their calls."""
     files, real = [keeper.load(path, rolled=True)] if os.path.lexists(path) else [], keeper._real(path)
     while files and gate.carried(files[-1]) and os.path.lexists(f"{real}.{gate.carried(files[-1])['file']}"):
-        before = gate.carried(files[-1])
-        files.append(keeper._older_file(real, before["file"], before["from"]))
+        files.append(file_before(path, files[-1]))
     asked, began, ended = {}, {}, {}
     moved = gate.carried(files[-1]) if files else None
     if moved:
@@ -346,7 +362,11 @@ def in_the_way(s, again=True):
         ahead.remove(own + 1)  # left by a roll-over that was stopped half way, and the keeper goes on from it
     if not ahead:
         return ""
-    return in_the_way(s, False) if again else f"the log would go on later where files stand that are not of it: move away {', '.join(f'{name}.{n}' for n in ahead)}"
+    names, top = ", ".join(f"{name}.{n}" for n in ahead), max((n for n in ahead if (gate.carried(part(n)) or {"file": 0})["file"] == n - 1), default=0)
+    if top and not newest:  # the file between was moved away or cannot be read
+        return in_the_way(s, False) if again else (f"files stand where the log would go on later: {names}. Without {name}.{own + 1} nobody can tell whether they are of this log. "
+                                                   f"If they are, {name}.{top} is newer than {name}: let it take that place. If not, move them away")
+    return in_the_way(s, False) if again else f"the log would go on later where files stand that are not of it: move away {names}"
 
 
 def accept_log(s):
@@ -464,7 +484,8 @@ class Broker:
         if not read_started(started_file(s)):  # nothing was started yet: problems has seen to that
             add_line(started_file(s), lambda head: {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(())}, new=True)
         self.begun, self.read_to = set(), 0  # the marks of every call in the record, and how far it was read
-        self.learn()
+        with locked(started_file(s)):
+            self.learn()
         self.here = threading.local()  # the call this thread carries out, until its line is in the broker's own record
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
         tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t["fn"])) for name, t in s.TOOLS.items()}
@@ -499,7 +520,7 @@ class Broker:
             raise Refused("the broker's own record of what it has started cannot be read, so nothing is done") from None
 
     def learn(self):
-        """Read what is new in the record. Called by one thread at a time: at the start, and with the record locked."""
+        """Read what is new in the record. Always called with the record locked."""
         raw = whole_lines(started_file(self.s), self.read_to)
         self.begun |= {mark(*of) for of in noted_calls(rows_of(started_file(self.s), raw))}
         self.read_to += len(raw)
@@ -511,11 +532,13 @@ class Broker:
         if self.here.call is None:
             return  # one more try within the same start
         who, key, tool = self.here.call
-        self.here.unwritten = True
+        tried, self.here.unwritten = self.here.unwritten, True
 
         def row(head):
             self.learn()
             if mark(who, key) in self.begun and not self.repeatable(tool):
+                if tried:  # the line of the try before could not be cut off again
+                    raise DoesNotRun("the broker tried to write down that it starts this and failed, so it did not run the tool: a person has to look, and can resolve the call as failed")
                 raise DoesNotRun("this call began before, as the broker's own record shows, so its tool does not run again: a person has to look at what came of it")
             log = self.newest(head)
             if not any(q["status"] == "started" and q["who"] == who and isinstance(q["data"], dict) and q["data"].get("key") == key

@@ -79,6 +79,7 @@ broker does not start then. One that runs refuses every call, until the newest l
 A log goes on in new files: `log.json` is the newest, `log.json.1` the oldest. If only `log.json` is
 lost, let the file with the highest number take its place. That is the newest log there is. Leave the
 older files where they are: `pending` and `copy` read all of them, and `check` refuses one that was changed.
+Put the right one back or, if there is none, move it away. When `check` then misses it, use `accept-log`.
 
 If the newest log is lost for good, go on with the older one:
 

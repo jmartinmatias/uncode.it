@@ -623,7 +623,7 @@ def main():
         ok("eight calls at once are all in the record", "together 17 18 []" in said, said)
         # what a second reader of the same day found in the first version of that record
         rc, said = out_of(BROKER, "-c", f"""if True:
-            import sys, os, json, shutil, signal, tempfile, time; sys.path.insert(0, {code + '/broker'!r}); import broker
+            import sys, os, contextlib, json, shutil, signal, tempfile, threading, time; sys.path.insert(0, {code + '/broker'!r}); import broker
             os.umask(0o077)
             def fresh(limit=1000):
                 s, where, ran = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r}), []
@@ -747,7 +747,43 @@ def main():
             print("[21]", said, broker.problems(s), ran)
 
             s, where, ran, b = fresh(); call(b, "a"); s.TOOLS["price"] = s.TOOLS.pop("rate")
-            print("[22]", call(broker.Broker(s), "a"))""")
+            print("[22]", call(broker.Broker(s), "a"))
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); second, sync = [], os.fsync
+            def bad_disk(fd):
+                if second or sys._getframe(1).f_code.co_name != "add_line": return sync(fd)
+                second.append(None); t = threading.Thread(target=lambda: second.append(broker.Broker(s))); second[0] = t; t.start(); t.join(1)
+                raise OSError(5, "Input/output error")
+            os.fsync = bad_disk; said = [call(b, "X")]; os.fsync = sync; second[0].join(20)  # a second broker starts while the line of X is being saved, and cut off again
+            said.append(call(b, "K")); back(where, "older"); broker.accept_log(s); call(second[1], "K"); call(second[1], "c")
+            print("[23]", said, ran)
+
+            s, where, ran, b = fresh(4); s.TOOLS["ask"] = dict(fn=lambda args: 1, rule="pay"); s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key("11" * 32)}}
+            b = broker.Broker(s); call(b, "a"); n = 0
+            while len(broker.keeper.parts(s.LOG)) < 3: n += 1; call(b, str(n), "ask")
+            for f in (1, 2): os.rename(s.LOG + f".{{f}}", where + f"/{{f}}")
+            try: said = broker.problems(s)
+            except broker.keeper.KeeperError as err: said = str(err)
+            print("[24]", "if there is none, use accept-log" in said, broker.accept_log(s)[1], broker.problems(s), call(broker.Broker(s), "z"), ran)
+
+            s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(5)]; n = len(broker.keeper.parts(s.LOG)) - 1; os.rename(s.LOG + ".1", where + "/kept"); os.unlink(s.LOG)
+            print("[25]", n > 2, f"log.json.{{n}} is newer than log.json: let it take that place" in broker.problems(s, accepting=True)[0])
+
+            s, where, ran, b = fresh(); s.TOOLS["rate"]["attempts"] = 3; b = broker.Broker(s); lock = broker.locked
+            class Stuck:
+                def __init__(self, fh): self.fh = fh
+                def truncate(self, *at):
+                    if at: raise OSError(5, "Input/output error")
+                    return self.fh.truncate()
+                def __getattr__(self, name): return getattr(self.fh, name)
+            @contextlib.contextmanager
+            def stuck(*a):
+                with lock(*a) as fh: yield Stuck(fh)
+            def no_sync(fd):
+                if sys._getframe(1).f_code.co_name == "add_line": raise OSError(5, "Input/output error")
+                sync(fd)
+            os.fsync, broker.locked = no_sync, stuck; said = call(b, "K"); os.fsync, broker.locked = sync, lock
+            print("[26]", "it did not run the tool" in said, ran, b.boxes["agent:payer"].story("K")["status"])""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
@@ -766,7 +802,11 @@ def main():
                               (19, "all files in the way are named at once", "True"),
                               (20, "a log whose only call failed is not taken for a new one either", "True []"),
                               (21, "a call that failed because its line could not be written is no reason to stop later", "failed [] []"),
-                              (22, "a call whose tool has another name now is told so", "toolbox: no tool 'rate'")):
+                              (22, "a call whose tool has another name now is told so", "toolbox: no tool 'rate'"),
+                              (23, "a second broker that starts while a line is saved and cut off again misses no line after it: one run", "['failed', 'done'] ['a', 'K', 'c']"),
+                              (24, "the last start is in a file that was moved away: accept-log is named, and is the way out", "True [] [] done ['a', 'z']"),
+                              (25, "files of the log beside a lost one are not called files that are not of it", "True True"),
+                              (26, "a line that can be neither saved nor cut off: the tool does not run, and that is what is said", "True [] started")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")
