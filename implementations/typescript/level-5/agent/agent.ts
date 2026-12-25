@@ -86,7 +86,9 @@ export interface AgentConfig {
   memory?: MemoryConfig
   safety?: SafetyConfig
   notifications?: {
-    channels: Record<string, { send: (to: string, subject: string, body: string) => Promise<{ status: 'sent' | 'failed' }> }>
+    /** run answers when the result has been told, or after the last try: with the default of 3 retries a
+     *  channel that is down holds the answer back for 7 seconds. */
+    channels: Record<string, { maxRetries?: number; retryDelayMs?: number; send: (to: string, subject: string, body: string) => Promise<{ status: 'sent' | 'failed' }> }>
     templates?: Record<string, { subject: string; body: string }>
   }
 }
@@ -283,7 +285,7 @@ export function agent(config: AgentConfig): Agent {
       // (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make the
       // next one skipped. Until 29 Nov 2026 the error came out of the call that emitted.
       for (const h of [...handlers]) {
-        try { h(data) } catch { /* dropped, as the emitter does without onError */ }
+        try { Promise.resolve(h(data)).catch(() => {}) } catch { /* dropped, as the emitter does without onError, an async listener's error too */ }
       }
     }
   }

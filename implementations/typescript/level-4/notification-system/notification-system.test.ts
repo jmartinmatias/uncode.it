@@ -668,6 +668,16 @@ async function run() {
       && r.kind === 'ok' && tries === 3 && events.join() === 'sent' && ns.history('ann').length === 1
   })
 
+  await test('the tries for one recipient do not hold back the others', async () => {
+    const calls: string[] = []
+    const ns = notificationSystem({
+      channels: { mail: { maxRetries: 1, retryDelayMs: 1, send: async (to) => { calls.push(to); if (to === 'gone') throw new Error('no'); return { status: 'sent' as const } } } },
+      templates: {}, defaults: { channel: 'mail', priority: 'normal' },
+    })
+    const r = await ns.send({ to: ['gone', 'ann', 'bob'], template: 't', data: {} })
+    return r.kind === 'ok' && calls.join() === 'gone,ann,bob,gone'
+  })
+
   await test('schedule refuses what is not a time', async () => {
     let sent = 0
     const ns = notificationSystem({

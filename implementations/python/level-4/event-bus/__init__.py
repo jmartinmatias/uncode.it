@@ -11,6 +11,7 @@ Composes from L2: emitter, result
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import importlib.util
 import os
@@ -106,13 +107,17 @@ class _Subscription:
     once: bool = False
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     pending: Optional[Any] = None  # the last async delivery to this subscription
-    running: Optional[Any] = None  # the task its handler runs in now
 
 
 def _being_cancelled(e: BaseException) -> bool:
     """True when this task itself is being cancelled, not something its handler waited for."""
     cancelling = getattr(asyncio.current_task(), 'cancelling', None)  # Python 3.11 on; before, no telling
     return isinstance(e, asyncio.CancelledError) and (cancelling is None or cancelling() > 0)
+
+
+# The subscriptions whose handlers wait for the request being made now (a handler may make a request, whose
+# handler may make another). A request must not wait for those in turn.
+_waiting_for_this: contextvars.ContextVar = contextvars.ContextVar('event_bus_waiting_for_this', default=frozenset())
 
 
 # ─── Event Bus ────────────────────────────────────────────────────────────────
@@ -171,21 +176,21 @@ class EventBus:
             self._subscriptions = stay
         return takers
 
-    def _deliver(self, sub: _Subscription, event: Event, returned: Optional[Callable] = None) -> None:
+    def _deliver(self, sub: _Subscription, event: Event, returned: Optional[Callable] = None) -> Optional[asyncio.Future]:
         """Hand one event to one subscription: tried up to max_retries + 1 times, then the dead
         letter. Until 29 Nov 2026 a plain (not async) handler was never tried again: its first
-        failure went to the dead letter. `returned` hears what the handler gives back."""
+        failure went to the dead letter. `returned` is there for a request, and hears what the handler
+        gives back. Gives the task it runs in, if any."""
         if sub.pending is not None and not self._loop_running():
             if not sub.pending.done():  # published from a thread, while the loop still has earlier events
                 sub.pending.get_loop().call_soon_threadsafe(self._deliver, sub, event, returned)
-                return
+                return None
             sub.pending = None  # the loop it ran in is over: until 25 Dec 2026 every later publish raised
         if inspect.iscoroutinefunction(sub.handler) or sub.pending is not None or self._loop_running():
             # Decision 6, 30 Nov 2026 (BUGS row 264): with an event loop running, a plain handler too
             # runs after publish has returned, as the spec says ("publish doesn't wait for
             # handlers"). With no loop there is nothing to run it later, so it runs here, below.
-            self._schedule(sub, event, returned, None, plain=not inspect.iscoroutinefunction(sub.handler))
-            return
+            return self._schedule(sub, event, returned, None, plain=not inspect.iscoroutinefunction(sub.handler))
         last: Optional[Exception] = None
         for _ in range(self._max_retries + 1):
             try:
@@ -195,11 +200,11 @@ class EventBus:
                 continue
             if inspect.isawaitable(result):
                 # A plain function that gave back an awaitable: that try goes on as async.
-                self._schedule(sub, event, returned, result)
-                return
+                return self._schedule(sub, event, returned, result)
             self._delivered(sub, event, result, returned)
-            return
+            return None
         self._handle_delivery_failure(sub, event, last)
+        return None
 
     @staticmethod
     def _loop_running() -> bool:
@@ -210,16 +215,21 @@ class EventBus:
             return False
 
     def _schedule(self, sub: _Subscription, event: Event, returned: Optional[Callable], first: Any,
-                  plain: bool = False) -> None:
+                  plain: bool = False) -> asyncio.Future:
         # After this subscription's earlier events, so it gets them in the order published (until
         # 29 Nov 2026 each async delivery ran on its own, and a retry could pass a later event).
-        task = asyncio.ensure_future(self._deliver_async(sub, event, sub.pending, returned, first))
-        sub.pending = task
+        # A request too comes after them, but nothing waits for a request: requests made at the same time
+        # run side by side, and one whose handler never ends holds nobody back.
+        before = None if returned is not None and sub.id in _waiting_for_this.get() else sub.pending
+        task = asyncio.ensure_future(self._deliver_async(sub, event, before, returned, first))
+        if returned is None:
+            sub.pending = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         if plain:
             self._plain_tasks.add(task)
             task.add_done_callback(self._plain_tasks.discard)
+        return task
 
     def _delivered(self, sub: _Subscription, event: Event, result: Any, returned: Optional[Callable]) -> None:
         if returned is not None:
@@ -230,7 +240,7 @@ class EventBus:
                              returned: Optional[Callable], first: Any) -> None:
         if before is not None and not before.done():
             await asyncio.wait([before])
-        sub.running = asyncio.current_task()
+        _waiting_for_this.set((_waiting_for_this.get() if returned is not None else frozenset()) | {sub.id})
         last: Optional[BaseException] = None
         for attempt in range(self._max_retries + 1):
             try:
@@ -311,8 +321,8 @@ class EventBus:
         # request. A return value is now kept aside until every matching handler has run and the
         # plain deliveries, the reply among them, have settled; it is used only if no reply came.
         # Among return values, that of a handler subscribed to exactly this topic comes first.)
-        # The request is delivered as publish delivers: tried again, after the subscription's earlier
-        # events. Until 25 Dec 2026 its handlers ran inside this call, one after another and once each: a
+        # The request is delivered as publish delivers: tried again, after the subscription's events
+        # published before it. Until 25 Dec 2026 its handlers ran inside this call, one after another and once each: a
         # slow one held the caller past the timeout, one that never ended held it for ever.
         deadline = loop.time() + timeout
         reply_topic = f'__reply__.{uuid.uuid4()}'
@@ -337,11 +347,7 @@ class EventBus:
 
         try:
             me = asyncio.current_task()
-            deliveries = []
-            for sub in self._takers(topic):
-                self._deliver(sub, event, gave_back)
-                if sub.running is not me:  # else it is this caller's own, and comes after it
-                    deliveries.append(sub.pending)
+            deliveries = [d for d in [self._deliver(sub, event, gave_back) for sub in self._takers(topic)] if d is not None]
 
             # Until they have ended, and the plain deliveries too: a reply is one of those.
             while not fut.done():

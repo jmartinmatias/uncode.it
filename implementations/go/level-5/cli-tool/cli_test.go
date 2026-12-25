@@ -700,3 +700,17 @@ func TestSeveralCommandsMayHaveAnOptionOfTheSameName(t *testing.T) {
 		}
 	}
 }
+
+// A command that lists --format among its own options, for its help, still sets the output format, as in
+// TypeScript and Python.
+func TestACommandsOwnFormatOptionSetsTheFormat(t *testing.T) {
+	var got OutputFormat
+	cli := newTestCLI()
+	cli.AddCommand(&Command{Name: "export", Options: []Option{{Name: "format", Short: "f"}},
+		Run: func(ctx *Context) error { got = ctx.Format; return nil }})
+	for line, want := range map[string]OutputFormat{"export": FormatPlain, "export --format json": FormatJSON, "-f table export": FormatTable} {
+		if _, err := cli.Run(strings.Fields(line)); err != nil || got != want {
+			t.Errorf("%s: %s, not %s (%v)", line, got, want, err)
+		}
+	}
+}

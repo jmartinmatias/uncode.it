@@ -48,3 +48,28 @@ func TestCloseWhileAHandlerRunsDoesNotWaitForTheRetry(t *testing.T) {
 		t.Errorf("first %v %v, size %d", first, ok, q.Size())
 	}
 }
+
+// A queue that was empty before Close gives Drain no error, whichever of the two Drain hears of first.
+func TestDrainOfAQueueThatWasEmptyBeforeClose(t *testing.T) {
+	for i := 0; i < 3000; i++ {
+		q := New[int](nil)
+		until := func(holds func() bool) {
+			for ok := false; !ok; {
+				q.mu.Lock()
+				ok = holds()
+				q.mu.Unlock()
+			}
+		}
+		gate, drained := make(chan struct{}), make(chan error, 1)
+		q.Consume(func(int) error { <-gate; return nil })
+		q.Push(1)
+		go func() { drained <- q.Drain(context.Background()) }()
+		until(func() bool { return len(q.drainChs) > 0 })
+		close(gate)
+		until(func() bool { return q.items.Len() == 0 && q.busy == 0 })
+		q.Close()
+		if err := <-drained; err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+	}
+}

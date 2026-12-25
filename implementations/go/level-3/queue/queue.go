@@ -283,6 +283,11 @@ func (q *Queue[T]) Drain(ctx context.Context) error {
 	case <-ch:
 		return nil
 	case <-q.done:
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.items.Len() == 0 && q.busy == 0 { // it was empty before it was closed
+			return nil
+		}
 		return ErrClosed
 	case <-ctx.Done():
 		return ctx.Err()

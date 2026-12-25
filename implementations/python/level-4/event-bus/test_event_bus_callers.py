@@ -100,6 +100,45 @@ async def test_a_handler_may_make_a_request_it_would_hear_itself():
     assert answers == ['answer']
 
 
+async def test_requests_do_not_wait_for_one_another():
+    bus = event_bus()
+    gate, begun = asyncio.Event(), []
+
+    async def slow(event):
+        begun.append(event.payload)
+        if len(begun) == 5:
+            gate.set()
+        await gate.wait()
+        return event.payload
+
+    bus.subscribe('q', slow)
+    assert await asyncio.gather(*(bus.request('q', n, timeout=4) for n in range(5))) == [0, 1, 2, 3, 4]
+
+    async def product(event):  # asks its own topic
+        n = event.payload
+        return 1 if n <= 1 else n * await bus.request('product', n - 1, timeout=4)
+
+    async def order(event):  # asks for the user, whose handler asks for an order
+        return 'plan' if event.payload == 'plan' else 'order of ' + await bus.request('user', 1, timeout=4)
+
+    async def user(event):
+        return 'ann, ' + await bus.request('order', 'plan', timeout=4)
+
+    got = []
+
+    async def on_start(event):
+        got.append(await bus.request('order', 1, timeout=4))
+
+    for topic, handler in [('product', product), ('order', order), ('user', user), ('start', on_start)]:
+        bus.subscribe(topic, handler)
+    began = time.monotonic()
+    assert await bus.request('product', 4, timeout=4) == 24
+    bus.publish('start')
+    bus.publish('order', 1)  # its handler makes a request that comes back to it
+    await asyncio.wait_for(bus.flush(), 3)
+    assert got == ['order of ann, plan'] and time.monotonic() - began < 2
+
+
 def test_a_one_event_subscription_gets_one_replayed_event():
     bus, got = event_bus(Options(persistent=True)), []
     for n in range(3):

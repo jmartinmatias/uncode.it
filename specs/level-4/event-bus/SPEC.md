@@ -38,7 +38,7 @@ Events: 'publish', 'deliver', 'dead-letter', 'error'
   - Python (decided 30 Nov 2026): with an event loop running, a plain handler runs after `publish` has returned, like an async one; with no loop it runs in `publish`, since nothing could run it later. `settle()` waits for the plain handlers, `flush()` for all. The bricks that own a bus (agent, cli-tool, web-service, council, evolver, factory) end each async operation with `settle()`, so whoever awaited the operation finds its plain listeners told.
 - Failed handlers retry up to maxRetries, then event goes to dead-letter
 - Request-reply: publish expects exactly one response within timeout
-  - A request is delivered as `publish` delivers: after the subscription's earlier events, tried again, then the dead letter. The timeout holds whatever the handlers do (25 Dec 2026; until then Python ran them inside `request`, once each, and a slow one held the caller past it)
+  - A request is delivered as `publish` delivers: after the subscription's earlier events, tried again, then the dead letter. The timeout holds whatever the handlers do (25 Dec 2026; until then Python ran them inside `request`, once each, and a slow one held the caller past it). In Python nothing waits for a request: several at once run side by side, and a handler may make a request that comes back to itself. In TypeScript and Go a subscription handles requests one after another, like events, so such a request ends with its timeout
 - Persistent mode: all events stored chronologically for replay
 - Replay re-emits events to current subscribers (for rebuilding state)
 - Ordering guaranteed within a topic (not across topics)

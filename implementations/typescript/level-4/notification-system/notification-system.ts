@@ -421,11 +421,8 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
       }
 
       try {
-        const reports: DeliveryReport[] = []
-        for (const recipient of recipients) {
-          const report = await deliverSingle(notification, recipient)
-          reports.push(report)
-        }
+        // Side by side, as in Go: the tries for one recipient do not hold back the others.
+        const reports: DeliveryReport[] = await Promise.all(recipients.map((recipient) => deliverSingle(notification, recipient)))
 
         // Check all reports: if any succeeded, return the first success.
         // If all failed, return error for the first failure.

@@ -216,14 +216,15 @@ async function run() {
     const told: string[] = []
     const e = emitter<Any>({ onError: (error, event) => { told.push(`${event}: ${(error as Error).message}`) } })
     const silent = emitter<Any>()
-    for (const one of [e, silent]) {
+    const reporter = emitter<Any>({ onError: async () => { throw new Error('the reporter fails too') } })
+    for (const one of [e, silent, reporter]) {
       one.on('x', async () => { throw new Error('async') })
       one.on('x', () => { told.push('next') })
       one.emit('x', 1)
     }
     await new Promise((r) => setTimeout(r, 5))
     process.off('unhandledRejection', hear)
-    return told.join() === 'next,next,x: async' && lost.length === 0
+    return told.join() === 'next,next,next,x: async' && lost.length === 0
   })
   await test('R6: off finds a listener registered with once', () => {
     const e = emitter<Any>(); let n = 0; const h = () => { n++ }

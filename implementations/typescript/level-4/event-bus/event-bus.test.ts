@@ -206,7 +206,10 @@ async function run() {
     const bus = eventBus()
     bus.subscribe('q', (r: unknown) => { bus.publish((r as { replyTopic: string }).replyTopic, 'a') })
     for (let i = 0; i < 20; i++) await bus.request('q', i)
-    return bus.topics().join() === 'q'
+    bus.subscribe('slow', async (r: unknown) => { await new Promise((x) => setTimeout(x, 20)); bus.publish((r as { replyTopic: string }).replyTopic, 'late') })
+    const late = await bus.request('slow', 1, 1).then(() => false, () => true)
+    await bus.flush()
+    return late && bus.topics().join() === 'q,slow'
   })
 
   // ── topics() ───────────────────────────────────────────────────────────────

@@ -120,6 +120,8 @@ interface EventLogState {
 
 // ── Implementation ───────────────────────────────────────────────────────────
 
+const REPLY = '__reply__.'  // a request's own topic for its answer starts with this
+
 /** Create a pub/sub event bus with topics, persistence, replay, and request-reply. */
 export function eventBus(options: EventBusOptions = {}): EventBus {
   const {
@@ -247,7 +249,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
       })
 
       // A request's reply topic is used once: kept, it was one more for ever with every request.
-      if (!pendingRequests.has(topic)) knownTopics.add(topic)
+      if (!topic.startsWith(REPLY)) knownTopics.add(topic)
 
       // Persist if enabled
       if (persistent) {
@@ -277,7 +279,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
       timeoutMs: number = 5000,
     ): Promise<Res> {
       return new Promise<Res>((resolve, reject) => {
-        const replyTopic = `__reply__.${generateId()}`
+        const replyTopic = `${REPLY}${generateId()}`
 
         // Subscribe for the reply
         const unsub = bus.subscribe<Res>(replyTopic, (replyPayload: Res) => {

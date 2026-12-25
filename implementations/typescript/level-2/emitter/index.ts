@@ -100,7 +100,7 @@ export function emitter<E extends EventMap = Record<string, unknown>>(options: E
         }
         // One listener that fails must not stop the others from being told.
         const failed = (error: unknown): void => {
-          try { options.onError?.(error, event) } catch { /* the reporter's own failure has nowhere to go */ }
+          try { Promise.resolve(options.onError?.(error, event)).catch(() => {}) } catch { /* the reporter's own failure has nowhere to go */ }
         }
         try {
           // Until 25 Dec 2026 an async listener that rejected ended the whole program: nobody held

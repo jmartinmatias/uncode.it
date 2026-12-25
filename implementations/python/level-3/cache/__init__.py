@@ -106,14 +106,19 @@ def _first_argument(fn: Callable, /, *args, **kwargs):
     25 Dec 2026 it was str(args[0]), and one fixed word when every argument was given by name, so
     f(user_id=2) was answered with what f(user_id=1) had got, and so were two objects whose text is
     the same."""
+    key = args[0] if args else '__default__'
     if not args:
         try:
-            bound = inspect.signature(fn).bind(**kwargs)
+            signature = inspect.signature(fn)
+            bound = signature.bind(**kwargs)
             bound.apply_defaults()
-            args = tuple(bound.arguments.values())
+            first = next(iter(signature.parameters.values()), None)
+            if first and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD):
+                key = bound.arguments[first.name]
+            elif kwargs:  # no first by place (a decorator's *args, **kwargs, or names only): all of them
+                key = tuple(sorted(kwargs.items()))
         except (TypeError, ValueError):  # a wrong call (fn says so itself), or a function with no signature
-            args = (_NO_KEY,)
-    key = args[0] if args else '__default__'
+            return _NO_KEY if kwargs else key
     try:
         hash(key)
     except TypeError:
@@ -275,7 +280,9 @@ class Cache:
             wrapped = cache.wrap(compute, key_fn=my_key_fn)
 
         key_fn(*args, **kwargs) -> key. The default is the first argument itself, given by place or by
-        name. One that cannot be a key (a list, a dict) is not cached: give a key_fn for those.
+        name. One that cannot be a key (a list, a dict) is not cached: give a key_fn for those. Two
+        that are equal are one key, as in a dict: 1, 1.0 and True. A function that takes nothing by
+        place (`*args, **kwargs` included) and is called by name has all the names as its key.
         Works with both sync and async functions, and with a plain one that gives a coroutine.
         Two functions wrapped by one cache share its keys: give each its own cache, or a key_fn.
         """

@@ -301,7 +301,7 @@ func (c *CLI) Run(argv []string) (int, error) {
 			}
 		} else {
 			opts[g.opt.Name] = g.value
-			if g.scope == nil {
+			if g.scope == nil || g.opt.Name == formatOption.Name { // a command's own --format sets the format too
 				globalOpts[g.opt.Name] = g.value
 			}
 		}

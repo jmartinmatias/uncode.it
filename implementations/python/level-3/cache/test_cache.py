@@ -253,6 +253,20 @@ class TestWrap:
         assert [wrapped(1), wrapped('1')] == ['int', 'str']
         assert [wrapped(User('ann')), wrapped(User('bob'))] == ['ann', 'bob']
 
+    def test_wrap_of_a_function_without_a_first_argument_by_place(self):
+        calls = []
+
+        def decorated(*args, **kwargs):  # what a decorator without functools.wraps leaves
+            calls.append(kwargs)
+            return f"user-{kwargs.get('user_id')}"
+
+        wrapped = create_cache().wrap(decorated)
+        assert [wrapped(user_id=1), wrapped(user_id=2), wrapped(user_id=1)] == ['user-1', 'user-2', 'user-1']
+        assert len(calls) == 2
+        by_name = create_cache().wrap(lambda *, lang='en', user_id: f'user-{user_id}')
+        assert [by_name(user_id=1), by_name(user_id=2)] == ['user-1', 'user-2']
+        assert [wrapped(), wrapped()] == ['user-None', 'user-None'] and len(calls) == 3
+
     def test_wrap_does_not_cache_what_cannot_be_a_key(self):
         numbers = [1]
         wrapped = create_cache().wrap(lambda items: sum(items))
