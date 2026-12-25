@@ -191,8 +191,13 @@ const detectPatterns = (
     .map((e) => ({ pair: [e.a, e.b] as const, frequency: e.count, ecosystems: [...e.ecos].sort(byText) }))
 }
 
-/** The primitives whose score is more than two standard deviations from the mean, among at least
- * three scores, in context order; compared exactly: (n x - S)^2 > 4 (n Q - S^2). */
+/** The primitives whose score is more than two standard deviations from the mean, in context order.
+ * Three is the fewest scores it computes for, six the fewest it can flag one among: of n scores none
+ * is more than sqrt(n - 1) deviations from their mean, which is two at n = 5. Compared as
+ * (n x - S)^2 > 4 (n Q - S^2), exact on whole numbers from 0 to 1,000, up to 500 of them. On
+ * fractions rounding can flag a score at exactly two, as the last of 0.4, 0.4, 0.4, 0.4, 0.41. A
+ * deviation of about 1/30,000 of the scores or less counts as none: 12001 after five of 12000 is
+ * not flagged. */
 export const scoreOutliers = (prims: readonly ObservedPrimitive[]): ObservedPrimitive[] => {
   const scored = prims.filter((p) => typeof p.score === 'number')
   const n = scored.length

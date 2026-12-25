@@ -1335,20 +1335,6 @@ theorem empathy_recommendations_all_when_room (cap : Nat) (xs : List EmInt)
 
 /-! ### Seen first and last, and the profiles -/
 
-theorem em_foldl_max_le : ∀ (xs : List Nat) (m k : Nat), xs.foldl max m ≤ k ↔ m ≤ k ∧ ∀ x ∈ xs, x ≤ k
-  | [], m, k => by simp
-  | y :: ys, m, k => by
-    simp only [List.foldl_cons, em_foldl_max_le ys (max m y) k, List.mem_cons, forall_eq_or_imp,
-      Nat.max_le, and_assoc]
-
-theorem em_foldl_max_mem : ∀ (xs : List Nat) (m : Nat), xs.foldl max m = m ∨ xs.foldl max m ∈ xs
-  | [], m => by simp
-  | y :: ys, m => by
-    simp only [List.foldl_cons, List.mem_cons]
-    rcases em_foldl_max_mem ys (max m y) with h | h
-    · rw [h]; omega
-    · exact Or.inr (Or.inr h)
-
 theorem em_foldl_min_le : ∀ (xs : List Nat) (m k : Nat), k ≤ xs.foldl min m ↔ k ≤ m ∧ ∀ x ∈ xs, k ≤ x
   | [], m, k => by simp
   | y :: ys, m, k => by
@@ -1357,11 +1343,11 @@ theorem em_foldl_min_le : ∀ (xs : List Nat) (m k : Nat), k ≤ xs.foldl min m 
 
 /-- No interaction of a user is later than when the user was seen last. -/
 theorem empathy_last_seen_is_upper (xs : List EmInt) (i : EmInt) (h : i ∈ xs) : i.ts ≤ emLast xs :=
-  ((em_foldl_max_le (xs.map (·.ts)) 0 (emLast xs)).1 (Nat.le_refl _)).2 i.ts (List.mem_map_of_mem h)
+  ((L9.ph_foldl_max_le (xs.map (·.ts)) 0 (emLast xs)).1 (Nat.le_refl _)).2 i.ts (List.mem_map_of_mem h)
 
 /-- When a user was seen last is the time of one of the interactions. -/
 theorem empathy_last_seen_is_one (xs : List EmInt) (h : xs ≠ []) : ∃ i ∈ xs, i.ts = emLast xs := by
-  rcases em_foldl_max_mem (xs.map (·.ts)) 0 with h0 | h0
+  rcases L9.ph_foldl_max_mem (xs.map (·.ts)) 0 with h0 | h0
   · cases xs with
     | nil => exact absurd rfl h
     | cons y ys =>
@@ -1388,7 +1374,7 @@ theorem empathy_frustration_seen_before_user (xs : List EmInt) (f : EmFr) (h : f
   have hu : ∀ i ∈ xs, i.ts ≤ emLast xs := empathy_last_seen_is_upper xs
   simp only [emFrustrations, List.mem_append, List.mem_map, List.mem_filter, em_when_mem] at h
   rcases h with ⟨t, _, rfl⟩ | ⟨_, rfl⟩
-  · refine (em_foldl_max_le _ 0 _).2 ⟨Nat.zero_le _, fun x hx => ?_⟩
+  · refine (L9.ph_foldl_max_le _ 0 _).2 ⟨Nat.zero_le _, fun x hx => ?_⟩
     simp only [emErrTimes, List.mem_filterMap] at hx
     obtain ⟨i, hi, he⟩ := hx
     split at he
@@ -1396,7 +1382,7 @@ theorem empathy_frustration_seen_before_user (xs : List EmInt) (f : EmFr) (h : f
       · simp only [Option.some.injEq] at he; subst he; exact hu i hi
       · simp at he
     · simp at he
-  · refine (em_foldl_max_le _ 0 _).2 ⟨Nat.zero_le _, fun x hx => ?_⟩
+  · refine (L9.ph_foldl_max_le _ 0 _).2 ⟨Nat.zero_le _, fun x hx => ?_⟩
     simp only [emNegTimes, List.mem_filterMap] at hx
     obtain ⟨i, hi, he⟩ := hx
     split at he

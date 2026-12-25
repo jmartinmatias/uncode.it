@@ -87,8 +87,10 @@ theorem pipe_is_compose (f : α → β) (g : β → γ) : pipe f g = compose f g
 theorem pipe_is_reversed_math_composition (f : α → β) (g : β → γ) : pipe f g = g ∘ f := rfl
 
 /-! ## Lambda calculus -/
-/-- Alpha equivalence: the name of the variable does not matter. -/
-theorem alpha (f : α → β) : (fun x => f x) = (fun y => f y) := rfl
+/-- Alpha equivalence: `identity` is the function `x => x` and it is also `y => y`: the name of the
+variable does not matter. Lean ignores the names of bound variables when it compares terms, so to
+it both halves are one statement; what is checked is that `identity` is that function. -/
+theorem alpha : (identity : α → α) = (fun x => x) ∧ (identity : α → α) = (fun y => y) := ⟨rfl, rfl⟩
 /-- Beta reduction: applying a function substitutes its argument. -/
 theorem beta (body : α → β) (arg : α) : apply (fun x => body x) arg = body arg := rfl
 theorem beta_example : apply (fun x => x + 1) 5 = 6 := rfl

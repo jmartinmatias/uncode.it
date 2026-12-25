@@ -243,6 +243,7 @@ severities are not in the model.
 - **Within one governor no two rules share an id,** and the ids follow the order of making.
 - **Resolving a conflict is final:** once resolved, whatever is done afterwards, resolving it again is refused.
 - **The counts add up:** active, deprecated and superseded rules are all the rules; resolved and unresolved conflicts are all the conflicts; the audits counted are the audits asked for.
+- **Registering a conflict makes one more conflict and none more resolved. Resolving an open one makes one more resolved and no more conflicts.**
 - **An operation that is refused changes nothing and announces nothing.** An audit announces itself once, then each finding once.
 
 Not proved, because the model does not have them: what a name or a description must be, the four

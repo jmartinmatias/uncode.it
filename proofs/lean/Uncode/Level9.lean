@@ -851,31 +851,26 @@ theorem synthesizer_pick_none (score : SyPrim → Nat) (th : Nat) (l : List SyPr
     (h : syPick score th l = none) : ∀ x ∈ l, ¬(th ≤ score x ∧ 0 < score x) :=
   (sy_pick_spec score th l).2 h
 
-theorem sy_map_mem (sim : SyPrim → SyPrim → Nat) (th : Nat) : ∀ (as free : List SyPrim) (p : SyPair),
-    p ∈ syMap sim th as free →
-      ∃ a ∈ as, ∃ b ∈ free, p = ⟨a.name, b.name, sim a b⟩ ∧ th ≤ sim a b ∧ 0 < sim a b
+/-- Every mapped pair is a primitive of the first domain with a primitive of the second, carries
+their score, and that score reaches the threshold and is above zero. -/
+theorem synthesizer_mapping_within (sim : SyPrim → SyPrim → Nat) (th : Nat) :
+    ∀ (as bs : List SyPrim) (p : SyPair), p ∈ syMap sim th as bs →
+      ∃ a ∈ as, ∃ b ∈ bs, p = ⟨a.name, b.name, sim a b⟩ ∧ th ≤ sim a b ∧ 0 < sim a b
   | [], _, p => by simp [syMap]
   | a :: rest, free, p => by
     simp only [syMap]
     cases h : syPick (sim a) th free with
     | none =>
       intro hp
-      obtain ⟨a', ha', b', hb', e⟩ := sy_map_mem sim th rest free p hp
+      obtain ⟨a', ha', b', hb', e⟩ := synthesizer_mapping_within sim th rest free p hp
       exact ⟨a', List.mem_cons_of_mem _ ha', b', hb', e⟩
     | some b =>
       obtain ⟨hm, h1, h2, _⟩ := (sy_pick_spec (sim a) th free).1 b h
       intro hp
       rcases List.mem_cons.1 hp with rfl | hp
       · exact ⟨a, List.mem_cons_self, b, hm, rfl, h1, h2⟩
-      · obtain ⟨a', ha', b', hb', e⟩ := sy_map_mem sim th rest _ p hp
+      · obtain ⟨a', ha', b', hb', e⟩ := synthesizer_mapping_within sim th rest _ p hp
         exact ⟨a', List.mem_cons_of_mem _ ha', b', (List.mem_filter.1 hb').1, e⟩
-
-/-- Every mapped pair is a primitive of the first domain with a primitive of the second, carries
-their score, and that score reaches the threshold and is above zero. -/
-theorem synthesizer_mapping_within (sim : SyPrim → SyPrim → Nat) (th : Nat) (as bs : List SyPrim)
-    (p : SyPair) (h : p ∈ syMap sim th as bs) :
-    ∃ a ∈ as, ∃ b ∈ bs, p = ⟨a.name, b.name, sim a b⟩ ∧ th ≤ sim a b ∧ 0 < sim a b :=
-  sy_map_mem sim th as bs p h
 
 /-- No primitive of the second domain is the partner of two. -/
 theorem synthesizer_mapping_one_to_one_right (sim : SyPrim → SyPrim → Nat) (th : Nat) :
@@ -890,7 +885,7 @@ theorem synthesizer_mapping_one_to_one_right (sim : SyPrim → SyPrim → Nat) (
       refine ⟨?_, synthesizer_mapping_one_to_one_right sim th rest _⟩
       intro hmem
       obtain ⟨p, hp, hpb⟩ := List.mem_map.1 hmem
-      obtain ⟨a', _, b', hb', e, _⟩ := sy_map_mem sim th rest _ p hp
+      obtain ⟨a', _, b', hb', e, _⟩ := synthesizer_mapping_within sim th rest _ p hp
       have hne := (List.mem_filter.1 hb').2
       subst e
       simp at hne hpb
@@ -910,7 +905,7 @@ theorem synthesizer_mapping_one_to_one_left (sim : SyPrim → SyPrim → Nat) (t
       refine ⟨?_, synthesizer_mapping_one_to_one_left sim th rest _ hnd.2⟩
       intro hmem
       obtain ⟨p, hp, hpa⟩ := List.mem_map.1 hmem
-      obtain ⟨a', ha', b', _, e, _⟩ := sy_map_mem sim th rest _ p hp
+      obtain ⟨a', ha', b', _, e, _⟩ := synthesizer_mapping_within sim th rest _ p hp
       subst e
       simp at hpa
       exact hnd.1 (List.mem_map.2 ⟨a', ha', hpa⟩)

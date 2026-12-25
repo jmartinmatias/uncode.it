@@ -58,4 +58,6 @@ Proved in `proofs/lean/Uncode/Level8.lean` (`observer_*`) on a model; implementa
 - **Call it a pattern only when it comes back often enough,** counted once per place it is seen.
 - **Suggest merging only what comes together very often and does the same kind of job.**
 - **Suggest retiring what almost nothing uses.**
-- **Call a number odd only when it is more than two deviations from the rest;** moving every number alike changes nothing.
+- **Call a number odd only when it is more than two deviations from the mean of them all, itself included;** moving every number alike changes nothing.
+
+By arithmetic, not yet proved in Lean: three numbers are the fewest it computes for, six the fewest it can call one odd among, because of n numbers none is more than √(n - 1) deviations from their mean, which is two at five. With five or fewer, "nothing odd" says nothing.

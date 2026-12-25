@@ -98,13 +98,24 @@ are outside the model. The code is tested against these rules.
 - **The patterns come most frequent first** (ties in the order of the names).
 - **A merge candidate is exactly a pattern seen in more than twice `patternThreshold` whose two primitives share a tag** (the overlapping responsibility).
 - **A deprecation candidate is exactly a live primitive that fewer than `deprecationThreshold` observed primitives compose from.**
-- **A score is an outlier when it is more than two standard deviations from the mean of at least three scores;** no common shift of the scores changes that, and it never happens when all scores are equal.
+- **A score is an outlier when it is more than two standard deviations from the mean of at least three scores;** no common shift of the scores changes that, and it never happens when all scores are equal. Three is the fewest scores it computes for; six is the fewest it can flag one among (arithmetic, not proved in Lean: see "How few scores can hold an outlier").
 
 Choices made (29 Nov 2026): a context is an observed primitive, and its composition counts each
 primitive once; a primitive "shares responsibilities" with another when some tag is on both; usage
 is counted from what the observed primitives compose from; the mean and the deviation are over all
-the scores observed now (the spec's rolling window is not modelled), compared exactly as
-(n x - S)² > 4 (n Q - S²). In Go a score of 0 or less is no score.
+the scores observed now (the spec's rolling window is not modelled), the score judged among them,
+compared as (n x - S)² > 4 (n Q - S²), which is exact on whole numbers from 0 to 1,000, up to 500 of
+them (the limits are below). In Go a score of 0 or less is no score.
+
+### How few scores can hold an outlier (25 Dec 2026)
+Three is the fewest scores the rule computes for, and six is the fewest among which it can flag one:
+the score judged counts in the mean and in the deviation, so of n scores none is more than √(n - 1)
+standard deviations from their mean, which is exactly two at n = 5. So among three, four or five
+scores the rule gives none, however wild one of them is, and an empty answer there says nothing
+about the scores. This is arithmetic, not a theorem in Lean yet. Three limits:
+- The Rust and lunna models take the score judged apart from the list. This holds when it is one of the list; 1000 judged against 0, 1, 2 is an outlier.
+- In floating point (Python, TypeScript and Go with scores that are not whole numbers) rounding can flag a score at exactly two deviations: of 0.4, 0.4, 0.4, 0.4 and 0.41 the last is flagged. Of the 9,900 cases of four equal scores and one other in hundredths from 0.01 to 1.00, 75 are flagged, in each of the three; as whole numbers none. A known fault, not corrected.
+- Large whole numbers. Python, TypeScript and Go take a standard deviation of about 1/30,000 of the scores' size or less as none: of 12000 five times and 12001 none is flagged, where the definition flags the last. In TypeScript and Go rounding can also flag one of five from tens of millions up: of 85754387 four times and 85819558 the last is flagged. Known faults, not corrected.
 
 ### The code against the definition itself (29 Nov 2026)
 `scripts/observer_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/ObserverDiff.lean`),
@@ -115,8 +126,8 @@ unobserved. The patterns with their frequency and ecosystems, the merge candidat
 candidates and the outliers must agree. In the test suite: 800 cases, all three agree, and on two
 more seeds. The old code agreed on 431 cases of 800 in Python (and failed on 174 more: a pair of
 one), 467 in TypeScript, and failed in Go. Of 19 planted faults, 17 were caught on 300 cases; the
-two missed change nothing that can be seen: a Python condition that two scores are not enough (two
-scores are never two deviations apart), and TypeScript's early return on observing again.
+two missed change nothing that can be seen: a Python condition that two scores are not enough (each
+of two scores is at most one deviation from their mean), and TypeScript's early return on observing again.
 
 ### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
 - **All three: merge and deprecation candidates did not follow the spec; the threshold was 2, not 3.**
