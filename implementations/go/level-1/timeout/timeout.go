@@ -28,7 +28,8 @@ func (e *TimeoutError) Error() string {
 // The operation's own errors propagate unchanged (not wrapped as TimeoutError).
 // A panic in the operation is the operation's error.
 //
-// For cancellable operations, use TimeoutWithContext.
+// The operation is given nothing to look at, so it runs to its end after the limit, and what it gives
+// is dropped. An operation that takes long should be told to stop: use TimeoutWithContext.
 func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
 	dur := millis(ms)
@@ -71,8 +72,8 @@ func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T
 	}
 }
 
-// TimeoutWithContext runs a context-aware operation with a deadline.
-// When the timeout expires, the context is cancelled for cooperative cancellation.
+// TimeoutWithContext runs a context-aware operation with a deadline. When the limit passes the
+// operation is told to stop: its context is done. Go cannot stop one that does not look at it.
 func TimeoutWithContext[T any](ctx context.Context, operation func(context.Context) (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
 	dur := millis(ms)
@@ -92,33 +93,39 @@ func TimeoutWithContext[T any](ctx context.Context, operation func(context.Conte
 	defer cancel()
 
 	type result struct {
-		val T
-		err error
+		val  T
+		err  error
+		late bool
 	}
 	ch := make(chan result, 1)
 
 	go func() {
 		v, err := runSafe(func() (T, error) { return operation(ctx) })
-		ch <- result{v, err}
+		ch <- result{v, err, ctx.Err() != nil}
 	}()
 
 	select {
 	case r := <-ch:
-		return r.val, r.err
+		// The operation ended after its context was done, and this goroutine only wakes up now (the
+		// machine stalled): the limit came first. What came out until 25 Dec 2026 was the context's own
+		// error, from an operation that did as it was told.
+		if !r.late {
+			return r.val, r.err
+		}
 	case <-ctx.Done():
-		// The caller cancelled, or its own deadline came first: that is the caller's answer, not
-		// this timeout's. Until 29 Nov 2026 a cancellation after 10 ms was reported as "timed out
-		// after 1000ms", and onTimeout ran.
-		if err := parent.Err(); err != nil {
-			return zero, err
-		}
-		if len(onTimeout) > 0 {
-			onTimeout[0]()
-		}
-		return zero, &TimeoutError{
-			Duration: dur,
-			Message:  fmt.Sprintf("operation timed out after %dms", ms),
-		}
+	}
+	// The caller cancelled, or its own deadline came first: that is the caller's answer, not
+	// this timeout's. Until 29 Nov 2026 a cancellation after 10 ms was reported as "timed out
+	// after 1000ms", and onTimeout ran.
+	if err := parent.Err(); err != nil {
+		return zero, err
+	}
+	if len(onTimeout) > 0 {
+		onTimeout[0]()
+	}
+	return zero, &TimeoutError{
+		Duration: dur,
+		Message:  fmt.Sprintf("operation timed out after %dms", ms),
 	}
 }
 

@@ -402,8 +402,11 @@ def main():
             def call(tool, key): return broker.Broker(s).handle({AGENT}, json.dumps(dict(op="call", tool=tool, args={{}}, key=key)).encode())["status"]
             call("was", "a"), [call("rate", str(i)) for i in range(5)]
             del s.RULES["was"], s.TOOLS["was"]
-            print(len(broker.keeper.parts(s.LOG)), broker.problems(s), call("rate", "b"))""")
-        ok("a rule that is gone and that only an older file of the log used stops no call, and check does not say so", said.strip().endswith("[] done") and said[0] != "1", said)
+            files, told = len(broker.keeper.parts(s.LOG)), broker.problems(s)
+            try: ended = call("rate", "b")
+            except broker.box.ToolboxError as err: ended = str(err)
+            print(files > 1, len(told), "unknown rule (in " in told[0], "log.json." in told[0], "nothing was run: unknown rule" in ended)""")
+        ok("a rule that is gone and that only an older file of the log used stops every call, and check says so first", rc == 0 and said.strip() == "True 1 True True True", said)
         put(setup, text)
         rc, said = agent(AGENT, 'b.call("leak", {}, key="leak-1")["reason"]')
         ok("an error that holds the password comes without it", "[hidden]" in said and TOKEN not in said, said)
@@ -714,8 +717,8 @@ def main():
             print("[15]", said, broker.problems(s), call(broker.Broker(s), "K"), ran)
 
             s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(5)]; os.rename(s.LOG + ".1", where + "/kept")
-            print("[16]", broker.problems(s), call(broker.Broker(s), "b")); os.unlink(s.STARTED)
-            print("[16b]", bool(broker.problems(s)), len(broker.accept_log(s)[1]), len(broker.noted_calls(broker.read_started(s.STARTED))), broker.problems(s))
+            print("[16]", "log.json.1 is missing" in broker.problems(s)[0], "put the right one back" in broker.problems(s, accepting=True)[0], call(b, "b") == "done"); os.rename(where + "/kept", s.LOG + ".1")
+            os.unlink(s.STARTED); print("[16b]", bool(broker.problems(s)), len(broker.accept_log(s)[1]), len(broker.noted_calls(broker.read_started(s.STARTED))), broker.problems(s))
 
             s, where, ran, b = fresh(); secret = "11" * 32; s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}
             s.TOOLS["again"] = dict(fn=lambda args: ran.append(args["k"]) or 7, rule="pay", repeatable=True); b = broker.Broker(s)
@@ -756,14 +759,6 @@ def main():
             os.fsync = bad_disk; said = [call(b, "X")]; os.fsync = sync; second[0].join(20)  # a second broker starts while the line of X is being saved, and cut off again
             said.append(call(b, "K")); back(where, "older"); broker.accept_log(s); call(second[1], "K"); call(second[1], "c")
             print("[23]", said, ran)
-
-            s, where, ran, b = fresh(4); s.TOOLS["ask"] = dict(fn=lambda args: 1, rule="pay"); s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key("11" * 32)}}
-            b = broker.Broker(s); call(b, "a"); n = 0
-            while len(broker.keeper.parts(s.LOG)) < 3: n += 1; call(b, str(n), "ask")
-            for f in (1, 2): os.rename(s.LOG + f".{{f}}", where + f"/{{f}}")
-            try: said = broker.problems(s)
-            except broker.keeper.KeeperError as err: said = str(err)
-            print("[24]", "if there is none, use accept-log" in said, broker.accept_log(s)[1], broker.problems(s), call(broker.Broker(s), "z"), ran)
 
             s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(5)]; n = len(broker.keeper.parts(s.LOG)) - 1; os.rename(s.LOG + ".1", where + "/kept"); os.unlink(s.LOG)
             print("[25]", n > 2, f"log.json.{{n}} is newer than log.json: let it take that place" in broker.problems(s, accepting=True)[0])
@@ -839,9 +834,9 @@ def main():
 
             s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(9)]; older_file, reads = broker.keeper._older_file, []
             def counted(*of): reads.append(of[1]); return older_file(*of)
-            broker.keeper._older_file = counted; said = [broker.problems(s)]; few = len(reads)
+            broker.keeper._older_file = counted; said = [broker.older(s)]; few = len(reads)
             rows = open(s.STARTED).read().splitlines(True); open(s.STARTED, "w").writelines(r for r in rows if '"key": "1"' not in r)
-            said += broker.problems(s); broker.keeper._older_file = older_file
+            said.append(broker.older(s)); broker.keeper._older_file = older_file
             print("[33]", len(broker.keeper.parts(s.LOG)) > 6, few <= 1, said[0], "are in the log (1): rate for agent:payer, key '1'" in said[1])""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
@@ -855,7 +850,7 @@ def main():
                               (12, "a log named without a folder", "[] done []"), (13, "a dated copy beside the log stops neither check nor copy", "[] ['log.json']"),
                               (14, "a copy has every file of a log that goes on in new files", "True True"),
                               (15, "accept-log on a log that has the end of a call and not its start: the broker starts, and says how it ended", "True [] done ['a', 'K']"),
-                              (16, "an older file that was moved away stops nothing", "[] done"), ("16b", "and its calls are still known to accept-log", "True 0 6 []"),
+                              (16, "an older file that was moved away stops every call, and check says so", "True True False"), ("16b", "accept-log knows the calls that ended in older files", "True 0 5 []"),
                               (17, "a repeatable call that was cut short asks for a new yes, and runs with it", "['waiting'] done ['R']"),
                               (18, "a line that did not reach the disk does not stay: the next try runs the tool, once", "done ['K'] []"),
                               (19, "all files in the way are named at once", "True"),
@@ -863,7 +858,6 @@ def main():
                               (21, "a call that failed because its line could not be written is no reason to stop later", "failed [] []"),
                               (22, "a call whose tool has another name now is told so", "toolbox: no tool 'rate'"),
                               (23, "a second broker that starts while a line is saved and cut off again misses no line after it: one run", "['failed', 'done'] ['a', 'K', 'c']"),
-                              (24, "the last start is in a file that was moved away: accept-log is named, and is the way out", "True [] [] done ['a', 'z']"),
                               (25, "files of the log beside a lost one are not called files that are not of it", "True True"),
                               (26, "a line that can be neither saved nor cut off: the tool does not run, and that is what is said", "True [] started"),
                               (27, "a broker that starts while accept-log fails does not go by the line that is cut off again", "failed True True ['a', 'K']"),
@@ -872,7 +866,7 @@ def main():
                               (30, "a call that another ask ran is not said to have not run", "True []"),
                               (31, "a start that waits too long for the record says for what", "True"),
                               (32, "a call that has just begun is not taken for an old one by accept-log", "done ['a', 'K'] []"),
-                              (33, "older files are read only for a call that the record lacks, and then name it", "True True [] True")):
+                              (33, "older files are read only for a call that the record lacks, and then name it", "True True  True")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")

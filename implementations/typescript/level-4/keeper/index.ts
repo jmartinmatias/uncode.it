@@ -1167,9 +1167,14 @@ export function find(path: string, rules: Rules, prefix: string): RequestInfo {
  *  at the stamp the next one names; and that each carry record is exactly the one the file before
  *  it gives, computed again here. `at` is then the position in the file the reason names. */
 export function audit(path: string, rules: Rules): gate.Audit {
+  return audited(path, rules)[0];
+}
+
+/** What audit says, and the newest file it read (null when the files could not be read). */
+function audited(path: string, rules: Rules): [gate.Audit, Chain | null] {
   try {
-    const files = parts(path);
-    if (files.length === 1) return gate.audit(rules, files[0]);
+    const files = parts(path), newest = files[files.length - 1];
+    if (files.length === 1) return [gate.audit(rules, newest), newest];
     const name = real(path);
     for (let number = 1; number <= files.length; number++) {
       const log = files[number - 1];
@@ -1183,12 +1188,42 @@ export function audit(path: string, rules: Rules): gate.Audit {
         }
         if (fault) verdict = { ok: false, at: 0, reason: fault };
       }
-      if (!verdict.ok) return { ok: false, at: verdict.at, reason: `${verdict.reason} (in ${number === files.length ? name : `${name}.${number}`})` };
+      if (!verdict.ok) return [{ ok: false, at: verdict.at, reason: `${verdict.reason} (in ${number === files.length ? name : `${name}.${number}`})` }, newest];
     }
-    return { ok: true, at: -1, reason: '' };
+    return [{ ok: true, at: -1, reason: '' }, newest];
   } catch (e) {
-    return { ok: false, at: 0, reason: (e as Error).message };
+    return [{ ok: false, at: 0, reason: (e as Error).message }, null];
   }
+}
+
+/** The seal of the carry record this file starts with; null for a log that is whole in one file. */
+const carrySeal = (log: Chain): string | null => (gate.carried(log) === null ? null : log[0].seal);
+
+/** Before anything is run: the whole log checked, as audit does. (25 Dec 2026, the owner's
+ *  decision. Until then act believed the carry record, so whoever could write the file could put a
+ *  request there that nobody asked for, as allowed, and act ran it.)
+ *
+ *  It reads every file, so it is called before the lock is taken: other writers wait for a start,
+ *  not for the reading. What it gives is called inside the change, with the log as it is under the
+ *  lock. The gate judges every record of that file there, so all that is left is that its carry
+ *  record is still the one checked. When another writer has rolled the log over since, the whole
+ *  log is checked again, under the lock. A log in one file has no carry record and costs nothing. */
+function wholeLog(path: string, rules: Rules): (log: Chain) => void {
+  const check = (): string | null => {
+    const [verdict, newest] = audited(path, rules);
+    if (!verdict.ok) throw new KeeperError(`keeper: the log does not check out, and nothing was run: ${verdict.reason.replace(/^keeper: /, '')}`);
+    return carrySeal(newest!);
+  };
+  const checked = there(`${path}.1`) ? check() : null;
+  return (log) => {
+    const before = carriedBy(log);
+    if (before === null || carrySeal(log) === checked) return;
+    // When this start rolls the log over, the new file was just made from the full one, which is
+    // still at the name of the log: that is the one to look at.
+    const full = readFile(path).log;
+    const seal = carrySeal(head(full) === before.from ? full : log);
+    if (seal !== null && seal !== checked && seal !== check()) throw new KeeperError('keeper: the log was changed while it was checked, and nothing was run');
+  };
 }
 
 /** The asker's signature of a request about to be added to this log, or undefined without a key.
@@ -1273,8 +1308,9 @@ export type Outcome = { ok: true; result: unknown; attempts?: number } | { ok: f
  *  lock (60 seconds when left out). */
 export interface Tries { attempts?: number; waitMs?: number; outcomeWaitMs?: number }
 
-/** Carry out an allowed request, at most once. "start" is saved to the file before effect runs;
- *  effect gets the request and returns the result, or throws to report a failure. A request found
+/** Carry out an allowed request, at most once. The whole log is checked first, every file of it, as
+ *  audit does; when it does not check out nothing is run and nothing is written. "start" is saved
+ *  to the file before effect runs; effect gets the request and returns the result, or throws to report a failure. A request found
  *  started, with no outcome, is not run: a person has to find out what happened and call resolve.
  *  When the outcome cannot be saved because another writer holds the lock, act keeps trying for
  *  outcomeWaitMs. If it still cannot be saved, act throws a KeeperError that says the effect ran
@@ -1290,12 +1326,14 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   let marker = '';
   let marked: string | null = null;
   const unmark = (): void => { if (marked) { release(marker, marked); marked = null; } };
+  const stillWhole = wholeLog(path, rules);
   let started: Chain;
   try {
     started = update(path, (log) => {
       const q = findIn(rules, log, prefix);
       if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
       if (q.status !== 'allowed') throw new KeeperError(`keeper: that request is ${q.status}, not allowed`);
+      stillWhole(log);
       if (!marked) {
         marker = runningFile(path, q.id);
         try { marked = take(marker); } catch { /* the request still runs; running() then says false */ }

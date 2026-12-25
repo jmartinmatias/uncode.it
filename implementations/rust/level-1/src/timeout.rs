@@ -2,13 +2,27 @@
 //! Proofs: the `timeout` section of `proofs/lean/Uncode/Level1.lean`.
 //!
 //! The work runs on its own thread and the caller waits for it no longer than the limit.
-//! The work is not stopped: after the limit it keeps running in the background and its
-//! late result is dropped. Whether the limit passed is read from the wait, never from the
+//! At the limit the work is told to stop: `timeout_cancellable` gives it a `Cancel` to look at.
+//! Rust cannot stop a thread that does not look, so other work runs to its end in the
+//! background, and what it gives is dropped. Whether the limit passed is read from the wait, never from the
 //! kind of error, so the work's own error always comes out unchanged.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
+
+/// Tells work that its limit has passed. Work that takes long asks now and then, and ends. A copy
+/// can be handed on to other threads the work starts.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    /// True once the limit has passed; never for work that ended in time.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
 
 /// How a limited call can end without a value.
 #[derive(Debug, PartialEq)]
@@ -53,6 +67,28 @@ where
     F: FnOnce() -> Result<T, E> + Send + 'static,
     C: FnOnce(),
 {
+    timeout_cancellable_with(move |_| operation(), ms, on_timeout, message)
+}
+
+/// Run `operation` with a limit of `ms` milliseconds; at the limit it is told to stop, by the
+/// `Cancel` it was given.
+pub fn timeout_cancellable<T, E, F>(operation: F, ms: i64) -> Result<T, TimeoutError<E>>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&Cancel) -> Result<T, E> + Send + 'static,
+{
+    timeout_cancellable_with(operation, ms, None::<fn()>, None)
+}
+
+/// The same, with a cleanup and a message, as `timeout_with`. The work is told before the cleanup runs.
+pub fn timeout_cancellable_with<T, E, F, C>(operation: F, ms: i64, on_timeout: Option<C>, message: Option<&str>) -> Result<T, TimeoutError<E>>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&Cancel) -> Result<T, E> + Send + 'static,
+    C: FnOnce(),
+{
     if ms <= 0 {
         if let Some(cleanup) = on_timeout {
             cleanup();
@@ -60,14 +96,17 @@ where
         return Err(timed_out(ms, message));
     }
     let (send, receive) = mpsc::channel();
+    let cancel = Cancel::default();
+    let given = cancel.clone();
     thread::spawn(move || {
         // After the limit nobody listens: the late result is dropped here.
-        let _ = send.send(operation());
+        let _ = send.send(operation(&given));
     });
     match receive.recv_timeout(Duration::from_millis(ms as u64)) {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(own)) => Err(TimeoutError::Failed(own)),
         Err(mpsc::RecvTimeoutError::Timeout) => {
+            cancel.0.store(true, Ordering::SeqCst);
             if let Some(cleanup) = on_timeout {
                 cleanup();
             }
@@ -81,8 +120,7 @@ where
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::Instant;
 
     fn slow(ms: u64, value: i32) -> impl FnOnce() -> Result<i32, String> + Send + 'static {
@@ -146,6 +184,47 @@ mod tests {
         let r: Result<i32, TimeoutError<SocketTimedOut>> = timeout_with(|| Err(SocketTimedOut), 500, Some(|| cleaned.set(true)), None);
         assert_eq!(r, Err(TimeoutError::Failed(SocketTimedOut)));
         assert!(!r.unwrap_err().is_timeout() && !cleaned.get());
+    }
+
+    /// Work that looks: it ends when it is told to, or by itself after `ms`; it says whether it was told.
+    fn watching(ms: u64, ended: mpsc::Sender<(bool, Duration)>) -> impl FnOnce(&Cancel) -> Result<i32, String> + Send + 'static {
+        move |cancel| {
+            let start = Instant::now();
+            while !cancel.is_cancelled() && start.elapsed() < Duration::from_millis(ms) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            ended.send((cancel.is_cancelled(), start.elapsed())).unwrap();
+            Ok(7)
+        }
+    }
+
+    #[test]
+    fn s14_at_the_limit_the_work_is_told_to_stop() {
+        let (send, ended) = mpsc::channel();
+        assert!(timeout_cancellable(watching(5000, send.clone()), 50).unwrap_err().is_timeout());
+        let (told, after) = ended.recv_timeout(Duration::from_secs(4)).expect("the work was not told");
+        assert!(told && after < Duration::from_secs(2));
+
+        // before the cleanup, and also when the cleanup panics
+        let at_cleanup = Cell::new(None);
+        let r = timeout_cancellable_with(watching(5000, send.clone()), 50, Some(|| at_cleanup.set(ended.recv_timeout(Duration::from_secs(4)).ok())), Some("too slow"));
+        assert_eq!(r, Err(TimeoutError::TimedOut { ms: 50, message: "too slow".into() }));
+        assert!(matches!(at_cleanup.get(), Some((true, _))));
+        assert!(catch_unwind(AssertUnwindSafe(|| timeout_cancellable_with(watching(5000, send), 50, Some(|| panic!("cleanup failed")), None))).is_err());
+        assert!(ended.recv_timeout(Duration::from_secs(4)).expect("the work was not told").0);
+    }
+
+    #[test]
+    fn s15_work_that_ends_in_time_is_never_told() {
+        let (send, ended) = mpsc::channel();
+        assert_eq!(timeout_cancellable(watching(20, send), 5000), Ok(7));
+        assert!(!ended.recv().unwrap().0);
+        let kept = Arc::new(std::sync::Mutex::new(None));
+        let keep = kept.clone();
+        let r: Result<i32, TimeoutError<String>> = timeout_cancellable(move |c| { *keep.lock().unwrap() = Some(c.clone()); Err("own".into()) }, 30);
+        assert_eq!(r, Err(TimeoutError::Failed("own".into())));
+        thread::sleep(Duration::from_millis(60));
+        assert!(!kept.lock().unwrap().as_ref().unwrap().is_cancelled());
     }
 
     #[test]

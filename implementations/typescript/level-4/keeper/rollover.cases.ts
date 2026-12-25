@@ -15,11 +15,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Chain, GENESIS, append, build, head } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
 import { KeeperError, RequestInfo, Rules, act, answer, audit, clearDeadLock, count, find, ingest, init, load, openLog, parts, pending, request, requests, resolve, save, setLimit, submit, update } from './index';
-import { dieAt, when } from './rollover.kit';
+import { countReads, dieAt, when } from './rollover.kit';
 
 // The child of the kill tests: this file started again, with what to do in KEEPER_ROLL_CHILD. It
 // files requests named save-<n>, says TRY <n> before each and ACK <n> after. While it files number
@@ -666,6 +666,65 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       return true;
     });
   }
+
+  // Until 25 Dec 2026 act believed the carry record, and ran a request put there by hand.
+  const FAKE = 'e'.repeat(64);
+  const BY_HAND: [string, (d: Detail) => void, (wire: string) => string, string][] = [
+    ['a request nobody asked for', (d) => { d.open.push({ ...d.open[0], id: FAKE, status: 'allowed' }); }, () => FAKE, 'holds an open request the file before it does not'],
+    ['a waiting request made allowed', (d) => { d.open[0].status = 'allowed'; d.open[0].approvals.push('person:ana'); }, (wire) => wire, 'alters an open request of the file before it'],
+  ];
+  for (const [name, change, which, reason] of BY_HAND) {
+    test(`roll: act runs nothing on a log that does not check out: ${name}`, () => {
+      const { log, wire } = rolled(), id = which(wire);
+      forge(log, change);
+      const before = bytes(log), beside = names(dirname(log));
+      let ran = 0;
+      const status = find(log, RULES, id).status; // a look still tells what the file says
+      const said = why(() => act(log, RULES, id, () => { ran++; }, when(50)));
+      if (!said.startsWith(`keeper: the log does not check out, and nothing was run: the carry record ${reason}`)) throw new Error(said);
+      return status === 'allowed' && ran === 0 && bytes(log) === before && names(dirname(log)) === beside;
+    });
+  }
+
+  test('roll: act runs nothing while an older file is missing, and runs once it is back', () => {
+    const { log } = rolled(), first = readFileSync(log + '.1');
+    const id = pending(log, RULES).find((q) => q.what === 'last')!.id;
+    unlinkSync(log + '.1');
+    let ran = 0;
+    const said = why(() => act(log, RULES, id, () => ++ran, when(50)));
+    if (said !== `keeper: the log does not check out, and nothing was run: ${log}.1 is missing: the log goes on from it`) throw new Error(said);
+    writeFileSync(log + '.1', first);
+    return ran === 0 && same(act(log, RULES, id, () => ++ran, when(50)), { ok: true, result: 1 });
+  });
+
+  test('roll: act runs at every place in a file, its own roll-over among them', () => {
+    const log = join(dir(), 'log.json');
+    init(log, 4);
+    for (let n = 0; n < 12; n++) {
+      const id = request(log, RULES, 'agent:a', 'again', 'notes', { n }, when(n));
+      if (!same(act(log, RULES, id, () => n, when(n)), { ok: true, result: n })) throw new Error(String(n));
+    }
+    return parts(log).length > 8 && JSON.stringify(audit(log, RULES)) === OK;
+  });
+
+  test('roll: act runs when another writer rolls the log over after it was checked', () => {
+    const log = join(dir(), 'log.json');
+    init(log, 4);
+    for (let n = 0; n < 3; n++) note(log, n);
+    const id = request(log, RULES, 'agent:a', 'mine', 'notes', null, when(9)), files = parts(log).length;
+    // the other writer comes in at the first thing act does after the check: making the lock
+    const fs = require('node:fs'), link = fs.linkSync;
+    let others = 0, checkedBefore = false;
+    const { read, stop } = countReads(log);
+    fs.linkSync = (from: string, to: string): void => {
+      if (others === 0) checkedBefore = read.some(([name]) => name === 'log.json.1'); // so that no writer waits for the check
+      if (to.endsWith('.lock') && !others++) for (let n = 0; n < 5; n++) request(log, RULES, 'agent:b', 'other', 'notes', { n }, when(10));
+      link(from, to);
+    };
+    let got: unknown;
+    try { got = act(log, RULES, id, () => 'mine', when(11)); } finally { fs.linkSync = link; stop(); }
+    return checkedBefore && others > 1 && same(got, { ok: true, result: 'mine' }) && parts(log).length > files + 1 && JSON.stringify(audit(log, RULES)) === OK;
+  });
 
   test('roll: the checker refuses a missing file', () => {
     const { log, rules } = rolled();

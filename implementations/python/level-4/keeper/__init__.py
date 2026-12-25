@@ -21,6 +21,7 @@ As a command (with the package installed: python -m uncode.keeper in place of py
 import bisect
 import datetime
 import errno
+import functools
 import hashlib
 import importlib.util
 import inspect
@@ -45,6 +46,11 @@ _spec = importlib.util.spec_from_file_location(
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 _chain, _signature = gate._chain, gate._signature
+# Whether a signature fits its message and key never changes, and in Python one check takes 3 to 4 ms.
+# An action checks the whole log first, some signatures more than once: with 1,000 signed yeses in the
+# log each action took 10 seconds. So a program remembers the signatures it has checked. A new process
+# starts with none, and its first action on that log takes 4 seconds.
+_signature.ed25519_verify = functools.lru_cache(maxsize=2 ** 16)(_signature.ed25519_verify)
 
 OPEN = ("waiting", "allowed", "started")
 
@@ -1075,12 +1081,17 @@ def audit(path: str, rules) -> dict:
     For a log in several files: every file, oldest first, each as a log of its own; that each
     ends at the stamp the next one names; and that each carry record is exactly the one the file
     before it gives, computed again here. `at` is then the position in the file the reason names."""
+    return _audited(path, rules)[0]
+
+
+def _audited(path: str, rules) -> tuple:
+    """What audit says, and the newest file it read (None when the files could not be read)."""
     try:
         files = parts(path)
     except KeeperError as err:
-        return {"ok": False, "at": 0, "reason": str(err)}
+        return {"ok": False, "at": 0, "reason": str(err)}, None
     if len(files) == 1:
-        return gate.audit(rules, files[0])
+        return gate.audit(rules, files[0]), files[0]
     real = _real(path)
     for number, log in enumerate(files, 1):
         verdict = gate.audit(rules, log)
@@ -1093,8 +1104,42 @@ def audit(path: str, rules) -> dict:
                 verdict = {"ok": False, "at": 0, "reason": fault}
         if not verdict["ok"]:
             name = real if number == len(files) else f"{real}.{number}"
-            return {"ok": False, "at": verdict["at"], "reason": f"{verdict['reason']} (in {name})"}
-    return {"ok": True, "at": -1, "reason": ""}
+            return {"ok": False, "at": verdict["at"], "reason": f"{verdict['reason']} (in {name})"}, files[-1]
+    return {"ok": True, "at": -1, "reason": ""}, files[-1]
+
+
+def _carry_seal(log) -> Optional[str]:
+    """The seal of the carry record this file starts with; None for a log that is whole in one file."""
+    return log[0]["seal"] if gate.carried(log) is not None else None
+
+
+def _whole_log(path: str, rules) -> Callable[[tuple], None]:
+    """Before anything is run: the whole log checked, as audit does. (25 Dec 2026, the owner's
+    decision. Until then act believed the carry record, so whoever could write the file could put
+    a request there that nobody asked for, as allowed, and act ran it.)
+
+    It reads every file, so it is called before the lock is taken: other writers wait for a start,
+    not for the reading. What it gives is called inside the change, with the log as it is under the
+    lock. The gate judges every record of that file there, so all that is left is that its carry
+    record is still the one checked. When another writer has rolled the log over since, the whole
+    log is checked again, under the lock. A log in one file has no carry record and costs nothing."""
+    def check() -> Optional[str]:
+        verdict, newest = _audited(path, rules)
+        if not verdict["ok"]:
+            reason = verdict["reason"]
+            raise KeeperError(f"keeper: the log does not check out, and nothing was run: {reason[len('keeper: '):] if reason.startswith('keeper: ') else reason}")
+        return _carry_seal(newest)
+
+    checked = check() if os.path.lexists(path + ".1") else None
+
+    def still(log) -> None:
+        before = gate.carried(log)
+        # this start rolls the log over: the new file was just made from the full one, which is the one to look at
+        seal = _carry_seal((before and _rolling(path, before["file"])) or log)
+        if seal is not None and seal != checked and seal != check():
+            raise KeeperError("keeper: the log was changed while it was checked, and nothing was run")
+
+    return still
 
 
 def _gate(call):
@@ -1235,6 +1280,9 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     how many attempts were made. A process that dies during the tries leaves the request
     started, and it is not tried again.
 
+    The whole log is checked first, every file of it, as audit does; when it does not check out
+    nothing is run and nothing is written.
+
     "start" is saved to the file before effect runs. effect gets the request and returns the
     result, or raises to report a failure. The outcome is then saved as done or failed.
     Returns {ok, result} or {ok, reason}. A request found started, with no outcome, is not run:
@@ -1251,8 +1299,8 @@ def _act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optio
     """act, and with what it gives the newest file of the log as the save of the outcome left it,
     for a caller that goes on reading (the toolbox tells the story of the call from it): so that
     the file is not read from disk and checked once more when nothing was written in between.
-    Within one act each of its two saves reads the file once, under the lock, and nothing else
-    reads it (7 Dec 2026: the request handed to the effect was found a second time in the log
+    Within one act each of its two saves reads the newest file once, under the lock, and before
+    them a log in several files is read once whole, to check it (7 Dec 2026: the request handed to the effect was found a second time in the log
     "start" had just been added to, which checked every stamp of that log again. It is the request
     found under the lock, now started: "start" changes nothing else of it)."""
     path = _real(path)
@@ -1263,6 +1311,7 @@ def _act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optio
     # failed once when the machine was busy).
     taken = {}
     found: list = []
+    still_whole = _whole_log(path, rules)
 
     def begin(log):
         q = _find_in(rules, log, prefix)
@@ -1271,6 +1320,7 @@ def _act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optio
             raise KeeperError("keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it")
         if q["status"] != "allowed":
             raise KeeperError(f"keeper: that request is {q['status']}, not allowed")
+        still_whole(log)
         if not taken:
             marker = _running_file(path, q["id"])
             try:
@@ -1857,7 +1907,8 @@ def main(argv) -> int:
             _say(f"{q['id'][:12]} {q['status']}, resolved by {who}")
         elif cmd == "start" and len(rest) == 1:
             q = _asked_by(path, rules, cmd, rest[0], who)
-            update(path, lambda log: _gate(lambda: gate.start(rules, log, q["id"], now(log))), rules=rules)
+            still_whole = _whole_log(_real(path), rules)
+            update(path, lambda log: still_whole(log) or _gate(lambda: gate.start(rules, log, q["id"], now(log))), rules=rules)
             _say(f"{q['id'][:12]} started")
         elif cmd == "done" and len(rest) >= 1:
             result = _flag(rest, "--result")

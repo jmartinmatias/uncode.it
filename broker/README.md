@@ -78,8 +78,8 @@ broker does not start then. One that runs refuses every call, until the newest l
 
 A log goes on in new files: `log.json` is the newest, `log.json.1` the oldest. If only `log.json` is
 lost, let the file with the highest number take its place. That is the newest log there is. Leave the
-older files where they are: `pending` and `copy` read all of them. When `check` misses one, put it back
-or, if there is none, use `accept-log`.
+older files where they are. The broker reads all of them before it runs anything, and refuses every
+call when one is missing or was changed, until the right one is back.
 
 If the newest log is lost for good, go on with the older one:
 
@@ -96,8 +96,9 @@ ran after an older one cannot be named then.
 
 The whole log is read under the rules that are in the setup now. So a rule that was used stays in
 `RULES` as it was. For a new key, another approver or a second yes, add a rule under a new name and
-give the tool that one. `check` says so when the newest file of the log and the rules no longer fit; the
-checkers in `verify/` read the older files too. Start the broker again after a change.
+give the tool that one. `check` says so when a file of the log, an older one too, and the rules no longer
+fit; every call would then be refused. Reading them all takes `check`, and the start, about 4 seconds for
+each 1,000 signed yeses in the log. Start the broker again after a change.
 
 What was asked before stays under the old rule and its old key: a yes given then still counts, and a
 request that waits can still get one. If someone else may have the old key, say no with it to what

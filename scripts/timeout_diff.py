@@ -2,11 +2,11 @@
 
 The rules of timeout (proofs/lean/Uncode/Level1.lean: one outcome, the limit is a limit, the work's own
 error is never renamed, a limit of zero or less does not start the work, late arrivals change nothing)
-are about `timeoutStarts`, `timeoutAt` and `settleAll` (with `settle`). This runs those definitions,
+are about `timeoutStarts`, `timeoutTold`, `timeoutAt` and `settleAll` (with `settle`). This runs those definitions,
 through Lean's interpreter (proofs/lean/diff/TimeoutDiff.lean), beside the real timeout in Python,
 TypeScript, Go and Rust, and beside the model in lunna. Compared for every call: the answer (which
-value, which error object, or the limit), the instant it came, whether the work was started, and how
-often the clean-up ran, read when everything abandoned has ended too.
+value, which error object, or the limit), the instant it came, whether the work was started, how
+often the clean-up ran, and whether the work was told to stop, read when everything abandoned has ended too.
 Not a proof that the code is right: a check that they agree on every case tried.
 
     python3 scripts/timeout_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
@@ -23,7 +23,7 @@ compared with `settleAll`. Works that end at the same instant arrive one right a
 Every form of the brick plays every case: in Python `timeout`, `timeout_async`, `with_timeout` and
 `timeout_with_cleanup` on plain functions, coroutine functions and functions that give back a
 coroutine; in Go `Timeout` and `TimeoutWithContext`, whose work watches its context or does not; in
-Rust `timeout` and `timeout_with`. A form that answers differently is named in the row.
+Rust `timeout` and `timeout_with`, and the two that give the work a `Cancel`. A form that answers differently is named in the row.
 
 Not in the model, checked by the drivers against SPEC.md and shown in the row when wrong:
 - How often the clean-up runs: once when the limit passed, else never. Where a clean-up fails, the call
@@ -37,9 +37,11 @@ Not in the model, checked by the drivers against SPEC.md and shown in the row wh
 Held to common ground:
 - A tie goes to the limit. SPEC.md lets it go either way and the model counts it as late, so a work
   ends a hair after its tick (Go and Rust: the limit half a tick before).
-- Whether abandoned work is stopped is not compared: the model leaves it out. Python cancels a coroutine
-  at the limit, against SPEC.md (not one that a plain function gave back to a synchronous form). All
-  other work goes on.
+- How work is told to stop differs: a coroutine is cancelled at the instant of the limit, a plain Python
+  function asks `cancelled()` when it ends, TypeScript's work is given an AbortSignal, Go's a context,
+  Rust's a `Cancel`. Go's `Timeout` and Rust's `timeout` and `timeout_with` give the work nothing to look
+  at, so there it is not compared. Nor is it in a race: a loser that ends at the instant of the winner
+  may be told or not.
 - No work blocks an event loop. Python cannot interrupt a coroutine function that blocks (time.sleep in
   an async def): the call then ends when the work does, limit or not.
 - A limit of 25 days that passes is played on the clocks moved by hand only, not in Go and Rust.
@@ -123,7 +125,7 @@ class Stage(HandClock):
 
         class Thread:
             def __init__(self, target, daemon=None):
-                self.target, self.rests, self.daemon = target, threading.Semaphore(0), daemon
+                self.target, self.rests, self.daemon, self.wake = target, threading.Semaphore(0), daemon, lambda: None
 
             def start(self):
                 threading.Thread(target=self._run, daemon=True).start()
@@ -158,15 +160,30 @@ class Stage(HandClock):
             return runner.run(coroutine)
 
     def sleep(self, seconds):
-        """Sleep on this clock; None: until the case is over."""
-        me, go = self._here.thread, threading.Semaphore(0)
+        """Sleep on this clock; None: until the case is over. `wake` ends it before its time: the thread
+        then runs until it rests again."""
+        me, go, woken = self._here.thread, threading.Semaphore(0), []
+
+        def go_on():
+            go.release()
+            me.rests.acquire()
+        timer = self.threading.Timer(seconds or 0, go_on)
         if seconds is None:
-            self._stuck.append(go)
+            self._stuck.append(go_on)
         else:
-            self.threading.Timer(seconds, lambda: (go.release(), me.rests.acquire())).start()
+            timer.start()
+
+        def wake():
+            woken.append(True)
+            timer.cancel()
+            if seconds is None:
+                self._stuck.remove(go_on)
+            go_on()
+        me.wake = wake
         me.rests.release()
         go.acquire()
-        if seconds is None:
+        me.wake = lambda: None
+        if seconds is None and not woken:
             raise SystemExit
 
     def until(self, ready, seconds):
@@ -183,8 +200,8 @@ class Stage(HandClock):
     def over(self):
         """Let all that was abandoned end, then what never ends by itself."""
         self.run_out()
-        for go in self._stuck:
-            go.release()
+        for go_on in self._stuck:
+            go_on()
 
 
 asyncio.base_events.MAXIMUM_SELECT_TIMEOUT = math.inf  # asyncio looks up once a day; on this clock there is no need
@@ -193,10 +210,11 @@ asyncio.base_events.MAXIMUM_SELECT_TIMEOUT = math.inf  # asyncio looks up once a
 class Loop(asyncio.SelectorEventLoop):
     def __init__(self, stage):
         super().__init__()
-        self._stage, real = stage, self._selector.select
+        self._stage, self._thread, real = stage, None, self._selector.select
 
         def select(timeout=None):
             events = real(0)
+            self._thread = getattr(stage._here, "thread", None)
             if not events and timeout != 0:
                 stage.until(lambda: events or events.extend(real(0)) or events, timeout)
                 # A timer runs when it is due before the time plus this; asyncio's own billionth of a second is
@@ -208,6 +226,12 @@ class Loop(asyncio.SelectorEventLoop):
 
     def time(self):
         return self._stage.now_s
+
+    def call_soon_threadsafe(self, *args, **kwargs):
+        handle = super().call_soon_threadsafe(*args, **kwargs)
+        if self._thread:
+            self._thread.wake()  # when it sleeps
+        return handle
 
 
 class Stop(BaseException):
@@ -221,7 +245,7 @@ class Played:
 
     def __init__(self, stage, module, work, limit, cleanup=0, message=None):
         self.stage, self.module, self.work, self.ms, self.cleanup, self.message = stage, module, work, limit * TICK_MS, cleanup, message
-        self.started = self.cleaned = self.turns = 0
+        self.started = self.cleaned = self.told = self.turns = 0
         self.own = [ValueError("own"), builtins.TimeoutError("the platform's"), module.TimeoutError("the work's"), Stop()][work[2] % 4]
         self.failing = RuntimeError("the clean-up failed")
         self.begin()
@@ -238,8 +262,11 @@ class Played:
     def plain(self):
         self.started += 1
         seconds = self._seconds()
-        if seconds != 0:
-            self.stage.sleep(seconds)
+        try:
+            if seconds != 0:
+                self.stage.sleep(seconds)
+        finally:
+            self.told = self.module.cancelled()
         return self._end()
 
     async def coroutine(self):
@@ -253,12 +280,16 @@ class Played:
 
     async def _run(self):
         seconds = self._seconds()
-        if seconds is None:
-            await asyncio.get_running_loop().create_future()
-        elif seconds:
-            await asyncio.sleep(seconds)
-        for _ in range(self.turns):
-            await asyncio.sleep(0)
+        try:
+            if seconds is None:
+                await asyncio.get_running_loop().create_future()
+            elif seconds:
+                await asyncio.sleep(seconds)
+            for _ in range(self.turns):
+                await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            self.told = (self.stage.now_s - self.began) * 1000 == self.ms  # not later, when its loop is closed
+            raise
 
     def gives_coroutine(self):
         self.started += 1  # its coroutine may not begin: another work of the race can win before that
@@ -339,7 +370,7 @@ def play_calls(module, c, name):
             except BaseException as err:
                 p.error(err)
     stage.over()
-    return " ; ".join("%s %d %d" % (p.answer, p.started, p.cleaned) for p in played) + "".join(stage.loud)
+    return " ; ".join("%s %d %d %d" % (p.answer, p.started, p.cleaned, p.told) for p in played) + "".join(stage.loud)
 
 
 def play_race(module, c, turn):
@@ -391,7 +422,7 @@ def run_python(cases):
 
 def run_lunna(cases):
     fn = lunna_model(1, "timeout")
-    starts, timeout_at, settle_all = fn("starts"), fn("timeout_at"), fn("settle_all")
+    starts, told, timeout_at, settle_all = fn("starts"), fn("told"), fn("timeout_at"), fn("settle_all")
     limit_passed = {"kind": "timed_out"}
 
     def show(o):
@@ -405,10 +436,11 @@ def run_lunna(cases):
 
     def call(x):
         (k, t, v), ms = x["work"], x["limit"]
-        out, got = show(timeout_at(ms, None if k == "n" else {"at": t, "ok": k == "v", "value": v})), answered(ms, [x["work"]])
+        run = None if k == "n" else {"at": t, "ok": k == "v", "value": v}
+        out, got = show(timeout_at(ms, run)), answered(ms, [x["work"]])
         if got.split("@")[0] != out:
             return "the two models differ: %s, %s" % (out, got)
-        return "%s %d %d" % (got, starts(ms), x["cleanup"] != 0 and out == "T")
+        return "%s %d %d %d" % (got, starts(ms), x["cleanup"] != 0 and out == "T", told(ms, run))
 
     return ["%s %d" % (answered(c["limit"], c["works"]), starts(c["limit"])) if c["race"] else " ; ".join(map(call, c["calls"])) for c in cases]
 

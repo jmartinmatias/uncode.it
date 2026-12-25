@@ -40,7 +40,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 034 | [split](bricks/034-split.md) | 1 | Collections | 2026-03-03 | 10 | 6 | yes | 4 |
 | 035 | [tap](bricks/035-tap.md) | 1 | Observation | 2026-03-03 | 4 | 6 | yes | 0 |
 | 036 | [throttle](bricks/036-throttle.md) | 1 | Time | 2026-03-03 | 18 | 6 | yes | 15 |
-| 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 14 |
+| 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 15 | 6 | yes | 16 |
 | 038 | [try-catch](bricks/038-try-catch.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
 | 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 7 |
 | 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | yes | 11 |

@@ -1,7 +1,7 @@
 import Uncode.Level1
 
 /-!
-Runs timeout's Lean definitions (`timeoutStarts`, `timeoutAt`, `settle` through `settleAll`) on cases
+Runs timeout's Lean definitions (`timeoutStarts`, `timeoutTold`, `timeoutAt`, `settle` through `settleAll`) on cases
 read from standard input, so that timeout in each language can be compared with the very definitions its
 theorems are about. Not a proof.
 
@@ -10,8 +10,8 @@ Run: `lake env lean --run diff/TimeoutDiff.lean < cases.txt` (interpreted, no bi
 A line is one of two forms. A work is `n` (never ends), `v3,5` (ends at 3 with the value 5) or `e3,5`
 (ends at 3 with the error 5).
 - `calls limit:work:cleanup ...`: calls that do not touch each other. Out, for each call and joined by
-  ` ; `: `answer@instant s c`, the answer `v5`, `e5` or `T`; s, 1 when the work is started; c, how often
-  the clean-up runs. The answer is `timeoutAt`'s and must also be `settleAll`'s of what arrives.
+  ` ; `: `answer@instant s c t`, the answer `v5`, `e5` or `T`; s, 1 when the work is started; c, how often
+  the clean-up runs; t, 1 when the work is told to stop. The answer is `timeoutAt`'s and must also be `settleAll`'s of what arrives.
 - `race limit work work ...`: several works under one limit. Out: `answer@instant s` by `settleAll`.
 What arrives is the limit and the end of each work, in the order of their instants; in a tie the limit
 first, then the works in the order given. The instant is that of the first arrival after which
@@ -57,7 +57,7 @@ def call (w : String) : String :=
     let out := timeoutAt ms (work r)
     let got := answered (arrivals ms [work r])
     if (got.splitOn "@").headD "" != show' out then "the two models differ: " ++ show' out ++ ", " ++ got
-    else got ++ flag (timeoutStarts ms) ++ flag (cleanup != "0" && out == .timedOut)
+    else got ++ flag (timeoutStarts ms) ++ flag (cleanup != "0" && out == .timedOut) ++ flag (timeoutTold ms (work r))
   | _ => "bad call"
 
 def runCase (line : String) : String :=

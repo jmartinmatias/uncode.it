@@ -5,7 +5,8 @@ Until then one call read and checked the newest file 4 to 6 times and had the ga
 times, and each check hashes the whole carry record: on a log of 10 000 records a call cost
 more than before the carry record held the keys. The bound now: the newest file is read once
 for each locked operation of the call (ask: one; start and outcome of a run: two) and once more
-only when the call has nothing in hand; an older file is read at most once.
+only when the call has nothing in hand; an older file is read at most once. A call that runs a
+tool reads every file once more, to check the whole log first (25 Dec 2026, the owner's decision).
 """
 import importlib.util
 import os
@@ -51,10 +52,21 @@ def older(read):
     return [name for name in read if name != "log.json"]
 
 
+def checked_first(read):
+    """The reads of the check of the whole log that comes before a tool runs: the newest file and
+    then every older one, down to the first; none while the log is in one file."""
+    if "log.json.1" not in read:
+        return []
+    end = read.index("log.json.1") + 1
+    start = next(i for i in range(end - 1, -1, -1) if read[i] == "log.json")
+    assert read[start:end] == ["log.json"] + ["log.json.%d" % n for n in range(end - start - 1, 0, -1)], read
+    return read[start:end]
+
+
 def test_a_call_with_a_new_key_reads_the_newest_file_three_times_wherever_the_log_stands(tmp_path, monkeypatch):
     """One read for each locked operation: the ask, the start, the outcome. At every position in
     a file, also where one of the three rolls the log over. Six reads before, seven for a
-    repeatable tool."""
+    repeatable tool. And every file once, when there are several: the check of the whole log."""
     path, ran = new_log(tmp_path), []
     box = box_with(path, ran)
     for n in range(14):  # 14 calls of 3 records on files of 6: every position, several roll-overs
@@ -62,9 +74,10 @@ def test_a_call_with_a_new_key_reads_the_newest_file_three_times_wherever_the_lo
         story = box.call("note", n, key="key-%d" % n, at=when(n))
         monkeypatch.undo()
         assert story["status"] == "done" and story["result"] == {"did": n}
-        assert read.count("log.json") == 3, (n, read)
+        checked = checked_first(read)
+        assert read.count("log.json") - checked.count("log.json") == 3, (n, read)
         # the file before, once, when the call started in it and ended in the next
-        assert len(older(read)) <= 1, (n, read)
+        assert len(older(read)) - len(older(checked)) <= 1, (n, read)
     assert len(k.parts(path)) > 5 and k.audit(path, RULES)["ok"] and ran == list(range(14))
 
 

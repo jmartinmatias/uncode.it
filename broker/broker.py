@@ -19,7 +19,6 @@ import collections
 import contextlib
 import errno
 import fcntl
-import functools
 import hashlib
 import importlib.util
 import json
@@ -53,11 +52,9 @@ def brick(level, name):
 
 box = brick(5, "toolbox")
 keeper, gate, chain, signature = box.keeper, box.keeper.gate, box.keeper._chain, box.keeper._signature
-# Every step of the gate checks every signature in the file of the log again, and in Python one
-# check takes about 3 ms: with 240 signed yeses in the file one payment took 9 seconds, and calls
-# made at the same moment were refused because the log was locked. Whether a signature fits its
-# message and key never changes, so the broker checks each one once and keeps the answer.
-signature.ed25519_verify = functools.lru_cache(maxsize=2 ** 16)(signature.ed25519_verify)
+# Every step of the gate checks every signature in the file of the log again: with 240 signed yeses in
+# the file one payment took 9 seconds, and calls made at the same moment were refused because the log
+# was locked. The keeper keeps the answer of each check since 25 Dec 2026, so the broker does not have to.
 
 
 class Refused(Exception):
@@ -251,22 +248,13 @@ def add_line(fh, row):
         raise
 
 
-def file_before(path, log):
-    """The file of the log that this one goes on from."""
-    real, before = keeper._real(path), gate.carried(log)
-    try:
-        return keeper._older_file(real, before["file"], before["from"])
-    except keeper.KeeperError as err:
-        way_out = "move that one away" if os.path.lexists(f"{real}.{before['file']}") else "use accept-log"
-        raise keeper.KeeperError(f"{err}. Put the right file back or, if there is none, {way_out}") from None
-
-
 def holds(path, log, head):
     """Whether the log, whose newest file is given, has the record with this seal: read from the newest file back."""
     while head and head != chain.head(()) and all(link["seal"] != head for link in log):
-        if gate.carried(log) is None:
+        before = gate.carried(log)
+        if before is None:
             return False
-        log = file_before(path, log)
+        log = keeper._older_file(keeper._real(path), before["file"], before["from"])
     return True
 
 
@@ -274,8 +262,8 @@ def calls_in(path, noted=None):
     """The calls in a log, by asker and key, each as [who, key, tool, when]: those that began, and
     those of them that a tool ended, and not a person's word or a tool that could not begin. Read
     from the records as they are, and not judged: a rule that only an older file used may be gone.
-    The newest file names every call that ended in an older one, and the file. That one is read, when
-    it is there, only for calls that `noted` lacks: all of them together grow with the square of the log."""
+    The newest file names every call that ended in an older one, and the file. That one is read
+    only for calls that `noted` lacks: all of them together grow with the square of the log."""
     asked, began, ended = {}, {}, {}
 
     def read(log):
@@ -298,19 +286,17 @@ def calls_in(path, noted=None):
                     ended[of] = call
                     began.setdefault(of, call)  # a copy put back while the tool worked has its end and not its start
 
-    log, real, unknown = keeper.load(path, rolled=True) if os.path.lexists(path) else (), keeper._real(path), set()
+    log, unknown = keeper.load(path, rolled=True) if os.path.lexists(path) else (), set()
     before = gate.carried(log)
     if before:
         how = {rid: how for by in before["finished"].values() for how, ids in by.items() for rid in ids}
         for who, key, rid, n in ((who, key, *call) for who, by in before["keys"].items() for key, calls in by.items() for call in calls):
             if how.get(rid) in ("done", "failed"):
                 began[who, key] = [who, key, "a tool", "in an older file"]
-                if noted is not None and (who, key) not in noted and os.path.lexists(f"{real}.{n}"):
+                if noted is not None and (who, key) not in noted:
                     unknown.add(n)
-                elif how[rid] == "done":
-                    ended[who, key] = began[who, key]
         for n in sorted(unknown):
-            read(keeper._older_file(real, n, before["from"] if n == before["file"] else None))
+            read(keeper._older_file(keeper._real(path), n, before["from"] if n == before["file"] else None))
     read(log)
     return began, ended
 
@@ -482,14 +468,15 @@ def problems(s, accepting=False):
     if bad:
         return bad
     if os.path.lexists(s.LOG):
-        # Every call reads the newest file of the log, under the rules as they are now: a rule changed
-        # under that file stops them all. The older files are left to the checkers: reading them all
-        # took 10 seconds for 1,000 signed payments, at every start.
-        told = gate.audit(s.RULES, keeper.load(s.LOG, rolled=True))
+        # Before it runs anything the keeper checks every file of the log, under the rules as they are
+        # now: a rule changed under any of them stops every call. So all of them are read here. That
+        # takes about 4 seconds for 1,000 signed payments; the signatures are then known, and a call
+        # does not check them again.
+        told = keeper.audit(s.LOG, s.RULES)
         if not told["ok"]:
-            bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If you changed a rule, "
-                       f"put it back as it was and give the tool a new rule under another name")
-    bad += filter(None, [in_the_way(s), "" if accepting else older(s)])
+            bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If a file of the log is missing or was changed, "
+                       f"put the right one back. If you changed a rule, put it back as it was and give the tool a new rule under another name")
+    bad += filter(None, [in_the_way(s), "" if accepting or bad else older(s)])
     return bad
 
 

@@ -546,7 +546,8 @@ func hideOlder(t *testing.T, path string, keep ...int) func() {
 
 // Counted, not timed: once this process has read the older files, a call with a new key and a
 // call with an old one read the newest file a fixed number of times and no older file but the one
-// the old call's story is in.
+// the old call's story is in. That is what the toolbox reads itself. A call that runs a tool also
+// has the keeper check the whole log first (25 Dec 2026): with an older file away it runs nothing.
 func TestACallReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
 	type counts struct{ fresh, old int }
 	seen := map[string]counts{}
@@ -561,8 +562,14 @@ func TestACallReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
 		fill(t, box, c.calls, 1)
 		read, stop := counting(t)
 		back := hideOlder(t, path)
-		call(t, box, "note", "new", "new-key", 200)
+		_, err := box.Call("note", "new", "new-key", when(200))
 		back()
+		refused(t, err, "the log does not check out, and nothing was run: "+path+".")
+		if ran.count("new") != 0 {
+			t.Fatal("the tool ran")
+		}
+		*read = nil
+		call(t, box, "note", "new", "new-key", 200)
 		fresh := append([]readFile{}, *read...)
 		*read = nil
 		back = hideOlder(t, path, 1)
@@ -638,14 +645,12 @@ func TestTheFirstCallOfANewProcessReadsTheNewestFileAndAtMostOneOlderFile(t *tes
 	forget()
 	ran2 := &ranList{}
 	read, stop := counting(t)
-	back := hideOlder(t, path)
 	fresh := call(t, rollBox(t, path, ran2, 0, false), "note", "new", "never-used", 901)
 	stop()
-	back()
 	if fresh.Status != gate.Done || ran2.len() != 1 {
 		t.Fatalf("a new key: %+v", fresh)
 	}
-	// no older file, but for the one this very call filled and left behind it
+	// the toolbox itself read no older file, but for the one this very call filled and left behind it
 	if names := namesRead(*read); (names != "log.json" && names != "log.json log.json.20") || len(*read) > 8 || largest(*read) > 7 {
 		t.Fatalf("a new key read %+v", *read)
 	}
@@ -1136,5 +1141,30 @@ func TestAskingAgainACallThatEndedInAnOlderFileWritesNothing(t *testing.T) {
 	id, err := box.askAgain(done.ID, "note", 1, "k", when(50))
 	if err != nil || id != done.ID || size(t, path) != before || ran.count(1.0) != 1 {
 		t.Fatalf("asking again: %v %v, %d records then %d, %d runs", id, err, before, size(t, path), ran.count(1.0))
+	}
+}
+
+// The approval of a call stands in the carry record, put there by hand. Until 25 Dec 2026 the
+// toolbox believed it and ran the tool; now the whole log is checked first.
+func TestACallRunsNothingOnALogThatDoesNotCheckOut(t *testing.T) {
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	if s := call(t, box, "pay", 1, "k", 0); s.Status != gate.Waiting {
+		t.Fatalf("%+v", s)
+	}
+	fill(t, box, 3, 5)
+	if files(t, path) < 2 {
+		t.Fatal("the log did not roll")
+	}
+	forge(t, path, func(d map[string]any) {
+		row := d["open"].([]any)[0].(map[string]any)
+		row["status"], row["approvals"] = "allowed", []any{"person:ana"}
+	})
+	forget()
+	ran2 := &ranList{}
+	_, err := rollBox(t, path, ran2, 0, false).Call("pay", 1, "k", when(60))
+	refused(t, err, "the log does not check out, and nothing was run: the carry record alters an open request")
+	if ran2.len() != 0 {
+		t.Fatal("the tool ran")
 	}
 }

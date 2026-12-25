@@ -184,6 +184,46 @@ async function run() {
     return r === 'cleanup failed'
   })
 
+  // Spec S14 (25 Dec 2026): at the limit the work is told to stop. Until then it was left running.
+  await test('spec S14: the operation is told to stop at the limit, before the clean-up', async () => {
+    const seen: string[] = []
+    let reason: unknown
+    const start = Date.now()
+    const work = (signal: AbortSignal) => new Promise<number>((resolve, reject) => {
+      const long = setTimeout(() => { seen.push('ran to its end'); resolve(1) }, 3000)
+      signal.addEventListener('abort', () => { clearTimeout(long); reason = signal.reason; seen.push('stopped'); reject(new Error('stopped')) })
+    })
+    const e = await timeout(work, 50, { onTimeout: () => { seen.push('clean-up') }, message: 'too slow' }).catch((e: unknown) => e)
+    return e instanceof TimeoutError && e.message === 'too slow' && reason === e && seen.join() === 'stopped,clean-up' && Date.now() - start < 1500
+  })
+
+  await test('spec S14: also when the clean-up throws, and in a loop that looks', async () => {
+    let turns = 0, over = false
+    const work = async (signal: AbortSignal) => { while (!signal.aborted) { turns++; await delay(5) } over = true }
+    const e = await timeout(work, 40, { onTimeout: () => { throw new Error('cleanup failed') } }).catch((e: Error) => e.message)
+    const at = turns
+    await delay(40)
+    return e === 'cleanup failed' && over && at > 0 && turns <= at + 1
+  })
+
+  await test('spec S15: an operation that ends in time is never told', async () => {
+    const signals: AbortSignal[] = []
+    const good = await timeout((signal) => { signals.push(signal); return delay(10).then(() => 1) }, 60)
+    const bad = await timeout(async (signal) => { signals.push(signal); throw new Error('own') }, 60).catch((e: Error) => e.message)
+    await delay(100)
+    return good === 1 && bad === 'own' && signals.length === 2 && signals.every((s) => !s.aborted)
+  })
+
+  await test('spec S16: a limit inside a limit is passed on by handing the signal on', async () => {
+    let inner: AbortSignal | undefined
+    const start = Date.now()
+    const e = await timeout((outer) => timeout((signal) => {
+      inner = AbortSignal.any([outer, signal])
+      return new Promise<never>((_, reject) => { inner!.addEventListener('abort', () => reject(inner!.reason)) })
+    }, 5000), 50).catch((e: unknown) => e)
+    return e instanceof TimeoutError && inner!.reason === e && Date.now() - start < 1500
+  })
+
   // A limit longer than one JavaScript timer can hold (2^31 - 1 ms, about 24.8 days) fired after 1 ms.
   for (const ms of [2147483648, 30 * 24 * 3600 * 1000, Number.MAX_SAFE_INTEGER, Infinity]) {
     await test(`a very wide limit takes no answer away (${ms} ms)`, async () =>

@@ -218,17 +218,22 @@ func TestARequestInARolledLogReadsTheNewestFileAlone(t *testing.T) {
 		}
 	}
 	id := ask(t, log, "one more", "notes", nil, 100)
-	if out, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { return 1, nil }, when(101)); err != nil || !out.Ok {
-		t.Fatal(err, out)
-	}
-	if open := must(Pending(log, rollRules))(t); len(open) != 0 {
+	if open := must(Pending(log, rollRules))(t); len(open) != 1 || open[0].ID != id {
 		t.Fatal(open)
 	}
+	// running it is another matter: Act checks the whole log first (25 Dec 2026)
+	ran := 0
+	_, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { ran++; return 1, nil }, when(101))
+	refused(t, err, "keeper: the log does not check out, and nothing was run: "+log+".")
+	refused(t, err, " is missing: the log goes on from it")
 	if _, err := Requests(log, rollRules); err == nil || !strings.Contains(err.Error(), "is missing: the log goes on from it") {
 		t.Fatal(err) // what reads every file says which one is missing
 	}
 	for n := 1; n < files; n++ {
 		os.Rename(fmt.Sprintf("%s.away.%d", log, n), fmt.Sprintf("%s.%d", log, n))
+	}
+	if out, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { ran++; return 1, nil }, when(101)); err != nil || !out.Ok || ran != 1 {
+		t.Fatal(err, out, ran)
 	}
 	goodAudit(t, log, rollRules)
 }
@@ -1185,6 +1190,79 @@ func TestAuditRefusesACarryRecordThatIsNotWhatTheOldFileGives(t *testing.T) {
 		if !strings.HasSuffix(v.Reason, "(in "+log+")") || v.At != 0 {
 			t.Fatalf("%s: %+v", c.name, v)
 		}
+	}
+}
+
+// Until 25 Dec 2026 Act believed the carry record, and ran a request put there by hand.
+func TestActRunsNothingOnALogThatDoesNotCheckOut(t *testing.T) {
+	fake := strings.Repeat("e", 64)
+	row := func(d map[string]any) map[string]any { return d["open"].([]any)[0].(map[string]any) }
+	for _, c := range []struct {
+		name, reason string
+		id           func(wire string) string
+		change       func(d map[string]any)
+	}{
+		{"a request nobody asked for", "holds an open request the file before it does not", func(string) string { return fake }, func(d map[string]any) {
+			extra := map[string]any{}
+			for key, v := range row(d) {
+				extra[key] = v
+			}
+			extra["id"], extra["status"] = fake, "allowed"
+			d["open"] = append(d["open"].([]any), extra)
+		}},
+		{"a waiting request made allowed", "alters an open request of the file before it", func(wire string) string { return wire },
+			func(d map[string]any) { row(d)["status"], row(d)["approvals"] = "allowed", []any{"person:ana"} }},
+	} {
+		log, _, wire := rolled3(t)
+		forge(t, log, c.change)
+		id, before, dir := c.id(wire), bytesOf(t, log), namesIn(t, filepath.Dir(log))
+		if got := must(Find(log, rollRules, id))(t); got.Status != gate.Allowed { // a look still tells what the file says
+			t.Fatalf("%s: %+v", c.name, got)
+		}
+		_, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { t.Errorf("%s: it ran", c.name); return nil, nil }, when(50))
+		refused(t, err, "keeper: the log does not check out, and nothing was run: the carry record "+c.reason)
+		if !bytes.Equal(before, bytesOf(t, log)) || namesIn(t, filepath.Dir(log)) != dir {
+			t.Fatalf("%s: something was written: %s", c.name, namesIn(t, filepath.Dir(log)))
+		}
+	}
+}
+
+// The whole log is checked before the lock is taken. What a roll-over puts first in the new file is
+// then not what was checked: this process's own is made from the file that was, and another
+// writer's is checked under the lock.
+func TestActStillRunsWhenItsStartOrAnotherWriterRollsTheLogOver(t *testing.T) {
+	log, one := rollLog(t, 4), func(gate.RequestInfo) (any, error) { return 1, nil }
+	note(t, log, 0)
+	for n := 1; n < 12; n++ { // at every place in a file, the first roll-over among them
+		id := ask(t, log, "again", "notes", nil, n)
+		if out, err := Act(log, rollRules, id, one, when(n)); err != nil || !out.Ok {
+			t.Fatal(n, err, out)
+		}
+	}
+	files, id := len(must(Parts(log))(t)), ask(t, log, "last", "notes", nil, 20)
+	still, err := wholeLog(RealPath(log), rollRules)
+	if err != nil || files < 8 {
+		t.Fatal(files, err)
+	}
+	for n := 21; n < 26; n++ {
+		ask(t, log, "another writer", "notes", n, n)
+	}
+	if len(must(Parts(log))(t)) == files {
+		t.Fatal("the other writer did not roll the log over")
+	}
+	if err := still(must(LoadRolled(log))(t)); err != nil {
+		t.Fatal(err)
+	}
+	// what is run is what was checked: a log that is not the one in the file
+	sound := must(LoadRolled(log))(t)
+	other := append([]chain.Link{}, sound...)
+	other[0].Seal = strings.Repeat("a", 64)
+	refused(t, still(other), "keeper: the log was changed while it was checked, and nothing was run")
+	// a file put in the place of the log since then, whole in itself and with a carry record of its own
+	forge(t, log, func(d map[string]any) { d["records"] = d["records"].(float64) + 1 })
+	refused(t, still(must(LoadRolled(log))(t)), "the log does not check out, and nothing was run: the carry record does not count")
+	if _, err := Act(log, rollRules, id, one, when(30)); err == nil {
+		t.Fatal("it ran")
 	}
 }
 

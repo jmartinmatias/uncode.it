@@ -993,3 +993,119 @@ def test_a_step_that_failed_is_under_its_key_and_is_not_counted_as_a_step(tmp_pa
     assert d["keys"] == {"agent:a": {"kf": [[failed, 1]]}}
     assert d["machines"] == {"agent:a": {"run": {"last": done, "file": 1, "steps": 1}}}
     assert k.audit(log, RULES)["ok"]
+
+
+# ---- act checks the whole log before it runs anything (25 Dec 2026, the owner's decision) ----
+def _allowed_over_files(tmp_path, limit=4):
+    """A log in three files or more, with an allowed request in the newest."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=limit)
+    for n in range(4):
+        _note(log, n)
+    rid = k.request(log, RULES, "agent:a", "last", "notes", at=when(9))
+    assert len(k.parts(log)) >= 3
+    return log, rid
+
+
+def _refused_unrun(log, rid, reason):
+    """act runs nothing, writes nothing and leaves nothing behind."""
+    before, names, ran = _bytes(log), sorted(os.listdir(os.path.dirname(log))), []
+    with pytest.raises(k.KeeperError, match="keeper: the log does not check out, and nothing was run: .*" + reason):
+        k.act(log, RULES, rid, lambda q: ran.append(q["id"]), at=when(10))
+    assert ran == [] and _bytes(log) == before and sorted(os.listdir(os.path.dirname(log))) == names
+
+
+def test_act_refuses_a_request_nobody_asked_for_put_in_the_carry_record(tmp_path):
+    log, _ = _allowed_over_files(tmp_path)
+    fake = {"id": "e" * 64, "who": "agent:a", "what": "pay", "rule": "wires", "when": when(1), "data": None,
+            "status": "allowed", "approvals": ["person:ana"], "checked": None}
+    kit.forge(chain, log, lambda d: d["open"].append(fake))
+    assert k.find(log, RULES, "e" * 64)["status"] == "allowed"  # a look still tells what the file says
+    _refused_unrun(log, "e" * 64, "holds an open request the file before it does not")
+
+
+def test_act_refuses_a_log_with_an_older_file_changed_or_missing(tmp_path):
+    log, rid = _allowed_over_files(tmp_path)
+    first = _bytes(log + ".1")
+    entries = [link["entry"] for link in k.load(log + ".1")]
+    entries[0] = dict(entries[0], what="another note")
+    k.save(log + ".1", chain.build(entries))
+    _refused_unrun(log, rid, "does not end at the stamp the file after it names")
+    os.remove(log + ".1")
+    _refused_unrun(log, rid, "is missing")
+    with open(log + ".1", "wb") as fh:
+        fh.write(first)
+    assert k.act(log, RULES, rid, lambda q: "ran", at=when(10)) == {"ok": True, "result": "ran"}
+
+
+def test_act_still_runs_when_its_start_or_another_writer_rolls_the_log_over(tmp_path, monkeypatch):
+    """The whole log is checked before the lock is taken. What a roll-over puts first in the new
+    file is then not what was checked: this process's own is made from the file that was, and
+    another writer's is checked under the lock."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=4)
+    _note(log, 0)
+    rid = k.request(log, RULES, "agent:a", "one", "notes", at=when(1))  # the first file is full
+    assert k.act(log, RULES, rid, lambda q: 1, at=when(2))["ok"] and len(k.parts(log)) == 2
+    k.request(log, RULES, "agent:a", "two", "notes", at=when(3))  # and now the second: carry, start, done, request
+    rid = k.requests(log, RULES)[-1]["id"]
+    assert len(k.load(log, rolled=True)) == 4
+    assert k.act(log, RULES, rid, lambda q: 2, at=when(4))["ok"] and len(k.parts(log)) == 3
+    rid = k.request(log, RULES, "agent:a", "three", "notes", at=when(5))
+    real, others = k._lock, []
+
+    def another_writer_first(path, lock, wait):
+        if not others:
+            others.append(1)
+            for n in range(3):
+                k.request(log, RULES, "agent:b", "other", "notes", {"n": n}, at=when(6))
+        return real(path, lock, wait)
+
+    monkeypatch.setattr(k, "_lock", another_writer_first)
+    assert k.act(log, RULES, rid, lambda q: 3, at=when(7)) == {"ok": True, "result": 3}
+    assert len(k.parts(log)) >= 4 and k.audit(log, RULES)["ok"]
+
+
+def test_act_on_a_log_in_one_file_reads_it_no_more_than_before(tmp_path, monkeypatch):
+    log = str(tmp_path / "log.json")
+    k.init(log)
+    _note(log, 0)
+    rid = k.request(log, RULES, "agent:a", "one", "notes", at=when(1))
+    read, checks = kit.counted(monkeypatch, k)
+    k.act(log, RULES, rid, lambda q: 1, at=when(2))
+    assert read == ["log.json"] * 2 and len(checks) == 3
+
+
+def test_a_signature_is_checked_once_by_a_program_that_stays(tmp_path):
+    """Before anything runs every file is checked, and in Python one signature takes 3 to 4 ms: with
+    1,000 signed yeses in the log each action took 10 seconds. Whether a signature fits its message and
+    its key never changes, so a program remembers the ones it has checked."""
+    log = str(tmp_path / "log.json")
+    k.init(log, 6)
+
+    def wire(n):
+        rid = k.request(log, RULES, "agent:a", "wire-%d" % n, "wires", {"n": n}, at=when(n))
+        assert k.answer(log, RULES, "approve", rid, "person:ana", SK, at=when(n))
+        assert k.act(log, RULES, rid, lambda q: q["data"]["n"], at=when(n)) == {"ok": True, "result": n}
+
+    for n in range(6):
+        wire(n)
+    assert len(k.parts(log)) > 3
+    before = k._signature.ed25519_verify.cache_info().misses
+    wire(6)
+    assert k._signature.ed25519_verify.cache_info().misses - before == 1  # the new yes, and none of the old ones
+    # a yes that does not fit is refused as before, however often the right one was checked
+    rid = k.request(log, RULES, "agent:a", "wire-7", "wires", {"n": 7}, at=when(7))
+    for _ in range(2):
+        with pytest.raises(k.KeeperError, match="bad signature"):
+            k.answer(log, RULES, "approve", rid, "person:ana", "22" * 32, at=when(7))
+
+
+def test_what_is_run_is_what_was_checked(tmp_path):
+    """The log act has in hand is not the one in the file: a writer that goes around the lock."""
+    log, _ = _allowed_over_files(tmp_path)
+    still = k._whole_log(log, RULES)
+    links = k.load(log, rolled=True)
+    still(links)
+    with pytest.raises(k.KeeperError, match="the log was changed while it was checked, and nothing was run"):
+        still([dict(links[0].items(), seal="a" * 64)] + list(links[1:]))

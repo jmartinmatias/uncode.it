@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,13 +46,15 @@ func wait(ms int) time.Duration {
 var forms = []string{"Timeout", "TimeoutWithContext", "TimeoutWithContext (the work watches its context)"}
 
 // play makes the calls of a case in one form; every instant it uses is the model's tick, two units each.
-func play(p *clock.Play, c kase, form int) string {
+// It gives a row for each call, and whether the context of each work was done before the work was.
+func play(p *clock.Play, c kase, form int) ([]string, []bool) {
 	var works sync.WaitGroup
 	over := make(chan struct{})
 	started, cleaned := make([]atomic.Int32, len(c.Calls)), make([]atomic.Int32, len(c.Calls))
 	answers := make([]string, len(c.Calls))
-	last := make([]int, len(c.Calls))    // the tick by which the call and its work are over
-	told := make([]string, len(c.Calls)) // what is wrong with the context the work was given
+	last := make([]int, len(c.Calls))     // the tick by which the call and its work are over
+	wrong := make([]string, len(c.Calls)) // what is wrong with the context the work was given
+	told := make([]bool, len(c.Calls))
 	one := func(n, began int) {
 		x := c.Calls[n]
 		kind, end, val := x.Work[0].(string), int(x.Work[1].(float64)), int(x.Work[2].(float64))
@@ -65,9 +68,10 @@ func play(p *clock.Play, c kase, form int) string {
 		work := func(ctx context.Context) (int, error) {
 			works.Add(1)
 			defer works.Done()
+			defer func() { told[n] = ctx.Err() != nil }()
 			started[n].Add(1)
 			if until, ok := ctx.Deadline(); form > 0 && (!ok || (wait(ms)-time.Until(until)).Abs() > time.Second) {
-				told[n] = ", but its context has another deadline"
+				wrong[n] = ", but its context has another deadline"
 			}
 			p.At(2 * began) // says so when the work began late
 			switch {
@@ -152,18 +156,23 @@ func play(p *clock.Play, c kase, form int) string {
 	works.Wait()
 	rows := make([]string, len(c.Calls))
 	for n := range rows {
-		rows[n] = fmt.Sprintf("%s %d %d%s", answers[n], started[n].Load(), cleaned[n].Load(), told[n])
+		rows[n] = fmt.Sprintf("%s %d %d%s", answers[n], started[n].Load(), cleaned[n].Load(), wrong[n])
 	}
-	return strings.Join(rows, " ; ")
+	return rows, told
 }
 
 // one plays every form side by side: the row they agree on, or the first that says something else.
+// Timeout gives the work nothing to look at, so whether it was told is what the other two forms say.
 func one(p *clock.Play, c kase) string {
-	rows := make([]string, len(forms))
+	rows, told := make([]string, len(forms)), make([][]bool, len(forms))
 	var wg sync.WaitGroup
 	for form := range forms {
 		wg.Add(1)
-		go func() { defer wg.Done(); rows[form] = play(p, c, form) }()
+		go func() {
+			defer wg.Done()
+			of, stop := play(p, c, form)
+			rows[form], told[form] = strings.Join(of, " ; "), stop
+		}()
 	}
 	wg.Wait()
 	for form, row := range rows {
@@ -171,7 +180,14 @@ func one(p *clock.Play, c kase) string {
 			return fmt.Sprintf("%s: %s (but %s: %s)", forms[form], row, forms[0], rows[0])
 		}
 	}
-	return rows[0]
+	if !slices.Equal(told[1], told[2]) {
+		return fmt.Sprintf("told to stop: %v in the one form and %v in the other", told[1], told[2])
+	}
+	each := strings.Split(rows[0], " ; ")
+	for n := range each {
+		each[n] += map[bool]string{true: " 1", false: " 0"}[told[1][n]]
+	}
+	return strings.Join(each, " ; ")
 }
 
 // left says what the calls leave behind: goroutines, when every abandoned work has ended, or timers of

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 946 definitions and 1553 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 947 definitions and 1554 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -546,7 +546,7 @@ Theorems:
 
 ## Level 1: 22 of 23 bricks
 
-`import Uncode.Level1`, namespace `Uncode.L1`. 76 definitions, 234 theorems.
+`import Uncode.Level1`, namespace `Uncode.L1`. 77 definitions, 235 theorems.
 
 
 ### tap: the side effect is recorded beside the value, the value passes through
@@ -610,6 +610,7 @@ Definitions:
 - `Outcome`: What a caller of `timeout` can get.
 - `Run`: How the work behaves if left alone: `none` is "never finishes"; `some (t, r)` is "finishes at time `t` with `r`", where `r` is its result or its own error.
 - `timeoutStarts`: Is the work started at all? Only when the limit is positive.
+- `timeoutTold`: Is the work told to stop? At the limit, when it was started and has not ended by then.
 - `timeoutAt`: The outcome by the clock.
 - `settle`: The `settled` flag: once there is an outcome, a later arrival changes nothing.
 - `settleAll`: Feed the arrivals, in the order they come, through the flag.
@@ -625,6 +626,7 @@ Theorems:
 - `timeout_value_sound`: A value is never invented: if the caller got `a`, the work really produced `a`, in time.
 - `timeout_failure_sound`: An error is never invented either: a reported failure is the work's own, in time.
 - `timeout_timedOut_iff`: So a timeout is reported exactly when the limit is not positive, the work never finishes, or it finishes too late.
+- `timeout_told_iff`: **At the limit the work is told to stop**: it is told exactly when it was started and the caller got a timeout.
 - `timeout_wider_keeps_answer`: A wider limit never takes an answer away: what came back in time under `ms` comes back the same under any larger limit.
 - `settle_first_wins`: One outcome: the first arrival wins, whatever arrives afterwards and however often.
 - `settle_some_of_nonempty`: Never neither: as soon as anything has arrived, there is an outcome.
