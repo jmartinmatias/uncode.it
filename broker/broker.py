@@ -239,7 +239,7 @@ def older(s):
         return ""
     lost = lost_calls(s, rows)
     return (f"the log is {'older than what this broker has started, as when a backup is put back' if there else 'gone'}. "
-            + (f"It does not have {len(lost)} calls that ran: {named(lost)}. " if lost else "")
+            + (f"Calls that ran and are not in it ({len(lost)}): {named(lost)}. " if lost else "")
             + "Put the newest log back; if there is none, use accept-log")
 
 
@@ -704,7 +704,7 @@ def main(argv):
                 head, lost = accept_log(s)
                 print(f"the broker goes on with the log whose head is {head}")
                 if lost:
-                    print(f"{len(lost)} calls ran and are not in it. They are not run again under the same key; look outside at what came of each:\n{named(lost)}")
+                    print(f"calls that ran and are not in it ({len(lost)}): {named(lost)}\nThey are not run again under the same key. Look outside at what came of each")
                 return 0
             Broker(s).serve(lambda: print(f"broker: listening at {s.SOCKET}", flush=True))
         elif what == "pending":
