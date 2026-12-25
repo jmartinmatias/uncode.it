@@ -61,6 +61,22 @@ def test_rule_asking_twice_with_one_key_is_one_request(path):
     assert box.ask("note", {"n": 1}) != box.ask("note", {"n": 1})  # without a key every ask is new
 
 
+def test_a_call_made_again_with_a_tuple_in_its_args_is_the_same_call(path):
+    # 24 Dec 2026: the log gives a tuple back as a list, and the two were compared with ==. The same
+    # call made again under its key was refused as "already used for a different call".
+    ran = []
+    box = box_with(path, ran)
+    first = box.call("note", {"size": (3, 4)}, key="a")
+    size = len(k.load(path))
+    for again in ({"size": (3, 4)}, {"size": [3, 4]}):
+        assert box.call("note", again, key="a")["id"] == first["id"] and len(k.load(path)) == size
+    assert len(ran) == 1
+    # and True is not 1, as in the seals and in the other languages
+    box.ask("note", {"n": 1}, key="b")
+    with pytest.raises(t.ToolboxError, match="already used for a different call"):
+        box.ask("note", {"n": True}, key="b")
+
+
 def test_a_key_used_for_a_different_call_is_refused(path):
     box = box_with(path, [])
     box.ask("note", {"n": 1}, key="a")

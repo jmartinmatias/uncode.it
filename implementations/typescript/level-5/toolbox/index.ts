@@ -364,13 +364,13 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   const ask = (tool: string, args: unknown = null, key: string | null = null, at?: string): string => {
     if (!kept.has(tool)) throw new ToolboxError(`toolbox: no tool '${tool}'`);
     if (key !== null && (typeof key !== 'string' || !key)) throw new ToolboxError('toolbox: a key is a text that is not empty');
-    const data: CallData = { tool, args: args ?? null, key };
-    let fingerprint: string;
     try {
-      fingerprint = hash(data.args);
+      hash(args ?? null);
     } catch {
       throw new ToolboxError('toolbox: the args of a call must be plain data');
     }
+    const data: CallData = { tool, args: guard(() => keeper.plain(args ?? null)), key }; // as the log will hold them
+    const fingerprint = hash(data.args);
     let id = '';
     guard(() => keeper.update(path, (log: Chain) => {
       if (key !== null) { // asked again inside the lock: another process may have asked meanwhile

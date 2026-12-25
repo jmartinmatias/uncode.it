@@ -43,7 +43,7 @@ Where:
 
 ## Built from
 
-Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [gate](094-gate.md) (level 3).
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098-valid-text.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [gate](094-gate.md) (level 3).
 
 ## Used by
 
@@ -120,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-43 rows in `BUGS.md`: 20 failed the spec as it stood, 11 were choices where the spec was silent, 8 were missing parts, 4 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709.
+50 rows in `BUGS.md`: 23 failed the spec as it stood, 12 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734.
 
 ## Limits and open points
 

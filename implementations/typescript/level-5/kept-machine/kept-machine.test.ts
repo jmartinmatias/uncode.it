@@ -146,6 +146,13 @@ test('what a kept machine refuses', () => {
   return reasons.every((r, i) => r.includes(words[i]));
 });
 
+test('undefined in a payload or in the context: the step is recorded and the machine goes on', () => { // 24 Dec 2026
+  const p = fresh(); const m = machine(p);
+  // NEXT keeps its payload in the context, and with no payload that is undefined
+  const sent = isOk(m.send('PROPOSE', { note: undefined }, 'k')) && isOk(m.send('NEXT')) && isOk(m.send('PROPOSE', { note: undefined }, 'k')) && isOk(m.send('PROPOSE'));
+  return sent && machine(p).state() === 'acting' && machine(p).events().length === 3 && keeper.audit(p, RULES).ok;
+});
+
 // The log is the same in every language: the same events at the same times give the same head.
 test('shared head: the same events give the same log as in Python', () => {
   const p = fresh(); const m = machine(p);

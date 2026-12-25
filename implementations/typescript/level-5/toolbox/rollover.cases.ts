@@ -108,11 +108,13 @@ async function counting<T>(path: string, use: () => T | Promise<T>): Promise<{ g
 function program(work: string, repeatable: boolean): number | null {
   return spawnSync(process.execPath, [...process.execArgv, __filename], { env: { ...process.env, TOOLBOX_ROLL_CHILD: JSON.stringify({ kind: 'program', work, repeatable }) }, stdio: ['ignore', 'ignore', 'inherit'] }).status;
 }
-function killed(work: string, first: number, count: number, die = -1, roll = -1, moment = -1, killAfter = -1): Promise<{ out: string; signal: string | null; code: number | null }> {
+// The kill comes killAfter ms after the child has begun its call number `tries`: on a crowded machine
+// a kill by the clock alone came before the child had done anything (25 Dec 2026).
+function killed(work: string, first: number, count: number, die = -1, roll = -1, moment = -1, killAfter = -1, tries = 1): Promise<{ out: string; signal: string | null; code: number | null }> {
   return new Promise((done) => {
     const c = spawn(process.execPath, [...process.execArgv, __filename], { env: { ...process.env, TOOLBOX_ROLL_CHILD: JSON.stringify({ kind: 'killed', work, first, count, die, roll, moment }) }, stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '', armed = false;
-    c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (killAfter >= 0 && !armed) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
+    c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (killAfter >= 0 && !armed && out.split('TRY ').length > tries) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
     c.on('close', (code, signal) => done({ out, signal, code }));
   });
 }
@@ -452,7 +454,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     let seed = 20261207, at = 0;
     const random = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     for (let round = 0; round < 8; round++) {
-      const child = await killed(work, at, 400, -1, -1, -1, Math.floor(random() * 80));
+      const child = await killed(work, at, 400, -1, -1, -1, Math.floor(random() * 80), round % 2 ? 4 : 1);
       must(child.signal === 'SIGKILL', `the child ended with ${child.signal}`);
       const tried = child.out.split('\n').filter((line) => line.startsWith('TRY ')).map((line) => Number(line.split(' ')[1]));
       keeper.clearDeadLock(log);

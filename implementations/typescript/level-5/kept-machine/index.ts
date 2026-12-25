@@ -219,12 +219,13 @@ export function keptMachine<C extends Context = Context>(
     events: () => guard(() => records(keeper.parts(path))), // every file: this is the whole history
     send(event, payload = null, key = null, at) {
       if (key !== null && (typeof key !== 'string' || !key)) throw new KeptMachineError('kept-machine: a key is a text that is not empty');
-      let fingerprint: string;
       try {
-        fingerprint = hash(payload ?? null);
+        hash(payload ?? null);
       } catch {
         throw new KeptMachineError('kept-machine: the payload and the context must be plain data');
       }
+      const recorded = guard(() => keeper.plain(payload ?? null)); // as the log will hold it
+      const fingerprint = hash(recorded);
       let answer: Result<string, Error> | undefined;
       guard(() => keeper.update(path, (log: Chain) => {
         const steps = stepsIn(log);
@@ -242,13 +243,14 @@ export function keptMachine<C extends Context = Context>(
           answer = result;
           return log;
         }
-        const data: EventData = { machine: name, n: (held(log)?.steps ?? 0) + (steps.count.get(me) ?? 0), event, payload: payload ?? null, key };
-        const snapshot = machine.toJSON();
+        const data: EventData = { machine: name, n: (held(log)?.steps ?? 0) + (steps.count.get(me) ?? 0), event, payload: recorded, key };
+        const seen = machine.toJSON();
         try {
-          hash(snapshot);
+          hash(seen);
         } catch {
           throw new KeptMachineError('kept-machine: the payload and the context must be plain data');
         }
+        const snapshot = keeper.plain(seen);
         const when = keeper.now(log, at);
         let next = gate.request(rules, log, who, 'event', rule, when, data, keeper.signRequest(log, who, 'event', rule, when, data, secret, rules));
         const id = head(next);

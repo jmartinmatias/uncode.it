@@ -31,6 +31,7 @@ canonical(value) → bytes                               // the encoding the has
 - the same value gives the same hash in TypeScript, Python, Go, Rust and lunna (SCENARIOS.md holds the shared vectors)
 - different values give different hashes in every test; that is the property of SHA-256, tested, not proved
 - pure: O(size of the value), no side effects
+- Python: a member of an enum that is a number or a text (`class Level(int, Enum)`) is its value. Until 24 Dec 2026 a whole number of this kind was hashed by its name, though it equals the number and JSON writes the number
 
 ## Text that is not valid Unicode (29 Nov 2026)
 A JSON escape such as `"\ud800"` gives a lone surrogate, which has no UTF-8 form, and a Go string

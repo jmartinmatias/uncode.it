@@ -234,7 +234,9 @@ class KeptMachine:
             if key is not None:
                 was = self._under(log, steps, key, older)
                 if was is not None:
-                    if was[0] != event or was[1] != payload:
+                    # compared as the seals see them, as the TypeScript and Go ones do (24 Dec 2026: a
+                    # tuple comes back from the log as a list, so the same call made again was refused)
+                    if was[0] != event or not keeper._same(was[1], payload):
                         raise KeptMachineError(f"kept-machine: the key {key!r} was already used for a different event")
                     out.append(_ok(machine.state()))
                     return log

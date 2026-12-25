@@ -5,15 +5,16 @@ Keeps a gate's log in a file, so that programs and people can share one gate acr
 load and save with the head checked, one writer at a time, the clock, the signing key, and the
 pattern for acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
 
-As a command:
+As a command (with the package installed: python -m uncode.keeper in place of python3 keeper/__init__.py):
   python3 keeper/__init__.py <log.json> <rules.json> init [--limit <records>]     with a limit the log goes on in a new file once it holds that many
   ...  request --as <who> --what "<text>" --rule <rule> [--data '<json>'] [--key <key file>]
-  ...  pending | requests | audit
+  ...  pending | requests | audit                                                         pending also shows the data of each request: read it before you approve
   ...  submit <inbox folder> --as <who> --what "<text>" --rule <rule> [--data '<json>']    ask from another machine: writes a slip
   ...  ingest <inbox folder>                                                             the keeper takes the slips in
   ...  approve|deny <request id> --as <who> [--key <key file>]
   ...  check <request id> --as <who> --command "<shell command>" [--key <key file>]     runs it; exit code 0 is a pass
-  ...  start <request id> | done <request id> [--result '<json>'] | fail <request id> --reason "<text>"
+  ...  start <request id> | done <request id> [--result '<json>'] | fail <request id> --reason "<text>"    written under the asker's name
+  ...  resolve <request id> --as <who> --done "<what you found>" | --failed "<why>"     a person says how a request left started ended
   python3 keeper/__init__.py keygen <key file>
 """
 
@@ -81,6 +82,7 @@ NOT_FINITE = "a number that is NaN or infinite cannot be kept in a log"
 TOO_BIG = "a whole number beyond 9007199254740991 (2^53 - 1) cannot be kept in a log: write it as text"
 TOO_DEEP = "data nested more than 100 levels deep cannot be kept in a log"
 TOO_LARGE = "a slip larger than 1 MB is not taken"
+NOT_TEXT = "text that is not valid Unicode cannot be kept in a log"
 _LINK_DEPTH = MAX_DEPTH + 10  # a stored record wraps the caller's data in a few levels of its own
 
 
@@ -765,19 +767,20 @@ def set_limit(path: str, limit: Optional[int], wait: float = 5.0) -> None:
 
 
 def _take(file: str) -> Optional[str]:
-    """Create file holding who takes it ({pid, host, at, ns, token}), only if it is not there.
+    """Create file holding who takes it ({pid, host, at, ns, start, token}), only if it is not there.
     Returns the token when this call made it, else None. The owner is written to a file of this
     writer's own first, which is then linked into place: the file appears with its owner in it,
     or not at all (BUGS row 205). A writer killed between the link and the removal of its own file
     leaves that file (`<file>.<pid>.<hex>.<tag>`); clear_dead_lock removes it.
     ns, the pid namespace, tells two containers with one host name apart; token, a random word of
-    this holder, tells a writer that the lock at the name is no longer its own (BUGS row 518)."""
+    this holder, tells a writer that the lock at the name is no longer its own (BUGS row 518).
+    start, when this process was started, tells it from a later one with the same pid (see _started)."""
     mine, token = _own(file + "."), uuid.uuid4().hex
     try:
         fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": _utc_now(),
-                                     "ns": _ns(), "token": token}).encode())
+                                     "ns": _ns(), "start": _started(os.getpid()), "token": token}).encode())
         finally:
             os.close(fd)
         os.link(mine, file)  # fails when file is there; never replaces it
@@ -845,6 +848,21 @@ def _zombie(pid: int, ask: bool = True) -> bool:
     return state == "Z"
 
 
+def _started(pid: int) -> str:
+    """When the process with this pid was started, in the system's own count (field 22 of
+    /proc/<pid>/stat, clock ticks since the machine started: no change of the clock moves it), or ""
+    where the system does not say it. Two processes that had one pid, one after the other, differ in it.
+    /proc is asked only when it shows this process under its own pid: a /proc of another pid
+    namespace shows somebody else at that number."""
+    try:
+        if os.readlink("/proc/self") != str(os.getpid()):
+            return ""
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ""
+
+
 def lock_owner(path: str) -> Optional[dict]:
     """Who holds the lock of the log at path: {pid, host, at, alive}, or None when there is no
     lock or it does not say (a lock from an older writer). alive is True or False for a process
@@ -865,7 +883,7 @@ def _pid_alive(pid: int, ask: bool = True) -> bool:
 
 
 def _seen(file: str) -> Optional[dict]:
-    """What an owner file says: {pid, host, at, ns, token}, or None when it does not say."""
+    """What an owner file says: {pid, host, at, ns, start, token}, or None when it does not say."""
     try:
         with open(file, encoding="utf-8") as fh:
             owner = json.load(fh)
@@ -874,21 +892,28 @@ def _seen(file: str) -> Optional[dict]:
             return None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    ns, token = owner.get("ns"), owner.get("token")
+    ns, token, start = owner.get("ns"), owner.get("token"), owner.get("start")
     return {"pid": pid, "host": host, "at": owner.get("at"), "ns": ns if isinstance(ns, str) else "",
-            "token": token if isinstance(token, str) else None}
+            "start": start if isinstance(start, str) else "", "token": token if isinstance(token, str) else None}
 
 
 def _owner(file: str, ask: bool = True) -> Optional[dict]:
     """_seen, and whether that process is alive: True or False when it is on this host and in
     this pid namespace, None when it is somewhere this process cannot look. An owner record with
     no namespace (written by a keeper older than 6 Dec 2026, or on a system that has none) is
-    judged by host name and pid, as before. ask: see _zombie."""
+    judged by host name and pid, as before. ask: see _zombie.
+    (24 Dec 2026) A pid is used again: a container that is started again has the same host name,
+    the same process 1 and mostly the same namespace number, and after a reboot any program can
+    have the pid. The dead holder then counted as alive for as long as the other one ran. So the
+    process must also have been started when the record says, where both can be read."""
     seen = _seen(file)
     if seen is None:
         return None
     here = seen["host"] == socket.gethostname() and (not seen["ns"] or not _ns() or seen["ns"] == _ns())
-    return dict(seen, alive=_pid_alive(seen["pid"], ask) if here else None)
+    alive = _pid_alive(seen["pid"], ask) if here else None
+    if alive and seen["start"] and _started(seen["pid"]) not in ("", seen["start"]):
+        alive = False
+    return dict(seen, alive=alive)
 
 
 def _steal(file: str, judged: dict) -> bool:
@@ -1316,6 +1341,17 @@ def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> tuple
                               f"The request stays started: resolve it") from None
 
 
+def _why_failed(err: BaseException) -> str:
+    """What an error says, as text a record can hold: a lone surrogate is read as U+FFFD, and an
+    error that cannot say anything is told by its type. (24 Dec 2026: such an error could not be
+    recorded, so the effect had failed and its request stayed started, as if the process had died.)"""
+    try:
+        text = str(err)
+    except Exception:
+        text = ""
+    return gate._record._valid_text.repaired(text or type(err).__name__)
+
+
 def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outcome_wait: float = 60.0) -> Tuple[dict, tuple]:
     tries, made = _whole_tries(attempts), 0
     while True:
@@ -1333,18 +1369,21 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outco
                 if wait_ms and wait_ms > 0:
                     time.sleep(wait_ms / 1000.0)
                 continue
-            reason = (str(err) or type(err).__name__)[:300]
+            reason = _why_failed(err)[:300]
             if made > 1:
                 reason = f"{reason[:270]} (after {made} attempts)"
             log = _record_outcome(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)), outcome_wait, rules)
             return ({"ok": False, "reason": reason} if tries == 1 else {"ok": False, "reason": reason, "attempts": made}), log
     # The effect ran. If what it gave cannot be written to the log, the log still says done,
     # with a note in place of the result: "started" is kept for a process that died.
-    # (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see _unkept.)
+    # (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see _unkept.
+    # 24 Dec 2026: and for text that is not valid Unicode, a file name that is not UTF-8, say.)
     recorded = result
     try:
         unkept = _unkept(result)
         gate._record._hash.hash_value(result)
+        if not unkept and not gate._record._valid_text.valid_value(result):
+            unkept = NOT_TEXT
     except Exception:
         recorded = {"result_not_recorded": f"a {type(result).__name__} is not plain data"}
     else:
@@ -1700,6 +1739,13 @@ def _say(text: str) -> None:
     print(text)
 
 
+def _shown(text: str) -> str:
+    """Text of a request as a terminal may show it: a character that is not printed (a line end, an
+    escape code, a mark that turns the direction of writing) is written as its escape, so that what
+    was asked cannot change what the person who approves sees."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode("ascii") for c in text)
+
+
 def _flag(argv, name):
     if name not in argv:
         return None
@@ -1718,6 +1764,16 @@ def _json(text):
         return json.loads(text)
     except ValueError:
         return text
+
+
+def _asked_by(path, rules, cmd, prefix, who):
+    """The request, for a command that writes under its asker's name. Until 25 Dec 2026 --as was passed
+    over here: a person who closed a request left started wrote it down as the asker's own word, with
+    no trace of who had looked."""
+    q = find(path, rules, prefix)
+    if who and who != q["who"]:
+        raise KeeperError(f"keeper: {cmd} is written under the name of the one who asked, not {who}'s; to say how a request left started ended, use resolve")
+    return q
 
 
 def main(argv) -> int:
@@ -1768,8 +1824,13 @@ def main(argv) -> int:
         elif cmd in ("pending", "requests"):
             rows = pending(path, rules) if cmd == "pending" else requests(path, rules)
             for q in rows:
-                _say(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {q['what'][:70]}  ({q['who']}"
-                      + (f", approved by {', '.join(q['approvals'])}" if q["approvals"] else "") + ")")
+                what = q["what"] if cmd == "pending" else q["what"][:70]
+                _say(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {_shown(what)}  ({_shown(q['who'])}"
+                      + (f", approved by {', '.join(_shown(name) for name in q['approvals'])}" if q["approvals"] else "") + ")")
+                # (24 Dec 2026: a request of the toolbox names only the tool in `what`; the amount and the receiver
+                # of a payment are in its data, which was not shown: a person approved without seeing them.)
+                if cmd == "pending" and q["data"] is not None:
+                    _say("    data: " + _shown(json.dumps(q["data"], ensure_ascii=False)))
             _say(f"{len(rows)} request(s)")
         elif cmd == "check" and len(rest) >= 1 and who:
             command = _flag(rest, "--command")
@@ -1780,19 +1841,25 @@ def main(argv) -> int:
         elif cmd in ("approve", "deny") and len(rest) == 1 and who:
             q = answer(path, rules, cmd, rest[0], who, read_key(key) if key else None)
             _say(f"{q['id'][:12]} {q['status']}")
+        elif cmd == "resolve" and len(rest) >= 1 and who:
+            found, why = _json(_flag(rest, "--done")), _flag(rest, "--failed")
+            if len(rest) != 1 or (found is None) == (why is None):
+                raise KeeperError('keeper: resolve <request id> --as <who> --done "<what you found>" | --failed "<why>"')
+            q = resolve(path, rules, rest[0], who, done=found, failed=why)
+            _say(f"{q['id'][:12]} {q['status']}, resolved by {who}")
         elif cmd == "start" and len(rest) == 1:
-            q = find(path, rules, rest[0])
+            q = _asked_by(path, rules, cmd, rest[0], who)
             update(path, lambda log: _gate(lambda: gate.start(rules, log, q["id"], now(log))), rules=rules)
             _say(f"{q['id'][:12]} started")
         elif cmd == "done" and len(rest) >= 1:
             result = _flag(rest, "--result")
-            q = find(path, rules, rest[0])
+            q = _asked_by(path, rules, cmd, rest[0], who)
             update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log), _json(result)) if result is not None
                                            else gate.done(rules, log, q["id"], now(log))), rules=rules)
             _say(f"{q['id'][:12]} done")
         elif cmd == "fail" and len(rest) >= 1:
             reason = _flag(rest, "--reason")
-            q = find(path, rules, rest[0])
+            q = _asked_by(path, rules, cmd, rest[0], who)
             update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log), reason or "no reason given")), rules=rules)
             _say(f"{q['id'][:12]} failed")
         elif cmd == "audit":

@@ -1,5 +1,6 @@
 """Tests for the `keeper` Level-4 primitive."""
 
+import enum
 import importlib.util
 import json
 import os
@@ -107,6 +108,44 @@ def test_an_effect_that_fails_is_recorded_and_final(path):
     assert k.find(path, RULES, rid)["status"] == "failed" and k.audit(path, RULES)["ok"]
     with pytest.raises(k.KeeperError, match="failed, not allowed"):
         k.act(path, RULES, rid, lambda q: 1, at=T[2])
+
+
+def test_a_number_that_has_a_name_is_kept_as_the_number_and_the_log_goes_on(path):
+    # 24 Dec 2026: the seal was made over the name, "Level.HIGH", and the file held 3. The call was
+    # answered as done and from then on the log did not check out.
+    class Level(int, enum.Enum):
+        HIGH = 3
+
+    rid = k.request(path, RULES, "agent:a", "set the level", "notes", {"level": Level.HIGH}, at=T[0])
+    assert k.act(path, RULES, rid, lambda q: {"level": Level.HIGH}, at=T[1])["ok"]
+    k.request(path, RULES, "agent:a", "and the log goes on", "notes", at=T[2])
+    assert k.audit(path, RULES)["ok"] and k.find(path, RULES, rid)["data"] == {"level": 3}
+    assert k.load(path)[2]["entry"]["detail"]["result"] == {"level": 3}
+
+
+class _Mute(Exception):
+    def __str__(self):
+        raise RuntimeError("no words")
+
+
+@pytest.mark.parametrize("effect, status, kept", [
+    (lambda q: "caf\udce9.txt", "done", {"result_not_recorded": "text that is not valid Unicode cannot be kept in a log"}),
+    (lambda q: {"files": [{"caf\udce9.txt": 1}]}, "done", {"result_not_recorded": "text that is not valid Unicode cannot be kept in a log"}),
+    (lambda q: _throw(ValueError("no file caf\udce9.txt")), "failed", "no file caf\ufffd.txt"),
+    (lambda q: _throw(_Mute()), "failed", "_Mute"),
+])
+def test_an_outcome_in_text_no_record_takes_is_recorded_all_the_same(path, effect, status, kept):
+    # 24 Dec 2026: only a death leaves a request started. A file name that is not UTF-8 did too: the
+    # effect had ended, and act raised "the effect ran and its outcome is not recorded".
+    rid = k.request(path, RULES, "agent:a", "list files", "notes", at=T[0])
+    out = k.act(path, RULES, rid, effect, at=T[1])
+    detail = k.load(path)[-1]["entry"]["detail"]
+    assert out["ok"] is (status == "done") and k.find(path, RULES, rid)["status"] == status
+    assert detail.get("result", detail.get("reason")) == kept and k.audit(path, RULES)["ok"]
+
+
+def _throw(err):
+    raise err
 
 
 def test_a_crash_between_start_and_outcome_is_never_run_again(path):
@@ -231,6 +270,66 @@ def test_the_command(tmp_path):
     assert run(log, rules, "audit") == (0, "ok: 4 record(s)\n")
     _write(log, _read(log).replace("wire 9000", "wire 9"))
     assert run(log, rules, "audit")[0] == 1
+
+
+def test_the_resolve_command(tmp_path):
+    log, rules = str(tmp_path / "log.json"), str(tmp_path / "rules.json")
+    _write(rules, json.dumps({"notes": {"approval": False}}))
+
+    def run(*args):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "__init__.py"), log, rules] + list(args), capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    run("init")
+    a, b = (run("request", "--as", "agent:a", "--what", what, "--rule", "notes")[1].split()[0] for what in ("pay", "send"))
+    assert "only a started one" in run("resolve", a, "--as", "person:ana", "--done", "x")[1]
+    assert run("start", a)[0] == 0 and run("start", b)[0] == 0
+    # done under another name than the asker's would be written as the asker's word
+    for args in (("done", a, "--result", "1"), ("fail", a, "--reason", "no")):
+        code, out = run(*args, "--as", "person:ana")
+        assert code == 1 and "use resolve" in out
+    for args in ((), ("--done", "x", "--failed", "y"), ("--done",)):
+        code, out = run("resolve", a, "--as", "person:ana", *args)
+        assert code == 1 and "refused" in out
+    assert "self resolve" in run("resolve", a, "--as", "agent:a", "--done", "x")[1]
+    assert run("resolve", a, "--as", "person:ana", "--done", "receipt 71") == (0, f"{a} done, resolved by person:ana\n")
+    assert run("resolve", b, "--as", "person:ana", "--failed", "never arrived") == (0, f"{b} failed, resolved by person:ana\n")
+    ends = [link["entry"]["detail"] for link in json.loads(_read(log))["log"][-2:]]
+    assert ends[0]["result"] == {"resolved_by": "person:ana", "found": "receipt 71"}
+    assert ends[1]["reason"] == "resolved by person:ana: never arrived" and run("audit")[0] == 0
+    # the asker may still give its own name, with the options before the id or after it
+    c, d = (run("request", "--as", "agent:a", "--what", what, "--rule", "notes")[1].split()[0] for what in ("write", "print"))
+    assert run("start", c, "--as", "agent:a")[0] == 0 and run("start", "--as", "agent:a", d)[0] == 0
+    assert run("done", "--result", "1", c, "--as", "agent:a") == (0, f"{c} done\n")
+    assert run("fail", "--reason", "no paper", d, "--as", "agent:a") == (0, f"{d} failed\n")
+
+
+def test_the_command_shows_what_is_asked_and_a_person_resolves_with_it(tmp_path):
+    log, rules = str(tmp_path / "log.json"), str(tmp_path / "rules.json")
+    table = {"money": {"approval": True, "approvers": ["person:ana"]}}
+    _write(rules, json.dumps(table))
+
+    def run(*args):
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "__init__.py"), log, rules] + list(args), capture_output=True, text=True,
+                           encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        return r.returncode, r.stdout + r.stderr
+
+    k.init(log)
+    small = k.request(log, table, "agent:a", "send_money", "money", {"tool": "send_money", "args": {"to": "José", "amount": 10}, "key": "a"})
+    k.request(log, table, "agent:a", "send_money", "money", {"tool": "send_money", "args": {"to": "eve\u202e\x9b2K", "amount": 9999}, "key": "b"})
+    lines = run("pending")[1].splitlines()
+    assert "send_money" in lines[0] and '"to": "José"' in lines[1] and '"amount": 10' in lines[1]
+    assert '"amount": 9999' in lines[3] and "\\u202e" in lines[3] and "\\x9b" in lines[3] and "\u202e" not in lines[3]  # shown, not obeyed
+    k.answer(log, table, "approve", small, "person:ana")
+    assert run("resolve", small, "--as", "person:ana", "--done", "paid")[0] == 1                      # not started: nothing to resolve
+    table["open"] = {"approval": True}                                                                # anyone else may approve, under any name
+    _write(rules, json.dumps(table))
+    k.answer(log, table, "approve", k.request(log, table, "agent:a", "note", "open"), "person:b\x1b[2J")
+    assert "approved by person:b\\x1b[2J" in run("pending")[1] and "\x1b" not in run("requests")[1]
+    assert run("start", small)[0] == 0
+    assert "self resolve" in run("resolve", small, "--as", "agent:a", "--done", "paid")[1]
+    assert run("resolve", small, "--as", "person:ana")[0] == 1                                        # it must say how it ended
+    assert run("resolve", small, "--as", "person:ana", "--done", "seen at the bank") == (0, f"{small[:12]} done, resolved by person:ana\n")
 
 
 # ---- checks
@@ -1067,6 +1166,35 @@ def test_an_owner_in_another_pid_namespace_is_not_judged_and_its_lock_is_never_c
     seen = []
     k.update(path, lambda log: seen.append(json.loads(_read(path + ".lock"))) or log)
     assert seen[0]["ns"] == _ns_here() and len(seen[0]["token"]) == 32
+
+
+def test_a_pid_that_is_used_again_is_not_the_process_that_held_the_lock(path):
+    # 24 Dec 2026: a container that is started again has the same host name, process 1 again and
+    # mostly the same namespace number. The program that had died then counted as alive for as long
+    # as the new one ran: its lock was never cleared and running() said its call was being run.
+    if not os.path.exists("/proc/self/stat"):
+        pytest.skip("this system does not say when a process was started")
+    mine = _read("/proc/self/stat").rsplit(")", 1)[1].split()[19]
+    seen = []
+    k.update(path, lambda log: seen.append(json.loads(_read(path + ".lock"))) or log)
+    assert seen[0]["start"] == mine
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    lock, marker = path + ".lock", path + ".running." + rid[:16]
+
+    def owner(file, **more):
+        _write(file, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": T[0], "ns": _ns_here(), "token": "x", **more}))
+
+    for more in ({"start": mine}, {"start": ""}, {"start": 7}, {}):  # this very process, or a record that does not say
+        owner(lock, **more)
+        owner(marker, **more)
+        assert k.lock_owner(path)["alive"] is True and k.clear_dead_lock(path) is False and k.running(path, rid) is True
+    owner(lock, start="1")
+    owner(marker, start="1")  # an earlier process with this pid
+    assert k.lock_owner(path)["alive"] is False and k.running(path, rid) is False and not os.path.exists(marker)
+    with pytest.raises(k.KeeperError, match="no longer running"):
+        k.request(path, RULES, "agent:a", "note", "notes", at=T[1])
+    assert k.clear_dead_lock(path) is True
+    k.request(path, RULES, "agent:a", "note", "notes", at=T[1])
 
 
 def test_a_live_process_whose_first_thread_has_ended_is_not_dead(path):

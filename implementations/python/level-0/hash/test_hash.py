@@ -87,6 +87,25 @@ def test_true_is_not_one_and_text_is_not_number():
     assert hash_value(["ab"]) != hash_value(["a", "b"])
 
 
+def test_a_member_of_a_number_or_text_enum_is_its_value():
+    # 24 Dec 2026: Level.HIGH == 3, and it was hashed by its name, "Level.HIGH"
+    import enum
+    import json
+
+    class Level(int, enum.Enum):
+        HIGH = 3
+
+    class Rate(float, enum.Enum):
+        HALF = 0.5
+
+    class Color(str, enum.Enum):
+        RED = "red"
+
+    value = {"level": Level.HIGH, "rate": [Rate.HALF], Color.RED: Color.RED}
+    assert canonical(Level.HIGH) == b"di3"
+    assert hash_value(value) == hash_value(json.loads(json.dumps(value))) == hash_value({"level": 3, "rate": [0.5], "red": "red"})
+
+
 def test_a_lone_surrogate_is_the_replacement_character():
     # found by scripts/hash_diff.py (29 Nov 2026): Python refused text with a lone surrogate (a JSON
     # escape such as "\ud800" gives one), while TypeScript and Go hashed it as U+FFFD

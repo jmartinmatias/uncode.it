@@ -261,7 +261,9 @@ class Toolbox:
                 rows = _gate.requests(self._rules, log)  # the file must check out before anything is read from it
                 checked[:] = [log, rows]
                 for rid, was, _ in _with_key(self._path, log, self._who, key, seen.older):
-                    if was.get("tool") != tool or was.get("args") != args:
+                    # compared as the seals see them, as the TypeScript and Go toolboxes do (24 Dec 2026: a
+                    # tuple comes back from the log as a list, so the same call made again was refused)
+                    if was.get("tool") != tool or not keeper._same(was.get("args"), args):
                         raise ToolboxError(f"toolbox: the key {key!r} was already used for a different call")
                     found[:] = [rid]  # the newest request with this key: a repeatable call may have been asked again
                 if found:

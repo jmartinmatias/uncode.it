@@ -63,7 +63,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-6 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 3 were missing parts, 1 were wrong statements in the spec. Rows 408, 678, 680, 682, 685, 687.
+8 rows in `BUGS.md`: 4 failed the spec as it stood, 0 were choices where the spec was silent, 3 were missing parts, 1 were wrong statements in the spec. Rows 408, 678, 680, 682, 685, 687, 727, 730.
 
 ## Limits and open points
 

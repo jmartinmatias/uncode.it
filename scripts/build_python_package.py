@@ -82,6 +82,15 @@ __doc__ = _m.__doc__ or __doc__
 __all__ = list(getattr(_m, "__all__", [k for k in vars(_m) if not k.startswith("_")]))
 '''
 
+# A brick that is also a command (keeper is the only one) is one in the package too: python -m uncode.keeper.
+# Until this was added the module above was all there was, so the command loaded the brick, did nothing, and
+# ended with exit code 0: an approval that was not recorded, an audit that found nothing wrong.
+COMMAND = '''
+if __name__ == "__main__":
+    import sys
+    sys.exit(_m.main(sys.argv[1:]))
+'''
+
 
 def module_name(brick):
     name = brick.replace("-", "_")
@@ -115,8 +124,10 @@ def files(found):
     table = {module_name(n): (lv, n) for lv, n in found}
     out = {f"{NAME}/__init__.py": (LOADER % {"version": VERSION, "bricks": table, "tree": TREE}).encode()}
     for level, name in found:
-        out[f"{NAME}/{module_name(name)}.py"] = (STUB % {"level": level, "name": name}).encode()
         folder = os.path.join(SRC, f"level-{level}", name)
+        with open(os.path.join(folder, "__init__.py"), encoding="utf-8") as fh:
+            command = COMMAND if '\nif __name__ == "__main__":' in fh.read() else ""
+        out[f"{NAME}/{module_name(name)}.py"] = (STUB % {"level": level, "name": name} + command).encode()
         for base, dirs, names in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d != "__pycache__")
             for f in sorted(names):
@@ -203,6 +214,36 @@ assert keeper.audit(log, rules)["ok"] and all(r["status"] == "done" for r in kee
 print("smoke ok")
 '''
 
+# The keeper as a command, from the installed package: what a person who approves or audits types.
+COMMAND_SMOKE = '''
+import json, os, subprocess, sys, tempfile
+os.chdir(tempfile.mkdtemp())
+
+def run(*args):
+    r = subprocess.run([sys.executable, "-m", "uncode.keeper"] + list(args), capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+code, out = run("keygen", "ana.key")
+assert code == 0, out
+rule = {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": out.split("public key: ")[1].strip()}}
+with open("rules.json", "w") as fh:
+    json.dump({"money": rule}, fh)
+assert run("log.json", "rules.json", "init")[0] == 0
+code, out = run("log.json", "rules.json", "request", "--as", "agent:a", "--what", "pay 10", "--rule", "money")
+assert code == 0 and out.split()[1] == "waiting", (code, out)
+rid = out.split()[0]
+assert run("log.json", "rules.json", "approve", rid, "--as", "person:ana")[0] == 1
+code, out = run("log.json", "rules.json", "approve", rid, "--as", "person:ana", "--key", "ana.key")
+assert code == 0 and out.split()[1] == "allowed", (code, out)
+assert run("log.json", "rules.json", "audit") == (0, "ok: 2 record(s)\\n")
+text = open("log.json").read()
+with open("log.json", "w") as fh:
+    fh.write(text.replace("pay 10", "pay 99"))
+assert run("log.json", "rules.json", "audit")[0] == 1
+assert run()[0] == 2
+print("command ok")
+'''
+
 
 def run(cmd, cwd, env=None):
     p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
@@ -238,6 +279,11 @@ def verify(found, wheel):
         out = run([py, "-c", SMOKE], empty, env)
         if "smoke ok" not in out:
             sys.exit("the small program did not finish:\n" + out)
+
+        # 2a. the keeper as a command, as a person who approves uses it
+        out = run([py, "-c", COMMAND_SMOKE], empty, env)
+        if "command ok" not in out:
+            sys.exit("python -m uncode.keeper did not do its work:\n" + out)
 
         # 2b. a whole program written by an outside user against this package: the agent harness
         harness = os.path.join(tmp, "agent-harness")
@@ -283,7 +329,7 @@ def main(argv):
     print(f"built {os.path.relpath(wheel, ROOT)}: {len(found)} bricks of levels {LEVELS[0]} to {LEVELS[-1]}, {os.path.getsize(wheel) // 1024} KB")
     if "--verify" in argv:
         n, ran, skipped, total = verify(found, wheel)
-        print(f"verified from an empty folder: {n} bricks import; a small program with keeper, worker, queue and retry runs; examples/agent-harness and examples/release-bot pass; "
+        print(f"verified from an empty folder: {n} bricks import; a small program with keeper, worker, queue and retry runs; python -m uncode.keeper approves and audits; examples/agent-harness and examples/release-bot pass; "
               f"the own tests of {ran} bricks pass against the installed copy, {total} tests ({skipped} not run: they read fixture files from the checkout)")
     return 0
 

@@ -57,6 +57,16 @@ The build installs the file in a new environment and, from an empty folder, impo
 
 Bricks that can refuse or fail hand back a result, `Ok(value)` or `Err(error)`. Test it with `is_ok` and `is_err` from `uncode.result`, or simply `if result:` (an `Ok` is a yes whatever it holds, an `Err` is a no), and read `.value` or `.error`.
 
+The keeper is also a command. This is how a person sees what waits, approves it and checks the log, without writing a program:
+
+```bash
+python -m uncode.keeper log.json rules.json pending
+python -m uncode.keeper log.json rules.json approve <request id> --as person:ana --key ana.key
+python -m uncode.keeper log.json rules.json audit
+```
+
+`rules.json` is the rules table written as JSON. `python -m uncode.keeper` alone lists every command, `keygen` among them, which makes the key.
+
 Without installing, or for a level above 5, use the loader from a checkout:
 
 ```python

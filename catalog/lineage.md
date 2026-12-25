@@ -19,12 +19,12 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [middleware](bricks/056-middleware.md) | 3 | result | api-gateway, auth-system, agent, cli-tool |
 | [gate](bricks/094-gate.md) | 3 | hash, chain, signature, record | keeper, kept-machine, toolbox |
 | [agent](bricks/071-agent.md) | 5 | cache, middleware, state-machine, store, event-bus, notification-system, task-engine | council, evolver, factory |
+| [valid-text](bricks/098-valid-text.md) | 0 | none | record, keeper |
 | [record](bricks/093-record.md) | 2 | hash, valid-text, chain | gate, keeper |
 | [monitor](bricks/057-monitor.md) | 3 | emitter, result | api-gateway, bug-detector |
-| [keeper](bricks/095-keeper.md) | 4 | hash, chain, signature, record, gate | kept-machine, toolbox |
+| [keeper](bricks/095-keeper.md) | 4 | hash, valid-text, chain, signature, record, gate | kept-machine, toolbox |
 | [notification-system](bricks/069-notification-system.md) | 4 | emitter, result, cache, store | agent, web-service |
 | [factory](bricks/076-factory.md) | 6 | event-bus, task-engine, agent | federation, genesis |
-| [valid-text](bricks/098-valid-text.md) | 0 | none | record |
 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | none | api-client |
 | [fetcher](bricks/042-fetcher.md) | 2 | retry, timeout | api-client |
 | [lens](bricks/044-lens.md) | 2 | none | store |

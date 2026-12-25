@@ -91,11 +91,13 @@ function counting<T>(path: string, use: () => T): { got: T; read: [string, numbe
   try { return { got: use(), read }; } finally { stop(); }
 }
 
-function child(log: string, first: number, count: number, die = -1, moment = -1, killAfter = -1): Promise<{ out: string; signal: string | null }> {
+// The kill comes killAfter ms after the child has begun its call number `tries`: on a crowded machine
+// a kill by the clock alone came before the child had done anything (25 Dec 2026).
+function child(log: string, first: number, count: number, die = -1, moment = -1, killAfter = -1, tries = 1): Promise<{ out: string; signal: string | null }> {
   return new Promise((done) => {
     const c = spawn(process.execPath, [...process.execArgv, __filename], { env: { ...process.env, KEPT_ROLL_CHILD: JSON.stringify([log, first, count, die, moment]) }, stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '', armed = false;
-    c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (killAfter >= 0 && !armed) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
+    c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (killAfter >= 0 && !armed && out.split('TRY ').length > tries) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
     c.on('close', (_code, signal) => done({ out, signal }));
   });
 }
@@ -358,7 +360,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     let seed = 20261207, at = 0;
     const random = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     for (let round = 0; round < 8; round++) {
-      const killed = await child(log, at, 400, -1, -1, Math.floor(random() * 80));
+      const killed = await child(log, at, 400, -1, -1, Math.floor(random() * 80), round % 2 ? 4 : 1);
       must(killed.signal === 'SIGKILL', `the child ended with ${killed.signal}`);
       const tried = killed.out.split('\n').filter((line) => line.startsWith('TRY ')).map((line) => Number(line.split(' ')[1]));
       keeper.clearDeadLock(log);

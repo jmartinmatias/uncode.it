@@ -161,6 +161,13 @@ func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, 
 	if _, ok := b.tools[tool]; !ok {
 		return "", fmt.Errorf("toolbox: no tool %q", tool)
 	}
+	if _, err := hash.Hash(args); err != nil {
+		return "", errors.New("toolbox: the args of a call must be plain data")
+	}
+	args, err := keeper.Plain(args) // as the log will hold them
+	if err != nil {
+		return "", err
+	}
 	fingerprint, err := hash.Hash(args)
 	if err != nil {
 		return "", errors.New("toolbox: the args of a call must be plain data")

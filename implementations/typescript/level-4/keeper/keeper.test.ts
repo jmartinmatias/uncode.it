@@ -4,11 +4,11 @@
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, running, KeeperError, Rules } from './index';
+import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, running, KeeperError, Outcome, Rules } from './index';
 import { hostname } from 'node:os';
 import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
-import { start as gateStart } from '../../level-3/gate/index';
+import { start as gateStart, request as gateRequest } from '../../level-3/gate/index';
 import { rolloverCases } from './rollover.cases';
 import { askersCases } from './askers.cases';
 
@@ -66,6 +66,66 @@ const story = (p: string): [string, string] => {
   answer(p, RULES, 'approve', wire, 'person:ana', SK, T[3]);
   return [note, wire];
 };
+
+// (24 Dec 2026) The seal was made over the value as handed in, and the file holds what JSON writes of
+// it: with one `undefined` in a result, the call was answered as done and the log never checked out again.
+test('a value that JSON writes as another value is sealed as the file will hold it, and the log goes on', () => {
+  const rules: Rules = { notes: { approval: false }, tested: { approval: false, check: true } } as unknown as Rules;
+  const odd = { ok: true, error: undefined, rows: [1, undefined, { x: undefined }], zero: -0 };
+  const want = JSON.stringify({ ok: true, rows: [1, null, {}], zero: 0 });
+  const p = fresh();
+  const asked = request(p, rules, 'agent:a', 'asked', 'notes', odd, T[0]);
+  const same = JSON.stringify(find(p, rules, asked).data) === want;
+  const done = act(p, rules, asked, () => odd, T[1]);
+  const stuck = request(p, rules, 'agent:a', 'resolved', 'notes', null, T[2]);
+  update(p, (log) => gateStart(rules, log, stuck, T[3]), undefined, rules);
+  resolve(p, rules, stuck, 'person:b', { done: odd }, T[4]);
+  const looked = request(p, rules, 'agent:a', 'checked', 'tested', null, T[5]);
+  check(p, rules, looked, 'person:b', () => [true, odd], undefined, T[6]);
+  const inbox = p + '.inbox';
+  submit(inbox, 'agent:a', 'slip', 'notes', odd, T[7]);
+  const took = ingest(p, rules, inbox, undefined, T[8]);
+  request(p, rules, 'agent:a', 'and the log goes on', 'notes', null, T[9]);
+  const results = JSON.stringify(load(p).map((l) => (l.entry as { detail: { result?: unknown } }).detail.result).filter((r) => r !== undefined));
+  return same && done.ok && done.result === odd && took.taken.length === 1 && took.refused.length === 0 && audit(p, rules).ok
+    && results === `[${want},{"resolved_by":"person:b","found":${want}}]`;
+});
+test('a change that adds such a value itself is refused, and the log stays as it was', () => {
+  const p = fresh(), rules: Rules = { notes: { approval: false } } as unknown as Rules;
+  request(p, rules, 'agent:a', 'x', 'notes', null, T[0]);
+  const before = readFileSync(p, 'utf8');
+  const said = why(() => update(p, (log) => gateRequest(rules, log, 'agent:a', 'y', 'notes', T[1], { a: undefined })));
+  return said.includes('undefined cannot be kept in a log') && readFileSync(p, 'utf8') === before && audit(p, rules).ok;
+});
+test('a bigint result is recorded as done, with a note in its place', () => {
+  const p = fresh(), rules: Rules = { notes: { approval: false } } as unknown as Rules;
+  const id = request(p, rules, 'agent:a', 'x', 'notes', null, T[0]);
+  const out = act(p, rules, id, () => ({ rows: 5n }), T[1]);
+  return out.ok && find(p, rules, id).status === 'done' && readFileSync(p, 'utf8').includes('result_not_recorded') && audit(p, rules).ok;
+});
+
+// (24 Dec 2026) Only a death leaves a request started. Text no record takes did too: the effect had
+// ended, its outcome could not be recorded, and act threw "the effect ran and its outcome is not recorded".
+const actOnce = (effect: () => unknown, attempts = 1): [Outcome, string, unknown] => {
+  const rules: Rules = { notes: { approval: false } } as unknown as Rules, p = fresh();
+  const id = request(p, rules, 'agent:a', 'x', 'notes', null, T[0]);
+  const out = act(p, rules, id, effect, T[1], { attempts }) as Outcome;
+  const last = load(p).slice(-1)[0].entry as { detail: { result?: unknown; reason?: unknown } };
+  return [out, find(p, rules, id).status, last.detail.result ?? last.detail.reason];
+};
+test('a failure told in text that is cut inside an emoji is recorded as failed', () => {
+  const long = (): never => { throw new Error('a'.repeat(299) + '\u{1F600} and more'); };
+  const twice = (): never => { throw new Error('a'.repeat(269) + '\u{1F600}'.repeat(20)); };
+  const [one, status, reason] = actOnce(long), [two, status2, reason2] = actOnce(twice, 2);
+  return !one.ok && status === 'failed' && reason === 'a'.repeat(299) && !two.ok && status2 === 'failed' && reason2 === 'a'.repeat(269) + ' (after 2 attempts)';
+});
+test('a thrown value with half a character in it, or that cannot be read as text, is recorded as failed', () =>
+  actOnce(() => { throw new Error('no file \ud83d'); }).slice(1).join() === 'failed,no file \ufffd'
+  && actOnce(() => { throw Object.create(null); }).slice(1).join() === 'failed,failed');
+test('a result with half a character in it is recorded as done, with a note in its place', () => {
+  const [out, status, kept] = actOnce(() => ({ title: 'hi \u{1F600}'.slice(0, 4) }));
+  return out.ok && status === 'done' && JSON.stringify(kept) === '{"result_not_recorded":"text that is not valid Unicode cannot be kept in a log"}';
+});
 
 test('the shared fixture is what this language writes', () => {
   const p = fresh(); story(p);
@@ -596,6 +656,29 @@ test('K4 (a): an owner in another pid namespace is not judged and its lock is ne
   let seen = { ns: '?', token: '' };
   update(p, (log) => { seen = JSON.parse(readFileSync(p + '.lock', 'utf8')); return log; });
   return elsewhere && here && seen.ns === nsHere() && seen.token.length === 32;
+});
+test('a pid that is used again is not the process that held the lock', () => {
+  // 24 Dec 2026: a container that is started again has the same host name, process 1 again and mostly
+  // the same namespace number. The program that had died then counted as alive for as long as the
+  // new one ran: its lock was never cleared and running() said its call was being run.
+  if (!existsSync('/proc/self/stat')) { console.log('   (skipped: this system does not say when a process was started)'); return true; }
+  const mine = readFileSync('/proc/self/stat', 'latin1').split(')').pop()!.trim().split(' ')[19];
+  const p = fresh(); const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const lock = p + '.lock', marker = `${p}.running.${rid.slice(0, 16)}`;
+  let seen = { start: '?' };
+  update(p, (log) => { seen = JSON.parse(readFileSync(lock, 'utf8')); return log; });
+  const owner = (file: string, more: object): void => writeFileSync(file, JSON.stringify({ pid: process.pid, host: hostName(), at: T[0], ns: nsHere(), token: 'x', ...more }));
+  const live = [{ start: mine }, { start: '' }, { start: 7 }, {}].every((more) => { // this very process, or a record that does not say
+    owner(lock, more);
+    owner(marker, more);
+    return lockOwner(p)?.alive === true && !clearDeadLock(p) && running(p, rid) === true;
+  });
+  owner(lock, { start: '1' });
+  owner(marker, { start: '1' }); // an earlier process with this pid
+  const gone = lockOwner(p)?.alive === false && running(p, rid) === false && !existsSync(marker)
+    && why(() => request(p, RULES, 'agent:a', 'note', 'notes', null, T[1])).includes('no longer running') && clearDeadLock(p);
+  request(p, RULES, 'agent:a', 'note', 'notes', null, T[1]);
+  return seen.start === mine && live && gone;
 });
 test('K4 (b): a live process whose first thread has ended is not dead', () => {
   // Until 6 Dec 2026 the state of the first thread was read: it says Z, a zombie, while the other

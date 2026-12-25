@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-194 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 87 faults fixed, 55 behaviours chosen where the spec was silent,
-33 parts added, 19 spec statements corrected.
+202 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 91 faults fixed, 56 behaviours chosen where the spec was silent,
+35 parts added, 20 spec statements corrected.
 
 ### Not in this release
 
@@ -57,6 +57,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **keeper, toolbox, gate, agent, cli-tool, hash, record, signature**
 - spec corrected (spec): Statements that were wrong: the keeper SPEC and `verify/README.md` said "Python only" of what all three keepers and checkers have done since 7 Dec 2026; the gate SPEC said signed requests are not compared with the model, one paragraph after describing that ... [699]
+
+### Level 0, 4, 5
+
+**keeper, toolbox, kept-machine, hash**
+- fixed (TypeScript, Go, Python): One ordinary value broke a log for good: a field left undefined (TypeScript), a nil list or map or a float32 (Go), a member of an `IntEnum` (Python). [727]
 
 ### Level 0
 
@@ -217,6 +222,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (TypeScript): A key, an asker or a machine whose name looks like a whole number stands first in a file TypeScript writes, where Python keeps the order of asking: the bytes of the two files differ, the stamps are equal and each reads the other's file. [688]
 - fixed (Python, TypeScript, Go): On a system without `/proc` (a Mac), a writer that was killed but not yet collected by its parent (a zombie) still counted as alive, so its lock could not be cleared and every other writer on the log waited for ever. [694]
 - spec corrected (spec): The keeper's SPEC and a Lean comment said that a request which stays started had its effect run exactly once. [709]
+- fixed (Python, TypeScript, Go): When an effect ended with text that is not valid Unicode, its outcome was not recorded and the request stayed started; the keeper made such text itself when it cut a long reason in the middle of a character. [728]
+- chosen (Python, TypeScript, Go): A container that is killed and started again gives its new program the same process number, so the dead program's lock and its running call looked alive for as long as the new one ran. [729]
+- spec corrected (spec): The SPEC said that a refused slip is renamed. [731]
+- fixed (Python package): With the package installed, `python -m uncode.keeper` did nothing and ended with exit code 0: an approval was not recorded, and an audit of an edited log found nothing wrong. [732]
+- added (Python command): The command had no `resolve`, though the SPEC sends a person there after a crash, and `done --as person:ana` was written down as the agent's own word with no trace of ana. [733]
+- added (Python command): `pending` showed neither the amount nor the receiver of a payment asked for through the toolbox, so two requests, for 10 and for 9999, looked the same to the person who approves. [734]
 
 ### Level 4, 3
 
@@ -249,6 +260,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **toolbox, kept-machine**
 - added (Python, TypeScript, Go): The toolbox and the kept machine read the whole history from the one file, so on a log in several files they stopped with an error (and would otherwise have run a finished call of the same key a second time). [678]
 - added (Python): On a full newest file the toolbox and the kept machine read that file a second time from disk under the lock, and the kept machine read one older file twice when its last step and the keyed step were two requests in it. [682]
+- fixed (Python): The same call made again under its key was refused as a different call when its args held a tuple, and a call with True in place of 1 was taken for the same call. [730]
 
 **web-service**
 - fixed (Go): The service had its own login and token code, which none of the fixes of auth-system reached: a token signed with a secret written in the source, or one with no expiry, opened every protected route. [719]

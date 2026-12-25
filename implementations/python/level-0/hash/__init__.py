@@ -33,7 +33,9 @@ def _number(x: Any) -> bytes:
         if x == math.floor(x):
             return b"di" + str(int(x)).encode()
         return b"dx" + struct.pack(">d", x).hex().encode()
-    return b"di" + str(x).encode()
+    # its digits, as JSON writes them. (24 Dec 2026: str was asked, which gives the name of a member of
+    # `class Level(int, Enum)`: a log that held one was sealed over the name and stored the number.)
+    return b"di" + int.__repr__(x).encode()
 
 
 def _utf8(text: str) -> bytes:

@@ -50,8 +50,8 @@ Where:
 - `update` takes a lock file beside the log (`<path>.lock`). A second writer waits, by default up
   to 5 seconds, then gives up with a message that names the lock. A lock left by a dead process is
   reported, never broken automatically. The lock file says who took it (`{"pid", "host", "at", "ns",
-  "token"}`, the same in the three languages; `ns` and `token` since 6 Dec 2026, see the section of
-  that day). A lock whose owner was a process on this machine that is no
+  "start", "token"}`, the same in the three languages; `ns` and `token` since 6 Dec 2026, see the
+  section of that day; `start` since 24 Dec 2026). A lock whose owner was a process on this machine that is no
   longer running is reported at once, without the wait, and `clear_dead_lock(path)` removes exactly
   such a lock and no other: the program, or a person, decides to call it. The log is safe either
   way: a writer that died before its save changed nothing.
@@ -77,9 +77,12 @@ Where:
   Only the keeper of the log calls `ingest`: each slip becomes one request whose data is
   {slip, asked_at, payload}, dated when it was taken in, and its file is removed. A slip already
   in the log is not taken twice: it is dropped before `accept` is asked, so a slip that comes
-  round again after a merge is not reported as a refusal. A slip is refused, renamed `<name>.refused.json` with the reason
-  inside, when it is not a slip, when its name no longer matches its content (it was edited),
-  when the gate refuses it (unknown rule), or when `accept` returns a reason. `ingest` stops
+  round again after a merge is not reported as a refusal. A slip is refused when it is not a slip,
+  when its name no longer matches its content (it was edited), when the gate refuses it (unknown
+  rule), or when `accept` returns a reason. A refused slip is removed, and a note
+  `<name>.refused.json` with the reason stands in its place. When the gate or `accept` refused it,
+  the note also holds the slip. When it is not a slip, was edited, is larger than 1 MB or holds a
+  value no log may hold, the note says `"slip": null`: what the file said is not kept. `ingest` stops
   without touching the inbox when the log itself cannot be read or was cut, and (6 Dec 2026) when
   the lock cannot be taken or the log cannot be saved: a slip is refused only for what is wrong
   with the slip.
@@ -144,7 +147,7 @@ keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
+| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `resolve`, `audit`, `keygen`. From a checkout: `python3 implementations/python/level-4/keeper/__init__.py`; with the package installed: `python -m uncode.keeper`. `pending` shows each request with its data, so that who approves sees the amount and the receiver, with every character that does not print as its escape. `start`, `done` and `fail` are written under the asker's name and refuse another name after `--as`; a person who says how a request left started ended uses `resolve` |
 | TypeScript, Go | the brick (`openLog`, `lockOwner`, `clearDeadLock`; `OpenLog`, `LockOwner`, `ClearDeadLock`) |
 | Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The five models its rules are proved on are (`level-4/src/keeper.rs`) |
 | lunna | the keeper is not written: lunna cannot read or write files, by design. The five models are (`level-4/keeper.lunna`) |
@@ -846,6 +849,7 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **"Started" does not say whether the effect ran.** A process that dies between "start" and the effect leaves the same record as one that dies after the effect. Nor does the record a `resolve` leaves: it holds what the person said. So a person who resolves a started request looks at the outside world first. (Until 25 Dec 2026 this list said that a started request had its effect run exactly once. The model had only the later death; the two rules above are proved on one that has all three, `keeper_started_does_not_say_whether_the_effect_ran` and `keeper_done_or_failed_unresolved_ran_once`.)
 - **Only a death leaves a request started.** An `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed. So "started" always means the process died in the middle. (The fault this covers: a result that could not be written down left the request started.)
   In the code there are two other ways, both loud. One (since 6 Dec 2026): the effect ran and its outcome could not be saved, because another writer held the lock for the whole minute `act` keeps trying, or the log could not be written. `act` then does not come back with an outcome: it raises (Go: returns) an error that says "the effect ran and its outcome is not recorded", removes its running marker, and the request stays started for a person to resolve. The other (since 8 Dec 2026, "The save against the storage contract"): "start" is in the log and its folder could not be synced. `act` then raises an error that says "The effect was not run and the request stays started". The model has no lock and no disk, so the theorem stands as it is.
+  (24 Dec 2026) Text that is not valid Unicode was one more way: no record takes it, so the outcome was not saved and the request stayed started. The keeper made such text itself when it cut a long reason in the middle of a character. Now a reason is never cut inside a character, and what is not valid in it is read as U+FFFD. A result that holds such text is recorded as done with `{result_not_recorded: "text that is not valid Unicode cannot be kept in a log"}`. An error that cannot be read as text is told by its type (Python), as `failed` (TypeScript), or as Go prints it.
 
 **Several tries** (the level 1 retry inside one start)
 - **The effect is attempted at most `L` times in all,** whatever is called and however often the process dies, when no call asks for more than `L`. With `L` = 1 this is "at most once".
@@ -971,7 +975,19 @@ for the others. `load` of a log that already holds such a value says so
 languages called it cut, or Python stopped with a RecursionError. A stored record may be up to
 110 levels deep, because it wraps the caller's 100 in a few levels of its own.
 
-**Who holds a lock.** The owner record is now `{"pid", "host", "at", "ns", "token"}`. `ns` is the
+**What is sealed is what the file will hold** (24 Dec 2026). The file is JSON, and JSON writes a few
+values of TypeScript and Go as another value. In TypeScript a field that is `undefined` is left out,
+and `undefined` in a list is `null`. In Go a nil slice and a nil map are `null`, and a float32 is the
+number JSON writes for it (0.1 is then another number, 0.5 is not). The data of `request` and
+`submit`, the evidence of `check`, what `resolve` found and the result of an effect are first read as
+the file will hold them, and then sealed. A change handed to `update` that adds such a value itself
+is refused. Until then the seal was made over the value as it was handed in: the call was answered
+as done, and from the next call on the log did not check out. Go: `keeper.Plain`, TypeScript:
+`keeper.plain`. In Python a whole number that has a name (a member of `class Level(int, Enum)`) did
+the same: the seal was made over the name and the file held the number. The hash brick now writes
+the number, so Python needs no such step.
+
+**Who holds a lock.** The owner record is now `{"pid", "host", "at", "ns", "start", "token"}`. `ns` is the
 pid namespace of the holder, where the system names it (Linux: the link `/proc/self/ns/pid`), else
 empty. `token` is a random word of this holder for this one taking. Three rules follow.
 - An owner in another pid namespace is treated like an owner on another host: `alive` is unknown
@@ -984,6 +1000,20 @@ empty. `token` is a random word of this holder for this one taking. Three rules 
   not its own (the lock was cleared or deleted while the writer was alive) it saves nothing and
   `update` fails with "the lock ... was taken from this writer before it saved". A release, of a
   lock, a clearer's file or a running marker, removes the file only when the token is its own.
+
+**A pid that is used again** (24 Dec 2026). `start` says when the holder was started: field 22 of
+`/proc/<pid>/stat` as text, or empty where the system does not say it (a Mac, for one). A holder counts
+as alive only when its pid runs and, where both can be read, that process was started then. Before, a
+container that was killed and started again looked at its own lock and saw a live holder: the same
+host name, process 1 again, and mostly the same namespace number. The lock could not be cleared, and
+`running` said that the call the dead program had left was being carried out, so `stuck()` did not
+show it. An owner record with no `start` is judged as before. After a restart of the machine the count
+begins again, so a process with the same pid that was started at the same hundredth of a second
+still looks like the old one. The other way round, a live holder can be taken for a dead one where the
+count it shows is not the one it wrote: when it is looked at from another Linux time namespace
+(seen), and perhaps after it was restored from a checkpoint (not tried). A writer whose lock was
+cleared then does not save: see the third rule above. The files a killed writer left of its own are
+still judged by pid and tag.
 
 **Clearing.** `clear_dead_lock` removes a dead clearer's file, and the dead lock itself, by renaming
 it to a name of its own and looking at it again there: only the very file that was judged dead is
