@@ -78,10 +78,11 @@ broker does not start then. One that runs refuses every call, until the newest l
 
 A log goes on in new files: `log.json` is the newest, `log.json.1` the oldest. If only `log.json` is
 lost, let the file with the highest number take its place. That is the newest log there is. Leave the
-older files where they are. The broker reads all of them before it runs anything, and refuses every
-call when one is missing or was changed, until the right one is back.
+older files where they are. The broker reads all of them before it runs a tool, and runs none
+while one is missing or was changed, until the right one is back.
 
-If the newest log is lost for good, go on with the older one:
+If the newest log is lost for good, go on with the older one. Stop every broker of this log first, one
+in another container too:
 
 ```bash
 sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py accept-log /var/lib/uncode/setup.py

@@ -258,7 +258,7 @@ def holds(path, log, head):
     return True
 
 
-def calls_in(path, noted=None):
+def calls_in(path, noted):
     """The calls in a log, by asker and key, each as [who, key, tool, when]: those that began, and
     those of them that a tool ended, and not a person's word or a tool that could not begin. Read
     from the records as they are, and not judged: a rule that only an older file used may be gone.
@@ -293,7 +293,7 @@ def calls_in(path, noted=None):
         for who, key, rid, n in ((who, key, *call) for who, by in before["keys"].items() for key, calls in by.items() for call in calls):
             if how.get(rid) in ("done", "failed"):
                 began[who, key] = [who, key, "a tool", "in an older file"]
-                if noted is not None and (who, key) not in noted:
+                if (who, key) not in noted:
                     unknown.add(n)
         for n in sorted(unknown):
             read(keeper._older_file(keeper._real(path), n, before["from"] if n == before["file"] else None))
@@ -322,7 +322,7 @@ def older(s):
     is read before the log to look for its last head, and after it to look for the calls that ended."""
     rows, there = read_started(started_file(s)), os.path.lexists(s.LOG)
     has = holds(s.LOG, keeper.load(s.LOG, rolled=True) if there else (), rows[-1]["head"]) if rows else True
-    began, ended = calls_in(s.LOG, noted_calls(rows) if rows else None)
+    began, ended = calls_in(s.LOG, noted_calls(rows))
     rows = read_started(started_file(s)) if rows else []
     noted = noted_calls(rows)
     if not has:
@@ -377,10 +377,14 @@ def accept_log(s):
     when anything fails before."""
     keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
     with locked(started_file(s), new=True) as fh:
-        noted, began = noted_calls(read_started(started_file(s))), calls_in(s.LOG)[0]
-        for q in keeper.pending(s.LOG, s.RULES):  # another broker is at work on it, and writes its line when it has the lock
-            if q["status"] == "started" and isinstance(q["data"], dict) and (q["who"], q["data"].get("key")) not in noted and keeper.running(s.LOG, q["id"]) is True:
-                began.pop((q["who"], q["data"].get("key")), None)
+        noted = noted_calls(read_started(started_file(s)))
+        began = calls_in(s.LOG, noted)[0]
+        # A call that runs now can go neither way: not written down, it could be missed later; written
+        # down, its own broker would take it for one that began before.
+        for q in keeper.pending(s.LOG, s.RULES):  # after that look, so that none begins in between
+            key = q["data"].get("key") if isinstance(q["data"], dict) else None
+            if q["status"] == "started" and isinstance(key, str) and (q["who"], key) not in noted and keeper.running(s.LOG, q["id"]) is True:
+                raise Refused(f"another broker is at work on this log now, on key {key[:60]!r} of {q['who']}: stop every broker of this log, or wait until that call has ended, and try again")
         row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in began.items() if of not in noted]}
         add_line(fh, row)
     return row["head"], [c for of, c in noted.items() if of not in began]
