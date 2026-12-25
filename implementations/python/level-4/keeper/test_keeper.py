@@ -771,6 +771,19 @@ def test_open_log_creates_once_and_never_replaces(path):
     assert _read(path + ".bad") == "not a log"
 
 
+def test_a_log_that_is_not_a_list_or_not_json_is_not_read(path):
+    """Until 24 Dec 2026 {} and "" were read as a log of no records, and a NaN beside the log was passed over."""
+    empty = '"head": "' + "0" * 64 + '"}'
+    for text in ('{"log": {}, ', '{"log": "", ', '{"note": NaN, "log": [], ', '{"note": Infinity, "log": [], '):
+        with open(path, "w") as fh:
+            fh.write(text + empty)
+        with pytest.raises(k.KeeperError, match="cannot read a log"):
+            k.load(path)
+    with open(path, "w") as fh:
+        fh.write('{"note": 1, "log": [], ' + empty)
+    assert k.load(path) == ()
+
+
 def test_resolve_must_be_told_done_or_failed_by_name(path):
     """Until 25 Nov 2026 resolve(path, rules, id, who, "failed") recorded the request as done."""
     rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])

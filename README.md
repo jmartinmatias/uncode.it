@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 734 faults listed in `BUGS.md`: 340 failed the spec as it stood, 291 were choices where the spec was silent, 43 were wrong statements in the specs, 60 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 740 faults listed in `BUGS.md`: 343 failed the spec as it stood, 293 were choices where the spec was silent, 44 were wrong statements in the specs, 60 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go

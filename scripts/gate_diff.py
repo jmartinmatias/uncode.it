@@ -32,6 +32,7 @@ LUNNA_CASES = int(os.environ.get("GATE_DIFF_LUNNA", "1000"))
 LUNNA_KEYED = int(os.environ.get("GATE_DIFF_LUNNA_KEYED", "8"))  # it checks each signature in its interpreter
 SECRETS = ["%02x" % n * 32 for n in (0x41, 0x42, 0x43)]  # test keys, used nowhere else
 KINDS = {"a": "approval", "d": "denial", "c": "check", "s": "start", "o": "done", "f": "failure"}
+WORDS = {"a": "approve", "d": "deny", "c": "check", "s": "start", "o": "done", "f": "fail"}  # what such a record says it is
 GENESIS = "0" * 64
 
 
@@ -120,7 +121,7 @@ def run_python(cases, gate):
             if c.get("sigs") and c["sigs"][i - 1]:
                 detail["sig"] = c["sigs"][i - 1]
             try:
-                log = gate._put(rules, log, gate._state(rules, log), gate._record.make("p%d" % actor, e[0], "r", when(i), detail))
+                log = gate._put(rules, log, gate._state(rules, log), gate._record.make("p%d" % actor, WORDS[e[0]], "r", when(i), detail))
                 out.append("y:" + gate.status(rules, log, rid))
             except ValueError:
                 out.append("n")
@@ -153,7 +154,7 @@ def run_lunna(cases):
             if c.get("sigs") and c["sigs"][i - 1]:
                 detail["sig"] = c["sigs"][i - 1]
             try:
-                nxt = fn("add")(log, fn("make")("p" + e[1:].rstrip("+-"), e[0], "r", when(i), detail))
+                nxt = fn("add")(log, fn("make")("p" + e[1:].rstrip("+-"), WORDS[e[0]], "r", when(i), detail))
                 if fn("audit")(rules, nxt)["ok"] is not True:
                     out.append("n")
                     continue

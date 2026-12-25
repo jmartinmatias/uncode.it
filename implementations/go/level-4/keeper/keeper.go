@@ -455,6 +455,30 @@ func Load(path string) ([]chain.Link, error) {
 	return log, err
 }
 
+// halfPair says whether a JSON text holds one half of a surrogate pair (\ud800) without the other.
+func halfPair(data []byte) bool {
+	half := func(at int, low uint64) bool {
+		if at+6 > len(data) || data[at] != '\\' || data[at+1] != 'u' {
+			return false
+		}
+		n, err := strconv.ParseUint(string(data[at+2:at+6]), 16, 16)
+		return err == nil && n&0xFC00 == low
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		if half(i, 0xDC00) || half(i, 0xD800) && !half(i+6, 0xDC00) {
+			return true
+		}
+		if half(i, 0xD800) {
+			i += 6
+		}
+		i++ // the letter after the backslash, which may be a backslash
+	}
+	return false
+}
+
 // readFile reads one file of a log and checks it against its recorded head: the links, and the
 // limit it names or nil. The first file of a log is {"log": [...], "head"}; a file that goes on
 // from an older one is {"rolled": [...], "head"} and starts with a carry record. Either may name a
@@ -463,9 +487,13 @@ func readFile(path string) ([]chain.Link, *int, error) {
 	fail := func(err error) ([]chain.Link, *int, error) { return nil, nil, err }
 	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
 	data, err := os.ReadFile(path)
-	if err != nil {
+	// (24 Dec 2026) Bytes that are not text are not JSON text. Go's reader puts U+FFFD in their place, as
+	// it does for half of a pair of \u escapes, so a file the other keepers refuse was read as a whole
+	// log. Half of a pair counts in a record only: beside the records it is a remark, here as there.
+	if err != nil || !utf8.Valid(data) {
 		return fail(bad)
 	}
+	torn := halfPair(data)
 	// The file is read name by name, so that only the exact names count; what the names hold is
 	// decoded as before.
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -516,19 +544,24 @@ func readFile(path string) ([]chain.Link, *int, error) {
 						l.Entry = nil
 						into = &l.Entry
 					case "prev":
+						l.Prev = "" // a name said twice counts as it stands last, also when that is null
 						into = &l.Prev
 					case "seal":
+						l.Seal = ""
 						into = &l.Seal
 					}
-					if key == "entry" && len(log) == 0 {
-						first = nil
-						into = &first
+					asWritten := key == "entry" && (len(log) == 0 || torn)
+					if asWritten {
+						into = &skipped
 					}
 					if dec.Decode(into) != nil {
 						return fail(bad)
 					}
-					if key == "entry" && len(log) == 0 && json.Unmarshal(first, &l.Entry) != nil {
+					if asWritten && (halfPair(skipped) || json.Unmarshal(skipped, &l.Entry) != nil) {
 						return fail(bad)
+					}
+					if asWritten && len(log) == 0 {
+						first = skipped
 					}
 				}
 				if !opens('}') {

@@ -6,6 +6,7 @@ import { head } from '../implementations/typescript/level-1/chain/index';
 import { add, make } from '../implementations/typescript/level-2/record/index';
 import * as gate from '../implementations/typescript/level-3/gate/index';
 
+const words: Record<string, string> = { a: 'approve', d: 'deny', c: 'check', s: 'start', o: 'done', f: 'fail' };
 const kinds: Record<string, string> = { a: 'approval', d: 'denial', c: 'check', s: 'start', o: 'done', f: 'failure' };
 const when = (i: number): string => `2026-11-28T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`;
 // With keys (13 Dec 2026): `sig` is the request's signature and `sigs` one per event, null for none.
@@ -19,7 +20,7 @@ const answers = cases.map(({ rules, events, sig, sigs }) => {
     if (sigs?.[i]) detail.sig = sigs[i];
     const actor = e.slice(1).replace(/[+-]$/, '');
     try {
-      const next = add(log, make('p' + actor, e[0], 'r', when(i + 1), detail));
+      const next = add(log, make('p' + actor, words[e[0]], 'r', when(i + 1), detail));
       if (!gate.audit(rules, next).ok) return 'n';
       log = next;
       return 'y:' + gate.status(rules, log, id);

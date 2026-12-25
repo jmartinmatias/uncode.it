@@ -120,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-50 rows in `BUGS.md`: 23 failed the spec as it stood, 12 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734.
+51 rows in `BUGS.md`: 24 failed the spec as it stood, 12 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737.
 
 ## Limits and open points
 
@@ -154,7 +154,8 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   second, during which every other writer waits. Set a limit well before that: at a few thousand
   records for a busy agent.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
-  together. Keep a copy of the head elsewhere (a git history that is pushed does this).
+  together. Keep a copy of the head elsewhere (a git history that is pushed does this). How, and
+  the check of a log against stamps kept earlier: `verify/README.md`, "A stamp kept earlier".
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
   keeper. Read a command someone else proposed before running it.
 - **At most once, not exactly once**, as in the gate.

@@ -443,6 +443,15 @@ test('openLog creates once, never replaces, and leaves nothing beside the log', 
   const beside = readdirSync(join(p, '..')).sort().join();
   return !again && kept && refused && made && bad && beside === 'log.json,log.json.bad,log.json.fresh';
 });
+// Until 24 Dec 2026 a byte that is not text was read as U+FFFD, so a log written with that character
+// and then damaged still checked out.
+test('a log with bytes that are not text is not read', () => {
+  const p = fresh();
+  request(p, RULES, 'agent:a', 'odd \ufffd here', 'notes', null, T[0]);
+  const good = readFileSync(p), at = good.indexOf(Buffer.from('\ufffd'));
+  writeFileSync(p, Buffer.concat([good.subarray(0, at), Buffer.from([0xff]), good.subarray(at + 3)]));
+  return at > 0 && why(() => load(p)).includes('cannot read a log') && !audit(p, RULES).ok;
+});
 // running was untested in every language until 29 Nov 2026.
 test('running is true only while a live process carries the request out', () => {
   const p = fresh(); const rid = request(p, RULES, 'agent:a', 'write a note', 'notes', null, T[0]);

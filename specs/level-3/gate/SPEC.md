@@ -83,7 +83,9 @@ Where:
   ("gate: the log does not check out").
 - `audit` runs the record check, then replays every entry through the same rules as above and
   reports the first entry that should not be there. It also reports "wrong actor" (a `done` not
-  written by the requester) and "not a gate record" (an entry of no known kind). So an entry that
+  written by the requester) and "not a gate record" (an entry of no known kind, or, since 25 Dec 2026, one that answers a request
+  and whose own `what` or `rule` says something else: `what` is "approve", "deny", "check", "start",
+  "done" or "fail" by the kind, `rule` is the rule of the request). So an entry that
   went around the gate, straight into the record log, is found.
 - `audit` takes the rules as an argument: replaying an old log against today's rules shows which
   past actions would not pass now.
@@ -105,8 +107,15 @@ approvers. Under such a rule:
   is refused: "bad signature". `after` is not stored: it is read from the log, the `prev` of the
   request's own link, so nobody can state a place other than the one the request stands at.
 - **A signed request cannot be copied.** Because the message names the place, the same record
-  added a second time, at another place in the log or in another log, has a signature that no
-  longer checks out, and `audit` refuses the log at that record.
+  added a second time, at another place in the log or after other records, has a signature that no
+  longer checks out, and `audit` refuses the log at that record. A place is the records before it,
+  not a file: two logs that begin with the same records have the same places. (Corrected 25 Dec
+  2026: this said "or in another log".) So the first record of any log, signed over the genesis
+  value, is good as the first record of every log, and the signed approval of it, which names its
+  id, comes with it: whoever holds the first records of a log can begin a second log with them, act
+  on the request again there, and both logs check out. What tells the two apart is a head kept
+  elsewhere for each log. To tie the first request to one log, begin the log with a record of its
+  own, for example a request that names the log.
 - **The asker's key decides nothing about the request.** An approval, a denial or a check is
   refused ("self approval", "self check") when the key the rule lists for its author under `keys`
   is the key the rule lists for the asker under `askers`, whatever the two names are. The names

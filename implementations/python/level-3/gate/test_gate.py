@@ -86,6 +86,15 @@ def slip(log, who, what, when, detail, rule="refunds-over-50"):
     return record.add(log, record.make(who, what, rule, when, detail))
 
 
+def test_a_record_whose_words_say_something_else_than_its_detail_is_refused():
+    # 25 Dec 2026: a signed approval sealed again as "deny" under another rule passed the audit
+    t, not_one = "2026-11-22T10:02:00Z", {"ok": False, "at": 3, "reason": "not a gate record"}
+    yes = {"kind": "approval", "ref": BIG}
+    assert g.audit(RULES, slip(A3, "person:ana", "approve", t, yes))["ok"]
+    assert g.audit(RULES, slip(A3, "person:ana", "deny", t, yes)) == not_one
+    assert g.audit(RULES, slip(A3, "person:ana", "approve", t, yes, "refunds-under-50")) == not_one
+
+
 def test_audit_finds_what_went_around_the_gate():
     t = "2026-11-22T10:02:00Z"
     assert g.audit(RULES, slip(A3, BOT, "done", t, {"kind": "done", "ref": BIG})) == {"ok": False, "at": 3, "reason": "not allowed"}

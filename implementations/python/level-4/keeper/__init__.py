@@ -378,11 +378,14 @@ def _read_file(path: str) -> tuple:
     {"rolled": [...], "head"} and starts with a carry record. Either may name a "limit"."""
     try:
         with open(path, encoding="utf-8") as fh:
-            stored = json.load(fh)
+            stored = json.load(fh, parse_constant=_no_constant)
         rolled = "rolled" in stored
         if rolled == ("log" in stored):
             raise KeyError("log")
         log, head = tuple(stored["rolled" if rolled else "log"]), stored["head"]
+        # (24 Dec 2026) {} and "" are not a list of no records, though Python can walk both
+        if not isinstance(stored["rolled" if rolled else "log"], list):
+            raise TypeError("log")
         limit = stored.get("limit")
         if limit is not None and not _limit_ok(limit):
             raise ValueError("limit")

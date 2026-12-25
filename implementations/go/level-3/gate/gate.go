@@ -136,6 +136,9 @@ const (
 	Unknown = "unknown"
 )
 
+// words holds what a record that answers a request says it is, by the kind in its detail.
+var words = map[string]string{"approval": "approve", "denial": "deny", "check": "check", "start": "start", "done": "done", "failure": "fail"}
+
 type req struct {
 	who, rule, status string
 	approved          []string
@@ -203,6 +206,11 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 	q, found := state[ref]
 	if !isText || !found {
 		return "no such request"
+	}
+	// (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+	// sealed again as a record that reads "deny" under another rule, and the audit passed it.
+	if r.What != words[kind] || r.Rule != q.rule {
+		return "not a gate record"
 	}
 	if kind == "start" || kind == "done" || kind == "failure" {
 		ready := (kind == "start" && q.status == Allowed) || (kind == "done" && (q.status == Allowed || q.status == Started)) ||

@@ -183,7 +183,8 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   second, during which every other writer waits. Set a limit well before that: at a few thousand
   records for a busy agent.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
-  together. Keep a copy of the head elsewhere (a git history that is pushed does this).
+  together. Keep a copy of the head elsewhere (a git history that is pushed does this). How, and
+  the check of a log against stamps kept earlier: `verify/README.md`, "A stamp kept earlier".
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
   keeper. Read a command someone else proposed before running it.
 - **At most once, not exactly once**, as in the gate.
@@ -526,8 +527,10 @@ first stamp of each file seals the carry record, the carry record holds the last
 file before it, and so on down to the first file. `verify.sh <log> <rules> --head <stamp>` takes
 the newest file, finds the older ones beside it, and compares the stamp with the last stamp of
 the newest, as before. A stamp kept earlier, of a record that is no longer the last, is refused
-as before ("records are missing or added"): a kept stamp says "the log ended here", in one file
-or in several.
+by `--head` as before ("records are missing or added"): `--head` says "the log ended here", in one
+file or in several. Since 25 Dec 2026 `--kept <file>` takes stamps kept earlier: the log is refused
+when one of them is not in it, in whichever of its files ("the log does not hold the stamp ... kept
+earlier"). The keeper itself reads neither: it is the one being checked.
 
 ### Reading
 - `pending` reads the newest file alone: every open request is in it.
@@ -986,6 +989,16 @@ as done, and from the next call on the log did not check out. Go: `keeper.Plain`
 `keeper.plain`. In Python a whole number that has a name (a member of `class Level(int, Enum)`) did
 the same: the seal was made over the name and the file held the number. The hash brick now writes
 the number, so Python needs no such step.
+
+**What is not a log file (24 Dec 2026).** The three keepers refuse, with "cannot read a log from
+<path>", a file with bytes that are not UTF-8, one with NaN or Infinity anywhere in it, and one whose
+`log` is not a list. A record with half of a surrogate pair written as an escape (`\ud800`) is refused
+by all three: Go says "cannot read a log from <path>" when it reads the file, and in Python and
+TypeScript `load` gives the log, `audit` says "not a record" and every call that writes refuses. Beside
+the records such text is a remark and changes nothing. Until then Go read half a pair, and Go and
+TypeScript read bytes that are not UTF-8, with U+FFFD in the place of what they could not read; Python
+read `"log": {}` as a log of no records and passed over a NaN beside the log; and Go passed over
+`"seal": null` after a `seal`.
 
 **Who holds a lock.** The owner record is now `{"pid", "host", "at", "ns", "start", "token"}`. `ns` is the
 pid namespace of the holder, where the system names it (Linux: the link `/proc/self/ns/pid`), else

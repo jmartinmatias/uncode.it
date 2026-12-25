@@ -105,6 +105,8 @@ def check_message(request_id: str, who: str, when: str, passed: bool, evidence: 
     return ["uncode-gate", "check", request_id, who, when, passed, evidence]
 
 
+# What a record that answers a request says it is, by the kind in its detail.
+_WORDS = {"approval": "approve", "denial": "deny", "check": "check", "start": "start", "done": "done", "failure": "fail"}
 MAX_COUNT = 2 ** 53 - 1  # the largest whole number every language reads back as it was written
 
 
@@ -190,6 +192,10 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
     q = state.get(d.get("ref")) if isinstance(d.get("ref"), str) else None
     if q is None:
         return "no such request"
+    # (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+    # sealed again as a record that reads "deny" under another rule, and the audit passed it.
+    if (r["what"], r["rule"]) != (_WORDS[kind], q[1]):
+        return "not a gate record"
     if kind in ("start", "done", "failure"):
         ready = {"start": ("allowed",), "done": ("allowed", "started"), "failure": ("started",)}[kind]
         if q[2] not in ready:

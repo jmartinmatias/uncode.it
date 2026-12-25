@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-180 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+182 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -187,3 +187,5 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 722 | fetcher, api-client | Python, TypeScript, Go | When a server answered with a redirect to another host, the caller's credentials went along. On a redirect to another scheme, host or port only four harmless headers now go on. | both SPECs: silent on redirects |
 | 726 | auth-system | Go, Python | Go held its lock while it hashed a password, and Python hashed on the event loop, so anyone sending wrong logins slowed down every other user (in Go from 2 us to 80 ms). `Refresh` in Go also left a revoked id behind each time. | auth-system SPEC: silent |
 | 729 | keeper | Python, TypeScript, Go | A container that is killed and started again gives its new program the same process number, so the dead program's lock and its running call looked alive for as long as the new one ran. The owner record now also holds when the process was started, where Linux says it. Records without the field are judged as before. | keeper SPEC: silent on a number used again, but for the files left by keygen |
+| 738 | checkers | Python, TypeScript, Go | Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. They now refuse a field beside the log or a record that no stamp covers, and a name given twice in one object. The keepers still read past such words. | verify/README.md: silent |
+| 739 | gate | Python, TypeScript, Go, Rust, lunna | A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. A record that answers a request must now say in `what` and `rule` what its detail says, or it is "not a gate record". | gate SPEC: silent |

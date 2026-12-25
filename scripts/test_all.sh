@@ -43,8 +43,9 @@ t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "
 t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
-    # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
-    { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; } && broker; }
+    # Logs forged at random (24 Dec 2026), then writers in Python, TypeScript and Go on one log at once,
+    # some killed (29 Nov 2026). Both need all three languages.
+    { ! command -v npx >/dev/null || { "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6; }; } && broker; }
 # The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
 # That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
 broker() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"

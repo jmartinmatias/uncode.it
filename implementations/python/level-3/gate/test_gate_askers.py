@@ -192,3 +192,16 @@ def test_a_table_that_is_not_one_is_empty_when_a_carried_request_is_decided():
     rid = chain.head(log)
     after = record.add((), carry)
     assert why(lambda: g.approve(bad, after, ANA, rid, T2, "x")) == "gate: bad signature"  # judged as an approval, not a crash
+
+
+def test_the_first_records_of_a_log_hold_in_a_second_log_too():
+    # A stated limit (SPEC.md, "A signed request cannot be copied"): a place is the records before it.
+    log = ask(())
+    rid = chain.head(log)
+    log = g.approve(RULES, log, ANA, rid, T1, sig.sign(g.approval_message("approval", rid, ANA, T1), SB))
+    first, second = g.start(RULES, log, rid, T2), g.start(RULES, chain.build([link["entry"] for link in log]), rid, "2026-12-14T10:00:00Z")
+    assert g.audit(RULES, first) == g.audit(RULES, second) == OK and chain.head(first) != chain.head(second)
+    # after a record of its own, the same request belongs to the one log
+    named = g.request(RULES, (), "person:bo", "log B", "free", T0)
+    moved = chain.build([named[0]["entry"], log[0]["entry"]])
+    assert g.audit(RULES, moved) == {"ok": False, "at": 1, "reason": "bad signature"}

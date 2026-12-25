@@ -121,6 +121,9 @@ function wellFormed(rule: unknown): boolean {
   return ['approval', 'check', 'stamped'].every((flag) => !(flag in r) || typeof r[flag] === 'boolean');
 }
 
+/** What a record that answers a request says it is, by the kind in its detail. */
+const WORDS = { approval: 'approve', denial: 'deny', check: 'check', start: 'start', done: 'done', failure: 'fail' };
+
 /** Apply one record to the state. Returns the reason it is refused, or '' when accepted.
  *  `after` is the seal of the record before this one: the place a signed request is signed for. */
 function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after: string): string {
@@ -146,6 +149,9 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after
   if (kind !== 'approval' && kind !== 'denial' && kind !== 'check' && kind !== 'start' && kind !== 'done' && kind !== 'failure') return 'not a gate record';
   const q = typeof d!.ref === 'string' ? state.get(d!.ref) : undefined;
   if (!q) return 'no such request';
+  // (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+  // sealed again as a record that reads "deny" under another rule, and the audit passed it.
+  if (r.what !== WORDS[kind] || r.rule !== q.rule) return 'not a gate record';
   if (kind === 'start' || kind === 'done' || kind === 'failure') {
     const ready = kind === 'start' ? ['allowed'] : kind === 'done' ? ['allowed', 'started'] : ['started'];
     if (!ready.includes(q.status)) return kind === 'failure' ? 'not started' : 'not allowed';

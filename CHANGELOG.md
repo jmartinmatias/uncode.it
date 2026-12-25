@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-202 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 91 faults fixed, 56 behaviours chosen where the spec was silent,
-35 parts added, 20 spec statements corrected.
+208 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 94 faults fixed, 58 behaviours chosen where the spec was silent,
+35 parts added, 21 spec statements corrected.
 
 ### Not in this release
 
@@ -172,6 +172,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, TypeScript, lunna): `"Approval": true` was a remark here and a rule that wants approval in Go, so the same file asked for an approval in one language and for none in the others. [705]
 - chosen (Python, TypeScript, Go, Rust, lunna): A key listed under two names counted as two approvers, so one person could give both approvals of a rule that needs two. [707]
 - fixed (lunna): A count of 2.5 was kept as 2.5 and a name listed twice counted as two approvers, so the same rule had another stamp and another verdict than in the other four languages. [708]
+- chosen (Python, TypeScript, Go, Rust, lunna): A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. [739]
+- spec corrected (spec): The SPEC said that a signed request copied to another log no longer checks out. [740]
 
 ### Level 3, 4
 
@@ -228,6 +230,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python package): With the package installed, `python -m uncode.keeper` did nothing and ended with exit code 0: an approval was not recorded, and an audit of an edited log found nothing wrong. [732]
 - added (Python command): The command had no `resolve`, though the SPEC sends a person there after a crash, and `done --as person:ana` was written down as the agent's own word with no trace of ana. [733]
 - added (Python command): `pending` showed neither the amount nor the receiver of a payment asked for through the toolbox, so two requests, for 10 and for 9999, looked the same to the person who approves. [734]
+
+**keeper, checkers**
+- fixed (Go, TypeScript, Python): Some damaged log files were read as whole by one language and refused by the others: bytes that are not UTF-8 and half of a surrogate pair (Go, TypeScript), a second seal of null (Go), a log that is no list and a NaN beside it (Python). [737]
 
 ### Level 4, 3
 
@@ -405,6 +410,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python, Go): Python (chapters opened by hand, turning points, tension by the clock) and Go (episodes from sources, themes, one arc for each domain) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 27 tests replaced by 70 and ... [643]
 - spec corrected (spec): SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. [644]
 
+### Verify
+
+**checkers**
+- chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
+
 ### N/a
 
 **nolo**
@@ -423,6 +433,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **verify**
 - added (Python): The cases of `verify/selftest.py` for a log in several files accepted any refusal: every forgery was refused as "no such request" whatever had been forged, and the test passed. [684]
+
+### Verify
+
+**verify.sh**
+- fixed (the command): A stamp given with `--head` that was empty, cut short, misspelled, joined with `=` or put before the files was passed over, and a log with its newest records cut off came out as verified with exit code 0. [735]
+- fixed (agree.py): A checker that was started and died without a word was dropped, and the log was verified by the two that were left. [736]
 
 ## 0.1.1 (2026-12-06)
 

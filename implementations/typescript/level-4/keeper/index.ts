@@ -443,7 +443,8 @@ const carriedBy = (log: Chain): Carry | null => gate.carried(log) as Carry | nul
 function readFile(path: string): { log: Chain; limit: number | null } {
   let log: Chain, stored: string, rolled: boolean, limit: number | null;
   try {
-    const got: unknown = parse(readFileSync(path, 'utf8'));
+    // (24 Dec 2026) bytes that are not text are refused, not read as U+FFFD: the other keepers refuse them
+    const got: unknown = parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)));
     if (!isObject(got)) throw new Error('shape');
     rolled = Object.prototype.hasOwnProperty.call(got, 'rolled');
     if (rolled === Object.prototype.hasOwnProperty.call(got, 'log')) throw new Error('shape');

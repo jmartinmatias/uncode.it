@@ -1137,6 +1137,39 @@ func TestLoadRefusesNamesInTheWrongCase(t *testing.T) {
 	}
 }
 
+// (24 Dec 2026) Four files Go's reader made whole and the other two keepers refuse: a byte that is not
+// text, half of a pair of escapes, and a seal or prev said again as null.
+func TestLoadRefusesWhatIsNotJSONText(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	Request(p, r, "agent:a", "odd \uFFFD here \\ud800 and \U0001F600", "notes", nil, ts(0))
+	good, _ := os.ReadFile(p)
+	last := mustLoad(t, p)[0].Seal
+	pair := strings.Replace(string(good), "\U0001F600", `\ud83d\ude00`, 1)
+	if os.WriteFile(p, []byte(pair), 0o644); pair == string(good) || len(mustLoad(t, p)) != 1 {
+		t.Fatal("a whole pair of escapes is the character it stands for")
+	}
+	// beside the records it is a remark, as in Python and TypeScript
+	if os.WriteFile(p, []byte(strings.Replace(string(good), "{", `{"\ud800": "\udc00", `, 1)), 0o644); len(mustLoad(t, p)) != 1 || !Audit(p, r).Ok {
+		t.Fatal("half of a pair in a remark beside the records")
+	}
+	Request(p, r, "agent:a", "a second record", "notes", nil, ts(1))
+	two, _ := os.ReadFile(p)
+	if os.WriteFile(p, []byte(strings.Replace(string(two), "a second record", `a second \udfff`, 1)), 0o644); Audit(p, r).Ok {
+		t.Fatal("half of a pair in a later record")
+	} else if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "cannot read a log from") {
+		t.Fatalf("half of a pair in a later record: %v", err)
+	}
+	for _, c := range [][2]string{{"\uFFFD", "\xff"}, {"\uFFFD", `\ud800`}, {"\uFFFD", `\udc00`}, {"\U0001F600", `\ude00\ud83d`},
+		{`"` + last + `"`, `"` + last + `", "seal": null`}, {`"` + chain.Genesis + `"`, `"` + chain.Genesis + `", "prev": null`}} {
+		bad := strings.Replace(string(good), c[0], c[1], 1)
+		os.WriteFile(p, []byte(bad), 0o644)
+		_, err := Load(p)
+		if bad == string(good) || (err == nil && c[0] != `"`+chain.Genesis+`"`) || Audit(p, r).Ok {
+			t.Errorf("%q for %q: %v, audit %+v", c[1], c[0], err, Audit(p, r))
+		}
+	}
+}
+
 // K11 (v). Until 6 Dec 2026 any request whose data said {"slip": <id>} made that slip vanish as
 // "known" before it was ever taken.
 func TestOnlyARequestMadeFromTheSlipMakesItKnown(t *testing.T) {

@@ -63,6 +63,12 @@ fn main() {
                 "o" => "done",
                 _ => "failure",
             };
+            let word = match kind {
+                "approval" => "approve",
+                "denial" => "deny",
+                "failure" => "fail",
+                same => same,
+            };
             let actor = e[1..].trim_end_matches(['+', '-']);
             let mut detail = BTreeMap::from([("kind".to_string(), Value::Str(kind.into())), ("ref".to_string(), Value::Str(id.clone()))]);
             if kind == "check" {
@@ -72,7 +78,7 @@ fn main() {
             if let Some(sig) = sigs.get(i + 1).filter(|s| **s != "-") {
                 detail.insert("sig".into(), Value::Str(sig.to_string()));
             }
-            let next = record::make(&format!("p{actor}"), &e[..1], "r", &when(i + 1), Value::Object(detail)).and_then(|r| record::add(&log, &r));
+            let next = record::make(&format!("p{actor}"), word, "r", &when(i + 1), Value::Object(detail)).and_then(|r| record::add(&log, &r));
             match next {
                 Ok(next) if gate::audit(&rules, &next).ok => {
                     log = next;

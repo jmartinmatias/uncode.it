@@ -69,6 +69,12 @@ test('approving what needs no approval is refused', () => why(() => approve(RULE
 test('audit: a done slipped in past the gate is found', () => is(audit(RULES, slip(A3, BOT, 'done', T2, { kind: 'done', ref: BIG })), 3, 'not allowed'));
 test('audit: a self approval slipped in is found', () => is(audit(RULES, slip(A3, BOT, 'approve', T2, { kind: 'approval', ref: BIG })), 3, 'self approval'));
 test('audit: someone else finishing the action is found', () => is(audit(RULES, slip(A4, 'person:eve', 'done', T, { kind: 'done', ref: BIG })), 4, 'wrong actor'));
+// 25 Dec 2026: a signed approval sealed again as "deny" under another rule passed the audit.
+test('audit: a record whose words say something else than its detail is not a gate record', () => {
+  const yes = { kind: 'approval', ref: BIG };
+  return audit(RULES, slip(A3, 'person:ana', 'approve', T2, yes)).ok && is(audit(RULES, slip(A3, 'person:ana', 'deny', T2, yes)), 3, 'not a gate record')
+    && is(audit(RULES, slip(A3, 'person:ana', 'approve', T2, yes, 'refunds-under-50')), 3, 'not a gate record');
+});
 test('audit: a plain record is not a gate record', () => is(audit(RULES, slip(A5, BOT, 'note', T, null, 'none')), 5, 'not a gate record'));
 test('audit: a reference that is not text finds no request', () => is(audit(RULES, slip(A5, BOT, 'done', T, { kind: 'done', ref: 7 })), 5, 'no such request'));
 test('audit: an edited approver is a broken link', () =>

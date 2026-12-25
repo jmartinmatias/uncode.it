@@ -337,3 +337,30 @@ func TestTheAskersKeyDecidesNothingAfterACarryRecord(t *testing.T) {
 		t.Errorf("audit %+v", c)
 	}
 }
+
+// 25 Dec 2026: a signed approval sealed again as "deny" under another rule passed the audit.
+func TestARecordWhoseWordsSaySomethingElseThanItsDetailIsRefused(t *testing.T) {
+	log, err := ask(t, nil, asker, secretA, "money", a0, one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chain.Head(log)
+	yes := map[string]any{"kind": "approval", "ref": id, "sig": signed(t, ApprovalMessage("approval", id, ana, a1), secretB)}
+	for words, want := range map[[2]string]record.Check{
+		{"approve", "money"}: clean,
+		{"deny", "money"}:    {At: 1, Reason: "not a gate record"},
+		{"approve", "free"}:  {At: 1, Reason: "not a gate record"},
+	} {
+		r, err := record.Make(ana, words[0], words[1], a1, yes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slipped, err := record.Add(log, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Audit(askRules, slipped); got != want {
+			t.Errorf("%v: want %+v, got %+v", words, want, got)
+		}
+	}
+}

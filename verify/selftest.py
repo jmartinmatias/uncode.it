@@ -57,7 +57,7 @@ def run(name, stored, rules, expect_ok, head=None):
     with tempfile.TemporaryDirectory() as tmp:
         log_path, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
         with open(log_path, "w") as fh:
-            json.dump(stored, fh)
+            fh.write(stored if isinstance(stored, str) else json.dumps(stored))
         with open(rules_path, "w") as fh:
             json.dump(rules, fh)
         cmd = [os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path] + (["--head", head] if head else [])
@@ -89,6 +89,16 @@ run("the approval moved before its request, seals recomputed", resealed([ENTRIES
 run("a start recorded twice, seals recomputed", resealed(ENTRIES[:2] + [ENTRIES[1]] + ENTRIES[2:]), RULES, False)
 run("time made to run backwards, seals recomputed", resealed(edited(ENTRIES, 2, lambda e: e.update(when="2026-11-22T09:00:00Z"))), RULES, False)
 
+# (25 Dec 2026) words in the file that no stamp covers: the head is the good one, and only the file differs
+beside = copy.deepcopy(GOOD)
+beside["log"][4]["note"] = "approved up to 5000"
+run("a remark put beside a sealed record", beside, RULES, False)
+run("a remark put beside the log", {**GOOD, "note": "audited"}, RULES, False)
+run("a second entry written in front of the sealed one", json.dumps(GOOD).replace('"entry": ', '"entry": {"who": "person:bob"}, "entry": ', 1), RULES, False)
+long = resealed(edited(ENTRIES[:1], 0, lambda e: e.update(what="wire " + "9" * 12_000_000)))
+run("a remark put beside a log that holds a text of twelve million characters", {**long, "note": "audited"}, RULES, False)
+run("a second name inside a sealed record", json.dumps(GOOD).replace('"who": ', '"who": "person:bob", "who": ', 1), RULES, False)
+
 other_key = copy.deepcopy(RULES)
 other_key["wires"]["keys"]["person:ana"] = flip(other_key["wires"]["keys"]["person:ana"])
 run("the same log against a different public key", GOOD, other_key, False)
@@ -101,10 +111,60 @@ run("the same log against a rule that wanted approval", GOOD, stricter, False)
 run("the same log against a rule whose approval is null", GOOD, dict(RULES, notes={"approval": None}), False)
 run("the same log against a rule that is null", GOOD, dict(RULES, notes=None), False)
 run("the same log against a rule with approval in capitals", GOOD, dict(RULES, notes={"Approval": False}), False)
+# (24 Dec 2026) a remark beside the log, whose name differs from "head" only in its letters
+run("a good log with a remark named HEAD, which no stamp covers", dict(GOOD, HEAD="kept by ana", LOG=[]), RULES, False)
 
 cut = resealed(ENTRIES[:4])
 run("the newest record cut off and resealed: accepted without a pinned head (the known limit)", cut, RULES, True)
 run("the same cut log with the head pinned: refused", cut, RULES, False, head=GOOD["head"])
+
+
+# ---- a stamp that does not reach the checker (25 Dec 2026) ----
+# A cut log, and the stamp that would show it, handed over in a way verify.sh cannot read. It must
+# never answer "verified": the caller believes the stamp was compared.
+def unread_stamps():
+    head = GOOD["head"]
+    with tempfile.TemporaryDirectory() as tmp:
+        log_path, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
+        for path, value in ((log_path, cut), (rules_path, RULES)):
+            with open(path, "w") as fh:
+                json.dump(value, fh)
+        for name, options in [("empty, as from a file that is not there", ["--head", ""]), ("missing", ["--head"]), ("empty behind an equals sign", ["--head="]),
+                              ("behind a misspelled option", ["--haed", head]), ("without the option", [head]), ("cut short", ["--head", head[:16]]),
+                              ("followed by something else", ["--head", head, "x"]), ("in a file that is not there", ["--kept", os.path.join(tmp, "none")]),
+                              ("in a file that is not named", ["--kept"])]:
+            r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path] + options, capture_output=True, text=True)
+            good = r.returncode == 2 and "RESULT not verified" in r.stdout
+            results.append(good)
+            print(("ok   " if good else "FAIL ") + f"a cut log, and the expected stamp {name}: not verified" + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip().splitlines()[-1:]}"))
+        for name, args in [("behind an equals sign", [log_path, rules_path, "--head=" + head]), ("before the files", ["--head", head, log_path, rules_path])]:
+            r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh")] + args, capture_output=True, text=True)
+            good = r.returncode == 1 and "RESULT refused" in r.stdout
+            results.append(good)
+            print(("ok   " if good else "FAIL ") + f"a cut log, and the expected stamp {name}: read, and refused" + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip().splitlines()[-1:]}"))
+        r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path + ".none"], capture_output=True, text=True)
+        results.append(r.returncode == 2 and "there is no file" in r.stdout)
+        print(("ok   " if results[-1] else "FAIL ") + "a rules file that is not there: not verified")
+
+
+unread_stamps()
+
+
+# ---- a checker that was started and says nothing (24 Dec 2026) ----
+# It is not one that agreed. A `go` that stops at once stands in for one that was killed or cannot build.
+def silent_checker():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "go"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 2\n")
+        os.chmod(os.path.join(tmp, "go"), 0o755)
+        r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), os.path.join(FIX, "fixture-log.json"), os.path.join(FIX, "fixture-rules.json")],
+                           capture_output=True, text=True, env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]))
+    last = r.stdout.strip().splitlines()[-1]
+    results.append(r.returncode == 1 and last.startswith("RESULT not verified"))
+    print(("ok   " if results[-1] else "FAIL ") + "a good log is not verified when one checker was started and gave no verdict" + ("" if results[-1] else "\n     " + last))
+
+
+silent_checker()
 
 
 # ---- signed requests (13 Dec 2026; specs/level-3/gate/SPEC.md) ----
@@ -296,6 +356,7 @@ def rolled_cases():
         ("an older file removed", lambda log: os.remove(log + ".2"), False, "is missing"),
         ("the oldest file removed", lambda log: os.remove(log + ".1"), False, "is missing"),
         ("an amount changed in an older file", old_file_changed(1, lambda links: links[0]["entry"]["detail"]["data"].update(amount=9)), False, "broken link"),
+        ("a remark put beside a record of an older file", old_file_changed(1, lambda links: links[0].update(note="agreed")), False, "log.json.1: record 0 holds a field that no stamp covers"),
         ("a name changed in an older file that itself starts with a carry record", old_file_changed(2, lambda links: links[1]["entry"].update(what="wire 999")), False, "broken link"),
         # the keys and the machines of the carry record (7 Dec 2026)
         ("a call of a key moved to another file", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2)), False, "names another file than the one a request ended in"),
@@ -354,6 +415,109 @@ def rolled_cases():
 
 
 rolled_cases()
+
+
+# ---- stamps kept earlier (25 Dec 2026; "A stamp kept earlier" in README.md) ----
+# Whoever can write the log can write another one, whole and by the rules, in its place. A stamp
+# kept out of reach tells the two apart, also when the honest log has gone on since: the honest log
+# holds the stamp, the other does not. Every checker, one by one, must say so in the same words.
+def kept_stamps():
+    keeper = brick(4, "keeper")
+    checkers = {"python": ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT)}
+    checkers.update({lang: (cmd, cwd) for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items() if there()})
+    rules = {"notes": {"approval": False}}
+
+    def judged(name, log, rules_path, stamps, expect_ok, says="", place=None):
+        path = os.path.join(os.path.dirname(rules_path), "stamps.txt")
+        with open(path, "wb") as fh:
+            fh.write(stamps)
+        got = {}
+        for lang, (cmd, cwd) in checkers.items():
+            r = subprocess.run(cmd + [log, rules_path, path], cwd=cwd, capture_output=True, text=True)
+            lines = [line for line in r.stdout.splitlines() if line.startswith("{")]
+            got[lang] = dict(json.loads(lines[-1]) if lines else {"reason": r.stderr.strip()[-200:]}, exit=r.returncode)
+        first = got["python"]
+        good = (first.get("ok") is expect_ok and first["exit"] == (0 if expect_ok else 1) and says in first["reason"] and first.get("kept") == place
+                and all({k: v for k, v in g.items() if k != "checker"} == {k: v for k, v in first.items() if k != "checker"} for g in got.values()))
+        results.append(good)
+        print(("ok   " if good else "FAIL ") + f"stamps kept earlier: {name}  [{', '.join(got)}]" + ("" if good else f"\n     {got}"))
+
+    def keep(name, args, code, says):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "verify", "keep.py")] + args, capture_output=True, text=True, timeout=120)
+        good = r.returncode == code and says in (r.stderr if code else r.stdout)
+        results.append(good)
+        print(("ok   " if good else "FAIL ") + f"keep.py: {name}" + ("" if good else f"\n     exit {r.returncode}: {r.stdout}{r.stderr}"))
+
+    def write(folder, amounts, limit=None):
+        """A log a keeper wrote by the rules: one finished request for each amount."""
+        os.mkdir(folder)
+        log = os.path.join(folder, "log.json")
+        keeper.init(log, limit=limit)
+        for n, amount in enumerate(amounts):
+            rid = keeper.request(log, rules, "agent:a", "pay %d" % amount, "notes", at="2026-12-25T10:00:0%dZ" % n)
+            keeper.act(log, rules, rid, lambda q: "paid", at="2026-12-25T10:00:0%dZ" % n)
+        return log
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rules_path, kept = os.path.join(tmp, "rules.json"), os.path.join(tmp, "kept.txt")
+        with open(rules_path, "w") as fh:
+            json.dump(rules, fh)
+        # the honest log, and one written anew that says another amount was paid the second time
+        honest, anew = write(os.path.join(tmp, "a"), [1, 900, 3]), write(os.path.join(tmp, "b"), [1, 9, 3])
+        seals = [link["seal"].encode() for link in keeper.load(honest)]
+        judged("two of them, the log has gone on since", honest, rules_path, seals[2] + b" 3 records\n\n" + seals[5] + b"\r\n", True, place=6)
+        judged("the last stamp itself, with no end of line", honest, rules_path, seals[8], True, place=9)
+        judged("the stamp of the empty log says nothing, and is held by every log", anew, rules_path, b"0" * 64, True, place=0)
+        judged("a log written anew by the rules", anew, rules_path, seals[2] + b"\n" + seals[5] + b"\n", False, "(line 2): it was cut or written anew since", 0)
+        judged("a file that holds none", honest, rules_path, b" \n\n", False, "holds none")
+        judged("a stamp cut short", honest, rules_path, seals[2] + b"\n" + seals[5][:40] + b"\n", False, "line 2 of the kept stamps does not start with a stamp")
+        judged("a stamp in capitals", honest, rules_path, seals[2].upper(), False, "line 1 of the kept stamps does not start with a stamp")
+        judged("a stamp with a character too many", honest, rules_path, seals[2] + b"0", False, "line 1 of the kept stamps does not start with a stamp")
+        # the same in several files: the stamps are in the first and the second file, not in the newest
+        long, other = write(os.path.join(tmp, "c"), [1, 900, 3, 4], limit=4), write(os.path.join(tmp, "d"), [1, 9, 3, 4], limit=4)
+        files = [[link["seal"].encode() for link in part] for part in keeper.parts(long)]
+        both = files[0][3] + b"\n" + files[1][1] + b"\n"
+        judged("in the older files of a log in several files", long, rules_path, both, True, place=len(files[0]) + 2)
+        judged("a log in several files written anew by the rules", other, rules_path, both, False, "(line 1): it was cut or written anew since", 0)
+
+        # verify.sh, and the command that keeps the stamps
+        with open(kept, "wb") as fh:
+            fh.write(seals[5] + b"\n")
+        back = os.path.join(tmp, "back.json")
+        with open(back, "w") as fh:
+            json.dump(resealed([link["entry"] for link in keeper.load(honest)[:6]]), fh)
+        for name, log, options, code, says in [
+                ("a log written anew is verified without a stamp (the known limit)", anew, [], 0, "no --head given"),
+                ("and refused with one kept earlier", anew, ["--kept", kept], 1, "refused by " + ", ".join(checkers) + ": the log does not hold the stamp"),
+                ("the honest log, gone on since, is refused with that stamp as --head", honest, ["--head", seals[5].decode()], 1, "records are missing or added"),
+                ("and verified with it as --kept", honest, ["--kept", kept], 0, "the last of them at record 6 (this cannot show whether records after that one, 3 here,"),
+                ("the same log cut back to that stamp is verified, and the verdict says what it cannot show", back, ["--kept", kept], 0, "at record 6 (this cannot show whether records after that one, 0 here, were changed or cut off since)"),
+                ("and with the last stamp as well", honest, ["--kept", kept, "--head", seals[8].decode()], 0, "the last of them at record 6\n")]:
+            r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log, rules_path] + options, capture_output=True, text=True)
+            results.append(r.returncode == code and says in r.stdout)
+            print(("ok   " if results[-1] else "FAIL ") + f"verify.sh: {name}" + ("" if results[-1] else f"\n     exit {r.returncode}: {r.stdout[-300:]}"))
+        os.remove(kept)
+        live = write(os.path.join(tmp, "live"), [1, 900])
+        keep("a file of stamps that is not there is not taken for a first time", [live, rules_path, kept], 1, "there is no")
+        keep("the first stamp", [live, rules_path, kept, "--new"], 0, "kept: 6 records")
+        keep("--new a second time", [live, rules_path, kept, "--new"], 1, "is there already")
+        keep("the same log again", [live, rules_path, kept], 0, "nothing new: 6 records")
+        keeper.request(live, rules, "agent:a", "one more", "notes")
+        keep("the log has gone on", [live, rules_path, kept], 0, "kept: 7 records")
+        with open(kept) as fh:
+            held = fh.read()
+        shutil.copyfile(anew, live)
+        keep("the log was written anew", [live, rules_path, kept], 1, "it was cut or written anew since")
+        os.remove(live)
+        os.mkfifo(live)
+        keep("a pipe put in the place of the log does not hold it up", [live, rules_path, kept], 1, "is not a plain file")
+        with open(kept) as fh:
+            same = fh.read() == held and [line.split()[1] for line in held.splitlines()] == ["6", "7"]
+        results.append(same)
+        print(("ok   " if same else "FAIL ") + "keep.py: two stamps are kept, and a refusal adds none")
+
+
+kept_stamps()
 
 print(f"{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

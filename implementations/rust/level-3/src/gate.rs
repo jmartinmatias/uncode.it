@@ -188,6 +188,17 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     }
     let Some(Value::Str(id)) = d.get("ref") else { return "no such request" };
     let Some(q) = state.get_mut(id) else { return "no such request" };
+    // (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+    // sealed again as a record that reads "deny" under another rule, and the audit passed it.
+    let word = match kind {
+        "approval" => "approve",
+        "denial" => "deny",
+        "failure" => "fail",
+        same => same,
+    };
+    if r.what != word || r.rule != q.rule {
+        return "not a gate record";
+    }
     if matches!(kind, "start" | "done" | "failure") {
         let (ready, next) = match kind {
             "start" => (q.status == Status::Allowed, Status::Started),
@@ -842,6 +853,9 @@ mod tests {
         assert_eq!(audit(&r, &slip(&a[3], BOT, "approve", OVER, T2, detail("approval", "ref", id()))), found(3, "self approval"));
         assert_eq!(audit(&r, &slip(&a[4], "person:eve", "done", OVER, T6, detail("done", "ref", id()))), found(4, "wrong actor"));
         assert_eq!(audit(&r, &slip(&a[5], BOT, "note", "none", T6, Value::Nothing)), found(5, "not a gate record"));
+        // 25 Dec 2026: an approval whose own words say "deny", or name another rule
+        assert_eq!(audit(&r, &slip(&a[3], "person:ana", "deny", OVER, T2, detail("approval", "ref", id()))), found(3, "not a gate record"));
+        assert_eq!(audit(&r, &slip(&a[3], "person:ana", "approve", "refunds-under-50", T2, detail("approval", "ref", id()))), found(3, "not a gate record"));
         assert_eq!(audit(&r, &slip(&a[5], BOT, "done", OVER, T6, detail("done", "ref", Value::Number(7.0)))), found(5, "no such request"));
         let mut forged = a[5].clone();
         let mut ben = Record::from_value(&forged[3].entry).unwrap();
