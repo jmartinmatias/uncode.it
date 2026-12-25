@@ -391,3 +391,14 @@ async def test_several_commands_may_have_an_option_of_the_same_name():
         ('list --user ann', 'Error: option --user is not for list'),
     ]:
         assert (await cli.run(line.split()))['output'] == want, line
+
+
+@pytest.mark.asyncio
+async def test_a_bad_value_is_a_usage_error_whatever_the_type_raises():
+    """Added 25 Dec 2026: Decimal raises an ArithmeticError, which left run."""
+    from decimal import Decimal
+    cli = cli_tool(CLIConfig(name='t', commands=[CommandConfig(
+        name='pay', handler=lambda args, ctx: str(args.amount), options=[OptionConfig(name='--amount', type=Decimal)])]))
+    assert (await cli.run(['pay', '--amount', '2.50']))['output'] == '2.50'
+    result = await cli.run(['pay', '--amount', 'two'])
+    assert (result['exit_code'], result['output']) == (2, "Error: bad value for --amount: 'two'")

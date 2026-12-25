@@ -345,7 +345,7 @@ class CLI:
             if not self._flag(o) and o.type is not str:
                 try:
                     value = o.type(value)
-                except (TypeError, ValueError):
+                except Exception:  # Decimal raises an ArithmeticError; until 25 Dec 2026 that left run
                     return {'exit_code': EXIT_USAGE, 'output': f'Error: bad value for {o.name}: {value!r}', 'data': None}
             setattr(ns, o.name.lstrip('-').replace('-', '_'), value)
         fmt = ns.format if ns.format in _FORMATTERS else None

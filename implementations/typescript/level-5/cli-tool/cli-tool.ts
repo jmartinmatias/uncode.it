@@ -7,6 +7,7 @@
  * Imports event-bus (level 4), store and middleware (level 3).
  */
 
+import { inspect } from 'node:util'
 import { eventBus } from '../../level-4/event-bus/event-bus'
 import { store } from '../../level-3/store/store'
 import { middleware as createMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
@@ -205,9 +206,19 @@ function generateHelp(config: CLIConfig, commandPath?: string[]): string {
 
 // ---- Output formatters ----
 
+/** The result as text. One that cannot be written so (it holds itself, or a BigInt in JSON) is shown as
+ *  Node shows it: the command has succeeded. Until 25 Dec 2026 run rejected after the handler had run. */
 function formatOutput(value: unknown, format: string): string {
+  try {
+    return formatted(value, format)
+  } catch {
+    return inspect(value, { depth: null })
+  }
+}
+
+function formatted(value: unknown, format: string): string {
   if (value === undefined || value === null) return ''
-  if (format === 'json') return JSON.stringify(value, null, 2)
+  if (format === 'json') return JSON.stringify(value, (_key, v) => typeof v === 'bigint' ? String(v) : v, 2)
   if (format === 'plain') return String(value)
   if (format === 'table' && Array.isArray(value) && value.length > 0 && typeof value[0] === 'object') {
     const keys = Object.keys(value[0] as object)

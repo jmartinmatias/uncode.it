@@ -87,6 +87,9 @@ check had a required option on a command with a subcommand).
 
 ### Fixed (25 Dec 2026, shown by a test that fails on the old code)
 - **All three: of two commands with an option of the same name, only one could use it.** For the first (in Python the last) it worked; every other was told "option --user is not for remove". In TypeScript and Go a command's own `-f` was always read as `--format`.
+- **Go: a handler or middleware that panicked ended the program with exit 2,** which stands for a usage error, and `AfterAll` was not called. It is a failure now, exit 1, and the trace goes to stderr.
+- **Python: a value its type cannot read is a usage error whatever the type raises.** `Decimal` raises an ArithmeticError, which left `run`.
+- **TypeScript: a result that cannot be written in the format asked for is shown as Node shows it.** With `--format json` a BigInt, or a result that holds itself, made `run` reject after the handler had done its work. A BigInt is written as text.
 
 ### Changed 6 Dec 2026
 - **Go: `Run(args)` never reads the process's own arguments; `RunOS()` does** (it is

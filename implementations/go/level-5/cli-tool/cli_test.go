@@ -714,3 +714,23 @@ func TestACommandsOwnFormatOptionSetsTheFormat(t *testing.T) {
 		}
 	}
 }
+
+// Until 25 Dec 2026 a panic ended the program with exit 2, which stands for a usage error.
+func TestAHandlerOrMiddlewareThatPanicsHasFailed(t *testing.T) {
+	cli := newTestCLI()
+	var after []string
+	cli.AfterAll(func(ctx *Context, err error) { after = append(after, err.Error()) })
+	cli.AddCommand(&Command{Name: "pay", Run: func(ctx *Context) error { panic("no db") }})
+	cli.AddCommand(&Command{Name: "list", Run: func(ctx *Context) error { return nil },
+		Middleware: []MiddlewareFunc{func(ctx *Context, next func() error) error { panic("no log") }}})
+	for name, want := range map[string]string{"pay": "panic: no db", "list": "panic: no log"} {
+		after = nil
+		code, err := cli.Run([]string{name})
+		if code != ExitError || err == nil || err.Error() != want || len(after) != 1 || after[0] != want {
+			t.Errorf("%s: exit %d, %v, AfterAll heard %q", name, code, err, after)
+		}
+	}
+	if told := cli.Stderr.(*bytes.Buffer).String(); !strings.Contains(told, "cli_test.go") {
+		t.Errorf("where it panicked is not told: %s", told)
+	}
+}

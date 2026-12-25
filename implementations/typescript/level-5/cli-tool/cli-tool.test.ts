@@ -295,6 +295,17 @@ async function run() {
   })
 
   // Added 25 Dec 2026: a name was that of the first command to have it, and every other command's was refused.
+  // Until 25 Dec 2026 run rejected, after the handler had done its work.
+  await test('a result that cannot be written in the format is still shown', async () => {
+    const loop: Record<string, unknown> = { name: 'ann' }
+    loop.self = loop
+    const results: Record<string, unknown> = { big: { id: 12345678901234567890n }, loop, bare: Object.assign(Object.create(null), { a: 1 }) }
+    const cli = cliTool({ name: 't', version: '1', commands: Object.keys(results).map((name) => ({ name, description: '', handler: () => results[name] })) })
+    const run = async (line: string) => { const r = await cli.run(line.split(' ')); return r.exitCode === 0 ? String(r.output) : `exit ${r.exitCode}` }
+    return JSON.parse(await run('big --format json')).id === '12345678901234567890'
+      && (await run('loop --format json')).includes("name: 'ann'") && (await run('bare --format plain')).includes('a: 1')
+  })
+
   await test('several commands may have an option of the same name', async () => {
     const opt = (name: string, alias: string, type: 'string' | 'boolean', more = {}) => ({ name, alias, type, description: '', ...more })
     const show = async (ctx: any) => JSON.stringify([ctx.command.join(' '), { ...ctx.options, format: undefined }, ctx.args])

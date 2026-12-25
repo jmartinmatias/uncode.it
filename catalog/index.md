@@ -75,7 +75,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 8 |
 | 070 | [task-engine](bricks/070-task-engine.md) | 4 | Systems | 2026-03-03 | 14 | 6 | yes | 14 |
 | 071 | [agent](bricks/071-agent.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 14 |
-| 072 | [cli-tool](bricks/072-cli-tool.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 16 |
+| 072 | [cli-tool](bricks/072-cli-tool.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 18 |
 | 073 | [web-service](bricks/073-web-service.md) | 5 | Programs | 2026-03-03 | 6 | 6 | yes | 10 |
 | 074 | [council](bricks/074-council.md) | 6 | Self-building | 2026-03-19 | 8 | 6 | yes | 11 |
 | 075 | [evolver](bricks/075-evolver.md) | 6 | Self-building | 2026-03-19 | 4 | 6 | yes | 7 |

@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-256 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 125 faults fixed, 63 behaviours chosen where the spec was silent,
+258 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 127 faults fixed, 63 behaviours chosen where the spec was silent,
 40 parts added, 28 spec statements corrected.
 
 ### Not in this release
@@ -474,6 +474,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **cli-tool**
 - fixed (Python, TypeScript, Go): Two commands with an option of the same name: only one of them could use it. [779]
+- fixed (Go): A handler or a middleware that panicked ended the program with exit 2, which stands for a usage error, and `AfterAll` was not called. [789]
+- fixed (Python, TypeScript): `run` itself failed where it should answer. [790]
 
 ### Tools
 

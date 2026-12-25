@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -560,7 +561,16 @@ func resolve(commands []*Command, words []string) (path []*Command, rest []strin
 	return path, nil
 }
 
-func (c *CLI) executeWithMiddleware(ctx *Context, cmd *Command) error {
+func (c *CLI) executeWithMiddleware(ctx *Context, cmd *Command) (err error) {
+	// A handler or middleware that panics has failed: exit 1. Until 25 Dec 2026 it ended the program with
+	// exit 2, which stands for a usage error, and AfterAll was not called.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+			fmt.Fprintf(c.Stderr, "%s", debug.Stack())
+		}
+	}()
+
 	// Combine global + command middleware.
 	var allMW []MiddlewareFunc
 	allMW = append(allMW, c.Middleware...)
