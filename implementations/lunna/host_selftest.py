@@ -6,6 +6,7 @@ Run: python3 host_selftest.py (exit 0 when every check holds)."""
 import importlib.util
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("lunna", os.path.join(HERE, "lunna.py"))
@@ -29,11 +30,27 @@ def refuses(x):
     raise lunna.LunnaError("agent a: no recorded run")
 
 
+def while_loading():
+    """nolo's agents find the names of their file in MODULES, also when a top-level `let` calls one."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "a.lunna")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("let one = 1\nlet two = plus(1)\n")
+        lunna.BUILTINS["plus"] = lunna.Builtin(lambda x: lunna.MODULES[os.path.abspath(path)].env["one"] + x, 1, "plus", host=True)
+        try:
+            return f"two is {lunna.load(path).env['two']}"
+        except lunna.LunnaError as err:
+            return str(err)
+        finally:
+            del lunna.BUILTINS["plus"]
+
+
 CHECKS = [
     ("a host function's Python error is an internal error", said(lunna.Builtin(broken, 1, "agent_a", host=True), [1]),
      "agent_a: internal error (KeyError"),
     ("a host function's own lunna error passes through", said(lunna.Builtin(refuses, 1, "agent_a", host=True), [1]), "agent a: no recorded run"),
     ("a built-in given the wrong kind still says so", said(lunna.BUILTINS["len"], [1.5]), "len cannot take number"),
+    ("a host function sees the names of a file that is still being loaded", while_loading(), "two is 2"),
 ]
 failed = 0
 for name, got, want in CHECKS:

@@ -24,7 +24,7 @@ request(path, rules, who, what, rule, data?, at?, secret?) → request id      s
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
-resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name
+resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name; both, or neither, is refused
 
 submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
 slips(inbox)                                            → the slips waiting
@@ -120,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-51 rows in `BUGS.md`: 24 failed the spec as it stood, 12 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737.
+52 rows in `BUGS.md`: 25 failed the spec as it stood, 12 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752.
 
 ## Limits and open points
 

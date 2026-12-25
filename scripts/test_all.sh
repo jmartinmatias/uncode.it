@@ -14,6 +14,11 @@ PY=$(command -v python3 || command -v python)
 # One brick used from a folder outside the checkout, as catalog/using.md says (24 Dec 2026).
 t_outside() { bash examples/from-each-language/run.sh "$1" || { echo "$1: the steps in catalog/using.md do not work"; return 1; }; }
 t_typescript() { local dir t; npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
+    # Node ends with code 0 when it has nothing left to wait for, also in the middle of a file whose
+    # promise never settles; until 25 Dec 2026 a brick that never answered passed here with the rest
+    # of its tests not run. So a file that waits says "failed" until its last test has ended.
+    for t in $(grep -lE '\bawait\b|^[^ ].*\.then\(' implementations/typescript/level-*/*/*.test.ts); do
+    grep -q '^ *process\.exitCode = 1' "$t" || { echo "typescript: $t waits for promises and does not set process.exitCode = 1 until it has ended"; return 1; }; done
     for dir in implementations/typescript/level-*/*/; do
     # one at a time: tsx runs the first file it is given and hands it the others as arguments, so
     # until 24 Dec 2026 a second test file in a folder (signature has one) was skipped here
@@ -38,19 +43,22 @@ t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "pyt
 t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] || { echo "go: not gofmt-formatted:"; echo "$bad"; return 1; }
     find implementations/go scripts -name go.mod -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go vet ./...) || { echo "go: vet failed in $d"; exit 1; }; done || return 1
-    find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
+    # scripts too: rolled_cross_go is the test of one log written by Python and Go in turn, and
+    # until 25 Dec 2026 no group ran it
+    find implementations/go scripts -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go test -race ./...) || exit 1; done || return 1
     t_outside go; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
     cargo test --manifest-path implementations/rust/Cargo.toml && t_outside rust; }
-t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py && "$PY" implementations/lunna/host_selftest.py && t_outside lunna; }
+t_lunna() { local t; "$PY" implementations/lunna/lunna.py test implementations/lunna || return 1
+    for t in names parse host budget runner; do "$PY" implementations/lunna/${t}_selftest.py || return 1; done; t_outside lunna; }
 t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check &&
     "$PY" scripts/build_taxonomy.py --check && "$PY" scripts/build_patterns_page.py --check; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
     # Logs forged at random (24 Dec 2026), then writers in Python, TypeScript and Go on one log at once,
-    # some killed (29 Nov 2026). Both need all three languages.
-    { ! command -v npx >/dev/null || { "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6; }; } &&
+    # some killed (29 Nov 2026).
+    "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6 &&
     # The first program a reader is sent to: an agent, an approval, a restart and the check, in three languages.
     bash examples/first-payment/run.sh && broker; }
 # The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
@@ -80,11 +88,14 @@ t_lean() { "$PY" scripts/check_proofs.py &&
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
-    "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py && "$PY" $n/parse_selftest.py && "$PY" $n/lock_selftest.py && "$PY" $n/model_selftest.py &&
+    for t in gate effects parse lock model build parallel format; do "$PY" $n/${t}_selftest.py || return 1; done &&
     "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-4/*.lunna $l/level-5/*.lunna $l/level-6/*.lunna $l/level-7/*.lunna $l/level-8/*.lunna $l/level-9/*.lunna $l/level-10/*.lunna $l/level-neg1/substrate.lunna $l/level-neg2/storage.lunna &&
     "$PY" $n/nolo.py format --check $e $l; }
 
-needs() { case $1 in typescript|package) echo npx;; lean) echo lake;; verify) echo go;; go) echo go;; rust) echo cargo;; *) echo "$PY";; esac; }
+# Every tool a group cannot do its work without. The comparisons of the lean group leave out a
+# language whose tool is missing, and verify leaves out its writers: until 25 Dec 2026 only lake and
+# go were asked for here, so both passed on a machine where Go, Rust or TypeScript was never compared.
+needs() { case $1 in typescript|package) echo npx;; lean) echo lake npx go cargo;; verify) echo go npx;; go) echo go;; rust) echo cargo;; *) echo "${PY:-python}";; esac; }
 
 ALL="typescript python go rust lunna nolo readme package verify lean"
 named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
@@ -101,10 +112,10 @@ run_one() {  # group -> its log file and its result file
 todo=""
 for lang in "$@"; do
   case " $ALL " in *" $lang "*) ;; *) echo "unknown language: $lang (one of: $ALL)"; exit 2;; esac
-  tool=$(needs "$lang")
-  if [ -z "$tool" ] || ! command -v "$tool" >/dev/null 2>&1; then
-    if [ $named -eq 1 ]; then echo "FAIL  $lang (no ${tool:-python} on this machine)" > "$logs/$lang.skip"
-    else echo "SKIP  $lang (no ${tool:-python} on this machine)" > "$logs/$lang.skip"; fi
+  missing=""; for tool in $(needs "$lang"); do command -v "$tool" >/dev/null 2>&1 || missing="${missing:+$missing, }$tool"; done
+  if [ -n "$missing" ]; then
+    if [ $named -eq 1 ]; then echo "FAIL  $lang (no $missing on this machine)" > "$logs/$lang.skip"
+    else echo "SKIP  $lang (no $missing on this machine)" > "$logs/$lang.skip"; fi
     continue
   fi
   todo="$todo $lang"

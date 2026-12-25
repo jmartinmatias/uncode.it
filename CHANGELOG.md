@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-219 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 98 faults fixed, 58 behaviours chosen where the spec was silent,
-36 parts added, 27 spec statements corrected.
+233 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 106 faults fixed, 59 behaviours chosen where the spec was silent,
+40 parts added, 28 spec statements corrected.
 
 ### Not in this release
 
@@ -200,6 +200,13 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **keeper**
 - fixed (Go): A rules file with `null` for a whole rule, or for its `approval`, was read as a rule that needs no approval, so the action ran with nobody asked; and an `"Approval": false` behind `"approval": true` opened the rule. [703]
 
+### Level 3, 4, 5
+
+**tests of the keeper, the toolbox and the gate's signatures**
+- added (Python, TypeScript, Go): Ten guards could be taken out of the code with no test noticing, among them: [753]
+
+### Level 3, 4
+
 **verify**
 - fixed (Go): For a log in several files whose carry record writes a count as `8.0`, the Go checker refused the log with the right words and printed 0 records and an empty head, where the Python and TypeScript checkers print the count and the head: [700]
 
@@ -224,6 +231,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python, TypeScript, Go): The circuit was looked at before the probe and never again: any check that asked while the one trial's probe was out probed too, and each result moved the circuit. [668]
 - chosen (Python, TypeScript, Go, Rust, lunna): Whether a manual check while the circuit is open counts as the one trial was open. [669]
 
+**event-bus**
+- chosen (Rust): The Rust model matched a pattern with many `**` by trying every way to share out the topic, which takes longer than anyone can wait. [765]
+
 **keeper**
 - added (Python, TypeScript, Go): `submit` made a missing inbox and did not sync the folder above it, so a power cut could take a first slip together with its inbox after `submit` had returned. [652]
 - added (Python): The `ingest` command printed the slips taken and refused and not the ones skipped, so a slip left in the inbox because its note could not be written was not mentioned at all, though `ingest` reports it. [663]
@@ -240,6 +250,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python package): With the package installed, `python -m uncode.keeper` did nothing and ended with exit code 0: an approval was not recorded, and an audit of an edited log found nothing wrong. [732]
 - added (Python command): The command had no `resolve`, though the SPEC sends a person there after a crash, and `done --as person:ana` was written down as the agent's own word with no trace of ana. [733]
 - added (Python command): `pending` showed neither the amount nor the receiver of a payment asked for through the toolbox, so two requests, for 10 and for 9999, looked the same to the person who approves. [734]
+- fixed (Go, TypeScript): `resolve` took both answers or neither: an empty reason in Go recorded a payment that never landed as done. [752]
 
 **keeper, checkers**
 - fixed (Go, TypeScript, Python): Some damaged log files were read as whole by one language and refused by the others: bytes that are not UTF-8 and half of a surrogate pair (Go, TypeScript), a second seal of null (Go), a log that is no list and a NaN beside it (Python). [737]
@@ -436,6 +447,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **checkers**
 - chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
 
+### Tools
+
+**council.yml**
+- added (the workflow): The Council Evaluation workflow let a model rewrite bricks and pushed the result to the branch without running a test. [756]
+
 ### Documents
 
 **docs/compose.html**
@@ -452,11 +468,28 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **examples/agent-harness**
 - fixed (Python): The harness example, which the README names for its first use, gave every tool three tries. [741]
 
+### Lunna
+
+**lunna**
+- fixed (the budget): The step budget did not count the work inside `==`, `<`, `show`, `hash` and other built-ins, so a program of under 200 steps could run without end. [763]
+- fixed (the runner): Some numbers and texts ended a run in a Python traceback, and one bad file made the runner report other files wrongly. [764]
+
 ### N/a
 
 **nolo**
 - added (nolo): `nolo format` and `nolo edit` wrote over the source file itself, so a crash while they wrote could leave it cut. [651]
 - spec corrected (spec): `specs/nolo/LANGUAGE.md` said "the 18 level 0 bricks and the level −1 probe" pass under `nolo test`; level 0 has 20 lunna files and the suite runs levels 0 to 10, −1 and −2. [676]
+
+### Nolo
+
+**nolo**
+- fixed (the effects): Changing one word of a program after an effect had run made the effect run a second time, and the record of the first was lost. [758]
+- fixed (two commands at once): Two commands at work on one file could send one approved effect twice, or lose an approval a person had just given. [759]
+- fixed (bodies written by a model): A body written by the model could define `all`, `len` or `compare` anew, and the laws of the file then ran on the model's own version. [760]
+- fixed (two intents): A file with two intents could not be built when an example or a law named the second one. [761]
+- fixed (format, edit): `nolo format` could break a working program (a control character, a small decimal), and `nolo edit rename` changed words in an agent's goal. [762]
+
+### N/a
 
 **package**
 - added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]
@@ -465,6 +498,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **package.json**
 - added (TypeScript): `tsx`, which runs every TypeScript test and the TypeScript checker of logs, was in neither `package.json` nor the lock file, so each new machine fetched whatever version was newest that day. [751]
+
+**packages**
+- spec corrected (Python, TypeScript): The Python package said that it runs on Python 3.9, where 25 of its 83 bricks cannot be imported, and neither package carried the licence or the NOTICE. [757]
 
 ### Documents
 
@@ -475,6 +511,12 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **storage**
 - spec corrected (spec): STORAGE.md gave as a rule that the next `ingest` "counts it as known and removes the file". [671]
+
+### Tools
+
+**test suite**
+- added (TypeScript): A test file whose promise never settles ended early with exit code 0, so the group passed with most of its tests not run. [754]
+- added (the lean, verify and go groups): The lean group passed without comparing Go, TypeScript or Rust where their tools were missing, verify left out its writers, and no group ran the test of one log written by Python and Go in turn. [755]
 
 ### N/a
 

@@ -250,6 +250,12 @@ test('a failed check blocks approval until one passes', () => {
     check(p, CHECK_RULES, rid, 'person:ana', () => [true, '0 lines'], SK, T[3]).checked === true &&
     answer(p, CHECK_RULES, 'approve', rid, 'person:ana', SK, T[4]).status === 'allowed';
 });
+test('only true is a check that passed', () => {
+  // a checker that gives back a text, a count or nothing has not said that it passed
+  const p = fresh(); const rid = request(p, CHECK_RULES, 'agent:a', 'close a task', 'closes', null, T[0]);
+  return ['no', 'failed', 1, [false], { exit: 1 }, null].every((said) => check(p, CHECK_RULES, rid, 'person:ana', () => [said as unknown as boolean, 'x'], SK, T[1]).checked === false)
+    && why(() => answer(p, CHECK_RULES, 'approve', rid, 'person:ana', SK, T[2])).includes('not checked');
+});
 test('who may check, and only signed', () => {
   const p = fresh(); const rid = request(p, CHECK_RULES, 'agent:a', 'close a task', 'closes', null, T[0]);
   const tries: [string, string | undefined, string][] = [['agent:a', SK, 'self check'], ['person:eve', SK, 'not a checker'], ['person:ana', undefined, 'bad signature'],
@@ -499,12 +505,30 @@ test('a lock left by a dead writer is reported at once and can be cleared; one t
   }
   return atOnce && cleared && kept;
 });
+test('resolve takes exactly one of done and failed', () => {
+  const p = fresh();
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  update(p, (log) => gateStart(RULES, log, rid, T[1]));
+  const before = readFileSync(p, 'utf8');
+  const hows = [{ done: 'seen at the bank', failed: 'it never landed' }, {}, { done: undefined }, { failed: undefined }] as { done: unknown }[];
+  return hows.every((how) => why(() => resolve(p, RULES, rid, 'person:ops', how)).includes('say how it ended')) && readFileSync(p, 'utf8') === before;
+});
 test('whoever asked cannot resolve its own request', () => {
   const p = fresh();
   const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
   update(p, (log) => gateStart(RULES, log, rid, T[1]));
   const self = why(() => resolve(p, RULES, rid, 'agent:a', { failed: 'it did not land' }));
   return self.includes('self resolve') && find(p, RULES, rid).status === 'started' && resolve(p, RULES, rid, 'person:ops', { failed: 'it did not land' }).status === 'failed';
+});
+test('the start of an id that fits two requests names neither', () => {
+  // the data 3015666 was searched for (a few seconds of tries), so that both ids start with fbcf12;
+  // whoever asks picks the data, so a start of 6 characters must never pick one of them
+  const p = fresh();
+  const first = request(p, RULES, 'agent:a', 'note', 'notes', { n: 0 }, T[0]), second = request(p, RULES, 'agent:a', 'note', 'notes', { n: 3015666 }, T[1]);
+  if (first.slice(0, 6) !== 'fbcf12' || second.slice(0, 6) !== 'fbcf12' || first.slice(0, 7) === second.slice(0, 7)) return false;
+  const before = readFileSync(p, 'utf8'), start = first.slice(0, 6), twice = 'more than one request starts with';
+  return why(() => find(p, RULES, start)).includes(twice) && why(() => act(p, RULES, start, () => 'ran', T[2])).includes(twice) && readFileSync(p, 'utf8') === before
+    && [first, second].every((id) => find(p, RULES, id.slice(0, 7)).id === id);
 });
 
 import { symlinkSync, lstatSync, mkdirSync } from 'node:fs';
@@ -608,6 +632,7 @@ test('K3: values another language cannot read are refused before anything is wri
         why(() => check(c, CHECK_RULES, closes, 'person:ana', () => [true, value], undefined, T[2])),
         why(() => submit(inbox, 'agent:a', 'note', 'notes', value, T[2])),
         why(() => update(p, (log) => [...log, { entry: { n: raw }, prev: head(log), seal: 'x' }])),
+        why(() => save(p, [...load(p), { entry: { n: raw }, prev: head(load(p)), seal: 'x' }])),
       ];
       ok = ok && said.every((m) => m.startsWith('keeper: ') && m.includes(words));
     }
@@ -1187,6 +1212,8 @@ const rollover = async (): Promise<void> => { const r = await rolloverCases(); p
 // Signed requests (13 Dec 2026): the cases are in askers.cases.ts, and run here.
 const askers = (): void => { const r = askersCases(); passed += r.passed; failed += r.failed; };
 
+// "Failed" until the last step has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1;
 asyncEffects().then(asyncFaults).then(storageKills).then(rollover).then(askers).then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

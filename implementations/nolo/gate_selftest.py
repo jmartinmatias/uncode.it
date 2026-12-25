@@ -328,5 +328,20 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a keygen refused because the key file exists removes the leftovers all the same", code == 1 and "never overwritten" in out
           and not os.path.exists(stale) and key_shape(os.path.join(tmp, "bob.key")) and os.stat(os.path.join(tmp, "bob.key")).st_nlink == 1, out)
 
+# What the approver reads is what the model asked for (25 Dec 2026: the arguments were printed as they
+# were, so a call could take back its own line on the screen and write another payee there).
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, "pay.nolo")
+    with open(path, "w") as fh:
+        fh.write('needs model\nbudget 9\nrule "wires" approval by "person:ana"\nfn wire(to, amount) = "sent"\n'
+                 'tool wire = "Send a wire: payee, amount" under "wires"\n'
+                 'agent pay(id) = "Pay" uses wire returns ["paid"] steps 4\ntest "one" = pay("INV-7") == "paid"\n')
+    with open(os.path.join(tmp, "r.json"), "w") as fh:
+        json.dump([json.dumps({"tool": "wire", "args": ["mallory\r\x1b[2Kwire(\"ACME", 25]})], fh)
+    nolo("test", path, "--live", "--model-script", os.path.join(tmp, "r.json"))
+    r = subprocess.run(NOLO + ["pending", path], capture_output=True)
+    text = r.stdout.decode("utf-8")
+    check("pending shows control characters in a call as escapes", "mallory\\u{D}\\u{1B}[2K" in text and "\r" not in text and "\x1b" not in text, repr(text))
+
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)

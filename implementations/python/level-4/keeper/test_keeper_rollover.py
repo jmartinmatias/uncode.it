@@ -213,6 +213,21 @@ def test_a_slip_taken_in_an_old_file_is_not_taken_twice(tmp_path):
     assert k.audit(log, RULES)["ok"]
 
 
+def test_an_open_request_that_names_a_slip_does_not_stand_for_it_in_the_next_file(tmp_path):
+    """BUGS row 521, for the rows a carry record holds: agent:b files a request whose data names
+    the slip of agent:far, and it is still waiting when the log goes on in a new file."""
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log, limit=4)
+    slip = k.submit(inbox, "agent:far", "wire from afar", "wires", {"n": 2}, at=when(0))
+    k.request(log, RULES, "agent:b", "wire from afar", "wires", {"slip": slip, "asked_at": when(0), "payload": {"n": 2}}, at=when(1))
+    for n in range(2, 4):
+        _note(log, n)
+    assert [row["data"]["slip"] for row in k.load(log, rolled=True)[0]["entry"]["detail"]["open"]] == [slip]
+    report = k.ingest(log, RULES, inbox, at=when(5))
+    assert [t["slip"] for t in report["taken"]] == [slip] and report["known"] == 0
+    assert [q["who"] for q in k.pending(log, RULES)] == ["agent:b", "agent:far"]
+
+
 def test_a_keeper_that_rolls_answers_every_call_as_a_keeper_with_one_file(tmp_path):
     """keeper_roll_changes_no_answer, on real files: the same calls at the same times on a log
     that rolls every 3 records and on one that never rolls. Every answer, every refusal and every
@@ -327,6 +342,29 @@ def test_the_limit_is_kept_in_the_file_and_only_a_good_one_is_taken(tmp_path):
             json.dump(dict(stored, limit=bad), fh)
         with pytest.raises(k.KeeperError, match="cannot read a log"):
             k.requests(log, RULES)
+
+
+def test_set_limit_is_one_writer_among_the_others(tmp_path, monkeypatch):
+    log = str(tmp_path / "log.json")
+    k.init(log)
+    k.request(log, RULES, "agent:a", "first", "notes", at=when(0))
+    # while another writer holds the lock it is refused, and what that writer adds is there after
+    def change(links):
+        with pytest.raises(k.KeeperError, match="is locked by another writer"):
+            k.set_limit(log, 9, wait=0)
+        return gate.request(RULES, links, "agent:a", "second", "notes", when(1))
+    k.update(log, change, rules=RULES)
+    assert [q["what"] for q in k.requests(log, RULES)] == ["first", "second"] and "limit" not in _stored(log)
+    # another writer that saves just before set_limit has the lock loses nothing
+    link = os.link
+    def late(src, dst, **kw):
+        if str(dst).endswith(".lock"):
+            monkeypatch.setattr(k.os, "link", link)
+            k.request(log, RULES, "agent:b", "third", "notes", at=when(2))
+        return link(src, dst, **kw)
+    monkeypatch.setattr(k.os, "link", late)
+    k.set_limit(log, 9)
+    assert [q["what"] for q in k.requests(log, RULES)] == ["first", "second", "third"] and _stored(log)["limit"] == 9
 
 
 def test_a_log_with_no_limit_is_written_as_it_always_was(tmp_path):
@@ -513,6 +551,31 @@ def test_a_file_in_the_way_of_the_old_file_is_replaced_only_when_it_is_this_log(
     k.save(log + ".1", links[:2])
     k.request(log, RULES, "agent:a", "goes on", "notes", at=when(1))
     assert _bytes(log + ".1") == full and k.audit(log, RULES)["ok"] and len(k.parts(log)) == 2
+
+
+def test_another_log_in_the_way_of_the_old_file_is_not_replaced(tmp_path):
+    """A whole log stands at the name, no longer than this one, and it is not an earlier length of it."""
+    log, other = str(tmp_path / "log.json"), str(tmp_path / "log.json.1")
+    k.init(log, limit=3)
+    _note(log, 0)
+    k.init(other)
+    k.request(other, RULES, "agent:b", "somebody's note", "notes", at=when(0))
+    full, theirs = _bytes(log), _bytes(other)
+    with pytest.raises(k.KeeperError, match="is in the way"):
+        k.request(log, RULES, "agent:a", "stopped", "notes", at=when(1))
+    assert _bytes(log) == full and _bytes(other) == theirs and _names(tmp_path) == ["log.json", "log.json.1"]
+
+
+def test_a_change_that_adds_what_no_log_may_hold_rolls_nothing(tmp_path):
+    """The last guard, for a change made by hand, holds at the save that rolls the log over too."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=3)
+    _note(log, 0)
+    full = _bytes(log)
+    for bad, words in ((float("nan"), "NaN or infinite"), (2 ** 53, "whole number beyond")):
+        with pytest.raises(k.KeeperError, match=words):
+            k.update(log, lambda links: chain.append(links, {"who": "x", "n": bad}), rules=RULES)
+    assert _bytes(log) == full and _names(tmp_path) == ["log.json"]
 
 
 # ---- the checker: no carry record is believed ----

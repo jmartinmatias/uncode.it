@@ -16,6 +16,7 @@ scripts/mixed_writers/go/go
 scripts/*_diff_go/*_diff_go
 # nolo writes these while a test runs and removes them after
 *.lunna.build.lunna
+.*.build.lunna
 mutation_sweep.json
 mutation_sweep_ts.json
 mutation_sweep_go.json

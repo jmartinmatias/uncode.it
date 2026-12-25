@@ -28,6 +28,18 @@ counterexample, up to 4 attempts. A body that passes is frozen in `<file>.lock` 
 attempts beside it. `nolo test` runs the frozen body: no model, same result every time. Change the
 intent's text or its examples and the frozen body is no longer valid until built again.
 
+A file may hold several intents. They are built in the order they are written. An example, a test or
+a law that needs an intent not built yet, by name or through a function of the file, waits for it;
+once the last one is built, all of them have run. Give each intent an example or a law that needs no
+later one: a wrong body that only a waiting law can show is frozen first, and the failure is then
+put to the model as a fault of the later body. (Until 25 Dec 2026 they were run too early, and a
+file with two intents could not be built.)
+
+A body may bring helper functions of its own. It may not define a name that already means something
+in the program: a built-in, a tool, an agent, another intent, or a function of an earlier body. Such
+a reply goes back to the model, and `nolo test` refuses a frozen body that does it. (Until 25 Dec
+2026 a reply that also defined `all` as "always true" passed every law that says `all(...)`.)
+
 The second AI-native construct is a model call at run time, typed and bounded:
 
 ```
@@ -83,7 +95,8 @@ file declares rules, every tool an agent uses must be `under` one. Then, for eac
 
 1. nolo writes a request to the run's log: who (`agent:<name>`), what (the call), which rule, when.
 2. If the rule is free, the tool runs and nolo writes "done".
-3. If the rule needs approval, the run stops. `nolo pending <file>` lists what is waiting.
+3. If the rule needs approval, the run stops. `nolo pending <file>` lists what is waiting,
+   with control characters in what the model wrote shown as `\u{..}`.
    `nolo approve <file> <id> --as <who>` or `nolo deny ...` writes the answer into the same log;
    the gate refuses the agent itself and anyone the rule does not list. `nolo test --live` then
    continues the run from where it stopped. A denial goes back to the model as a refusal, and it
@@ -163,6 +176,8 @@ gate, in this order:
 | nothing acts without being asked | an effect runs only under `nolo test --live --allow-effects`; the file must say `needs effects` |
 | a replay never acts | `nolo test` reads the recorded result instead of running the command |
 | at most once | "start" is on disk before the command runs, the gate refuses a second start (proved in Lean), and a run that finds "start" with no outcome stops and never runs the command again |
+| a change to the program does not act again | a recorded "start" must turn up again, record for record, when the log of its run is rebuilt; when the program or the rules changed so that it no longer does, the run fails, the record is kept and no command runs. To act anew, delete the run from the lock file. What came before the change stays as recorded, and a request that was not started is asked anew. (Until 25 Dec 2026 the changed request counted as a new one: the effect ran a second time and the first record was lost) |
+| two commands at once lose nothing | a save reads the lock file again and keeps what another `nolo` wrote since, such as an approval given while a run is busy. When both changed the same run the later one writes nothing and says so, so of two runs started after one approval only one carries the effect out. The two take turns through a lock of the system on the folder; where a folder cannot be locked (Windows, some network disks) two saves in the same instant are not kept apart |
 | a person closes the gap | `nolo resolve <file> <id> --as <who> --done '<result>'` or `--failed '<reason>'` records what they found; `nolo pending` lists such runs |
 
 The request id is passed to the command so that the receiving system can refuse duplicates too.

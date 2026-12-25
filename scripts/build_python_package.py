@@ -33,6 +33,9 @@ SRC = os.path.join(ROOT, "implementations", "python")
 OUT = os.path.join(ROOT, "packages", "python")
 LEVELS = (0, 1, 2, 3, 4, 5)
 NAME, VERSION = "uncode", "0.1.1"
+# The oldest Python 3 the package says it runs on. It said 3.9 until 25 Dec 2026, where 25 of the 83
+# bricks do not import: dataclass(slots=True) came with 3.10. 3.11 is the oldest it was tried on.
+OLDEST = 11
 TREE = ("_tree", "implementations", "python")
 
 LOADER = '''"""uncode.it: small building blocks whose rules are proved in Lean on models.
@@ -146,7 +149,10 @@ def build():
     content[f"{info}/METADATA"] = (
         f"Metadata-Version: 2.1\nName: {NAME}\nVersion: {VERSION}\n"
         "Summary: uncode.it: small building blocks whose rules are proved in Lean on models\n"
-        "License: Apache-2.0\nRequires-Python: >=3.9\n").encode()
+        f"License: Apache-2.0\nRequires-Python: >=3.{OLDEST}\n").encode()
+    for text in ("LICENSE", "NOTICE"):  # the licence asks that both go with every copy
+        with open(os.path.join(ROOT, text), "rb") as fh:
+            content[f"{info}/{text}"] = fh.read()
     content[f"{info}/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: uncode build_python_package\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
     record = []
     for path in sorted(content):
@@ -274,6 +280,15 @@ def verify(found, wheel):
              "for n in names:\n"
              "    m = importlib.import_module('uncode.' + n)\n"
              "    assert m.__all__ is not None and uncode.brick(*uncode.BRICKS[n]) is m._m, n\n"], empty, env)
+
+        # 1b. and with every other Python from the oldest one named in the metadata that is on this machine
+        for version in range(OLDEST, OLDEST + 6):
+            other = shutil.which(f"python3.{version}")
+            if other:
+                run([other, "-B", "-c", "import importlib, sys\n"
+                     f"sys.path.insert(0, {os.path.dirname(where)!r})\n"
+                     f"for n in {names!r}:\n"
+                     "    importlib.import_module('uncode.' + n)\n"], empty, env)
 
         # 2. a small program: slips, the keeper, a worker two at a time, retry inside the effect
         out = run([py, "-c", SMOKE], empty, env)

@@ -1419,15 +1419,18 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   }
 }
 
-/** A person records how a started request ended, after checking the outside world. */
+/** A person records how a started request ended, after checking the outside world: exactly one of
+ *  done (what was found) and failed (why). A null or an undefined counts as not given. */
 export function resolve(path: string, rules: Rules, prefix: string, who: string, how: { done: unknown } | { failed: string }, at?: string): RequestInfo {
-  const found_ = 'done' in how ? plain(how.done ?? null) : null;
+  const { done, failed } = how as { done?: unknown; failed?: string };
+  if ((done ?? null) === null === ((failed ?? null) === null)) throw new KeeperError('keeper: say how it ended: done (what you found) or failed (why)');
+  const found_ = plain(done ?? null);
   const log = update(path, (log) => {
     const q = findIn(rules, log, prefix);
     if (q.status !== 'started') throw new KeeperError(`keeper: that request is ${q.status}; only a started one with no outcome is resolved`);
     if (q.who === who) throw new KeeperError('keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world');
-    return 'done' in how ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: found_ }])
-      : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${how.failed}`);
+    return (failed ?? null) === null ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: found_ }])
+      : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${failed}`);
   }, undefined, rules);
   return found(rules, log, prefix);
 }

@@ -22,7 +22,7 @@ request(path, rules, who, what, rule, data?, at?, secret?) → request id      s
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
-resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name
+resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name; both, or neither, is refused
 
 submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
 slips(inbox)                                            → the slips waiting
@@ -142,12 +142,18 @@ keeper.ingest(path, rules, inbox, accept=None, at=None) -> {"taken": [{"slip", "
 #   slips taken earlier in the same ingest. A slip taken becomes a request with data {"slip", "asked_at", "payload"}.
 keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 ```
+
+The command `pending` is what an approver reads. It shows the whole text of each request and, on a
+line of its own, its data: for a call of the toolbox that is the tool's arguments. Control characters
+and format characters nobody can see (all but the two joiners that some scripts and emoji need) come
+out as `\u` escapes. `requests` still cuts a text at 70 characters, and says so. (25 Dec 2026)
+
 `rules` is a plain dict, the gate's: read a rules file with `json.load`. `prefix` is a request id or the start of one.
 
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `resolve`, `audit`, `keygen`. From a checkout: `python3 implementations/python/level-4/keeper/__init__.py`; with the package installed: `python -m uncode.keeper`. `pending` shows each request with its data, so that who approves sees the amount and the receiver, with every character that does not print as its escape. `start`, `done` and `fail` are written under the asker's name and refuse another name after `--as`; a person who says how a request left started ended uses `resolve` |
+| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `resolve`, `audit`, `keygen`. From a checkout: `python3 implementations/python/level-4/keeper/__init__.py`; with the package installed: `python -m uncode.keeper`. `start`, `done` and `fail` are written under the asker's name and refuse another name after `--as`; a person who says how a request left started ended uses `resolve` |
 | TypeScript, Go | the brick (`openLog`, `lockOwner`, `clearDeadLock`; `OpenLog`, `LockOwner`, `ClearDeadLock`) |
 | Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The five models its rules are proved on are (`level-4/src/keeper.rs`) |
 | lunna | the keeper is not written: lunna cannot read or write files, by design. The five models are (`level-4/keeper.lunna`) |

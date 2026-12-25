@@ -282,4 +282,6 @@ async function run() {
   }
 }
 
-run()
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 })

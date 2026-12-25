@@ -930,7 +930,8 @@ theorem gate_request_was_signed_by_its_asker (keyOf : A → K) (verifyAsk : K �
 omit [DecidableEq A] [DecidableEq K] in
 /-- A signature made for one place opens no other. If the asker never signed this request for
 `place`, no signature at all makes the gate take it there: a signed request copied to a second
-place in the log, or into another log, is refused. -/
+place, in the same log or in another, is refused. A place is the seal of the record before it, so two
+logs that begin with the same records have the same places. -/
 theorem gate_a_request_is_signed_for_one_place (keyOf : A → K) (verifyAsk : K → P × C → S → Bool)
     (SignedAsk : A → P × C → Prop)
     (hsound : ∀ a m s, verifyAsk (keyOf a) m s = true → SignedAsk a m)

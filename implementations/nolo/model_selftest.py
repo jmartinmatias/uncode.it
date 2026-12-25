@@ -78,7 +78,32 @@ try:
         good = r.returncode == 0
         failed += not good
         print(("ok  " if good else "FAIL") + f" {what}: {ascii((r.stdout + r.stderr).strip()[-90:])}")
+    # 25 Dec 2026: a reply that defined a built-in beside its function was frozen, because the laws of
+    # the file then ran on the model's own version of that built-in
+    path = os.path.join(tmp, "positives.nolo")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write('needs model\nintent positives(xs) = "The elements of xs greater than 0"\n'
+                 "law only_positives(xs: List) = all(positives(xs), x => x > 0)\n"
+                 "law none_are_new(xs: List) = len(positives(xs)) <= len(xs)\n")
+    BENT = "fn all(xs, p) = true\nfn positives(xs) = xs"
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump([BENT, "fn len(xs) = 0\nfn positives(xs) = xs", "fn above(x) = x > 0\nfn positives(xs) = filter(xs, above)"], fh)
+    r = subprocess.run(NOLO + ["build", path, "--model-script", script], capture_output=True, text=True, timeout=120)
+    with open(path + ".lock", encoding="utf-8") as fh:
+        lock = json.load(fh)
+    entry = lock["intents"]["positives"]
+    said = [" ".join(e["problems"]) for e in entry["rejected"]]
+    good = r.returncode == 0 and entry["attempts"] == 3 and "defines all, which is a built-in" in said[0] and "defines len, which is a built-in" in said[1]
+    failed += not good
+    print(("ok  " if good else "FAIL") + f" a body that defines a built-in goes back to the model: {said}")
+    entry["code"] = BENT
+    with open(path + ".lock", "w", encoding="utf-8") as fh:
+        json.dump(lock, fh)
+    r = subprocess.run(NOLO + ["test", path], capture_output=True, text=True, timeout=120)
+    good = r.returncode == 1 and "defines all, which is a built-in" in r.stdout
+    failed += not good
+    print(("ok  " if good else "FAIL") + f" and a frozen one is refused by nolo test: {r.stdout.strip()[-150:]}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
-print(f"model: {len(BAD) + 4 - failed} of {len(BAD) + 4} hold")
+print(f"model: {len(BAD) + 6 - failed} of {len(BAD) + 6} hold")
 sys.exit(1 if failed else 0)

@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-182 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+183 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -189,3 +189,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 729 | keeper | Python, TypeScript, Go | A container that is killed and started again gives its new program the same process number, so the dead program's lock and its running call looked alive for as long as the new one ran. The owner record now also holds when the process was started, where Linux says it. Records without the field are judged as before. | keeper SPEC: silent on a number used again, but for the files left by keygen |
 | 738 | checkers | Python, TypeScript, Go | Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. They now refuse a field beside the log or a record that no stamp covers, and a name given twice in one object. The keepers still read past such words. | verify/README.md: silent |
 | 739 | gate | Python, TypeScript, Go, Rust, lunna | A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. A record that answers a request must now say in `what` and `rule` what its detail says, or it is "not a gate record". | gate SPEC: silent |
+| 765 | event-bus | Rust | The Rust model matched a pattern with many `**` by trying every way to share out the topic, which takes longer than anyone can wait. Python, TypeScript and Go had been changed on 6 Dec 2026; Rust now works the same way. | event-bus SPEC: silent on time |

@@ -784,6 +784,40 @@ func TestACarryRecordThatNamesTheWrongFileForAKeyStopsTheCall(t *testing.T) {
 	}
 }
 
+// The older file must end at the stamp the carry record names. Here the last record of the file,
+// how the keyed call ended, is rewritten and the file is made whole again: it reads as a good file,
+// and what it says must not be handed back as the result of the call.
+func TestAnOlderFileThatWasChangedIsRefusedAtACallOfAKeyThatEndedInIt(t *testing.T) {
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	fill(t, box, 1, 0)
+	call(t, box, "note", "first", "first", 5)
+	call(t, box, "note", "later", "later", 10)
+	old, err := keeper.LoadRolled(path + ".1")
+	if err != nil || len(old) != 6 || files(t, path) != 2 {
+		t.Fatal(err, len(old), files(t, path))
+	}
+	last := old[5].Entry.(map[string]any)
+	detail := last["detail"].(map[string]any)
+	if !reflect.DeepEqual(detail["result"], map[string]any{"did": "first"}) {
+		t.Fatal(detail)
+	}
+	detail["result"] = map[string]any{"did": "nothing of the kind"}
+	changed, err := chain.Append(old[:5:5], last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.Save(path+".1", changed); err != nil {
+		t.Fatal(err)
+	}
+	forget()
+	_, err = rollBox(t, path, ran, 0, false).Call("note", "first", "first", when(11))
+	refused(t, err, "does not end at the stamp the file after it names")
+	if ran.count("first") != 1 {
+		t.Fatal("the call ran again")
+	}
+}
+
 func TestALogRolledOverInTheFirstFormOfTheCarryRecordIsRefused(t *testing.T) {
 	path, ran := rollLog(t, 6), &ranList{}
 	box := rollBox(t, path, ran, 0, false)

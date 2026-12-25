@@ -31,6 +31,7 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from typing import Any, Callable, Optional, Tuple
 
@@ -1743,10 +1744,12 @@ def _say(text: str) -> None:
 
 
 def _shown(text: str) -> str:
-    """Text of a request as a terminal may show it: a character that is not printed (a line end, an
-    escape code, a mark that turns the direction of writing) is written as its escape, so that what
-    was asked cannot change what the person who approves sees."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode("ascii") for c in text)
+    """Text of a request as a terminal may show it, for a line a person decides on: control characters,
+    line marks and format characters nobody can see (a mark that turns the direction of writing) come
+    out as escapes, so that what was asked cannot change what the person who approves sees. The two
+    joiners, which some scripts and emoji need, stay."""
+    return "".join(c if c in "\u200c\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp")
+                   else f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in text)
 
 
 def _flag(argv, name):
@@ -1827,13 +1830,15 @@ def main(argv) -> int:
         elif cmd in ("pending", "requests"):
             rows = pending(path, rules) if cmd == "pending" else requests(path, rules)
             for q in rows:
-                what = q["what"] if cmd == "pending" else q["what"][:70]
-                _say(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {_shown(what)}  ({_shown(q['who'])}"
-                      + (f", approved by {', '.join(_shown(name) for name in q['approvals'])}" if q["approvals"] else "") + ")")
-                # (24 Dec 2026: a request of the toolbox names only the tool in `what`; the amount and the receiver
-                # of a payment are in its data, which was not shown: a person approved without seeing them.)
+                # `pending` is what an approver reads, so it leaves nothing out: the whole text, and the
+                # data on a line of its own (until 24 Dec 2026 the text was cut at 70 characters with no
+                # sign of it, and the data, where the toolbox puts the arguments of a call, was not
+                # shown at all: a person approved without seeing the amount and the receiver).
+                what = q["what"] if cmd == "pending" or len(q["what"]) <= 70 else f"{q['what'][:70]}... ({len(q['what'])} characters)"
+                _say(_shown(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {what}  ({q['who']}"
+                            + (f", approved by {', '.join(q['approvals'])}" if q["approvals"] else "") + ")"))
                 if cmd == "pending" and q["data"] is not None:
-                    _say("    data: " + _shown(json.dumps(q["data"], ensure_ascii=False)))
+                    _say("    data: " + _shown(json.dumps(q["data"], ensure_ascii=False, sort_keys=True)))
             _say(f"{len(rows)} request(s)")
         elif cmd == "check" and len(rest) >= 1 and who:
             command = _flag(rest, "--command")

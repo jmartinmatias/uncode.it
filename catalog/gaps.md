@@ -26,12 +26,12 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 51 rows
+- [keeper](bricks/095-keeper.md) (L4): 52 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
 - [narrative](bricks/088-narrative.md) (L10): 21 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 20 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 20 rows
-- [event-bus](bricks/068-event-bus.md) (L4): 18 rows
+- [event-bus](bricks/068-event-bus.md) (L4): 19 rows
 - [registry](bricks/079-registry.md) (L7): 18 rows
 - [empathy](bricks/086-empathy.md) (L10): 18 rows
 - [mirror](bricks/087-mirror.md) (L10): 18 rows

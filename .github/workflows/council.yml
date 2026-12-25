@@ -6,8 +6,15 @@ on:
         description: 'Language (typescript/python/go or all)'
         default: 'all'
       level:
-        description: 'Level (0-7 or all)'
+        description: 'Level (0-10 or all)'
         default: 'all'
+# This job reads and scores, and shows the scores on the page of the run; it writes nothing to the
+# repository. Until 25 Dec 2026 it ran the council with its default of three rounds, in which a model
+# rewrites a brick that scores under 5.0, and then pushed every changed file: code no test had run and
+# nobody had read, and a scores.json with only the bricks of that run in place of all the others. To
+# let the council change code, run scripts/council_runner.py by hand and open a pull request.
+permissions:
+  contents: read
 jobs:
   evaluate:
     runs-on: ubuntu-latest
@@ -17,14 +24,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install anthropic
+      # The inputs come as variables, never as text inside the script: a value such as $(...) would
+      # be run by the shell, beside the key.
       - run: |
-          ARGS=""
-          if [ "${{ inputs.lang }}" != "all" ]; then
-            ARGS="$ARGS --lang ${{ inputs.lang }}"
-          fi
-          python scripts/council_runner.py $ARGS
+          ARGS=(--auto --max-rounds 1)
+          if [ "$COUNCIL_LANG" != "all" ]; then ARGS+=(--lang "$COUNCIL_LANG"); fi
+          if [ "$COUNCIL_LEVEL" != "all" ]; then ARGS+=(--level "$COUNCIL_LEVEL"); fi
+          python scripts/council_runner.py "${ARGS[@]}"
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "council: automated evaluation"
+          COUNCIL_LANG: ${{ inputs.lang }}
+          COUNCIL_LEVEL: ${{ inputs.level }}
+      - name: Show the scores
+        run: cat council-scores/REPORT.md >> "$GITHUB_STEP_SUMMARY"

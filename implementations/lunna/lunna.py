@@ -68,9 +68,23 @@ def unescape(s):
     def u(m):
         c = m.group(1)
         if c.startswith("u{"):
-            return chr(int(c[2:-1], 16))
+            code = int(c[2:-1], 16)
+            if code > 0x10FFFF:  # until 25 Dec 2026 a Python error that ended the whole run
+                raise LunnaError(f"\\{c} names no character: the last one is \\u{{10FFFF}}")
+            return chr(code)
         return {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(c, c)
     return re.sub(r"\\(u\{[0-9A-Fa-f]+\}|.)", u, s[1:-1])
+
+
+def number(text):
+    if "." in text:
+        return float(text)
+    try:
+        n = int(text)
+    except ValueError:  # more digits than MAX_BITS allows
+        n = 1 << (MAX_BITS + 1)
+    need(n.bit_length() <= MAX_BITS, f"a whole number of more than {MAX_BITS} bits is too large")
+    return n
 
 
 def tokenize(src, path):
@@ -86,6 +100,11 @@ def tokenize(src, path):
             continue
         text = m.group()
         line = src.count("\n", 0, m.start()) + 1
+        if kind == "str" or kind == "num":
+            try:
+                unescape(text) if kind == "str" else number(text)
+            except LunnaError as err:
+                raise LunnaError(f"{path}:{line}: {err}") from None
         if kind == "id" and text in KEYWORDS:
             kind = "kw"
         if kind == "id" and text.startswith("__"):
@@ -262,7 +281,7 @@ class Parser:
         tok = self.next()
         kind, text, line = tok
         if kind == "num":
-            return ("lit", float(text) if "." in text else int(text))
+            return ("lit", number(text))
         if kind == "str":
             return ("lit", unescape(text))
         if kind == "id":
@@ -327,9 +346,12 @@ RANK = {"nothing": 0, "boolean": 1, "number": 2, "string": 3, "list": 4, "pair":
 
 
 def eq(a, b):
+    charge(1)  # one step for every pair of values compared (25 Dec 2026, see charge)
     ta, tb = type_name(a), type_name(b)
     if ta != tb:
         return False
+    if ta == "string":
+        charge(len(a) // 1024 if len(a) == len(b) else 0)
     if ta == "number":
         return (is_nan(a) and is_nan(b)) or a == b
     if ta == "list":
@@ -344,9 +366,12 @@ def eq(a, b):
 
 
 def cmp(a, b):
+    charge(1)
     ta, tb = type_name(a), type_name(b)
     if ta != tb:
         return -1 if RANK[ta] < RANK[tb] else 1
+    if ta == "string":
+        charge(min(len(a), len(b)) // 1024)
     if ta == "number":
         if is_nan(a) or is_nan(b):
             return 0 if (is_nan(a) and is_nan(b)) else (1 if is_nan(a) else -1)
@@ -387,6 +412,15 @@ def show(v):
     return f"<{getattr(v, 'name', 'fn')}>"
 
 
+def told(v):
+    """v for a report, outside the budget of the run it is about; a value too large to write is named so."""
+    STEPS[0] = 0
+    try:
+        return show(weigh(v))
+    except LunnaError:
+        return f"a {type_name(v)} too large to show"
+
+
 # ---------------------------------------------------------------- evaluation
 
 def need(cond, msg):
@@ -396,6 +430,7 @@ def need(cond, msg):
 
 def call(f, args):
     if isinstance(f, Builtin):
+        charge(1)  # map(xs, len) calls len once for each element, and no code of the program runs for it
         need(f.arity is None or f.arity == len(args), f"{f.name} takes {f.arity} argument(s), got {len(args)}")
         if f.host:
             # Not "X cannot take ...": that message blamed the caller for faults in the host's own code
@@ -409,13 +444,13 @@ def call(f, args):
                                  "that runs this code, not in the code") from err
         try:
             return f.fn(*args)
-        except (TypeError, AttributeError, KeyError, IndexError, ValueError) as err:
+        except (TypeError, AttributeError, KeyError, IndexError, ValueError, OverflowError) as err:
             # A built-in given the wrong kind of value is a lunna error, not a crash of the
             # interpreter (29 Nov 2026: 56 of 432 calls with wrong kinds, len(1.5) or map(true, 1)
             # say, ended in a Python traceback and no result, also under --json).
             raise LunnaError(f"{f.name} cannot take {', '.join(type_name(a) for a in args)}") from err
     if not (isinstance(f, Closure)):
-        raise LunnaError(f"{show(f)} is not a function")
+        raise LunnaError(f"{show(weigh(f))} is not a function")
     need(len(f.params) == len(args), f"{f.name} takes {len(f.params)} argument(s), got {len(args)}")
     env = dict(zip(f.params, args))
     env["__parent__"] = f.env
@@ -447,7 +482,14 @@ def arith(op, a, b):
         charge(len(a) + len(b))
         return a + b
     if not (is_num(a) and is_num(b)):  # the message only when needed: show() of a huge number is costly
-        raise LunnaError(f"{op} needs two numbers, got {show(a)} and {show(b)}")
+        raise LunnaError(f"{op} needs two numbers, got {show(weigh(a))} and {show(weigh(b))}")
+    try:
+        return _arith(op, a, b)
+    except OverflowError:  # a whole number past about 1.8e308 meets a decimal one (25 Dec 2026: it ended the run)
+        raise LunnaError(f"{op}: a whole number too large for a decimal result") from None
+
+
+def _arith(op, a, b):
     if op in ("+", "-", "*"):
         _int_size(a, b)
     if op == "+":
@@ -457,6 +499,9 @@ def arith(op, a, b):
     if op == "*":
         return a * b
     need(b != 0, "division by zero")
+    if isinstance(a, int) and isinstance(b, int):  # long division: the work grows with the product of the two sizes
+        x, y = a.bit_length() // 64, b.bit_length() // 64
+        charge(x + max(x - y, 0) * y // 256)
     if op == "%":
         need(isinstance(a, int) and isinstance(b, int), "% needs two whole numbers")
         return a % b
@@ -475,6 +520,10 @@ LIMIT = [2_000_000]
 MAX_TEXT = 10_000_000      # characters in one string
 MAX_ITEMS = 1_000_000      # elements in one list
 MAX_BITS = 1_000_000       # bits in one integer (about 300,000 digits)
+if hasattr(sys, "set_int_max_str_digits"):
+    # Python by itself reads and writes whole numbers of at most 4,300 digits, so until 25 Dec 2026 a
+    # longer one, which lunna computes and compares, could not be read, shown or hashed.
+    sys.set_int_max_str_digits(MAX_BITS * 3 // 10 + 1_100)
 
 
 def charge(n: int) -> None:
@@ -482,6 +531,31 @@ def charge(n: int) -> None:
     STEPS[0] += n
     if STEPS[0] > LIMIT[0]:
         raise LunnaError(f"step budget exceeded ({LIMIT[0]} steps): the code runs too long or never ends")
+
+
+def weigh(v):
+    """Charge for work that visits all of v: a step for each value inside it and one for each 8
+    characters of its text, before the work is done. (25 Dec 2026: the work of a built-in was free.
+    A value can hold one part many times, so `(x, _) => [x, x]` folded 40 times is a list with 2^40
+    ends built in 200 steps, and one ==, show, hash or compare of it ran for ever; map(xs, show)
+    over a long list cost three steps. A run is now stopped wherever its time goes.)"""
+    todo = [v]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, tuple):
+            charge(1 + len(x))
+            todo.extend(x)
+        elif isinstance(x, Pair):
+            charge(1)
+            todo += [x.a, x.b]
+        elif isinstance(x, dict):
+            charge(1 + len(x) + sum(map(len, x)) // 8)
+            todo.extend(x.values())
+        elif isinstance(x, str):
+            charge(1 + len(x) // 8)
+        elif isinstance(x, int):
+            charge(1 + x.bit_length() // 64)
+    return v
 
 
 def ev(e, env):
@@ -500,7 +574,7 @@ def ev(e, env):
     if k == "if":
         c = ev(e[1], env)
         if not (isinstance(c, bool)):
-            raise LunnaError(f"if needs true or false, got {show(c)}")
+            raise LunnaError(f"if needs true or false, got {show(weigh(c))}")
         return ev(e[2] if c else e[3], env)
     if k == "letin":
         return ev(e[3], {e[1]: ev(e[2], env), "__parent__": env})
@@ -509,12 +583,12 @@ def ev(e, env):
         if op in ("&&", "||"):
             a = ev(e[2], env)
             if not (isinstance(a, bool)):
-                raise LunnaError(f"{op} needs true or false, got {show(a)}")
+                raise LunnaError(f"{op} needs true or false, got {show(weigh(a))}")
             if a == (op == "||"):
                 return a
             b = ev(e[3], env)
             if not (isinstance(b, bool)):
-                raise LunnaError(f"{op} needs true or false, got {show(b)}")
+                raise LunnaError(f"{op} needs true or false, got {show(weigh(b))}")
             return b
         a, b = ev(e[2], env), ev(e[3], env)
         if op == "==":
@@ -529,10 +603,10 @@ def ev(e, env):
         v = ev(e[2], env)
         if e[1] == "!":
             if not (isinstance(v, bool)):
-                raise LunnaError(f"! needs true or false, got {show(v)}")
+                raise LunnaError(f"! needs true or false, got {show(weigh(v))}")
             return not v
         if not (is_num(v)):
-            raise LunnaError(f"- needs a number, got {show(v)}")
+            raise LunnaError(f"- needs a number, got {show(weigh(v))}")
         return -v
     if k == "list":
         return tuple(ev(x, env) for x in e[1])
@@ -541,7 +615,7 @@ def ev(e, env):
     if k == "field":
         r = ev(e[1], env)
         if not (isinstance(r, dict) and e[2] in r):
-            raise LunnaError(f"no field {e[2]!r} in {show(r)}")
+            raise LunnaError(f"no field {e[2]!r} in {show(weigh(r))}")
         return r[e[2]]
     raise LunnaError(f"cannot evaluate {k}")
 
@@ -556,12 +630,12 @@ def b_try(f, handler):
 
 
 def b_fail(msg):
-    raise LunnaError(msg if isinstance(msg, str) else show(msg))
+    raise LunnaError(msg if isinstance(msg, str) else show(weigh(msg)))
 
 
 def _range(n):
     if not (isinstance(n, int) and not isinstance(n, bool)):
-        raise LunnaError(f"range needs a whole number, got {show(n)}")
+        raise LunnaError(f"range needs a whole number, got {show(weigh(n))}")
     need(n <= MAX_ITEMS, f"a list of more than {MAX_ITEMS} elements is too large")
     charge(max(n, 0))
     return tuple(range(n))
@@ -580,7 +654,17 @@ def b_fold(xs, init, f):
 
 
 def b_get(r, key, default):
+    weigh(key if isinstance(r, dict) else r)
     return r[key] if key in r else default
+
+
+def b_has(r, key):
+    """Whether a record has a field, or a list an element, by lunna's own ==. (Until 25 Dec 2026 a list
+    was searched with Python's, where 1 is true: has([1], true) was true.)"""
+    if isinstance(r, tuple):
+        return any(eq(x, key) for x in r)
+    weigh(key if isinstance(r, dict) else r)  # a record hashes the whole key; a text is searched whole
+    return key in r
 
 
 HASH_MAX_DEPTH = 200  # MAX_DEPTH of the level 0 brick valid-text: how deep a value hash takes may be nested
@@ -654,10 +738,12 @@ def b_verify_signature(value, sig, public):
         return False
 
 
+SIGNATURE_STEPS = 2000  # what one check of a signature costs: it takes about as long as so many steps
+
 BUILTINS = {
-    "hash": Builtin(b_hash, 1, "hash"),
-    "verify_signature": Builtin(b_verify_signature, 3, "verify_signature"),
-    "canonical": Builtin(lambda v: canonical(v).decode("utf-8"), 1, "canonical"),
+    "hash": Builtin(lambda v: b_hash(weigh(v)), 1, "hash"),
+    "verify_signature": Builtin(lambda v, sig, public: charge(SIGNATURE_STEPS) or b_verify_signature(weigh(v), sig, public), 3, "verify_signature"),
+    "canonical": Builtin(lambda v: canonical(weigh(v)).decode("utf-8"), 1, "canonical"),
     "len": Builtin(lambda x: len(x), 1, "len"),
     "map": Builtin(lambda xs, f: tuple(call(f, [x]) for x in xs), 2, "map"),
     "filter": Builtin(lambda xs, p: tuple(x for x in xs if call(p, [x]) is True), 2, "filter"),
@@ -665,12 +751,12 @@ BUILTINS = {
     "all": Builtin(lambda xs, p: all(call(p, [x]) is True for x in xs), 2, "all"),
     "any": Builtin(lambda xs, p: any(call(p, [x]) is True for x in xs), 2, "any"),
     "range": Builtin(_range, 1, "range"),
-    "keys": Builtin(lambda r: tuple(sorted(r)), 1, "keys"),
+    "keys": Builtin(lambda r: tuple(sorted(charge(len(r)) or r)), 1, "keys"),
     "get": Builtin(b_get, 3, "get"),
-    "has": Builtin(lambda r, key: key in r, 2, "has"),
+    "has": Builtin(b_has, 2, "has"),
     "type": Builtin(type_name, 1, "type"),
     "compare": Builtin(cmp, 2, "compare"),
-    "show": Builtin(show, 1, "show"),
+    "show": Builtin(lambda v: show(weigh(v)), 1, "show"),
     "fail": Builtin(b_fail, 1, "fail"),
     "try": Builtin(b_try, 2, "try"),
     "pair": Builtin(Pair, 2, "pair"),
@@ -678,7 +764,7 @@ BUILTINS = {
     "second": Builtin(lambda p: p.b, 1, "second"),
     "sort": Builtin(b_sort, 2, "sort"),
     "is_nan": Builtin(is_nan, 1, "is_nan"),
-    "codepoints": Builtin(lambda s: tuple(ord(c) for c in s), 1, "codepoints"),
+    "codepoints": Builtin(lambda s: tuple(ord(c) for c in charge(len(s)) or s), 1, "codepoints"),
 }
 
 # ---------------------------------------------------------------- laws
@@ -734,6 +820,7 @@ def law_cases(name, params):
 class Module:
     def __init__(self, path):
         self.path, self.env, self.tests, self.laws = path, {"__parent__": dict(BUILTINS)}, [], []
+        self.whole = False  # true once every declaration of the file was read
 
 
 MODULES = {}
@@ -742,8 +829,23 @@ MODULES = {}
 def load(path):
     path = os.path.abspath(path)
     if path in MODULES:
+        need(MODULES[path].whole, f"{path}: this file is used by a file it uses itself")
         return MODULES[path]
+    # In the table while it is loaded: a host program's function called by a top-level `let` looks there.
     m = MODULES[path] = Module(path)
+    try:
+        _load(m, path)
+        m.whole = True
+    finally:
+        # A file that could not be loaded is not kept (25 Dec 2026: the half of it that was loaded
+        # passed as the whole when the file was asked for again, so its tests were not run and it was
+        # reported as ok).
+        if not m.whole:
+            del MODULES[path]
+    return m
+
+
+def _load(m, path):
     with open(path, encoding="utf-8") as fh:
         decls = Parser(tokenize(fh.read(), path), path).program()
     for d in decls:
@@ -763,6 +865,7 @@ def load(path):
             dep = load(target)
             m.env.update({k: v for k, v in dep.env.items() if k != "__parent__"})
         elif d[0] == "let":
+            STEPS[0] = 0  # its own budget: until 25 Dec 2026 it had what the run before it left over, and after a run that spent its budget every later file failed
             m.env[d[1]] = ev(d[2], m.env)
         elif d[0] == "test":
             m.tests.append(d)
@@ -794,7 +897,7 @@ def run_file(path, theorems):
         try:
             r = ev(body, m.env)
             if r is not True:
-                fails.append({"kind": "test", "name": name, "line": line, "message": f"got {show(r)}, expected true"})
+                fails.append({"kind": "test", "name": name, "line": line, "message": f"got {told(r)}, expected true"})
         except (LunnaError, RecursionError) as err:
             fails.append({"kind": "test", "name": name, "line": line, "message": str(err)})
     for _, name, params, body, proof, line in m.laws:
@@ -811,12 +914,13 @@ def run_file(path, theorems):
             env["__parent__"] = m.env
             try:
                 r = ev(body, env)
-                ok, why = r is True, f"got {show(r)}"
+                ok = r is True
+                why = "" if ok else f"got {told(r)}"
             except (LunnaError, RecursionError) as err:
                 ok, why = False, str(err)
             if not ok:
                 fails.append({"kind": "law", "name": name, "line": line, "message": why,
-                              "counterexample": {p: show(v) for (p, _), v in zip(params, case)}})
+                              "counterexample": {p: told(v) for (p, _), v in zip(params, case)}})
                 break
     return {"file": os.path.relpath(path), "tests": len(m.tests), "laws": len(m.laws), "cases": cases,
             "cite_lean": cited, "failures": fails}
@@ -859,7 +963,7 @@ def cmd_eval(argv, as_json):
             raise LunnaError(f"unexpected {parser.peek()[1]!r} after the expression")
         STEPS[0] = 0
         v = ev(tree, env)
-        out.update(value=show(v), type=type_name(v), steps=STEPS[0])
+        out.update(steps=STEPS[0], value=told(v), type=type_name(v))
     except (LunnaError, RecursionError) as err:
         out = {"ok": False, "error": str(err)}
     if as_json:
@@ -900,7 +1004,7 @@ def main(argv):
     for f in files:
         try:
             results.append(run_file(f, theorems))
-        except (LunnaError, OSError) as err:
+        except (LunnaError, OSError, RecursionError, UnicodeDecodeError) as err:
             results.append({"file": os.path.relpath(f), "tests": 0, "laws": 0, "cases": 0, "cite_lean": 0,
                             "failures": [{"kind": "error", "name": "", "line": 0, "message": str(err)}]})
     totals = {k: sum(r[k] for r in results) for k in ("tests", "laws", "cases", "cite_lean")}

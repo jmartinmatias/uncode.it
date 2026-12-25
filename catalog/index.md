@@ -71,7 +71,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 065 | [auth-system](bricks/065-auth-system.md) | 4 | Systems | 2026-03-03 | 11 | 6 | yes | 27 |
 | 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 19 | 6 | yes | 16 |
 | 067 | [data-pipeline](bricks/067-data-pipeline.md) | 4 | Systems | 2026-03-03 | 12 | 6 | yes | 12 |
-| 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 18 |
+| 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 19 |
 | 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 7 |
 | 070 | [task-engine](bricks/070-task-engine.md) | 4 | Systems | 2026-03-03 | 14 | 6 | yes | 13 |
 | 071 | [agent](bricks/071-agent.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 14 |
@@ -98,7 +98,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 0 | 6 | no | 3 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 7 | 6 | no | 11 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 61 | 6 | yes | 18 |
-| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 79 | 6 | yes | 51 |
+| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 79 | 6 | yes | 52 |
 | 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 17 | 6 | yes | 8 |
 | 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 47 | 6 | yes | 14 |
 | 098 | [valid-text](bricks/098-valid-text.md) | 0 | Audit trail | 2026-12-07 | 36 | 6 | yes | 3 |

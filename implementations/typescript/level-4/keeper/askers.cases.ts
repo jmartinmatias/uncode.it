@@ -94,6 +94,25 @@ export function askersCases(): { passed: number; failed: number } {
       && why(() => signRequest(log, BOT, 'pay', 'money', T[1], { n: 1 }, 'not a key')) === 'keeper: that is not a signing key';
   });
 
+  // A stamped rule on a keeper log (gate SPEC, "A request names its rule (24 Dec 2026)"), as the
+  // Python keeper has it in test_keeper_stamp.py: each request carries the stamp of its rule, signed
+  // or not, taken from a slip or not, and in the next file too; a log is refused under a changed rule.
+  test('askers: requests under a stamped rule carry its stamp', () => {
+    const money = { approval: true, approvers: [ANA], keys: { [ANA]: PB }, askers: { [BOT]: PA }, stamped: true };
+    const rest = { notes: { approval: false, stamped: true }, free: { approval: false } };
+    const rules: Rules = { money, ...rest }, other: Rules = { money: { ...money, approvers: [ANA, BO], keys: { [ANA]: PB, [BO]: PA } }, ...rest };
+    const p = fresh(6), inbox = join(dir(), 'inbox');
+    const id = request(p, rules, BOT, 'pay', 'money', { n: 1 }, undefined, SA);
+    request(p, rules, BOT, 'look', 'free');
+    submit(inbox, BOT, 'note', 'notes', { n: 1 });
+    const taken = ingest(p, rules, inbox).taken.length === 1;
+    const carried = [0, 1, 2].map((at) => detail(load(p), at).stamp).join() === [gate.ruleStamp(rules.money), '', gate.ruleStamp(rules.notes)].join();
+    for (let n = 2; n < 6; n++) request(p, rules, BOT, 'pay', 'money', { n }, undefined, SA); // the log goes on in new files
+    const rolled = parts(p).length > 1 && audit(p, rules).ok, before = bytes(p);
+    const refused = why(() => answer(p, other, 'approve', id, BO, SA)) !== 'accepted' && !audit(p, other).ok && bytes(p) === before;
+    return taken && carried && rolled && refused && answer(p, rules, 'approve', id, ANA, SB).status === 'allowed' && audit(p, rules).ok;
+  });
+
   test('askers: each request is signed for the head it is added to', () => {
     const p = fresh();
     request(p, RULES, 'agent:z', 'look', 'free');

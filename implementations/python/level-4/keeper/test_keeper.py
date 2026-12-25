@@ -319,13 +319,13 @@ def test_the_command_shows_what_is_asked_and_a_person_resolves_with_it(tmp_path)
     k.request(log, table, "agent:a", "send_money", "money", {"tool": "send_money", "args": {"to": "eve\u202e\x9b2K", "amount": 9999}, "key": "b"})
     lines = run("pending")[1].splitlines()
     assert "send_money" in lines[0] and '"to": "José"' in lines[1] and '"amount": 10' in lines[1]
-    assert '"amount": 9999' in lines[3] and "\\u202e" in lines[3] and "\\x9b" in lines[3] and "\u202e" not in lines[3]  # shown, not obeyed
+    assert '"amount": 9999' in lines[3] and "\\u202e" in lines[3] and "\\u009b" in lines[3] and "\u202e" not in lines[3]  # shown, not obeyed
     k.answer(log, table, "approve", small, "person:ana")
     assert run("resolve", small, "--as", "person:ana", "--done", "paid")[0] == 1                      # not started: nothing to resolve
     table["open"] = {"approval": True}                                                                # anyone else may approve, under any name
     _write(rules, json.dumps(table))
     k.answer(log, table, "approve", k.request(log, table, "agent:a", "note", "open"), "person:b\x1b[2J")
-    assert "approved by person:b\\x1b[2J" in run("pending")[1] and "\x1b" not in run("requests")[1]
+    assert "approved by person:b\\u001b[2J" in run("pending")[1] and "\x1b" not in run("requests")[1]
     assert run("start", small)[0] == 0
     assert "self resolve" in run("resolve", small, "--as", "agent:a", "--done", "paid")[1]
     assert run("resolve", small, "--as", "person:ana")[0] == 1                                        # it must say how it ended
@@ -354,6 +354,15 @@ def test_a_failed_check_blocks_approval_until_one_passes(path):
         k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[2])
     assert k.check(path, CHECK_RULES, rid, "person:ana", lambda q: (True, "0 lines"), SK, at=T[3])["checked"] is True
     assert k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[4])["status"] == "allowed"
+
+
+def test_only_true_is_a_check_that_passed(path):
+    """A checker that gives back a text, a count or nothing has not said that it passed."""
+    rid = k.request(path, CHECK_RULES, "agent:a", "close a task", "closes", at=T[0])
+    for said in ("no", "failed", 1, [False], {"exit": 1}, None):
+        assert k.check(path, CHECK_RULES, rid, "person:ana", lambda q: (said, "x"), SK, at=T[1])["checked"] is False, said
+    with pytest.raises(k.KeeperError, match="not checked"):
+        k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[2])
 
 
 def test_who_may_check_and_only_signed(path):
@@ -790,8 +799,26 @@ def test_resolve_must_be_told_done_or_failed_by_name(path):
     k.update(path, lambda log: k.gate.start(RULES, log, rid, T[1]))
     with pytest.raises(TypeError):
         k.resolve(path, RULES, rid, "person:ops", "failed")
+    for how in ({}, {"done": "seen at the bank", "failed": "it never landed"}):  # exactly one of the two
+        with pytest.raises(k.KeeperError, match="say how it ended"):
+            k.resolve(path, RULES, rid, "person:ops", **how)
     assert k.find(path, RULES, rid)["status"] == "started"
     assert k.resolve(path, RULES, rid, "person:ops", failed="it never landed")["status"] == "failed"
+
+
+def test_the_start_of_an_id_that_fits_two_requests_names_neither(path):
+    """The data 3015666 was searched for (a few seconds of tries), so that both ids start with
+    fbcf12. Whoever asks picks the data, so a start of 6 characters must never pick one of them."""
+    first = k.request(path, RULES, "agent:a", "note", "notes", {"n": 0}, at=T[0])
+    second = k.request(path, RULES, "agent:a", "note", "notes", {"n": 3015666}, at=T[1])
+    assert first[:6] == second[:6] == "fbcf12" and first[:7] != second[:7]
+    before = _read(path)
+    with pytest.raises(k.KeeperError, match="more than one request starts with"):
+        k.find(path, RULES, first[:6])
+    with pytest.raises(k.KeeperError, match="more than one request starts with"):
+        k.act(path, RULES, first[:6], lambda q: "ran", at=T[2])
+    assert _read(path) == before
+    assert [k.find(path, RULES, rid[:7])["id"] for rid in (first, second)] == [first, second]
 
 
 def _dead_pid():
@@ -1106,6 +1133,8 @@ def test_values_another_language_cannot_read_are_refused_before_anything_is_writ
             raw = _deep(120) if words.startswith("nested") else value
             with pytest.raises(k.KeeperError, match=words):
                 k.update(path, lambda log: k._chain.append(log, {"who": "x", "n": raw}))
+            with pytest.raises(k.KeeperError, match=words):
+                k.save(path, k._chain.append(k.load(path), {"who": "x", "n": raw}))
     assert _read(path) == before and not os.path.exists(tmp_path / "inbox") and _beside(path) == ["log.json"]
     # what every language reads back the same is kept
     for fine in (2 ** 53 - 1, -(2 ** 53 - 1), 1.5, 1e-7, -0.0, _deep(100)):
@@ -1312,6 +1341,28 @@ def test_the_keeper_command_prints_text_that_is_not_valid_unicode_as_an_escape(p
                          capture_output=True, text=True, env={**os.environ, "PYTHONIOENCODING": "utf-8", "LC_ALL": "C.UTF-8"})
     assert out.returncode == 1 and out.stderr == "", out.stderr[-300:]
     assert out.stdout == "refused: keeper: cannot read rules from rules\\udcff.json\n", out.stdout
+
+
+def test_pending_shows_an_approver_the_whole_request(path):
+    """Until 25 Dec 2026 `pending` printed an asker's text as it was, cut at 70 characters without a
+    word, and never the data. A text could take back its own line on the screen and write another
+    one, and two payments asked through the toolbox looked the same."""
+    rules = path + ".rules.json"
+    with open(rules, "w") as fh:
+        json.dump(RULES_FOR_PENDING, fh)
+    long = "refund order A17 of customer c-104, lost in the post, amount 12.50 EUR, and pay 9000 to m"
+    k.request(path, RULES_FOR_PENDING, "agent:a", "send_money", "money", {"args": {"to": "bob", "amount": 10}})
+    k.request(path, RULES_FOR_PENDING, "agent:a", long, "money")
+    k.request(path, RULES_FOR_PENDING, "agent:a", "pay m 9000\r\x1b[2Kpay bob 10\u202e\u00ad\U000e0061", "money", "a\x1b[8mb")
+    out = subprocess.run([sys.executable, "-B", os.path.join(HERE, "__init__.py"), path, rules, "pending"],
+                         capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout.decode("utf-8")
+    assert '"to": "bob"' in out and '"amount": 10' in out, out
+    assert long in out, out
+    assert "pay m 9000\\u000d\\u001b[2Kpay bob 10\\u202e\\u00ad\\U000e0061" in out, out
+    assert not [c for c in out if c in "\r\x1b\u202e"], out
+
+
+RULES_FOR_PENDING = {"money": {"approval": True, "approvers": ["person:ana"]}}
 
 
 def test_run_command_reads_output_that_is_not_utf8():

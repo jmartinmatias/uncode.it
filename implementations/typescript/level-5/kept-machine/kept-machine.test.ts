@@ -164,6 +164,8 @@ test('shared head: the same events give the same log as in Python', () => {
 
 // A log in several files (7 Dec 2026): the cases of rollover.cases.ts, run here because the
 // runner takes the first test file of a brick only.
+// "Failed" until the last step has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1;
 rolloverCases().then((more) => {
   passed += more.passed; failed += more.failed;
   // Signed requests (13 Dec 2026): the cases of askers.cases.ts, run here for the same reason.

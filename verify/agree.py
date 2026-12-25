@@ -25,10 +25,10 @@ def main(argv):
     if bad:
         print("RESULT refused by " + ", ".join(g["checker"] for g in bad) + ": " + bad[0]["reason"])
         return 1
-    if len(got) < ran:
+    if len(got) != ran:
         # (24 Dec 2026) A checker that stops without a word (killed, out of memory, `go` with no HOME to
         # build in) left an empty line, which was passed over: "verified" by the ones that were left.
-        print(f"RESULT not verified: {ran} checkers were started and only {len(got)} gave a verdict ({names}); all of them must agree")
+        print(f"RESULT not verified: {ran} checkers were started and {len(got)} gave a verdict ({names}); all of them must agree")
         return 1
     if len(bad) == 0 and len({(g["head"], g["records"], g.get("kept")) for g in got}) != 1:
         print("RESULT refused: the checkers disagree on what they read")

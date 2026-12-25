@@ -345,6 +345,25 @@ def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_p
     assert verdict["ok"] is False and "names another file than the one a request ended in" in verdict["reason"]
 
 
+def test_an_older_file_that_was_changed_is_refused_at_a_call_of_a_key_that_ended_in_it(tmp_path):
+    """The older file must end at the stamp the carry record names. Here the last record of the
+    file, how the keyed call ended, is rewritten and the file is made whole again: it reads as a
+    good file, and what it says must not be handed back as the result of the call."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    fill(path, box, 1)
+    box.call("note", "first", key="first", at=when(5))
+    box.call("note", "later", key="later", at=when(10))
+    assert files(path) == 2 and k.load(path + ".1", rolled=True)[-1]["entry"]["detail"]["result"] == {"did": "first"}
+    entries = [link["entry"] for link in k.load(path + ".1", rolled=True)]
+    entries[-1] = dict(entries[-1], detail=dict(entries[-1]["detail"], result={"did": "nothing of the kind"}))
+    k.save(path + ".1", t._chain.build(entries))
+    cold = fresh("toolbox_roll_changed_older")
+    with pytest.raises((cold.ToolboxError, cold.keeper.KeeperError), match="does not end at the stamp the file after it names"):
+        box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(11))
+    assert ran.count("first") == 1
+
+
 def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path):
     path, ran = new_log(tmp_path, limit=6), []
     box = box_with(path, ran)

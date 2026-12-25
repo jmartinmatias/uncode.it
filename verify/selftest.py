@@ -167,6 +167,40 @@ def silent_checker():
 silent_checker()
 
 
+# ---- what agree.py makes of the verdicts, handed to it as text (25 Dec 2026) ----
+def decided(name, lines, expect_ok, says, head="", started=None):
+    text = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "verify", "agree.py"), head, str(started or len(lines))],
+                       input=text, capture_output=True, text=True)
+    good = r.returncode == (0 if expect_ok else 1) and says in r.stdout
+    results.append(good)
+    print(("ok   " if good else "FAIL ") + name + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip()}{r.stderr.strip()[-120:]}"))
+
+
+def decisions():
+    py = {"checker": "python", "ok": True, "head": GOOD["head"], "records": 5, "reason": ""}
+    ts, go = dict(py, checker="typescript"), dict(py, checker="go")
+    no = {"ok": False, "reason": "broken link"}
+    decided("three verdicts that agree", [py, ts, go], True, "verified by 3 independent checkers")
+    decided("two verdicts that agree, where only two could run", [py, ts], True, "verified by 2 independent checkers")
+    decided("one verdict is not enough", [py], False, "not verified: only 1 checker ran")
+    for i, lang in enumerate(("python", "typescript", "go")):
+        verdicts = [py, ts, go]
+        verdicts[i] = dict(verdicts[i], **no)
+        decided(f"one refusal is enough: {lang}", verdicts, False, f"refused by {lang}: broken link")
+        verdicts[i] = ""  # it was started and stopped without a word
+        decided(f"a checker that gave no verdict: {lang}", verdicts, False, "3 checkers were started and 2 gave a verdict")
+    decided("a refusal is said even when another gave no verdict", [dict(py, **no), ts, ""], False, "refused by python: broken link")
+    decided("a line that is no verdict", [py, ts, "panic: out of memory"], False, "refused by ?: no verdict")
+    decided("another last stamp read by one", [py, ts, dict(go, head="0" * 64)], False, "disagree on what they read")
+    decided("another number of records read by one", [py, dict(ts, records=4), go], False, "disagree on what they read")
+    decided("the head that was expected", [py, ts, go], True, "verified by 3", head=GOOD["head"])
+    decided("another head than the one that was expected", [py, ts, go], False, "records are missing or added", head="0" * 64)
+
+
+decisions()
+
+
 # ---- signed requests (13 Dec 2026; specs/level-3/gate/SPEC.md) ----
 # Under a rule that lists `askers`, every checker must refuse a request that its asker did not
 # sign for that place in that log, and an approval under the asker's own key.

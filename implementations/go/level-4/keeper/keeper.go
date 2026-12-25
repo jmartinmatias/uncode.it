@@ -1527,8 +1527,11 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 }
 
 // Resolve lets a person record how a started request ended, after checking the outside world.
-// Pass found for "done", or a non-empty failed for "failed".
+// Pass found for "done", or a non-empty failed for "failed": exactly one of the two.
 func Resolve(path string, rules gate.Rules, prefix, who string, found any, failed string, at ...string) (gate.RequestInfo, error) {
+	if (found == nil) == (failed == "") {
+		return gate.RequestInfo{}, errors.New("keeper: say how it ended: done (what you found) or failed (why)")
+	}
 	if failed == "" {
 		var err error
 		if found, err = Plain(found); err != nil {

@@ -104,6 +104,57 @@ func TestEachRequestIsSignedForTheHeadItIsAddedTo(t *testing.T) {
 	}
 }
 
+// A stamped rule on a keeper log (gate SPEC, "A request names its rule (24 Dec 2026)"), as the
+// Python keeper has it in test_keeper_stamp.py: each request carries the stamp of its rule, signed
+// or not, taken from a slip or not, and in the next file too; a log is refused under a changed rule.
+func TestRequestsUnderAStampedRuleCarryItsStamp(t *testing.T) {
+	stamped := func(change func(*gate.Rule)) gate.Rules {
+		money := gate.Rule{Approval: true, Approvers: []string{ana}, Keys: map[string]string{ana: publicB}, Askers: map[string]string{asker: publicA}, Stamped: true}
+		if change != nil {
+			change(&money)
+		}
+		return gate.Rules{"money": money, "notes": {Stamped: true}, "free": {}}
+	}
+	r := stamped(nil)
+	p := rollLog(t, 6)
+	id, err := RequestSigned(p, r, asker, "pay", "money", n(1), secretA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(Request(p, r, asker, "look", "free", nil))(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	must(Submit(inbox, asker, "note", "notes", n(1)))(t)
+	if report := must(Ingest(p, r, inbox, nil))(t); len(report.Taken) != 1 {
+		t.Fatalf("%+v", report)
+	}
+	for at, rule := range []string{"money", "free", "notes"} {
+		d, _ := mustLoad(t, p)[at].Entry.(map[string]any)["detail"].(map[string]any)
+		if got, _ := d["stamp"].(string); got != gate.StampFor(r, rule) {
+			t.Fatalf("%s: stamp %q, want %q", rule, got, gate.StampFor(r, rule))
+		}
+	}
+	for i := 2; i < 6; i++ { // the log goes on in new files
+		must(RequestSigned(p, r, asker, "pay", "money", n(i), secretA))(t)
+	}
+	if files := len(must(Parts(p))(t)); files < 2 || !Audit(p, r).Ok {
+		t.Fatalf("%d files, audit %+v", files, Audit(p, r))
+	}
+	before, _ := os.ReadFile(p)
+	other := stamped(func(m *gate.Rule) {
+		m.Approvers = []string{ana, bo}
+		m.Keys = map[string]string{ana: publicB, bo: publicA}
+	})
+	if _, err := Answer(p, other, "approve", id, bo, secretA); err == nil || Audit(p, other).Ok {
+		t.Fatalf("under a changed rule: %v, audit %+v", err, Audit(p, other))
+	}
+	if after, _ := os.ReadFile(p); string(after) != string(before) {
+		t.Fatal("something was written under a changed rule")
+	}
+	if q, err := Answer(p, r, "approve", id, ana, secretB); err != nil || q.Status != gate.Allowed || !Audit(p, r).Ok {
+		t.Fatal(q, err, Audit(p, r))
+	}
+}
+
 func TestTheHolderOfTheAskersKeyCannotApproveUnderAnotherName(t *testing.T) {
 	p := fresh(t)
 	id, err := RequestSigned(p, askRules, asker, "pay", "money", n(1), secretA)
