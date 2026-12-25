@@ -337,15 +337,19 @@ func (c *CLI) Run(argv []string) (int, error) {
 	}
 	defer cancel()
 
-	if c.beforeAll != nil {
-		c.beforeAll(ctx)
-	}
-
-	// Build middleware chain: global middleware + command middleware + handler.
-	execErr := c.executeWithMiddleware(ctx, cmd)
+	execErr := c.guarded(func() error {
+		if c.beforeAll != nil {
+			c.beforeAll(ctx)
+		}
+		// Build middleware chain: global middleware + command middleware + handler.
+		return c.executeWithMiddleware(ctx, cmd)
+	})
 
 	if c.afterAll != nil {
-		c.afterAll(ctx, execErr)
+		afterErr := c.guarded(func() error { c.afterAll(ctx, execErr); return nil })
+		if execErr == nil {
+			execErr = afterErr
+		}
 	}
 
 	if execErr != nil {
@@ -561,16 +565,19 @@ func resolve(commands []*Command, words []string) (path []*Command, rest []strin
 	return path, nil
 }
 
-func (c *CLI) executeWithMiddleware(ctx *Context, cmd *Command) (err error) {
-	// A handler or middleware that panics has failed: exit 1. Until 25 Dec 2026 it ended the program with
-	// exit 2, which stands for a usage error, and AfterAll was not called.
+// guarded runs a handler or a hook. One that panics has failed: exit 1. Until 25 Dec 2026 it ended the
+// program with exit 2, which stands for a usage error, and AfterAll was not called.
+func (c *CLI) guarded(run func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
 			fmt.Fprintf(c.Stderr, "%s", debug.Stack())
 		}
 	}()
+	return run()
+}
 
+func (c *CLI) executeWithMiddleware(ctx *Context, cmd *Command) error {
 	// Combine global + command middleware.
 	var allMW []MiddlewareFunc
 	allMW = append(allMW, c.Middleware...)

@@ -734,3 +734,19 @@ func TestAHandlerOrMiddlewareThatPanicsHasFailed(t *testing.T) {
 		t.Errorf("where it panicked is not told: %s", told)
 	}
 }
+
+func TestAHookThatPanicsHasFailed(t *testing.T) {
+	ran, heard := 0, error(nil)
+	cli := newTestCLI()
+	cli.AddCommand(&Command{Name: "pay", Run: func(ctx *Context) error { ran++; return nil }})
+	cli.BeforeAll(func(ctx *Context) { panic("no config") })
+	cli.AfterAll(func(ctx *Context, err error) { heard = err })
+	if code, err := cli.Run([]string{"pay"}); code != ExitError || err == nil || ran != 0 || heard != err {
+		t.Errorf("before: exit %d, %v, the handler ran %d times, AfterAll heard %v", code, err, ran, heard)
+	}
+	cli.BeforeAll(nil)
+	cli.AfterAll(func(ctx *Context, err error) { panic("no log") })
+	if code, err := cli.Run([]string{"pay"}); code != ExitError || err == nil || err.Error() != "panic: no log" || ran != 1 {
+		t.Errorf("after: exit %d, %v, the handler ran %d times", code, err, ran)
+	}
+}

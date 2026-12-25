@@ -474,7 +474,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **cli-tool**
 - fixed (Python, TypeScript, Go): Two commands with an option of the same name: only one of them could use it. [779]
-- fixed (Go): A handler or a middleware that panicked ended the program with exit 2, which stands for a usage error, and `AfterAll` was not called. [789]
+- fixed (Go): A handler, a middleware or a hook that panicked ended the program with exit 2, which stands for a usage error, and `AfterAll` was not called. [789]
 - fixed (Python, TypeScript): `run` itself failed where it should answer. [790]
 
 ### Tools
