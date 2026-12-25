@@ -143,9 +143,11 @@ def _well_formed(rule: Any) -> bool:
     # let anyone approve whose name is a part of it ("person", "ana"), and `keys: []` asked for no
     # signature. Go's rules are typed and refused both. A name that is one of the gate's in other
     # letters ("Approval") is refused too: it was a remark here and a field to Go.
+    # A set of names, which JSON cannot hold, is a list to a rule without a stamp, as before.
     texts = lambda xs: all(isinstance(x, str) for x in xs)
+    lists = (list, tuple) if rule.get("stamped") is True else (list, tuple, set, frozenset)
     for name in ("approvers", "checkers"):
-        if rule.get(name) is not None and not (isinstance(rule[name], (list, tuple)) and texts(rule[name])):
+        if rule.get(name) is not None and not (isinstance(rule[name], lists) and texts(rule[name])):
             return False
     keys = rule.get("keys")
     if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
@@ -307,7 +309,11 @@ def _seed(state: dict, r: dict, rules: Rules) -> str:
                 return _BAD_CARRY
             if not _well_formed(rule) or row["stamp"] != rule_stamp(rule):
                 return "rule does not match its stamp"
-        elif _well_formed(rule) and rule.get("stamped") is True:
+        # (25 Dec 2026) Its rule is asked the same as on that day, too: in a single file the request
+        # itself is refused under a rule that cannot be read, and here only its approval came by.
+        elif row["rule"] in rules and not _well_formed(rule):
+            return "rule is not well formed"
+        elif rule is not None and rule.get("stamped") is True:
             return "no rule stamp"
         state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"]]
     for rule, by in ended.items():

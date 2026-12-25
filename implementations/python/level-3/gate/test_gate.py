@@ -401,8 +401,28 @@ def test_lists_and_keys_that_are_not_what_they_should_be_are_refused_under_any_r
                 {"keys": []}, {"keys": ""}, {"keys": [["person:ana", PK]]}, {"keys": {"person:ana": None}}, {"Approval": False}, {"KEYS": {}}):
         with pytest.raises(ValueError, match="rule is not well formed"):
             g.request({"x": {"approval": True, **odd}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
-    for fine in ({"approvers": None}, {"approvers": ("person:ana",)}, {"check": False, "checkers": []}, {"keys": {}}, {"keys": None}, {"note": "a remark"}):
+    for fine in ({"approvers": None}, {"approvers": ("person:ana",)}, {"approvers": {"person:ana"}}, {"check": False, "checkers": []}, {"keys": {}}, {"keys": None}, {"note": "a remark"}):
         g.request({"x": {"approval": True, **fine}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+
+
+def test_a_carried_request_is_held_to_a_rule_that_can_be_read():
+    # 25 Dec 2026: only the record of a request asked this, and in a new file an open request came
+    # without one, so a rule for person:anabel, written as a text, let person:ana approve it
+    good = {"x": {"approval": True, "approvers": ["person:anabel"]}, "y": {"approval": False}}
+    asked = g.request(good, g.request(good, (), BOT, "w", "x", T), BOT, "w", "y", T)
+    rid = asked[0]["seal"]
+    carry = record.add((), record.make("keeper", "carry", "carry", T, {"kind": "carry", **g.carry_state(good, asked)}))
+    assert g.audit(good, carry)["ok"]
+    for odd in ({"approval": True, "approvers": "person:anabel"}, {"approval": True, "keys": []}, {"Approval": True}, {"approval": None}, {"approvers": ["person:ana"]}, None):
+        rules = dict(good, x=odd)
+        assert g.audit(rules, carry) == {"ok": False, "at": 0, "reason": "rule is not well formed"}, odd
+        for call in (lambda: g.approve(rules, carry, "person:ana", rid, T), lambda: g.start(rules, carry, asked[1]["seal"], T)):
+            with pytest.raises(ValueError, match="gate: "):
+                call()
+    gone = {"y": good["y"]}  # the rule is no longer there: the request can be neither approved nor started
+    for call in (lambda: g.approve(gone, carry, "person:anabel", rid, T), lambda: g.start(gone, carry, rid, T)):
+        with pytest.raises(ValueError, match="no approval needed|not allowed"):
+            call()
 
 
 def test_every_call_checks_and_replays_the_log_once(monkeypatch):

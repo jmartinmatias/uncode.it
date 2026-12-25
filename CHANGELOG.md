@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-233 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 106 faults fixed, 59 behaviours chosen where the spec was silent,
+234 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 107 faults fixed, 59 behaviours chosen where the spec was silent,
 40 parts added, 28 spec statements corrected.
 
 ### Not in this release
@@ -184,6 +184,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (lunna): A count of 2.5 was kept as 2.5 and a name listed twice counted as two approvers, so the same rule had another stamp and another verdict than in the other four languages. [708]
 - chosen (Python, TypeScript, Go, Rust, lunna): A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. [739]
 - spec corrected (spec): The SPEC said that a signed request copied to another log no longer checks out. [740]
+- fixed (Python, TypeScript, lunna): Whether a rule can be read was asked of the record of a request only. [766]
 
 ### Level 3, 4
 

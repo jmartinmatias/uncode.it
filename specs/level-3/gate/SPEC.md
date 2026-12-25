@@ -263,6 +263,11 @@ because the gate alone replays a log and so the gate alone can start from a stat
   goes on record by record as before. A carry record that is not of this shape, names an id
   twice, or gives an open request a status that is not open, is refused: "carry record is not
   well formed". A carry record anywhere but first is "not a gate record".
+- An open request in it is held to the rule as if it stood in this file: when its rule is there and
+  cannot be read, the log is refused, "rule is not well formed" (25 Dec 2026). Until then only the
+  record of a request was asked this, so in a new file `"approvers": "person:anabel"`, a text where a
+  list belongs, let `person:ana` approve a request that was carried over. When its rule is gone, the
+  request can be neither approved nor started.
 - `requests` gives the open requests of the carry record first, then the requests of the log
   itself. A request that finished in an older file is not in the list.
 - A record that names a finished request from the carry record is refused with the reason it

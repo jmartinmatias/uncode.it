@@ -495,5 +495,21 @@ test('a carry record that is not first, or not well formed, is refused', () => {
   });
 }
 
+// 25 Dec 2026: only the record of a request asked this, and in a new file an open request came without
+// one, so a rule for person:anabel, written as a text, let person:ana approve it
+test('a carried request is held to a rule that can be read', () => {
+  const good: Rules = { x: { approval: true, approvers: ['person:anabel'] }, y: { approval: false } };
+  const asked = request(good, request(good, [], BOT, 'w', 'x', T), BOT, 'w', 'y', T);
+  const carry = add([], make('keeper', 'carry', 'carry', T, { kind: 'carry', ...carryState(good, asked) }));
+  const refused = (f: () => unknown): boolean => { try { f(); return false; } catch (e) { return String(e).includes('gate: '); } };
+  const odd: unknown[] = [{ approval: true, approvers: 'person:anabel' }, { approval: true, keys: [] }, { Approval: true }, { approval: null }, { approvers: ['person:ana'] }, null];
+  const gone: Rules = { y: good.y };
+  return audit(good, carry).ok && odd.every((x) => {
+    const rules = { ...good, x } as unknown as Rules, found = audit(rules, carry);
+    return found.at === 0 && found.reason === 'rule is not well formed' && refused(() => approve(rules, carry, 'person:ana', asked[0].seal, T))
+      && refused(() => start(rules, carry, asked[1].seal, T));
+  }) && refused(() => approve(gone, carry, 'person:anabel', asked[0].seal, T)) && refused(() => start(gone, carry, asked[0].seal, T));
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

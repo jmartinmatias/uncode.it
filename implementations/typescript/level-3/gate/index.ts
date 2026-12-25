@@ -241,7 +241,10 @@ function seed(state: State, r: DecisionRecord, rules: Rules): string {
     if (Object.prototype.hasOwnProperty.call(row, 'stamp')) {
       if (row.stamp === null || row.stamp === undefined) return BAD_CARRY;
       if (rule === null || row.stamp !== ruleStamp(rule)) return 'rule does not match its stamp';
-    } else if (rule !== null && rule.stamped === true) return 'no rule stamp';
+    // (25 Dec 2026) Its rule is asked the same as on that day, too: in a single file the request
+    // itself is refused under a rule that cannot be read, and here only its approval came by.
+    } else if (rule === null && has(rules, row.rule)) return 'rule is not well formed';
+    else if (rule !== null && rule.stamped === true) return 'no rule stamp';
     state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked });
   }
   for (const [rule, by] of Object.entries(ended)) {

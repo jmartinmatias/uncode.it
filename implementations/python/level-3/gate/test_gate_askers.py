@@ -181,17 +181,19 @@ def test_signed_requests_after_other_records_use_the_head_before_them():
     assert g.audit(RULES, swapped)["reason"] == "bad signature"
 
 
-def test_a_table_that_is_not_one_is_empty_when_a_carried_request_is_decided():
-    """A request seeded from a carry record skips the check that refuses a rule that cannot be
-    read. Until 14 Dec 2026 an approval of it under a rule whose `askers` was a list raised an
-    AttributeError; found when the TypeScript port asked what Python does there."""
+def test_a_table_that_is_not_one_is_refused_when_a_carried_request_is_decided():
+    """Until 14 Dec 2026 an approval of a request seeded from a carry record, under a rule whose
+    `askers` was a list, raised an AttributeError; found when the TypeScript port asked what Python
+    does there. Then the list was read as an empty table. Since 25 Dec 2026 it is refused, as it is
+    when the request itself stands in the file."""
     good = {"m": {"approval": True}}
     log = g.request(good, (), BOT, "pay", "m", T0)
     carry = record.make("keeper", "carry", "carry", T1, {"kind": "carry", **g.carry_state(good, log)})
     bad = {"m": {"approval": True, "askers": [BOT], "keys": {ANA: PB}}}
     rid = chain.head(log)
     after = record.add((), carry)
-    assert why(lambda: g.approve(bad, after, ANA, rid, T2, "x")) == "gate: bad signature"  # judged as an approval, not a crash
+    assert g.audit(bad, after) == {"ok": False, "at": 0, "reason": "rule is not well formed"}
+    assert why(lambda: g.approve(bad, after, ANA, rid, T2, "x")) == "gate: the log does not check out"  # refused, not a crash
 
 
 def test_the_first_records_of_a_log_hold_in_a_second_log_too():

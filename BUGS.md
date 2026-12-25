@@ -925,6 +925,7 @@ From here on each brick's findings are written down in three classes at the time
 | 763 | lunna | lunna | the budget | The step budget did not count the work inside `==`, `<`, `show`, `hash` and other built-ins, so a program of under 200 steps could run without end. Each pair compared and each built-in now costs steps by the size of what it reads. | `swarm-fixes` branch | A | lunna LANGUAGE: a program ends within its budget | RC652 | the same search; new self test. |
 | 764 | lunna | lunna | the runner | Some numbers and texts ended a run in a Python traceback, and one bad file made the runner report other files wrongly. They are now errors of the language, which `try` can catch. | `swarm-fixes` branch | A | lunna LANGUAGE, on errors | RC653 | the same search; new self test and four tests in lunna. |
 | 765 | event-bus | 4 | Rust | The Rust model matched a pattern with many `**` by trying every way to share out the topic, which takes longer than anyone can wait. Python, TypeScript and Go had been changed on 6 Dec 2026; Rust now works the same way. | `swarm-fixes` branch | B | event-bus SPEC: silent on time | RC654 | the same search; a new test compares both ways on every small pattern. |
+| 766 | gate | 3 | Python, TypeScript, lunna | Whether a rule can be read was asked of the record of a request only. An open request carried over into a new file comes without that record, so there `"approvers": "person:anabel"`, a text where a list belongs, let `person:ana` approve it. The log is now refused, as it is when the request stands in the file. | `swarm-fixes` branch | A | gate SPEC: such a rule is refused, not guessed at | RC655 | 25 Dec 2026, by running the tests of a second, separate merge of the same fixes against this one; a new test in each of the three languages. Go reads rules through typed fields and refused the file. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
@@ -987,4 +988,4 @@ A test fixed and not counted as an error, 13 Dec 2026: the Python kept-machine t
 
 A test fixed and not counted as an error, 24 Dec 2026: `scripts/mixed_writers.py` called it a problem when a killed writer's own file (`<log>.lock.<pid>.<hex>.<tag>`) was left beside the log. Such files are swept by the next `clear_dead_lock`, as the keeper SPEC says, and in a run where no kill hit a writer holding the lock nobody calls it. The script now calls it once before it looks.
 
-Running figures, every section counted: 765 items; A 355, B 294, C 65, L 51; 654 distinct root causes.
+Running figures, every section counted: 766 items; A 356, B 294, C 65, L 51; 655 distinct root causes.
