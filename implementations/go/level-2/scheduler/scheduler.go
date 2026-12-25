@@ -39,10 +39,11 @@ func Schedule[T any](task func() T, delayMs int) *Scheduled[T] {
 		done:   make(chan struct{}),
 		cancel: cancel,
 	}
+	due := time.After(millis(delayMs)) // here and not in the goroutine: the delay counts from the call
 	go func() {
 		select {
 		case <-ctx.Done():
-		case <-time.After(millis(delayMs)):
+		case <-due:
 		}
 		s.once.Do(func() {
 			defer close(s.done)

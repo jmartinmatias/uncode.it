@@ -31,6 +31,7 @@ type Throttled struct {
 
 	mu         sync.Mutex
 	opened     bool // an interval has been opened at least once
+	running    bool // the function has not come back yet: its interval has no end so far
 	windowEnd  time.Time
 	timer      *time.Timer
 	gen        uint64 // every new timer and Cancel makes older timers stale
@@ -68,7 +69,7 @@ func (t *Throttled) Call(args ...any) {
 	t.mu.Lock()
 	now := time.Now()
 	switch {
-	case t.opened && now.Before(t.windowEnd):
+	case t.running || t.opened && now.Before(t.windowEnd):
 		t.wait(cp, t.windowEnd.Sub(now))
 	case t.hasPending:
 		// The interval is over but its timer has not run yet: the waiting call goes first,
@@ -76,9 +77,9 @@ func (t *Throttled) Call(args ...any) {
 		late, fireLate = t.takeWaiting(now)
 		t.wait(cp, t.interval)
 	default:
-		t.opened = true
-		t.windowEnd = now.Add(t.interval)
+		t.open(now)
 		if t.leading {
+			t.running = t.interval > 0
 			fireNow = true
 		} else {
 			t.wait(cp, t.interval)
@@ -101,24 +102,38 @@ func (t *Throttled) wait(args []any, remaining time.Duration) {
 	}
 	t.lastArgs = args
 	t.hasPending = true
-	if t.timer == nil {
+	t.arm(remaining)
+}
+
+// arm starts the timer of the waiting call, unless one is running. While the function runs there is
+// nothing to wait for yet: run starts it. The caller holds the lock.
+func (t *Throttled) arm(remaining time.Duration) {
+	if t.timer == nil && !t.running {
 		gen := t.gen
 		t.timer = time.AfterFunc(remaining, func() { t.expire(gen) })
 	}
 }
 
+// open opens an interval at now. The caller holds the lock.
+func (t *Throttled) open(now time.Time) {
+	t.opened = true
+	t.windowEnd = now.Add(t.interval)
+}
+
 // run calls the function, then counts the interval from the moment it came back, as Python does
 // (24 Nov 2026 there, 25 Dec 2026 here). Deciding to fire and running are not the same instant:
 // seen from inside the function, two firings could be a hair closer than the interval (29.998 ms
-// on 30, measured on GitHub). The next one cannot start sooner than one interval after this one
-// ended, so never sooner than one interval after it started. That holds for a function that takes
-// less than the interval; a slower one can start again while it still runs, and there the hair stays.
+// on 30, measured on GitHub), and a function slower than the interval ran twice at once. The next
+// one cannot start sooner than one interval after this one ended. An interval of 0 holds nothing
+// back, not even a call that the function makes.
 func (t *Throttled) run(args []any) {
 	defer func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if end := time.Now().Add(t.interval); end.After(t.windowEnd) {
-			t.windowEnd = end
+		t.running = false
+		t.open(time.Now())
+		if t.hasPending {
+			t.arm(t.interval)
 		}
 	}()
 	t.fn(args...)
@@ -131,7 +146,8 @@ func (t *Throttled) takeWaiting(now time.Time) (args []any, ok bool) {
 	args, ok = t.lastArgs, t.hasPending
 	t.lastArgs, t.hasPending = nil, false
 	if ok {
-		t.windowEnd = now.Add(t.interval)
+		t.open(now)
+		t.running = t.interval > 0
 	}
 	return args, ok
 }
@@ -154,8 +170,9 @@ func (t *Throttled) expire(gen uint64) {
 	}
 	now := time.Now()
 	if t.hasPending && now.Before(t.windowEnd) {
-		// The interval was moved on after this timer was set (see run): wait out the rest.
-		t.timer = time.AfterFunc(t.windowEnd.Sub(now), func() { t.expire(gen) })
+		// A timer that ran a little early: wait out the rest.
+		t.timer = nil
+		t.arm(t.windowEnd.Sub(now))
 		t.mu.Unlock()
 		return
 	}

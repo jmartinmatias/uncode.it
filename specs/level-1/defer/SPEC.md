@@ -41,5 +41,7 @@ Outside the model, and fixed by each implementation:
 - A delay that is not a number, or is below zero, counts as 0. A delay longer than one timer can hold is waited in full (TypeScript) or as long as a timer can (Go). An infinite delay never runs; it can only be cancelled.
 - A cancel that nobody awaits is safe: it is not reported as an unhandled error.
 - If fn returns a promise (an awaitable), it is waited for.
+- Giving up on the await (Python: `asyncio.wait_for`, a cancelled task) does not cancel the work; only cancel does.
+- Whatever error fn ends with settles the promise, also one that means "cancelled" or "exit" (Python).
 
 Rust and lunna hold the model itself, with time handed in as a number. In Rust the work is an FnOnce, so the compiler guarantees it cannot run twice.

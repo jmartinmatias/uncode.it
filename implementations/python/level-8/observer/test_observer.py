@@ -261,6 +261,20 @@ def test_a_score_far_from_the_rest_is_an_anomaly():
     assert [a.primitive for a in obs.detect_anomalies() if a.kind == _mod.AnomalyKind.SCORE_OUTLIER] == ['odd']
 
 
+# Of n scores none is more than sqrt(n - 1) deviations from their mean: exactly two at n = 5.
+# Small whole numbers, on which the comparison is exact.
+def test_five_scores_with_a_wild_one_hold_no_outlier():
+    obs = Observer()
+    obs.add_ecosystem('e', [_snap(f'p{k}', score=3) for k in range(4)] + [_snap('odd', score=900)])
+    assert obs.score_outliers() == []
+
+
+def test_six_scores_with_a_wild_one_hold_that_outlier():
+    obs = Observer()
+    obs.add_ecosystem('e', [_snap(f'p{k}', score=3) for k in range(5)] + [_snap('odd', score=900)])
+    assert obs.score_outliers() == ['odd']
+
+
 def test_an_ecosystem_name_of_spaces_is_refused():
     with pytest.raises(ValueError):
         Observer().add_ecosystem('   ', [_snap('a')])

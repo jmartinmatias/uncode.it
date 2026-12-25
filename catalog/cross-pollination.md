@@ -16,7 +16,7 @@ worth making. The first list is a record; the second is a list of invitations.
 **Where it started.** The gate (level 3). Its Lean definition was run through Lean's interpreter
 beside the code in three languages on random cases, and every answer had to agree.
 
-**Where it went.** To the comparison scripts, which cover most bricks of levels 0 to 10 in five languages
+**Where it went.** To the comparison scripts, which cover 95 bricks of levels 0 to 10 in five languages
 ([gaps.md](gaps.md) lists the rest). One of them, `scripts/pure_diff.py`, is a single driver with a table for 42 plain
 functions of levels 0 to 2 (7 Dec 2026).
 

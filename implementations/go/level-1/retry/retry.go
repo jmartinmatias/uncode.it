@@ -21,7 +21,8 @@ type Options struct {
 	// MaxAttempts is the total number of attempts (default 3).
 	MaxAttempts int
 	// DelayMs is the base delay in milliseconds between attempts. With no Options at all the
-	// default is 1000. In an Options value, 0 means no delay (Go cannot tell 0 from unset).
+	// default is 1000. In an Options value, 0 means no delay (Go cannot tell 0 from unset), and so
+	// does a negative value.
 	DelayMs int
 	// Backoff is one of "fixed", "exponential", "linear" (default "exponential").
 	Backoff string

@@ -5,7 +5,7 @@
   "bricks": 109,
   "theorems": 1553,
   "definitions": 946,
-  "links_between_bricks": 85
+  "links_between_bricks": 86
  },
  "bricks": [
   {
@@ -314,8 +314,10 @@
      "kind": "theorem",
      "name": "alpha",
      "full": "Uncode.LNeg3.alpha",
-     "says": "Alpha equivalence: the name of the variable does not matter.",
-     "uses": []
+     "says": "Alpha equivalence: `identity` is the function `x => x` and it is also `y => y`: the name of the variable does not matter.",
+     "uses": [
+      "Uncode.L0.identity"
+     ]
     },
     {
      "kind": "theorem",
@@ -12036,6 +12038,18 @@
       "Uncode.L3.runStamped",
       "Uncode.L3.takeStamped"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_named_log_is_refused_under_another_name",
+     "full": "Uncode.L3.gate_named_log_is_refused_under_another_name",
+     "says": "A log accepted under a rule that names one log is refused, whole, under the same rule naming another.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_stamped_log_is_refused_under_another_rule",
+      "Uncode.L3.runStamped"
+     ]
     }
    ],
    "builds_on": [
@@ -23431,12 +23445,42 @@
     },
     {
      "kind": "theorem",
+     "name": "gv_run_conflict_ids",
+     "full": "Uncode.L8.gv_run_conflict_ids",
+     "says": "Whatever a governor is asked, the ids of its conflicts stay 1, 2, 3 and so on in the order they were registered: no two conflicts share an id.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gvStep",
+      "Uncode.L8.gv_range_snoc"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_resolve_count",
+     "full": "Uncode.L8.gv_resolve_count",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvConflict"
+     ]
+    },
+    {
+     "kind": "theorem",
      "name": "governor_status_conflicts_add_up",
      "full": "Uncode.L8.governor_status_conflicts_add_up",
-     "says": "The resolved conflicts and the unresolved ones together are all the conflicts.",
+     "says": "The resolved conflicts and the unresolved ones together are all the conflicts, registering one makes one more conflict and none more resolved, and resolving an open one makes one more resolved and no more conflicts.",
      "uses": [
       "Uncode.L8.GvConflict",
       "Uncode.L8.GvState",
+      "Uncode.L8.gvRegister",
+      "Uncode.L8.gvResolve",
+      "Uncode.L8.gv_resolve_count",
       "Uncode.L8.gv_split"
      ]
     },
@@ -24314,7 +24358,9 @@
     }
    ],
    "builds_on": [],
-   "used_by": []
+   "used_by": [
+    "L10/empathy"
+   ]
   },
   {
    "id": "L9/synthesizer",
@@ -24731,19 +24777,6 @@
     },
     {
      "kind": "theorem",
-     "name": "sy_map_mem",
-     "full": "Uncode.L9.sy_map_mem",
-     "says": "",
-     "uses": [
-      "Uncode.L9.SyPair",
-      "Uncode.L9.SyPrim",
-      "Uncode.L9.syMap",
-      "Uncode.L9.syPick",
-      "Uncode.L9.sy_pick_spec"
-     ]
-    },
-    {
-     "kind": "theorem",
      "name": "synthesizer_mapping_within",
      "full": "Uncode.L9.synthesizer_mapping_within",
      "says": "Every mapped pair is a primitive of the first domain with a primitive of the second, carries their score, and that score reaches the threshold and is above zero.",
@@ -24751,7 +24784,8 @@
       "Uncode.L9.SyPair",
       "Uncode.L9.SyPrim",
       "Uncode.L9.syMap",
-      "Uncode.L9.sy_map_mem"
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_pick_spec"
      ]
     },
     {
@@ -24764,7 +24798,7 @@
       "Uncode.L9.SyPrim",
       "Uncode.L9.syMap",
       "Uncode.L9.syPick",
-      "Uncode.L9.sy_map_mem"
+      "Uncode.L9.synthesizer_mapping_within"
      ]
     },
     {
@@ -24777,7 +24811,7 @@
       "Uncode.L9.SyPrim",
       "Uncode.L9.syMap",
       "Uncode.L9.syPick",
-      "Uncode.L9.sy_map_mem"
+      "Uncode.L9.synthesizer_mapping_within"
      ]
     },
     {
@@ -27780,20 +27814,6 @@
     },
     {
      "kind": "theorem",
-     "name": "em_foldl_max_le",
-     "full": "Uncode.L10.em_foldl_max_le",
-     "says": "",
-     "uses": []
-    },
-    {
-     "kind": "theorem",
-     "name": "em_foldl_max_mem",
-     "full": "Uncode.L10.em_foldl_max_mem",
-     "says": "",
-     "uses": []
-    },
-    {
-     "kind": "theorem",
      "name": "em_foldl_min_le",
      "full": "Uncode.L10.em_foldl_min_le",
      "says": "",
@@ -27807,7 +27827,7 @@
      "uses": [
       "Uncode.L10.EmInt",
       "Uncode.L10.emLast",
-      "Uncode.L10.em_foldl_max_le"
+      "Uncode.L9.ph_foldl_max_le"
      ]
     },
     {
@@ -27818,8 +27838,8 @@
      "uses": [
       "Uncode.L10.EmInt",
       "Uncode.L10.emLast",
-      "Uncode.L10.em_foldl_max_mem",
-      "Uncode.L10.empathy_last_seen_is_upper"
+      "Uncode.L10.empathy_last_seen_is_upper",
+      "Uncode.L9.ph_foldl_max_mem"
      ]
     },
     {
@@ -27851,9 +27871,9 @@
       "Uncode.L10.emLast",
       "Uncode.L10.emNegTimes",
       "Uncode.L10.emWhen",
-      "Uncode.L10.em_foldl_max_le",
       "Uncode.L10.em_when_mem",
-      "Uncode.L10.empathy_last_seen_is_upper"
+      "Uncode.L10.empathy_last_seen_is_upper",
+      "Uncode.L9.ph_foldl_max_le"
      ]
     },
     {
@@ -27916,7 +27936,9 @@
      ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L9/philosopher"
+   ],
    "used_by": []
   },
   {

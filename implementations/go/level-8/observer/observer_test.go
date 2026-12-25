@@ -412,6 +412,43 @@ func TestDeprecationAndOutliersFollowTheSpec(t *testing.T) {
 	}
 }
 
+// Of n scores none is more than sqrt(n - 1) deviations from their mean: exactly two at n = 5.
+// Small whole numbers, on which the comparison is exact.
+func outliersOf(t *testing.T, scores ...float64) string {
+	t.Helper()
+	var prims []Primitive
+	for k, s := range scores {
+		prims = append(prims, Primitive{Name: fmt.Sprintf("p%d", k), Score: s})
+	}
+	o := New()
+	if err := o.AddEcosystem(newMockEco("e", prims...)); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := o.Observe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, i := range snap.Insights {
+		if i.Kind == InsightOutlier {
+			out = append(out, i.Primitives...)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func TestFiveScoresWithAWildOneHoldNoOutlier(t *testing.T) {
+	if out := outliersOf(t, 3, 3, 3, 3, 900); out != "" {
+		t.Fatalf("outliers %q", out)
+	}
+}
+
+func TestSixScoresWithAWildOneHoldThatOutlier(t *testing.T) {
+	if out := outliersOf(t, 3, 3, 3, 3, 3, 900); out != "p5" {
+		t.Fatalf("outliers %q", out)
+	}
+}
+
 // Decision 10, 30 Nov 2026: the spec's names, beside the code's own.
 func TestTheSpecsNames(t *testing.T) {
 	o := New()

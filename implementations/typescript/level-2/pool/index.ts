@@ -44,7 +44,7 @@ export interface Pool<T> {
   release(resource: T): void
   /** Get current stats. */
   stats(): { size: number; available: number; inUse: number }
-  /** Drain and close the pool. */
+  /** Close the pool and destroy every idle resource. If one fails to go, the first error comes at the end. */
   close(): Promise<void>
 }
 
@@ -196,9 +196,12 @@ export function pool<T>(
         waiter.reject(new PoolError('Pool is closed'))
       }
       waiters.length = 0
+      const failed: unknown[] = []
       while (available.length > 0) {
-        await destroyResource(available.pop()!)
+        // One that fails to go must not keep the others: until 25 Dec 2026 it ended the closing.
+        await destroyResource(available.pop()!).catch((error: unknown) => failed.push(error))
       }
+      if (failed.length > 0) throw failed[0]
     },
   }
 }

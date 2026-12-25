@@ -26,18 +26,19 @@ useful work before it is a release script that refuses to run on a failing suite
 This is the gap that matters most to the project's own claim, so it gets the most steps.
 
 **Today.** Each proof is about a small model written by hand from the spec. No proof reads the
-TypeScript, Python, Go or Rust code. For most bricks the Lean definition is run beside the code on
-random cases; for the others ([gaps.md](gaps.md)) the link between model and code is tests.
+TypeScript, Python, Go or Rust code. For 95 bricks the Lean definition is run beside the code on
+random cases; hash, record and signature are compared between the languages
+([gaps.md](gaps.md)). What a model leaves out is held by tests written by hand.
 [what-proved-means.md](what-proved-means.md) is exact about it.
 
 **Done when,** in steps:
 1. Every brick has a comparison with its Lean definition. One driver, `scripts/pure_diff.py`,
-   closed 42 bricks of levels 0 to 2 on 7 Dec 2026. Left: timeout, race, debounce, throttle and
-   defer, whose code takes time from a real clock where the model takes a timeline; and retry,
-   fetcher, circuit-breaker, scheduler, pool, stream, emitter and chain, not yet reached; and hash,
-   record and signature, compared between the languages only.
+   closed 42 bricks of levels 0 to 2 on 7 Dec 2026, and the 13 that wait or hold state followed on
+   25 Dec 2026: they run on a clock the test moves (`scripts/diff_clock.py`; Go mostly on the real
+   one). Left: hash, record and signature, compared between the languages only.
 2. Each comparison has its planted-fault check recorded: which faults were planted and that each
-   was caught.
+   was caught. For the last 13 a second agent planted them on 25 Dec 2026, and what got through at
+   first led to stronger cases; the scripts say what they still leave out.
 3. For the audit trail only, code produced from the Lean definitions, or a proof about the code
    itself in one language. This is research; nobody has started it.
 

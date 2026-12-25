@@ -155,6 +155,7 @@ class Emitter:
             data: Optional data passed to each listener.
         """
         # Those subscribed when the emit started are the ones told, in order.
+        wildcard_listeners = self._wildcard_listeners[:]
         for listener in self._listeners.get(event, [])[:]:
             if not self._take_turn(event, listener):
                 continue
@@ -166,11 +167,11 @@ class Emitter:
                 logger.warning("Error in event listener for '%s': %s", event, exc)
 
         # Wildcard listeners
-        for listener in self._wildcard_listeners[:]:
+        for listener in wildcard_listeners:
             if not self._take_turn(None, listener):
                 continue
             try:
-                out = listener.handler({'event': event, 'data': data})
+                out = listener.handler({'event': event, 'data': None if data is _NO_DATA else data})
                 if inspect.isawaitable(out):
                     _run_beside(event, out)
             except Exception as exc:
@@ -232,7 +233,7 @@ class Emitter:
             del self._listeners[event]
         else:
             self._listeners[event] = [
-                l for l in self._listeners[event] if l.handler is not handler
+                l for l in self._listeners[event] if l.handler != handler  # obj.method is a new object each time
             ]
             if not self._listeners[event]:
                 del self._listeners[event]
@@ -306,24 +307,25 @@ class TypedEmitter(Emitter):
 class AsyncEmitter(Emitter):
     """Emitter that supports awaiting async event handlers via ``emit_async``."""
 
-    async def emit_async(self, event: str, data: Any = None) -> None:
+    async def emit_async(self, event: str, data: Any = _NO_DATA) -> None:
         """Emit an event and ``await`` any async handlers."""
+        wildcard_listeners = self._wildcard_listeners[:]  # as they are when the emit starts
         for listener in self._listeners.get(event, [])[:]:
             if not self._take_turn(event, listener):
                 continue
             try:
-                out = listener.handler(data) if data is not None else listener.handler()
+                out = listener.handler() if data is _NO_DATA else listener.handler(data)
                 # Any handler may hand back async work, declared async or not: wait for it.
                 if inspect.isawaitable(out):
                     await out
             except Exception as exc:
                 logger.warning("Error in async event listener for '%s': %s", event, exc)
 
-        for listener in self._wildcard_listeners[:]:
+        for listener in wildcard_listeners:
             if not self._take_turn(None, listener):
                 continue
             try:
-                out = listener.handler({'event': event, 'data': data})
+                out = listener.handler({'event': event, 'data': None if data is _NO_DATA else data})
                 if inspect.isawaitable(out):
                     await out
             except Exception as exc:

@@ -56,11 +56,11 @@ Imports no other brick.
 | lunna | `implementations/lunna/level-2/circuit_breaker.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/circuit-breaker` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/circuit_breaker_diff.py`, 300 cases.
 
 ## Faults found
 
-10 rows in `BUGS.md`: 6 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 82 to 88, 714 to 715, 744.
+11 rows in `BUGS.md`: 6 failed the spec as it stood, 4 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 82 to 88, 714 to 715, 744, 793.
 
 ## Spec
 

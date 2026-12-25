@@ -86,6 +86,12 @@ The law above says "timeout applies to entire retry chain". SCENARIOS.md S10 say
 - **Python: the limit never fired.** The request blocked the event loop, so the code that was to stop the wait could not run: a limit of 0.1 s on work that took 0.5 s gave a success after 0.5 s. For the same reason `fetch_all` ran its fetches one after the other whatever `concurrency` said. The request now runs on a thread.
 - **TypeScript: an error the request layer raised itself was reported as this fetcher's limit** if it happened to be a `TimeoutError` ("Error type preservation: network vs validation vs timeout").
 
+Found on 25 Dec 2026, while running the Lean definition beside the code (`scripts/fetcher_diff.py`):
+- **TypeScript: with `attemptTimeout`, the request's own `TimeoutError` was called "Attempt timed out".** It now comes out as it is.
+- **Python: `retry` with 0 attempts made none** and went to the fallback. At least one is made.
+- **Python: abandoned requests filled the pool of threads**, so a quick fetch behind them timed out without being sent. Each request now has a thread of its own.
+- **Python: a connection that broke after it was made was an unknown error.** It is a network error.
+
 ### Choices made where this spec was silent
 - **TypeScript: after the whole-chain limit has passed, no further attempt is started.** Before, the caller was told "timed out" and the chain went on sending requests in the background.
 - **Go: an answer in the 400s still goes to the fallback.** It is not retried, as before; but before, it also skipped the fallback.
@@ -94,6 +100,8 @@ The law above says "timeout applies to entire retry chain". SCENARIOS.md S10 say
 - **Which failures are retried:** TypeScript retries every failure unless `shouldRetry` says no; Python retries network errors and answers in the 500s; Go retries everything except answers in the 400s.
 - **Python reports "retry exhausted"** after the last attempt and keeps that attempt's own error inside it; the others give the last error itself.
 - **Go's fetch sends only GET requests.**
+- **Go's `WithTimeout` does not stop the chain:** attempts are still sent after the caller has been told "timeout". TypeScript and Python start no more.
+- **The fallback of Python and Go, and TypeScript's `fallback()`, is not given the error**; TypeScript's `fallbackFn` is.
 - **Nothing stops a request that is already in flight** when a limit passes. Its result is dropped.
 - The scenarios use another style (`fetcher(fn, { retries, timeoutMs, fallbackFn })` over any async function). Read them for the behaviour.
 

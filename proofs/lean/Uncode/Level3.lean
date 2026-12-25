@@ -930,8 +930,9 @@ theorem gate_request_was_signed_by_its_asker (keyOf : A → K) (verifyAsk : K �
 omit [DecidableEq A] [DecidableEq K] in
 /-- A signature made for one place opens no other. If the asker never signed this request for
 `place`, no signature at all makes the gate take it there: a signed request copied to a second
-place, in the same log or in another, is refused. A place is the seal of the record before it, so two
-logs that begin with the same records have the same places. -/
+place is refused. A place is the seal of the record before it, so two logs that begin with the same
+records have the same places: this says nothing about a request copied with everything before it into
+a new log. That is `gate_named_log_is_refused_under_another_name`. -/
 theorem gate_a_request_is_signed_for_one_place (keyOf : A → K) (verifyAsk : K → P × C → S → Bool)
     (SignedAsk : A → P × C → Prop)
     (hsound : ∀ a m s, verifyAsk (keyOf a) m s = true → SignedAsk a m)
@@ -1075,6 +1076,22 @@ theorem gate_stamped_log_is_refused_under_another_rule (stampOf : R → T) (open
     apply gate_wrong_stamp_refuses_the_log
     intro h2
     exact hne (hinj ρ ρ' (h1.trans h2.symm))
+
+/-- A log accepted under a rule that names one log is refused, whole, under the same rule naming
+another. So the start of one log, copied into a new log of another name, is refused. A rule that
+names the log it is for (25 Dec 2026) is a pair here: what the rule says, and the name. The copy is
+taken as it is, its stamp `t` included. Nothing is claimed for two logs under one name, nor for a
+copy with the other stamp written in: what refuses that one is the signature of the asker or the
+approver, which covers the stamp. The request has no signature here, so that part is tested. -/
+theorem gate_named_log_is_refused_under_another_name {B N : Type}
+    (stampOf : B × N → T) (opening : B × N → A → Req A)
+    (hinj : ∀ a b, stampOf a = stampOf b → a = b)
+    (body : B) (name other : N) (who : A) (t : T) (es : List (Ev A)) (r : Req A)
+    (hne : name ≠ other)
+    (h : runStamped stampOf opening (body, name) who t es = some r) :
+    runStamped stampOf opening (body, other) who t es = none :=
+  gate_stamped_log_is_refused_under_another_rule stampOf opening hinj _ _ who t es r
+    (fun heq => hne (congrArg Prod.snd heq)) h
 
 end stampedRules
 

@@ -114,7 +114,7 @@ Theorems:
 
 Theorems:
 
-- `alpha`: Alpha equivalence: the name of the variable does not matter.
+- `alpha`: Alpha equivalence: `identity` is the function `x => x` and it is also `y => y`: the name of the variable does not matter.
 - `beta`: Beta reduction: applying a function substitutes its argument.
 - `eta`: Eta conversion: wrapping a function in a lambda changes nothing.
 - `compose_then_apply`: The law the spec calls confluence, in the form it states it: compose then apply gives g(f(x)), here by definition.
@@ -1511,7 +1511,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 129 definitions, 163 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 129 definitions, 164 theorems.
 
 
 ### gate
@@ -1624,6 +1624,7 @@ Theorems:
 - `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
 - `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
 - `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
+- `gate_named_log_is_refused_under_another_name`: A log accepted under a rule that names one log is refused, whole, under the same rule naming another.
 
 ### A whole log: many requests, each under its own rule (25 Dec 2026)
 
@@ -2674,7 +2675,7 @@ Theorems:
 
 ## Level 8: all 3 bricks
 
-`import Uncode.Level8`, namespace `Uncode.L8`. 50 definitions, 69 theorems.
+`import Uncode.Level8`, namespace `Uncode.L8`. 50 definitions, 71 theorems.
 
 
 ### observer: a pattern is a pair that enough contexts compose from, most frequent first; merge
@@ -2790,17 +2791,18 @@ Theorems:
 - `governor_evolve_counts`: Evolving a rule makes one more rule and leaves the number of active rules as it was: one version takes the place of the other.
 - `governor_deprecate_counts`: Deprecating a rule leaves the number of rules as it was and makes one active rule fewer.
 - `governor_status_rules_add_up`: The counts of a status add up: every rule is active, deprecated or superseded, and only one of the three.
-- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts.
+- `gv_run_conflict_ids`: Whatever a governor is asked, the ids of its conflicts stay 1, 2, 3 and so on in the order they were registered: no two conflicts share an id.
+- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts, registering one makes one more conflict and none more resolved, and resolving an open one makes one more resolved and no more conflicts.
 - `governor_audits_counted`: The audits a status counts are the audits that were asked for: nothing else changes the count.
 - `governor_resolve_final`: Resolving a conflict is final: once it has been resolved, whatever is done afterwards, resolving it again is refused.
 - `governor_refused_changes_nothing`: An operation that is refused changes nothing.
 - `governor_refused_is_silent`: An operation that is refused announces nothing.
 - `governor_audit_announces`: An audit announces itself once, then each of its findings once.
-- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`, `gv_mark_keeps`, `gv_try_keeps`, `gv_split`, `gv_mark_ids`, `gv_mark_length`, `gv_range_snoc`, `gv_try_ids`, `gv_run_ids`, `gv_inj`, `gv_ids_nodup`, `gv_find_some`, `gv_mark_none`, `gv_mark_count`, `gv_resolve_fun`, `gv_try_done`, `gv_run_done`
+- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`, `gv_mark_keeps`, `gv_try_keeps`, `gv_split`, `gv_mark_ids`, `gv_mark_length`, `gv_range_snoc`, `gv_try_ids`, `gv_run_ids`, `gv_inj`, `gv_ids_nodup`, `gv_find_some`, `gv_mark_none`, `gv_mark_count`, `gv_resolve_count`, `gv_resolve_fun`, `gv_try_done`, `gv_run_done`
 
 ## Level 9: all 3 bricks
 
-`import Uncode.Level9`, namespace `Uncode.L9`. 85 definitions, 132 theorems.
+`import Uncode.Level9`, namespace `Uncode.L9`. 85 definitions, 131 theorems.
 
 
 ### philosopher: what rests on a primitive, what a merge or a move would touch, the heaviest
@@ -2944,7 +2946,7 @@ Theorems:
 - `synthesizer_add_overwrites`: After adding a domain it is there, and it is the only one of its id: an earlier one of the same id is gone.
 - `synthesizer_add_keeps_others`: Adding a domain leaves every domain of another id as it was.
 - `synthesizer_remove_exact`: Removing takes away exactly the domain of that id.
-- Without a sentence (the name says it, or it is a helper step): `sy_pick_spec`, `sy_map_mem`, `sy_find_a`, `sy_find_b`, `sy_sum_le`, `sy_insert_mem`, `sy_fold_mem`, `sy_insert_sorted`, `sy_fold_sorted`, `sy_add_new`
+- Without a sentence (the name says it, or it is a helper step): `sy_pick_spec`, `sy_find_a`, `sy_find_b`, `sy_sum_le`, `sy_insert_mem`, `sy_fold_mem`, `sy_insert_sorted`, `sy_fold_sorted`, `sy_add_new`
 
 ### transcender: every concept sits above all it builds on, in the lowest layer that allows it;
 
@@ -3002,7 +3004,7 @@ Theorems:
 
 ## Level 10: all 3 bricks
 
-`import Uncode.Level10`, namespace `Uncode.L10`. 97 definitions, 158 theorems.
+`import Uncode.Level10`, namespace `Uncode.L10`. 97 definitions, 156 theorems.
 
 
 ### mirror: the decisions traced, the biases and blind spots they show, and the journal
@@ -3156,7 +3158,7 @@ Theorems:
 - `empathy_one_profile_per_user`: No user has two profiles.
 - `empathy_profiles_ranked`: The profiles come the user seen last first.
 - `empathy_unseen_has_no_profile`: A user never observed has nothing kept and no profile, whatever the threshold.
-- Without a sentence (the name says it, or it is a helper step): `em_dedup_mem`, `em_dedup_nodup`, `em_dedup_length`, `em_best_spec`, `em_best_none`, `em_when_mem`, `em_insert_perm`, `em_fold_perm`, `em_sort_perm`, `em_insert_sorted`, `em_fold_sorted`, `em_sort_sorted`, `em_raw_mem`, `em_needs_mem`, `em_foldl_max_le`, `em_foldl_max_mem`, `em_foldl_min_le`
+- Without a sentence (the name says it, or it is a helper step): `em_dedup_mem`, `em_dedup_nodup`, `em_dedup_length`, `em_best_spec`, `em_best_none`, `em_when_mem`, `em_insert_perm`, `em_fold_perm`, `em_sort_perm`, `em_insert_sorted`, `em_fold_sorted`, `em_sort_sorted`, `em_raw_mem`, `em_needs_mem`, `em_foldl_min_le`
 
 ### narrative: the chapters of the events chronicled, cut where a shift comes; the arcs, each with
 

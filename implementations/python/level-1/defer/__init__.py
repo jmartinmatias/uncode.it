@@ -63,7 +63,14 @@ class _Promise:
             # Not an Exception: it went past the line below, and the promise was never settled.
             future.cancel()
             return
-        except Exception as error:  # the function's own error, unchanged
+        except (KeyboardInterrupt, SystemExit):
+            raise  # these end the program
+        except BaseException as error:  # the function's own error, unchanged
+            if isinstance(error, StopIteration):
+                # Nothing that is awaited can raise this one. A future refuses it, and before
+                # Python 3.13 it did so with an error of its own, so the promise never settled.
+                stopped, error = error, RuntimeError("the deferred function raised StopIteration")
+                error.__cause__ = stopped
             future.set_exception(error)
             return
         if inspect.isawaitable(result):
@@ -153,6 +160,7 @@ def defer(fn: Callable[[], A], delay_ms: float = 0) -> DeferredResult:
     ran changes nothing.
 
     The delay counts from this call, and *fn* runs whether or not the promise is awaited.
+    A waiter that is itself cancelled only stops waiting; *fn* still runs.
     """
     promise = _Promise(fn, _clean_delay(delay_ms))
     return DeferredResult(promise=promise, cancel=promise.cancel)

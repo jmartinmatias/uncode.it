@@ -347,3 +347,55 @@ func TestProvedRules(t *testing.T) {
 		}
 	})
 }
+
+// Found 25 Dec 2026 by scripts/throttle_diff.py. "The next run cannot start sooner than one interval
+// after the last one ended" (SPEC.md). A function slower than the interval ran twice at once: the
+// interval was over before the function came back.
+func TestNoRunStartsWhileTheLastOneStillRuns(t *testing.T) {
+	type span struct {
+		x          int
+		start, end time.Time
+	}
+	for _, trailing := range []bool{false, true} {
+		var mu sync.Mutex
+		var runs []span
+		got := func() []span { mu.Lock(); defer mu.Unlock(); return append([]span(nil), runs...) }
+		began, mayEnd, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		th := Throttle(func(args ...any) {
+			r := span{x: args[0].(int), start: time.Now()}
+			if r.x == 1 {
+				close(began)
+				<-mayEnd
+			}
+			r.end = time.Now()
+			mu.Lock()
+			runs = append(runs, r)
+			mu.Unlock()
+		}, 10, Options{Trailing: trailing})
+		go func() { th.Call(1); close(ended) }()
+		<-began
+		time.Sleep(40 * time.Millisecond) // longer than the interval, and call 1 still runs
+		th.Call(2)
+		time.Sleep(40 * time.Millisecond)
+		if g := got(); len(g) != 0 {
+			t.Fatalf("trailing %v: %d runs ended while the first still ran", trailing, len(g))
+		}
+		close(mayEnd)
+		<-ended
+		want := 1
+		if trailing {
+			want = 2
+		}
+		for i := 0; i < 200 && len(got()) < want; i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(30 * time.Millisecond)
+		g := got()
+		if len(g) != want {
+			t.Fatalf("trailing %v: %d runs, want %d", trailing, len(g), want)
+		}
+		if trailing && (g[1].x != 2 || g[1].start.Sub(g[0].end) < 10*time.Millisecond) {
+			t.Errorf("run %d began %v after the first ended", g[1].x, g[1].start.Sub(g[0].end))
+		}
+	}
+}

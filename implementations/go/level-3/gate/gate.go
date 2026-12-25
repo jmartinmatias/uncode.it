@@ -6,6 +6,8 @@ package gate
 import (
 	"errors"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -36,6 +38,10 @@ type Rule struct {
 	// refused when that is not the stamp of the rule it is judged by. A request that carries a
 	// stamp is held to it under any rule.
 	Stamped bool
+	// Log (25 Dec 2026) is the name of the one log the rule is for; only with Stamped. It is part of
+	// the stamp, so a request asked in one log is refused under rules that name another. Rules that
+	// name two logs are refused together. Empty means the rule names none.
+	Log string
 }
 
 // maxCount is the largest whole number every language reads back as it was written.
@@ -58,16 +64,20 @@ func RuleStamp(rule Rule) string {
 		}
 		return out
 	}
-	stamp, _ := hash.Hash([]any{"uncode-gate", "rule", map[string]any{
+	parts := map[string]any{
 		"approval": rule.Approval, "approvers": listed(rule.Approvers), "askers": table(rule.Askers),
 		"check": rule.Check, "checkers": listed(rule.Checkers), "keys": table(rule.Keys),
-		"needs": rule.count(), "stamped": rule.Stamped}})
+		"needs": rule.count(), "stamped": rule.Stamped}
+	if name := rule.logName(); name != "" { // left out when the rule names none: the stamp is then what it was
+		parts["log"] = name
+	}
+	stamp, _ := hash.Hash([]any{"uncode-gate", "rule", parts})
 	return stamp
 }
 
 // StampFor is the stamp a request under this rule must carry, or "" when the rule asks for none.
 func StampFor(rules Rules, rule string) string {
-	if r, known := rules[rule]; known && r.Stamped {
+	if r, known := rules[rule]; known && r.Stamped && r.wellFormed() {
 		return RuleStamp(r)
 	}
 	return ""
@@ -75,14 +85,34 @@ func StampFor(rules Rules, rule string) string {
 
 // RequestMessage is what an asker signs: the place in the log the request is asked at (the seal
 // of the record before it), who they are, what they ask, under which rule, when, and the data of
-// the request. A signature made for one place is good at no other, so a signed request cannot be
-// copied. stamp: the stamp of the rule, for a request that carries one; the asker then signs it too.
+// the request. A signature made for one place is good at no other, so a signed request copied to
+// another place is refused. The first place of every log is the same (64 zeros): what tells two
+// logs apart is `log` in the rule. stamp: the stamp of the rule, for a request that carries one;
+// the asker then signs it too.
 func RequestMessage(after, who, what, rule, when string, data any, stamp ...any) []any {
 	message := []any{"uncode-gate", "request", after, who, what, rule, when, data}
 	if len(stamp) > 0 && stamp[0] != nil {
 		message = append(message, stamp[0])
 	}
 	return message
+}
+
+// logName is the log the rule names, or "". A text that holds U+FFFD, or a byte that is not UTF-8, is
+// not a name: the hash and Go's JSON reader read what is not valid text as U+FFFD, so two such names
+// could have one stamp.
+func (r Rule) logName() string {
+	if strings.ContainsRune(r.Log, utf8.RuneError) {
+		return ""
+	}
+	return r.Log
+}
+
+// wellFormed: a log is a name, on a stamped rule; a name no stamp covers would promise what it does
+// not give. (24 Dec 2026) And a count above the largest whole number every language reads back as
+// written is refused: the stamp of such a rule differed between the languages. The other fields are
+// typed and cannot be badly formed.
+func (r Rule) wellFormed() bool {
+	return int64(r.Needs) <= maxCount && (r.Log == "" || r.Stamped && r.logName() != "")
 }
 
 // ownKey says whether who, deciding on a request, holds the key its asker asked with.
@@ -158,9 +188,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 		if !known {
 			return "unknown rule"
 		}
-		// (24 Dec 2026) A count above the largest whole number every language reads back as
-		// written is refused: the stamp of such a rule differed between the languages.
-		if int64(rule.Needs) > maxCount {
+		if !rule.wellFormed() {
 			return "rule is not well formed"
 		}
 		status := Allowed
@@ -177,6 +205,13 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 			}
 			if len(rule.Approvers) > 0 && rule.count() > len(usable) {
 				return "rule asks for more approvers than it lists"
+			}
+		}
+		if rule.Log != "" {
+			for _, other := range rules {
+				if name := other.logName(); name != "" && name != rule.Log {
+					return "rules name more than one log"
+				}
 			}
 		}
 		stamp := d["stamp"]

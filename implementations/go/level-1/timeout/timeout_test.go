@@ -1,7 +1,9 @@
 package timeout
 
 import (
+	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -178,4 +180,18 @@ func TestProvedRules(t *testing.T) {
 			t.Fatalf("got %v, cleaned %v", err, cleaned)
 		}
 	})
+}
+
+// Above about 292 years the limit wrapped round, often to a wait below zero, and the call timed out at
+// once (until 25 Dec 2026).
+func TestAVeryWideLimitTakesNoAnswerAway(t *testing.T) {
+	work := func() (int, error) { time.Sleep(20 * time.Millisecond); return 7, nil }
+	for _, ms := range []int{1 << 31, math.MaxInt64 / 1000000, math.MaxInt64/1000000 + 1, math.MaxInt} {
+		if v, err := Timeout(work, ms); v != 7 || err != nil {
+			t.Errorf("Timeout, %d ms: %v %v", ms, v, err)
+		}
+		if v, err := TimeoutWithContext(context.Background(), func(context.Context) (int, error) { return work() }, ms); v != 7 || err != nil {
+			t.Errorf("TimeoutWithContext, %d ms: %v %v", ms, v, err)
+		}
+	}
 }

@@ -62,11 +62,11 @@ A change here reaches 6 bricks in all. Beyond the ones above, through them: [dat
 | lunna | `implementations/lunna/level-1/retry.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-1/retry` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/retry_diff.py`, 300 cases.
 
 ## Faults found
 
-7 rows in `BUGS.md`: 3 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 11 to 16, 715.
+10 rows in `BUGS.md`: 5 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 11 to 16, 715, 775 to 777.
 
 ## Spec
 

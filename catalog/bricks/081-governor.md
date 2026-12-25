@@ -161,7 +161,7 @@ No other brick imports it.
 
 ## Rules proved
 
-37 theorems in `proofs/lean/Uncode/Level8.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+39 theorems in `proofs/lean/Uncode/Level8.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `governor_seen_exact`: What a change reaches in at most `k` steps is exactly what some path of at most `k` steps reaches.
 - `governor_cascade_exact`: A primitive is in the cascade exactly when it is not the changed one and a path of at most `depth` steps reaches it; its distance is the fewest steps of any such path.
@@ -177,7 +177,8 @@ No other brick imports it.
 - `governor_evolve_counts`: Evolving a rule makes one more rule and leaves the number of active rules as it was: one version takes the place of the other.
 - `governor_deprecate_counts`: Deprecating a rule leaves the number of rules as it was and makes one active rule fewer.
 - `governor_status_rules_add_up`: The counts of a status add up: every rule is active, deprecated or superseded, and only one of the three.
-- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts.
+- `gv_run_conflict_ids`: Whatever a governor is asked, the ids of its conflicts stay 1, 2, 3 and so on in the order they were registered: no two conflicts share an id.
+- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts, registering one makes one more conflict and none more resolved, and resolving an open one makes one more resolved and no more conflicts.
 - `governor_audits_counted`: The audits a status counts are the audits that were asked for: nothing else changes the count.
 - `governor_resolve_final`: Resolving a conflict is final: once it has been resolved, whatever is done afterwards, resolving it again is refused.
 - `governor_refused_changes_nothing`: An operation that is refused changes nothing.

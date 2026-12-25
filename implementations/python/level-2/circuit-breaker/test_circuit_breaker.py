@@ -694,6 +694,70 @@ class TestProvedRules:
         cb.reset()
         assert cb.get_state() == CircuitBreakerState.CLOSED and cb.get_failure_count() == 0
 
+    def test_a_listener_that_looks_when_it_closes_finds_it_closed_with_nothing_counted(self):
+        # Until 25 Dec 2026 the failures were wiped after the listener was told, so a listener
+        # that read the state, the count or the stats opened the breaker again: after a good
+        # trial and after a reset.
+        for close in (lambda cb: self._try(cb, lambda: 1), lambda cb: cb.reset()):
+            seen = []
+            cb = CircuitBreaker(CircuitBreakerOptions(
+                failure_threshold=2, timeout=0.0,
+                on_state_change=lambda old, new: seen.append((new, cb.get_state(), cb.get_failure_count()))))
+            self._try(cb, self._boom)
+            self._try(cb, self._boom)
+            close(cb)
+            assert seen[-1] == (CircuitBreakerState.CLOSED, CircuitBreakerState.CLOSED, 0)
+            assert cb.get_state() == CircuitBreakerState.CLOSED
+
+    def test_good_trials_that_closed_it_are_not_counted_any_more(self):
+        # Until 25 Dec 2026 get_stats() of a breaker that good trials had closed still said
+        # success_count 2; after a reset it said 0.
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, success_threshold=2, timeout=0.0))
+        self._try(cb, self._boom)
+        self._try(cb, lambda: 1)
+        assert cb.get_stats()["success_count"] == 1
+        self._try(cb, lambda: 1)
+        stats = cb.get_stats()
+        assert (stats["state"], stats["failure_count"], stats["success_count"]) == ("closed", 0, 0)
+
+    def test_a_trial_the_listener_makes_is_the_first_of_its_half_open(self):
+        # Until 25 Dec 2026 the good trials of an earlier half-open were wiped after the listener
+        # was told, so they still counted for a trial it made.
+        def listener(old, new):
+            if new == CircuitBreakerState.HALF_OPEN and probing:
+                cb.call(lambda: 1)
+
+        probing = False
+        cb = CircuitBreaker(CircuitBreakerOptions(
+            failure_threshold=1, success_threshold=2, timeout=0.0, on_state_change=listener))
+        self._try(cb, self._boom)
+        self._try(cb, lambda: 1)  # one good trial of two
+        self._try(cb, self._boom)  # open again
+        probing = True
+        assert cb.get_state() == CircuitBreakerState.HALF_OPEN  # one good trial, the listener's
+        self._try(cb, lambda: 1)
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+
+    def test_a_trial_that_was_interrupted_is_over(self):
+        # Until 25 Dec 2026 a KeyboardInterrupt or SystemExit from a function left the trial marked
+        # as running, and every later call was refused, however long one waited. From work that is
+        # awaited (the third way below) it did not.
+        for error in (KeyboardInterrupt, SystemExit):
+            def stop():
+                raise error
+
+            async def stop_later():
+                raise error
+
+            for run in (lambda: cb.call(stop), lambda: cb.call_async(stop).send(None), lambda: cb.call_async(stop_later).send(None)):
+                cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, timeout=0.0))
+                self._try(cb, self._boom)
+                with pytest.raises(error):
+                    run()
+                assert cb.get_state() == CircuitBreakerState.HALF_OPEN
+                assert cb.call(lambda: 7) == 7
+                assert cb.get_state() == CircuitBreakerState.CLOSED
+
     @pytest.mark.asyncio
     async def test_a_plain_function_that_hands_back_async_work_is_counted_when_it_finishes(self):
         # Until 24 Nov 2026 such work counted as a success at once; its failures were never seen.

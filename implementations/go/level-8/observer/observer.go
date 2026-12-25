@@ -455,8 +455,12 @@ func deprecationCandidates(ctx []observed, threshold int) []string {
 }
 
 // scoreOutliers gives the primitives whose score is more than two standard deviations from the
-// mean, among at least three scores, in context order; a score of 0 or less is no score. Compared
-// exactly: (n x - S)^2 > 4 (n Q - S^2).
+// mean, in context order; a score of 0 or less is no score. Three is the fewest scores it computes
+// for, six the fewest it can flag one among: of n scores none is more than sqrt(n - 1) deviations
+// from their mean, which is two at n = 5. Compared as (n x - S)^2 > 4 (n Q - S^2), exact on whole
+// numbers up to 1,000, up to 500 of them. On fractions rounding can flag a score at exactly two, as
+// the last of 0.4, 0.4, 0.4, 0.4, 0.41. A deviation of about 1/30,000 of the scores or less counts as
+// none: 12001 after five of 12000 is not flagged.
 func scoreOutliers(ctx []observed) []string {
 	var xs []float64
 	var names []string

@@ -2,8 +2,11 @@
 # (observed primitives) compose from, its frequency how many do, most frequent first; a merge
 # candidate is a pattern seen in more than twice the threshold whose primitives share a tag; a
 # deprecation candidate is a live primitive used by fewer contexts than its threshold; a score is an
-# outlier past two standard deviations from the mean of at least three scores. This is the model
-# the Lean proofs use (observer section of Level8.lean): names and tags are numbers, scores whole.
+# outlier past two standard deviations from the mean. Three is the fewest scores it computes for.
+# When the score is one of the list, six is the fewest it can be an outlier among: of n scores none
+# is more than sqrt(n - 1) deviations from their mean, which is two at n = 5. A score that is not one
+# of the list can be: 1000 against 0, 1, 2. This is the model the Lean proofs use (observer section
+# of Level8.lean): names and tags are numbers, scores whole.
 fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
 fn in_list(xs, v) = any(xs, x => x == v)
 fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
@@ -23,6 +26,8 @@ fn pool(seed) = let x = nat(seed) * 2654435761 in map(range(x % 12), k => prim(x
 fn scores(seed) = let x = nat(seed) * 2654435761 in map(range(x % 9), k => if (x + k) % 5 == 4 then 900 else 290 + (x + k * 7) % 21)
 
 test "the case of the Lean runner" = let p = [{deprecated: false, deps: [2, 3], name: 1, tags: [1]}, {deprecated: false, deps: [2, 3, 3], name: 2, tags: [1]}, {deprecated: false, deps: [2, 3], name: 5, tags: []}, {deprecated: false, deps: [2, 3], name: 3, tags: [1]}] in patterns(2, p) == [{a: 2, b: 3}] && freq(p, 2, 3) == 4 && merge(2, p) == [] && deprecation(1, p) == [1, 5] && outlier([100, 400, 200], 400) == false && outlier([300, 300, 300, 300, 300, 300, 300, 900], 900) && freq([{deprecated: false, deps: [2], name: 1, tags: []}, {deprecated: false, deps: [2, 3], name: 4, tags: []}], 2, 3) == 1 && outlier([300, 300, 300, 300, 900], 900) == false
+test "five scores with a wild one hold no outlier" = all([3, 900], x => outlier([3, 3, 3, 3, 900], x) == false)
+test "six scores with a wild one hold that outlier" = outlier([3, 3, 3, 3, 3, 900], 900) && outlier([3, 3, 3, 3, 3, 900], 3) == false
 law pattern_exact(seed: Int, k: Int) = let p = pool(seed) in let th = nat(k) % 3 + 1 in all(range(7), a => all(range(7), b => in_list(patterns(th, p), {a: a, b: b}) == (a < b && any(p, c => in_list(c.deps, a)) && any(p, c => in_list(c.deps, b)) && freq(p, a, b) >= th))) proved "observer_pattern_exact"
 law patterns_ranked(seed: Int, k: Int) = let p = pool(seed) in let ps = patterns(nat(k) % 3 + 1, p) in all(range(len(ps)), i => i == 0 || freq(p, nth(ps, i - 1).a, nth(ps, i - 1).b) >= freq(p, nth(ps, i).a, nth(ps, i).b)) proved "observer_patterns_ranked"
 law merge_exact(seed: Int, k: Int) = let p = pool(seed) in let th = nat(k) % 3 + 1 in all(patterns(th, p), x => in_list(merge(th, p), x) == (freq(p, x.a, x.b) > 2 * th && shares(p, x.a, x.b))) proved "observer_merge_exact"

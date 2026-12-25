@@ -36,7 +36,8 @@ audit(path, rules)                 → { ok, at, reason }
 Where:
   the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
   it may name a limit, and a file that goes on from another has "rolled" where this has "log": see "A log in several files"
-  rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys" } }
+  rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys",
+    "check", "checkers", "askers", "stamped", "log" } }, each field as the gate SPEC names it
 ```
 
 ## Behavior
@@ -637,7 +638,9 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
   would not grow; it was not built, because every refusal of an unknown id would then read every
   file.
 - **The older files are trusted by a writer** once the newest file holds; only `audit` reads them.
-  A missing older file is found by `requests`, `find` (for a request in it) and `audit`, not by a write.
+  So whoever can write the log file can write a carry record by hand, without a key, with a request
+  in it as allowed, and `act` carries it out; `audit` refuses the file. Run `audit` before you act on
+  a file you did not write. A missing older file is found by `requests`, `find` (for a request in it) and `audit`, not by a write.
 - **Nothing removes or packs older files.** They are needed to check the log.
 - **One limit per log**, counted in records, not bytes.
 

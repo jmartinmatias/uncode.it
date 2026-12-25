@@ -1010,11 +1010,99 @@ theorem governor_status_rules_add_up {P : Type} (s : GvState P) :
   | cons r rs ih =>
     cases hr : r.status <;> simp [hr] <;> omega
 
-/-- The resolved conflicts and the unresolved ones together are all the conflicts. -/
+/-- Whatever a governor is asked, the ids of its conflicts stay 1, 2, 3 and so on in the order they
+were registered: no two conflicts share an id. -/
+theorem gv_run_conflict_ids {P : Type} (ops : List (GvOp P)) : ∀ s : GvState P,
+    s.conflicts.map (·.id) = List.range' 1 s.conflicts.length →
+      (gvRun s ops).conflicts.map (·.id) = List.range' 1 (gvRun s ops).conflicts.length := by
+  induction ops with
+  | nil => intro s hi; exact hi
+  | cons op ops ih =>
+    intro s hi
+    refine ih (gvStep s op) ?_
+    cases op with
+    | add ok f => simp only [gvStep, gvTry, gvAdd]; split <;> exact hi
+    | evolve id ok f =>
+      simp only [gvStep, gvTry, gvEvolve]
+      split
+      · split <;> exact hi
+      · exact hi
+    | deprecate id =>
+      simp only [gvStep, gvTry, gvDeprecate]
+      split
+      · split <;> exact hi
+      · exact hi
+    | register ps ok =>
+      simp only [gvStep, gvTry, gvRegister]
+      split
+      · simp [hi, gv_range_snoc]
+      · exact hi
+    | resolve id ok =>
+      simp only [gvStep, gvTry, gvResolve]
+      split
+      · split
+        · simp only [Option.getD_some, List.map_map, List.length_map, ← hi]
+          apply List.map_congr_left
+          intro c _
+          simp only [Function.comp]
+          split <;> rfl
+        · exact hi
+      · exact hi
+    | audit ps => exact hi
+
+theorem gv_resolve_count (id : Nat) : ∀ cs : List GvConflict, (cs.map (·.id)).Nodup → ∀ c,
+    cs.find? (·.id == id) = some c → c.resolved = false →
+      ((cs.map fun c => if c.id = id then { c with resolved := true } else c).filter (·.resolved)).length
+        = (cs.filter (·.resolved)).length + 1
+  | [], _, c, h, _ => by cases h
+  | x :: xs, hn, c, h, hr => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at hn
+    by_cases hx : x.id = id
+    · simp [hx] at h
+      subst h
+      have hrest : (xs.map fun c => if c.id = id then { c with resolved := true } else c) = xs := by
+        conv => rhs; rw [← List.map_id xs]
+        apply List.map_congr_left
+        intro y hy
+        have : y.id ≠ id := fun e => hn.1 y hy (e.trans hx.symm)
+        simp [this]
+      simp only [List.map_cons, hrest, hx, if_true, List.filter_cons, hr]
+      simp
+    · have h' : xs.find? (·.id == id) = some c := by simpa [hx] using h
+      have ih := gv_resolve_count id xs hn.2 c h' hr
+      simp only [List.map_cons, hx, if_false, List.filter_cons]
+      split
+      · simp only [List.length_cons]; omega
+      · exact ih
+
+/-- The resolved conflicts and the unresolved ones together are all the conflicts, registering one
+makes one more conflict and none more resolved, and resolving an open one makes one more resolved
+and no more conflicts. The last part asks that no two conflicts share an id, which holds for every
+governor that began empty (`gv_run_conflict_ids`). -/
 theorem governor_status_conflicts_add_up {P : Type} (s : GvState P) :
-    (s.conflicts.filter (·.resolved)).length + (s.conflicts.filter (!·.resolved)).length = s.conflicts.length := by
-  have := gv_split (fun c : GvConflict => c.resolved) s.conflicts
-  omega
+    (s.conflicts.filter (·.resolved)).length + (s.conflicts.filter (!·.resolved)).length = s.conflicts.length ∧
+    (∀ (s' : GvState P) (ps : List Nat) (ok : Bool), gvRegister s ps ok = some s' →
+      s'.conflicts.length = s.conflicts.length + 1 ∧
+        (s'.conflicts.filter (·.resolved)).length = (s.conflicts.filter (·.resolved)).length) ∧
+    ((s.conflicts.map (·.id)).Nodup → ∀ (s' : GvState P) (id : Nat) (ok : Bool), gvResolve s id ok = some s' →
+      s'.conflicts.length = s.conflicts.length ∧
+        (s'.conflicts.filter (·.resolved)).length = (s.conflicts.filter (·.resolved)).length + 1) := by
+  refine ⟨?_, fun s' ps ok h => ?_, fun hi s' id ok h => ?_⟩
+  · have := gv_split (fun c : GvConflict => c.resolved) s.conflicts
+    omega
+  · simp only [gvRegister] at h
+    split at h
+    · cases h; simp [List.filter_append]
+    · cases h
+  · simp only [gvResolve] at h
+    split at h
+    · rename_i c hc
+      split at h
+      · rename_i hh
+        cases h
+        exact ⟨by simp, gv_resolve_count id s.conflicts hi c hc hh.1⟩
+      · cases h
+    · cases h
 
 /-- The audits a status counts are the audits that were asked for: nothing else changes the count. -/
 theorem governor_audits_counted {P : Type} (ops : List (GvOp P)) : ∀ s : GvState P,

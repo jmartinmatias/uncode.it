@@ -60,14 +60,22 @@ SCENARIOS.md asks for more than this file: `off`, a wildcard `"*"`, `listeners`,
 - **Python: `emit_async` did not tell the wildcard listeners.**
 - **Go: emitting an event named `"*"` called the wildcard listeners twice.**
 
+Found on 25 Dec 2026, while running the Lean definition beside the code (`scripts/emitter_diff.py`), all in Python:
+- **`on_any` listeners were looked up after the event's own listeners had run**, so one added or removed by them was told, or not told, wrongly.
+- **`off` did not find a method of an object.**
+- **`emit_async(event, None)` counted as "no data"**, where `emit(event, None)` passes None.
+- **`emit` with no data gave an `on_any` listener a private marker.** It gives None, as `emit_async` did.
+
 ### Choices made where this spec was silent
 - **TypeScript drops a listener's error unless `onError` is given.** Python writes it to the log; Go drops it.
 - **A listener may be async (TypeScript, Python); `emit` does not wait for it** (25 Dec 2026). Its error goes where any listener's error goes. Until then, in TypeScript, an async listener that rejected ended the whole program, and in Python it never ran. In Python it needs a running event loop; without one the log says it did not run. `emit_async` waits. The bricks that keep a list of listeners of their own (the store, and most of levels 5 to 10) drop the error of an async listener too in TypeScript; in Python a listener of those must be a plain function, an async one does not run.
-- **An emit tells those who were subscribed when it started.** A listener removed by an earlier listener during the same emit is still told that once; a listener added during an emit is told from the next one. All three languages already did this.
+- **An emit tells those who were subscribed when it started.** A listener removed by an earlier listener during the same emit is still told that once; a listener added during an emit is told from the next one. All three languages did this, except Python's `on_any` until 25 Dec 2026.
 
 ### Still different between languages, not changed
 - **Wildcard:** Go tells `"*"` listeners about every event, passing the event name and the data together. Python has `on_any` for that; `on("*")` there is an ordinary event. TypeScript has no wildcard.
 - **TypeScript has no `listeners` and its `off` needs a handler; Go's `Once` returns no unsubscribe function.**
-- **Emitting with no data:** Python calls the listener with no argument; TypeScript and Go pass an empty value.
+- **Emitting with no data:** Python calls the listener with no argument, except `TypedEmitter`, which passes None; TypeScript and Go pass an empty value.
+- **Go's `Off` with a handler can take out other listeners:** Go cannot tell apart functions made by one piece of code (closures of a loop, one method of two objects). Use the function `On` gives back.
+- **TypeScript: an async listener that fails is not caught**; `onError` hears only of a listener that throws at once.
 
 Rust and lunna hold the model. In Rust `emit` gives back the numbers of the listeners to call, in order, and the caller runs them.

@@ -56,11 +56,11 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 | lunna | `implementations/lunna/level-1/chain.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-1/chain` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/chain_diff.py`, 300 cases.
 
 ## Faults found
 
-2 rows in `BUGS.md`: 0 failed the spec as it stood, 1 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 661, 692.
+5 rows in `BUGS.md`: 2 failed the spec as it stood, 1 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 661, 692, 778 to 780.
 
 ## Limits and open points
 

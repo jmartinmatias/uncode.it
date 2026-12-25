@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
 """Read the checkers' verdicts (one JSON line each) on stdin and decide: all of them must agree.
 
-    agree.py <expected head, or ""> <how many checkers were started> <1 when stamps kept earlier were handed over>
+    agree.py <expected head, or ""> <how many checkers were started> <1 when stamps kept earlier were handed over> <rules.json>
+
+The rules are read only to say which log they name: whether it is the log you were promised is not
+something a checker can know (specs/level-3/gate/SPEC.md, "A rule names its log").
 """
 import json
 import sys
 
 
+def names_in(path):
+    """What the rules say about the log they are for. A name is printed as JSON writes it, in ASCII,
+    so that a letter that only looks like another shows."""
+    with open(path, encoding="utf-8") as fh:
+        rules = json.load(fh)
+    names = {rule.get("log") for rule in (rules.values() if isinstance(rules, dict) else []) if isinstance(rule, dict) and isinstance(rule.get("log"), str)}
+    if not names:
+        return "the rules name no log"
+    return "the rules are for the log " + " and the log ".join(json.dumps(name) for name in sorted(names))
+
+
 def main(argv):
-    want, ran, kept = argv[0], int(argv[1]), argv[2:] == ["1"]
+    want, ran, kept = argv[0], int(argv[1]), argv[2:3] == ["1"]
     got = []
     for line in sys.stdin:
         if not line.strip():
@@ -41,12 +55,13 @@ def main(argv):
     if kept and type(place) is not int:
         print("RESULT refused: the checkers did not look for the stamps kept earlier")
         return 1
-    note = "" if want else " (no --head given: this cannot show whether the newest records were cut off)"
+    note = "" if want else " (no --head given: this cannot show whether the newest records were cut off, nor whether this file is a copy of the start of a log)"
     if kept:
         note = f"; it goes on from every stamp kept earlier, the last of them at record {place}"
         if not want:
             note += f" (this cannot show whether records after that one, {records - place} here, were changed or cut off since)"
-    print(f"RESULT verified by {len(got)} independent checkers ({names}): {records} records, head {head[:16]}{note}")
+    named = f", {names_in(argv[3])}" if len(argv) > 3 else ""
+    print(f"RESULT verified by {len(got)} independent checkers ({names}): {records} records, head {head[:16]}{named}{note}")
     return 0
 
 

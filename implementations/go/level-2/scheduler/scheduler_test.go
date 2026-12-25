@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"errors"
+	"math"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -213,5 +215,105 @@ func TestProvedRules(t *testing.T) {
 		}
 		ScheduleRepeating(func() {}, 0).Stop()
 		ScheduleRepeating(func() {}, -5).Stop()
+	})
+}
+
+// Found on 25 Dec 2026, while the code was compared with the Lean definitions (scripts/scheduler_diff.py).
+func TestACancelIsACancel(t *testing.T) {
+	t.Run("a delay of zero can still be cancelled", func(t *testing.T) {
+		// On one processor the timer has run out and the cancel has come before the waiting goroutine
+		// looks. Go picks either when both are ready, so about half of these ran after Cancel had returned.
+		// That is with the timers a program gets that says go 1.23 or later in its go.mod, asked for here;
+		// with the older ones and four processors it was 40 to 259 of 20000.
+		t.Setenv("GODEBUG", "asynctimerchan=0")
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+		var after atomic.Int32
+		for i := 0; i < 200; i++ {
+			var cancelled atomic.Bool
+			s := Schedule(func() int {
+				if cancelled.Load() {
+					after.Add(1)
+				}
+				return 1
+			}, 0)
+			s.Cancel()
+			cancelled.Store(true)
+			_, _ = s.Await()
+		}
+		if after.Load() > 0 {
+			t.Errorf("%d of 200 tasks began after Cancel had returned", after.Load())
+		}
+	})
+
+	t.Run("no turn begins after the stop, also when a turn was slow", func(t *testing.T) {
+		// While a turn takes longer than the interval the next tick waits. With that tick and the stop
+		// both ready, about half of these ran once more.
+		var after atomic.Int32
+		for i := 0; i < 40; i++ {
+			var stopped atomic.Bool
+			made := make(chan *RepeatingTask, 1)
+			made <- ScheduleRepeating(func() {
+				if stopped.Load() {
+					after.Add(1)
+					return
+				}
+				time.Sleep(4 * time.Millisecond)
+				rt := <-made
+				rt.Stop()
+				stopped.Store(true)
+				made <- rt
+			}, 1)
+			for limit := time.Now().Add(5 * time.Second); !stopped.Load() && time.Now().Before(limit); {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		if after.Load() > 0 {
+			t.Errorf("%d turns began after 40 stops", after.Load())
+		}
+	})
+
+	t.Run("the delay counts from the call", func(t *testing.T) {
+		// On one processor a new goroutine waits until the caller stops, and the timer was made there: a
+		// caller busy for 4 ms made a delay of 5 into 9. So a timer of 5 ms made after the call ran out
+		// before the task began. A busy machine cannot turn that round: the first timer made is the first out.
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+		late := 0
+		for i := 0; i < 20; i++ {
+			var ran atomic.Bool
+			s := Schedule(func() int { ran.Store(true); return 1 }, 5)
+			after := time.NewTimer(5 * time.Millisecond)
+			for start := time.Now(); time.Since(start) < 4*time.Millisecond; {
+			}
+			<-after.C
+			for turn := 0; turn < 100 && !ran.Load(); turn++ {
+				runtime.Gosched() // the task's turn: it takes no time, so a task that still waits for its timer stays behind
+			}
+			if !ran.Load() {
+				late++
+			}
+			_, _ = s.Await()
+		}
+		if late > 0 {
+			t.Errorf("%d of 20 tasks had not begun when a timer made after the call had run out", late)
+		}
+	})
+
+	t.Run("a wait too long for the clock is not over at once", func(t *testing.T) {
+		// The milliseconds overflowed: the task ran at once, the delay was over, and the ticker panicked.
+		var ran atomic.Bool
+		s := Schedule(func() int { ran.Store(true); return 1 }, math.MaxInt)
+		over := Delay(math.MaxInt)
+		time.Sleep(20 * time.Millisecond)
+		s.Cancel()
+		select {
+		case <-over:
+			t.Error("the delay was over at once")
+		default:
+		}
+		if ran.Load() {
+			t.Error("the task ran at once")
+		}
+		ScheduleRepeating(func() { t.Error("a turn ran at once") }, math.MaxInt).Stop()
 	})
 }

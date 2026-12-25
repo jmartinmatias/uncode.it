@@ -58,7 +58,7 @@ No other brick imports it.
 
 ## Rules proved
 
-38 theorems in `proofs/lean/Uncode/Level9.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+37 theorems in `proofs/lean/Uncode/Level9.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `synthesizer_pick_is_best`: What is picked from a list is in it, reaches the threshold, is above zero, and nothing in the list scores higher.
 - `synthesizer_pick_none`: Nothing is picked only when nothing in the list reaches the threshold with a score above zero.

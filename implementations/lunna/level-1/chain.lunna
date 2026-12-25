@@ -6,9 +6,10 @@ fn head(chain) = fold(chain, genesis, (acc, link) => link.seal)
 fn append(chain, entry) = let prev = head(chain) in chain + [{entry: entry, prev: prev, seal: seal_of(prev, entry)}]
 fn build(entries) = fold(entries, [], append)
 fn entries(chain) = map(chain, link => link.entry)
-fn link_ok(prev, link) = link.prev == prev && link.seal == seal_of(link.prev, link.entry)
+# A part that is missing, or an entry with no hash, is a bad link and not an error. Too deep a recursion says nothing about the link and stays an error.
+fn link_ok(prev, link) = try(() => link.prev == prev && link.seal == seal_of(link.prev, link.entry), why => if why == "recursion too deep" then fail(why) else false)
 fn check(chain) = fold(chain, {at: 0, broken: -1, prev: genesis}, (s, link) => if s.broken >= 0 then s else if link_ok(s.prev, link) then {at: s.at + 1, broken: -1, prev: link.seal} else {at: s.at, broken: s.at, prev: s.prev})
-fn first_broken(chain) = check(chain).broken
+fn first_broken(chain) = if type(chain) == "list" then check(chain).broken else 0
 fn verify(chain) = first_broken(chain) == -1
 # For the laws only: rewrite history without re-sealing, the way a tamperer would.
 fn with_entry(chain, i, e) = fold(chain, [], (acc, link) => acc + [if len(acc) == i then {entry: e, prev: link.prev, seal: link.seal} else link])
@@ -22,6 +23,9 @@ test "append does not change the chain it was given" = let c = build([1, 2]) in 
 test "a changed entry is found, and where" = first_broken(with_entry(build(["a", "b", "c"]), 1, "B")) == 1
 test "a removed middle entry is found" = first_broken(without(build(["a", "b", "c"]), 1)) == 1
 test "a cut tail still verifies: only the head, kept elsewhere, shows it" = let c = build(["a", "b", "c"]) in verify(without(c, 2)) && head(without(c, 2)) != head(c)
+test "a link whose entry has no hash is broken" = first_broken(with_entry(build(["a", "b"]), 1, x => x)) == 1 && !verify(with_entry(build(["a"]), 0, x => x))
+test "a link with a part missing, or that is no link, is broken" = let good = build(["a"]) in all([1, nothing, "x", [], {}, {entry: 1}, {entry: 1, prev: head(good)}, {entry: 1, prev: head(good), seal: 5}, {prev: head(good), seal: seal_of(head(good), nothing)}], link => first_broken(good + [link]) == 1)
+test "what is not a list does not verify, and nothing fails" = all([nothing, 5, 1.5, true, "", "x", {}, {a: 1}, x => x], v => first_broken(v) == 0 && !verify(v))
 test "order matters" = head(build(["a", "b"])) != head(build(["b", "a"]))
 law built_chains_verify(xs: List) = verify(build(xs)) proved "chain_build_valid"
 law entries_come_back(xs: List) = entries(build(xs)) == xs proved "chain_entries_build"

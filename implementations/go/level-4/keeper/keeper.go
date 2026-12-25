@@ -1863,17 +1863,18 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 }
 
 // ruleNames are the names a rule is read by.
-var ruleNames = []string{"approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped"}
+var ruleNames = []string{"approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped", "log"}
 
 // ReadRules reads gate rules from a JSON file:
-// {rule: {approval, approvers, needs, keys, check, checkers, askers, stamped}}.
+// {rule: {approval, approvers, needs, keys, check, checkers, askers, stamped, log}}.
 // What the gates whose rules are not typed refuse at the request ("rule is not well formed") is
 // refused here, when the rules are read: a rule that is not a table, null included; an approval,
 // check or stamped that is there and is not true or false, null included; approvers or checkers
 // that are not lists of texts, and keys or askers that are not tables of texts (a list is not a
 // table, even an empty one; null means none); a rule that names approvers or how many are needed
-// and not whether an approval is wanted, or checkers and not whether a check is; and a name that is
-// one of the eight in other letters.
+// and not whether an approval is wanted, or checkers and not whether a check is; a log that is not
+// a name, or stands on a rule that is not stamped (null means none); and a name that is one of the
+// nine in other letters.
 // (25 Dec 2026: Go's reader took null for false, so {"approval": null} and a rule that was null
 // asked for no approval; and it takes a name in any letters, so an "Approval": false behind
 // "approval": true opened the rule. A count of 2.0 is 2, as in the other languages.)
@@ -1916,7 +1917,7 @@ func ruleOf(text json.RawMessage) (rule gate.Rule, ok bool) {
 	if !saysApproval && (given("approvers") || given("needs")) || !saysCheck && given("checkers") {
 		return rule, false
 	}
-	var is [8]bool
+	var is [9]bool
 	rule.Approval, is[0] = flag("approval")
 	rule.Check, is[1] = flag("check")
 	rule.Stamped, is[2] = flag("stamped")
@@ -1925,7 +1926,12 @@ func ruleOf(text json.RawMessage) (rule gate.Rule, ok bool) {
 	rule.Keys, is[5] = tableOf(r["keys"])
 	rule.Askers, is[6] = tableOf(r["askers"])
 	rule.Needs, is[7] = needsOf(r["needs"])
-	return rule, is == [8]bool{true, true, true, true, true, true, true, true}
+	rule.Log, is[8] = "", true
+	if given("log") {
+		// a rule with a name that has no stamp is one the gate would refuse
+		is[8] = json.Unmarshal(r["log"], &rule.Log) == nil && rule.Log != "" && gate.StampFor(gate.Rules{"": rule}, "") != ""
+	}
+	return rule, is == [9]bool{true, true, true, true, true, true, true, true, true}
 }
 
 // needsOf reads how many must approve: a whole number, however it is written (2, 2.0), up to the

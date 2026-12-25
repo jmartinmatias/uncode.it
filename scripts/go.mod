@@ -6,12 +6,23 @@ require (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/debounce v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/defer v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/race v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/retry v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/throttle v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/timeout v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-10/empathy v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-10/mirror v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-10/narrative v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/circuit-breaker v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/emitter v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/fetcher v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/pool v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/scheduler v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/stream v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/api-client v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/cache v0.0.0
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate v0.0.0
@@ -50,22 +61,28 @@ require (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-9/transcender v0.0.0
 )
 
-require (
-	github.com/jmartinmatias/uncode.it/implementations/go/level-2/circuit-breaker v0.0.0 // indirect
-)
-
 replace (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash => ../implementations/go/level-0/hash
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext => ../implementations/go/level-0/valid-text
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain => ../implementations/go/level-1/chain
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/debounce => ../implementations/go/level-1/debounce
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/defer => ../implementations/go/level-1/defer
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/race => ../implementations/go/level-1/race
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/retry => ../implementations/go/level-1/retry
 	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature => ../implementations/go/level-1/signature
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/throttle => ../implementations/go/level-1/throttle
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/timeout => ../implementations/go/level-1/timeout
 	github.com/jmartinmatias/uncode.it/implementations/go/level-10/empathy => ../implementations/go/level-10/empathy
 	github.com/jmartinmatias/uncode.it/implementations/go/level-10/mirror => ../implementations/go/level-10/mirror
 	github.com/jmartinmatias/uncode.it/implementations/go/level-10/narrative => ../implementations/go/level-10/narrative
 	github.com/jmartinmatias/uncode.it/implementations/go/level-2/circuit-breaker => ../implementations/go/level-2/circuit-breaker
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/emitter => ../implementations/go/level-2/emitter
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/fetcher => ../implementations/go/level-2/fetcher
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/pool => ../implementations/go/level-2/pool
 	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record => ../implementations/go/level-2/record
 	github.com/jmartinmatias/uncode.it/implementations/go/level-2/result => ../implementations/go/level-2/result
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/scheduler => ../implementations/go/level-2/scheduler
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/stream => ../implementations/go/level-2/stream
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/api-client => ../implementations/go/level-3/api-client
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/cache => ../implementations/go/level-3/cache
 	github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate => ../implementations/go/level-3/gate

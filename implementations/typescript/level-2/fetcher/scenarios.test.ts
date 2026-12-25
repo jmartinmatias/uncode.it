@@ -271,6 +271,27 @@ async function run() {
     return isErr(r) && unwrapErr(r).message === 'Fetch failed' && unwrapErr(r).cause === own
   })
 
+  // Fault found on 25 Dec 2026 by scripts/fetcher_diff.py: with `attemptTimeout` set, a TimeoutError the
+  // request raised itself came out as "Attempt timed out", although the attempt was in time
+  await test('rule: a limit per attempt does not rename a TimeoutError of the request itself; a passed limit is still named', async () => {
+    const own = new TimeoutError('upstream gateway timed out')
+    const raised = await createFetcher(async () => { throw own })('http://x', { attemptTimeout: 5000 })
+    const slowThenOwn = network([{ ms: 200 }, { throws: own }])
+    const last = await createFetcher(slowThenOwn.fn)('http://x', { attemptTimeout: 30, retry: { ...quick, maxAttempts: 2 } })
+    const slow = await createFetcher(network([{ ms: 200 }]).fn)('http://x', { attemptTimeout: 30 })
+    return isErr(raised) && unwrapErr(raised).message === 'Fetch failed' && unwrapErr(raised).cause === own
+      && isErr(last) && unwrapErr(last).message === 'Fetch failed' && unwrapErr(last).cause === own && slowThenOwn.log.sent === 2
+      && isErr(slow) && unwrapErr(slow).message === 'Attempt timed out'
+  })
+
+  await test('rule: an error thrown by onRetry or shouldRetry after a cut attempt is not called a passed limit', async () => {
+    const own = new Error('hook broke')
+    const boom = () => { throw own }
+    const told = await createFetcher(network([{ ms: 200 }]).fn)('http://x', { attemptTimeout: 30, retry: { ...quick, onRetry: boom } })
+    const asked = await createFetcher(network([{ ms: 200 }]).fn)('http://x', { attemptTimeout: 30, retry: { ...quick, shouldRetry: boom } })
+    return [told, asked].every((r) => isErr(r) && unwrapErr(r).message === 'Fetch failed' && unwrapErr(r).cause === own)
+  })
+
   await test('a redirect to another host does not take an API key along, and a POST becomes a GET as in fetch (25 Dec 2026)', async () => {
     const got: Record<string, IncomingMessage> = {}
     const server = createServer((req, res) => {

@@ -46,16 +46,27 @@ class RetryOptions:
     Attributes:
         max_attempts: Total attempts (including first try).
         delay_ms: Base delay in milliseconds.
-        backoff: Delay scaling strategy.
+        backoff: Delay scaling strategy, or its name: "fixed", "exponential", "linear".
         should_retry: Predicate ``(error, attempt) -> bool``.
         on_retry: Callback ``(error, attempt) -> None`` fired before each retry.
     """
 
     max_attempts: int = 3
     delay_ms: int = 1000
-    backoff: BackoffStrategy = BackoffStrategy.EXPONENTIAL
+    backoff: Union[BackoffStrategy, str] = BackoffStrategy.EXPONENTIAL
     should_retry: Optional[Callable[[Exception, int], bool]] = None
     on_retry: Optional[Callable[[Exception, int], None]] = None
+
+
+# -- the limit ---------------------------------------------------------------
+
+def _limit(max_attempts: int) -> int:
+    """At least one attempt is always made. NaN, infinity, None or anything else that int() refuses
+    counts as the default, 3, as in TypeScript. Before, int() raised and the operation never ran."""
+    try:
+        return max(1, int(max_attempts))
+    except (TypeError, ValueError, OverflowError):
+        return RetryOptions.max_attempts
 
 
 # -- delay calculation -------------------------------------------------------
@@ -66,14 +77,14 @@ class RetryOptions:
 _LONGEST_WAIT_S = 100 * 365 * 86400.0
 
 
-def _delay_seconds(base_ms: int, strategy: BackoffStrategy, attempt: int) -> float:
+def _delay_seconds(base_ms: int, strategy: Union[BackoffStrategy, str], attempt: int) -> float:
     """Compute the delay in seconds for a given attempt (1-indexed)."""
     if not base_ms > 0:
         return 0.0  # a negative delay means no delay; time.sleep(-x) would raise and hide the real error
     try:
-        if strategy is BackoffStrategy.FIXED:
+        if strategy in (BackoffStrategy.FIXED, "fixed"):  # by name too, as the spec writes it
             ms = base_ms
-        elif strategy is BackoffStrategy.LINEAR:
+        elif strategy in (BackoffStrategy.LINEAR, "linear"):
             ms = base_ms * attempt
         else:  # EXPONENTIAL
             ms = base_ms * (2 ** (attempt - 1))
@@ -104,7 +115,7 @@ def retry(
     opts = options or RetryOptions()
     last_error: Optional[Exception] = None
 
-    max_attempts = max(1, int(opts.max_attempts))  # at least one attempt is always made
+    max_attempts = _limit(opts.max_attempts)
     for attempt in range(1, max_attempts + 1):
         try:
             return operation()
@@ -142,7 +153,7 @@ async def retry_async(
     opts = options or RetryOptions()
     last_error: Optional[Exception] = None
 
-    max_attempts = max(1, int(opts.max_attempts))  # at least one attempt is always made
+    max_attempts = _limit(opts.max_attempts)
     for attempt in range(1, max_attempts + 1):
         try:
             # Await whatever comes back if it can be awaited: a plain function that returns a coroutine

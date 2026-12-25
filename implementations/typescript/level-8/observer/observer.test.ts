@@ -251,6 +251,18 @@ const outlierAnomaly = snap14.anomalies.find(
 assert(outlierAnomaly !== undefined, 'score outlier anomaly detected')
 obs14.destroy()
 
+// 14b. Of n scores none is more than sqrt(n - 1) deviations from their mean: exactly two at n = 5.
+// Small whole numbers, on which the comparison is exact.
+const outliersOf = (scores: number[]): string => {
+  const o = observer()
+  o.addEcosystem(makeEcosystem('eco-few', scores.map((score, k) => makePrimitive({ name: `p${k}`, score }))))
+  const found = o.analyze().anomalies.filter(a => a.type === 'score-outlier').flatMap(a => a.primitives)
+  o.destroy()
+  return found.join(',')
+}
+assert(outliersOf([3, 3, 3, 3, 900]) === '', 'five scores with a wild one hold no outlier')
+assert(outliersOf([3, 3, 3, 3, 3, 900]) === 'p5', 'six scores with a wild one hold that outlier')
+
 // 15. Event emission -- pattern:detected
 console.log('\n--- Events ---')
 const obs15 = observer({ patternThreshold: 2 })

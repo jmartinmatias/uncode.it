@@ -184,11 +184,11 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     },
     getFailureCount: () => failureCount,
         reset(): void {
-      changeState('closed')
       failureCount = 0
       successCount = 0
       epoch++ // calls still in flight belong to before the reset
       trialInFlight = false
+      changeState('closed')
     },
     forceOpen(): void {
       changeState('open')

@@ -80,7 +80,9 @@ COMPARISONS="
     web_service_diff 800, council_diff 800, factory_diff 800, evolver_diff 800, registry_diff 800,
     federation_diff 800, genesis_diff 800, observer_diff 800, discoverer_diff 800, governor_diff 800,
     philosopher_diff 800, synthesizer_diff 800, transcender_diff 800, mirror_diff 800, empathy_diff 800,
-    narrative_diff 800, pure_diff 300"
+    narrative_diff 800, debounce_diff 300, throttle_diff 300, defer_diff 300, retry_diff 300, timeout_diff 300,
+    race_diff 300, chain_diff 300, emitter_diff 300, stream_diff 300, circuit_breaker_diff 300, scheduler_diff
+    300, pool_diff 300, fetcher_diff 300, pure_diff 300"
 t_lean() { "$PY" scripts/check_proofs.py &&
     echo "$COMPARISONS" | tr ',\n' '\n ' | sed 's/^ *//; s/ *$//; /^$/d' |
     PY="$PY" xargs -P "${COMPARE_JOBS:-1}" -I{} bash -c 'set -- $1; name=$1; shift

@@ -80,11 +80,11 @@ Imports, in the TypeScript code: [retry](032-retry.md) (level 1), [timeout](037-
 | lunna | `implementations/lunna/level-2/fetcher.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/fetcher` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/fetcher_diff.py`, 300 cases.
 
 ## Faults found
 
-11 rows in `BUGS.md`: 5 failed the spec as it stood, 4 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 10, 89 to 93, 406, 715 to 716, 722, 744.
+15 rows in `BUGS.md`: 9 failed the spec as it stood, 4 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 10, 89 to 93, 406, 715 to 716, 722, 744, 797 to 800.
 
 ## Spec
 

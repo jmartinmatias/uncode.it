@@ -3,6 +3,7 @@ package deferfn
 import (
 	"errors"
 	"math"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -164,6 +165,44 @@ func TestProvedRules(t *testing.T) {
 		if !errors.Is(err, ErrCancelled) || time.Since(start) > 1500*time.Millisecond { // changed 29 Nov 2026: the limit was too tight for a busy machine (300 and 100 ms)
 			t.Errorf("err=%v after %v", err, time.Since(start))
 		}
+	})
+
+	t.Run("spec S13: a delay of zero can still be cancelled", func(t *testing.T) {
+		// Found on 25 Dec 2026: with the timer run out and the cancel come, both were ready, Go
+		// picked either, and the work could begin after Cancel had returned. On one processor the
+		// goroutine that picks waits until the caller stops, so here both are ready each time.
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+		for i := 0; i < 200; i++ {
+			runtime.Gosched() // a new turn, or Go may stop the caller before it cancels
+			var returned, after atomic.Bool
+			d := Defer(func() int { after.Store(returned.Load()); return 1 })
+			for start := time.Now(); time.Since(start) < 20*time.Microsecond; {
+			}
+			d.Cancel()
+			returned.Store(true)
+			if _, err := d.Await(); after.Load() {
+				t.Fatalf("attempt %d: the work began after Cancel had returned (error: %v)", i, err)
+			}
+		}
+	})
+
+	t.Run("spec S17: the delay counts from the call", func(t *testing.T) {
+		// On one processor a new goroutine waits until the caller stops, and the timer used to be
+		// made there, so a caller busy for 8 ms made a delay of 20 into 28. A busy machine can only
+		// make it later, so one attempt in time is enough.
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+		var after time.Duration
+		for i := 0; i < 50; i++ {
+			runtime.Gosched() // a new turn: at the end of an old one Go stops the caller in its 8 ms
+			start := time.Now()
+			d := Defer(func() time.Duration { return time.Since(start) }, 20)
+			for time.Since(start) < 8*time.Millisecond {
+			}
+			if after, _ = d.Await(); after < 25*time.Millisecond {
+				return
+			}
+		}
+		t.Errorf("a delay of 20 ms ended after %v, 50 times over 25", after)
 	})
 
 	t.Run("spec S14: a delay below zero counts as 0", func(t *testing.T) {

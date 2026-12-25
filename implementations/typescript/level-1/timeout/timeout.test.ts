@@ -184,6 +184,12 @@ async function run() {
     return r === 'cleanup failed'
   })
 
+  // A limit longer than one JavaScript timer can hold (2^31 - 1 ms, about 24.8 days) fired after 1 ms.
+  for (const ms of [2147483648, 30 * 24 * 3600 * 1000, Number.MAX_SAFE_INTEGER, Infinity]) {
+    await test(`a very wide limit takes no answer away (${ms} ms)`, async () =>
+      await timeout(async () => { await delay(20); return 7 }, ms) === 7)
+  }
+
   await test('a limit longer than one timer can hold is kept, and Infinity is no limit', async () => {
     const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
     const before = timers()

@@ -23,10 +23,27 @@ B = TypeVar("B")
 _LOSERS: set = set()
 
 
-def _let_run(tasks) -> None:
+def _start(fns, input_value):
+    """Start every function at once. Gives the tasks, and a list that fills with the places in ``fns``
+    of those that finished, in the order they did. ``asyncio.wait`` gives together all that finished
+    between two looks of the loop (a program busy for a moment is enough), so it cannot say which was
+    first or last. (When a function gives back a Task or Future, the race hears of its end one turn of
+    the loop later.) The list holds places, not tasks: a loser that never ends holds the list, and would
+    keep the result of the winner with it. Every task is kept from the start, not only once the race is
+    won: a timeout around the race can end it before that (25 Dec 2026)."""
+    arrived: list[int] = []
+
+    async def _call(place: int, fn: Callable[..., Any]) -> Any:
+        try:
+            return await _settle(fn(input_value))
+        finally:
+            arrived.append(place)
+
+    tasks = [asyncio.create_task(_call(place, fn)) for place, fn in enumerate(fns)]
     for task in tasks:
         _LOSERS.add(task)
         task.add_done_callback(_finished)
+    return tasks, arrived
 
 
 def _finished(task) -> None:
@@ -63,16 +80,9 @@ def race(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B]]:
         raise TypeError("race() requires at least one function")
 
     async def _runner(input_value: A) -> B:
-        async def _call(fn: Callable[..., Any]) -> B:
-            return await _settle(fn(input_value))
-
-        tasks = [asyncio.create_task(_call(fn)) for fn in fns]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        _let_run(pending)
-        # Several can finish in the same instant: the one listed first wins, every time.
-        winner = next(task for task in tasks if task in done)
-        _let_run(task for task in done if task is not winner)
-        return winner.result()
+        tasks, arrived = _start(fns, input_value)
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        return tasks[arrived[0]].result()
 
     return _runner
 
@@ -94,35 +104,14 @@ def race_settled(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B
         raise TypeError("race_settled() requires at least one function")
 
     async def _runner(input_value: A) -> B:
-        # Failures in the order they arrive. Two that land between two looks of the loop below come
-        # back from ``asyncio.wait`` together, and their place in ``fns`` says nothing about which
-        # was last (7 Dec 2026).
-        arrived: list[BaseException] = []
-
-        async def _call(fn: Callable[..., Any]) -> B:
-            try:
-                return await _settle(fn(input_value))
-            except Exception as exc:
-                arrived.append(exc)
-                raise
-
-        tasks = [asyncio.create_task(_call(fn)) for fn in fns]
+        tasks, arrived = _start(fns, input_value)
         pending: set[asyncio.Task[B]] = set(tasks)
-        last_exc: BaseException | None = None
-
         while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for task in (t for t in tasks if t in done):
-                exc = task.exception()
-                if exc is None:
-                    _let_run(pending)
+            _, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in [tasks[place] for place in arrived]:
+                # A function whose own work was cancelled has failed like any other.
+                if not task.cancelled() and task.exception() is None:
                     return task.result()
-                last_exc = exc
-        if arrived:
-            last_exc = arrived[-1]
-
-        if last_exc is not None:
-            raise last_exc
-        raise RuntimeError("race_settled: all functions failed")
+        return tasks[arrived[-1]].result()  # it raises: all have failed, and this one last
 
     return _runner

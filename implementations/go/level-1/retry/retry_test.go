@@ -1,6 +1,7 @@
 package retry
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -278,6 +279,17 @@ func TestProvedRules(t *testing.T) {
 		})
 		if waited := time.Since(start); calls != 2 || waited < 900*time.Millisecond || waited > 1500*time.Millisecond {
 			t.Errorf("calls %d, waited %v", calls, waited)
+		}
+	})
+	// Fault found on 25 Dec 2026 by scripts/retry_diff.py: a negative delay counted as the default, 1000 ms.
+	t.Run("a negative delay means no delay", func(t *testing.T) {
+		boom := errors.New("boom")
+		start := time.Now()
+		o := Options{MaxAttempts: 2, DelayMs: -5}
+		_, err := Retry(func() (int, error) { return 0, boom }, o)
+		_, errCtx := RetryWithContext(context.Background(), func(context.Context) (int, error) { return 0, boom }, o)
+		if waited := time.Since(start); waited > 500*time.Millisecond || !errors.Is(err, boom) || !errors.Is(errCtx, boom) {
+			t.Errorf("waited %v, errors %v and %v", waited, err, errCtx)
 		}
 	})
 }

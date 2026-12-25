@@ -269,6 +269,28 @@ async function run() {
     catch (e) { return calls === 2 && (e as Error).message === 'boom' }
   })
 
+  // SPEC.md since 25 Dec 2026: TypeScript makes at most 50 attempts, whatever the limit
+  await test('a limit above 50 counts as 50, and the error is that of the 50th attempt', async () => {
+    let calls = 0
+    try { await retry(() => { calls++; throw new Error(`e${calls}`) }, { maxAttempts: 60, delayMs: 0 }); return false }
+    catch (e) { return calls === 50 && (e as Error).message === 'e50' }
+  })
+
+  // Fault found on 25 Dec 2026 by scripts/retry_diff.py: one timer holds about 24.8 days, a longer wait was 1 ms
+  await test('a wait of 30 days, then 60, is waited in full, in slices one timer can hold', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const real = globalThis.setTimeout
+    const slices: number[][] = []
+    let calls = 0
+    globalThis.setTimeout = ((fn: () => void, ms: number) => { slices[calls - 1].push(ms); return real(fn, 0) }) as unknown as typeof setTimeout
+    try {
+      await retry(() => { calls++; slices.push([]); throw new Error('x') }, { maxAttempts: 3, delayMs: 30 * day })
+    } catch { /* expected */ } finally { globalThis.setTimeout = real }
+    const total = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
+    return calls === 3 && slices.flat().every((ms) => ms <= 2147483647)
+      && total(slices[0]) === 30 * day && total(slices[1]) === 60 * day && slices[2].length === 0
+  })
+
   await test('a delay longer than one timer can hold is waited in full; an endless one never ends', async () => {
     let calls = 0
     const boom = () => { calls++; throw new Error('boom') }

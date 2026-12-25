@@ -51,8 +51,8 @@ func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 		}
 	}
 
+	timer := time.NewTimer(delay) // here and not in the goroutine: the delay counts from the call
 	go func() {
-		timer := time.NewTimer(delay)
 		defer timer.Stop()
 
 		select {

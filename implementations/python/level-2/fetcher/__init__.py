@@ -8,16 +8,18 @@ Note:
     This implementation uses stdlib only for maximum compatibility.
     In production, prefer ``aiohttp`` or ``httpx`` for true non-blocking I/O.
 
-Blocking I/O warning:
+Blocking I/O:
     ``_sync_fetch`` uses ``urllib.request.urlopen`` which performs **blocking**
-    socket I/O.  When called from an ``async`` context the blocking call runs
-    on the event-loop thread, which **will stall** the loop.  For production
-    async usage, swap ``_sync_fetch`` for an ``aiohttp``/``httpx`` backend.
+    socket I/O.  Each request runs on a thread of its own, so the event loop is
+    not stalled.  A request that a limit gave up on keeps its thread until it
+    ends.  For many requests at once, swap ``_sync_fetch`` for an
+    ``aiohttp``/``httpx`` backend.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import json
 import importlib.util
@@ -25,8 +27,10 @@ import os
 import random
 import socket
 import sys
+import threading
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from http.client import IncompleteRead
 from typing import (
     Any, Awaitable, Callable, Dict, List, Literal,
     Optional, Tuple, TypeVar, Union,
@@ -352,6 +356,15 @@ def _sync_fetch(url: str, options: FetchOptions) -> FetchResult:
             url=url,
             original_error=exc,
         ))
+    except (OSError, IncompleteRead) as exc:
+        # The connection was made and then broke: closed without an answer, or in the middle of the
+        # body. urllib raises these as they are, and until 25 Dec 2026 they came out as UNKNOWN.
+        return Err(FetchError(
+            type=FetchErrorType.NETWORK,
+            message=f"Network error: {exc}",
+            url=url,
+            original_error=exc,
+        ))
     except Exception as exc:
         return Err(FetchError(
             type=FetchErrorType.UNKNOWN,
@@ -362,6 +375,39 @@ def _sync_fetch(url: str, options: FetchOptions) -> FetchResult:
 
 
 # ── Async fetcher ────────────────────────────────────────────────────────
+
+def _on_thread(work: Callable[[], T]) -> "asyncio.Future[T]":
+    """Run *work* on a daemon thread of its own; a future of its result or its error.
+
+    Not the event loop's pool (``asyncio.to_thread``): requests given up on at a limit filled it, and
+    the next fetch "timed out" without having been sent; and ``asyncio.run`` waits for that pool on
+    the way out, so a hanging request held the caller past the limit (until 25 Dec 2026).
+    """
+    loop, context = asyncio.get_running_loop(), contextvars.copy_context()
+    future: "asyncio.Future[T]" = loop.create_future()
+
+    def _settle(result: Any, error: Optional[BaseException]) -> None:
+        if future.done():  # the limit passed and nobody waits: the late answer is dropped
+            return
+        if error is None:
+            future.set_result(result)
+        else:
+            future.set_exception(error)
+
+    def _run() -> None:
+        result, error = None, None
+        try:
+            result = context.run(work)
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller, unchanged
+            error = exc
+        try:
+            loop.call_soon_threadsafe(_settle, result, error)
+        except RuntimeError:  # the loop is closed: nobody waits any more
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+    return future
+
 
 async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResult:
     """Fetch data with built-in resilience (retry, timeout, error handling).
@@ -380,7 +426,7 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
         # The request blocks, so it runs on a thread. Until 24 Nov 2026 it ran on the event
         # loop: the limit below could not fire while it blocked, and fetch_all ran its
         # fetches one after the other whatever "concurrency" said.
-        result = await asyncio.to_thread(_sync_fetch, url, options)
+        result = await _on_thread(lambda: _sync_fetch(url, options))
         if inspect.isawaitable(result):
             result = await result
         return result
@@ -462,9 +508,10 @@ async def retry(
         First successful result, or the final error.
     """
     opts = options or RetryOptions()
+    attempts = max(1, opts.attempts)  # one attempt is always made, as in `fetcher`
     last_error: Any = None
 
-    for attempt in range(1, opts.attempts + 1):
+    for attempt in range(1, attempts + 1):
         try:
             result = await async_fn()
             if result.is_ok():
@@ -473,7 +520,7 @@ async def retry(
         except Exception as exc:
             last_error = exc
 
-        if attempt < opts.attempts:
+        if attempt < attempts:
             await asyncio.sleep(opts.get_delay(attempt))
 
     return Err(last_error)

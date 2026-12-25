@@ -181,6 +181,22 @@ export function askersCases(): { passed: number; failed: number } {
     return !verdict.ok && verdict.at === log.length && verdict.reason.startsWith('bad signature');
   });
 
+  // A rule names the log it is for (25 Dec 2026; specs/level-3/gate/SPEC.md).
+  test('log: the start of one log saved over a new log of another name is refused, and its effect runs once, not twice', () => {
+    const named = (log: string): Rules => ({ ...RULES, money: { ...RULES.money, stamped: true, log } });
+    const ours = named('payments-2026'), theirs = named('payments-2027'), a = fresh(), b = fresh(), ran: string[] = [];
+    const id = request(a, ours, BOT, 'pay', 'money', { n: 1 }, undefined, SA);
+    answer(a, ours, 'approve', id, ANA, SB);
+    save(b, load(a)); // the request and its approval, copied before the first log acts on them
+    const paid = act(a, ours, id, () => { ran.push('a'); return 'paid'; }).ok;
+    const verdict = audit(b, theirs), held = bytes(b);
+    const refused = why(() => act(b, theirs, id, () => { ran.push('b'); return 'paid'; }));
+    const again = why(() => request(b, theirs, BOT, 'pay', 'money', { n: 2 }, undefined, SA));
+    return paid && audit(a, ours).ok && detail(load(a), 0).stamp === gate.ruleStamp(ours.money)
+      && !verdict.ok && verdict.at === 0 && verdict.reason === 'rule does not match its stamp'
+      && refused === 'gate: the log does not check out' && again === refused && ran.join() === 'a' && bytes(b) === held;
+  });
+
   // ---- the same signed log in Python and in TypeScript ----
   if (!HAS_PYTHON) console.log('   (the cases with the Python keeper are skipped: no python3 here)');
   else {

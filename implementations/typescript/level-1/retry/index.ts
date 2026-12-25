@@ -5,7 +5,7 @@
  * Supports fixed, linear, and exponential backoff.
  */
 
-/** Maximum allowed value for `maxAttempts` to prevent runaway retries. */
+/** The most attempts one call makes, whatever `maxAttempts` says. SPEC.md names this cap. */
 const MAX_ATTEMPTS_CAP = 50
 
 /** Configuration for retry behavior. */

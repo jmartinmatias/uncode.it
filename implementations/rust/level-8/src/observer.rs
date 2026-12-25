@@ -2,8 +2,8 @@
 //! contexts (observed primitives) compose from, its frequency how many do, most frequent first; a
 //! merge candidate is a pattern seen in more than twice the threshold whose primitives share a tag;
 //! a deprecation candidate is a live primitive used by fewer contexts than its threshold; a score
-//! is an outlier past two standard deviations from the mean of at least three scores
-//! (specs/level-8/observer/SPEC.md). Proofs: the `observer` section of
+//! is an outlier past two standard deviations from the mean, computed for three scores or more and
+//! possible among six or more (specs/level-8/observer/SPEC.md). Proofs: the `observer` section of
 //! `proofs/lean/Uncode/Level8.lean`. This is the model they are about: names and tags are numbers,
 //! scores are in hundredths.
 
@@ -57,6 +57,9 @@ pub fn deprecation(th: usize, pool: &[Prim]) -> Vec<u32> {
 }
 
 /// More than two standard deviations from the mean, in integers: (n x - S)^2 > 4 (n Q - S^2).
+/// Three is the fewest scores it computes for. When `x` is one of `xs`, six is the fewest it can be
+/// true among: of n scores none is more than sqrt(n - 1) deviations from their mean, which is two at
+/// n = 5. For an `x` that is not one of them this does not hold: 1000 against 0, 1, 2 is an outlier.
 pub fn outlier(xs: &[i64], x: i64) -> bool {
     let n = xs.len() as i64;
     let s: i64 = xs.iter().sum();
@@ -86,6 +89,19 @@ mod tests {
         assert!(merge(2, &pool).is_empty());
         assert_eq!(deprecation(1, &pool), vec![1, 5]);
         assert!(!outlier(&[100, 400, 200], 400));
+    }
+
+    /// Of n scores none is more than sqrt(n - 1) deviations from their mean: exactly two at n = 5.
+    #[test]
+    fn five_scores_hold_no_outlier() {
+        let xs = [3, 3, 3, 3, 900];
+        assert!(xs.iter().all(|&x| !outlier(&xs, x)));
+    }
+
+    #[test]
+    fn six_scores_can_hold_an_outlier() {
+        let xs = [3, 3, 3, 3, 3, 900];
+        assert_eq!(xs.map(|x| outlier(&xs, x)), [false, false, false, false, false, true]);
     }
 
     #[test]

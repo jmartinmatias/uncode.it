@@ -32,7 +32,7 @@
 - Observe ecosystem where build success rate drops from 95% to 70% over the qualityWindow. insights() includes type: 'quality-trend' with severity: 'warning'
 
 ## S11: Anomaly detection on metric spike
-- Observe ecosystem with stable 100ms build times. Inject a build at 500ms. After cycle, event 'anomaly:detected' fires and insights() includes type: 'anomaly'
+- Observe ecosystem with at least five stable 100ms build times (with fewer, none can be flagged when the new build counts in the mean, see S21). Inject a build at 500ms. After cycle, event 'anomaly:detected' fires and insights() includes type: 'anomaly'
 
 ## S12: pattern:detected event fires
 - let events = []; obs.on("pattern:detected", e => events.push(e)); trigger a new pattern detection. events.length === 1
@@ -60,3 +60,9 @@
 
 ## S20: observation:cycle event fires each cycle
 - let count = 0; obs.on("observation:cycle", () => count++); run 3 cycles. count === 3
+
+## S21: Five scores or fewer never hold an outlier
+- Observe ecosystem with scores 3, 3, 3, 3, 900. No score is reported as an outlier: of n scores none is more than √(n - 1) standard deviations from their mean, which is two at n = 5. Three is the fewest scores it computes for, six the fewest it can flag one among
+
+## S22: Six scores can hold an outlier
+- Observe ecosystem with scores 3, 3, 3, 3, 3, 900. The primitive with 900 is reported as an outlier, and no other

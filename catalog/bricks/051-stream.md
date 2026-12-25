@@ -80,11 +80,11 @@ No other brick imports it.
 | lunna | `implementations/lunna/level-2/stream.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/stream` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/stream_diff.py`, 300 cases.
 
 ## Faults found
 
-7 rows in `BUGS.md`: 0 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 113 to 119.
+8 rows in `BUGS.md`: 0 failed the spec as it stood, 7 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 113 to 119, 801.
 
 ## Spec
 

@@ -6,11 +6,11 @@ Looking for something to do? These lists are worked out from the repository, so 
 
 [signature](bricks/092-signature.md)
 
-## No comparison with the Lean definitions (16)
+## No comparison with the Lean definitions (3)
 
 These are held by tests written by hand, not by random cases against the Lean definition. Hash, record and signature are also compared between the five languages on random cases.
 
-[debounce](bricks/018-debounce.md) (L1), [defer](bricks/019-defer.md) (L1), [race](bricks/030-race.md) (L1), [retry](bricks/032-retry.md) (L1), [throttle](bricks/036-throttle.md) (L1), [timeout](bricks/037-timeout.md) (L1), [circuit-breaker](bricks/040-circuit-breaker.md) (L2), [emitter](bricks/041-emitter.md) (L2), [fetcher](bricks/042-fetcher.md) (L2), [pool](bricks/048-pool.md) (L2), [scheduler](bricks/050-scheduler.md) (L2), [stream](bricks/051-stream.md) (L2), [hash](bricks/090-hash.md) (L0), [chain](bricks/091-chain.md) (L1), [signature](bricks/092-signature.md) (L1), [record](bricks/093-record.md) (L2)
+[hash](bricks/090-hash.md) (L0), [signature](bricks/092-signature.md) (L1), [record](bricks/093-record.md) (L2)
 
 ## Not in all six forms (0)
 
@@ -26,7 +26,7 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 52 rows
+- [keeper](bricks/095-keeper.md) (L4): 53 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 21 rows
 - [narrative](bricks/088-narrative.md) (L10): 21 rows
@@ -37,10 +37,10 @@ Where review has found the most; a high number means much was looked at, not tha
 - [registry](bricks/079-registry.md) (L7): 18 rows
 - [empathy](bricks/086-empathy.md) (L10): 18 rows
 - [mirror](bricks/087-mirror.md) (L10): 18 rows
+- [emitter](bricks/041-emitter.md) (L2): 16 rows
+- [scheduler](bricks/050-scheduler.md) (L2): 16 rows
 - [worker](bricks/063-worker.md) (L3): 16 rows
 - [bug-detector](bricks/066-bug-detector.md) (L4): 16 rows
-- [governor](bricks/081-governor.md) (L8): 15 rows
-- [synthesizer](bricks/084-synthesizer.md) (L9): 15 rows
 
 ## Still open, from the changelog
 
@@ -54,12 +54,13 @@ Where review has found the most; a high number means much was looked at, not tha
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties. The comparison of the code with the Lean definition makes cases with keys since 24 Dec 2026 (`gate_diff.py --keys`, 600 cases against `stepKeyed`); it does not make a wrong or missing signature, which the tests of each language and `verify/selftest.py` do.
-- Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, and without askers a stamp is as good as the head; the head that makes a log complete is kept wherever the user puts it; and with the library alone nothing prevents an agent from calling a tool directly, since its own process holds the credentials: the broker (step 8, built 25 Dec 2026, `broker/README.md`) holds them in a program of another user, on Linux, for rules without a check. The second part of step 7 and step 6 are not built.
+- Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, and without askers a stamp is as good as the head; a stamped rule may name the one log it is for (`log`, 25 Dec 2026), which refuses the start of one log copied into another where the two names differ and the request or its approval is signed, and not where two logs share a name: then only the head tells, once the first log has gone on, and a name used twice is noticed by nothing; the head that makes a log complete is kept wherever the user puts it; and with the library alone nothing prevents an agent from calling a tool directly, since its own process holds the credentials: the broker (step 8, built 25 Dec 2026, `broker/README.md`) holds them in a program of another user, on Linux, for rules without a check. The second part of step 7 and step 6 are not built.
+- Keeper, waiting for the owner's word (seen again on 25 Dec 2026, so since 7 Dec 2026): `find` and `act` believe the carry record that stands first in a file. Whoever can write the log file can write one by hand, without a key, with any request in it as allowed, and `act` carries it out in Python, TypeScript and Go. `audit` and `verify/verify.sh` refuse the file. The SPEC says to run `audit` before `act` on a file you did not write. Making `act` do so itself was tried in Python only: it refuses such files, and reads every older file at each `act` on a log in several files.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 16 bricks are not compared with a Lean definition (three of them, hash, record and signature, are compared between the languages); retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
+- Comparison with the Lean definitions: 95 of the 98 bricks have one since 25 Dec 2026 (rows 769 to 804 are what the last 13 showed); hash, record and signature are compared between the languages. Six faults found then are not fixed, rows 767, 773, 774 and 788 to 790: each is in its SPEC with the reason. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.

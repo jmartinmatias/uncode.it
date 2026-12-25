@@ -139,7 +139,7 @@ def schedule(task: Task, delay_ms: float) -> ScheduledTask:
             st._started = True
         try:
             st._value = _execute_task(task)
-        except Exception as exc:
+        except BaseException as exc:  # asyncio.CancelledError is no Exception: it was lost until 25 Dec 2026
             st._error = exc
             logger.warning("Error in scheduled task: %s", exc)
         finally:
@@ -187,7 +187,7 @@ def schedule_repeating(task: Task, interval_ms: float) -> UnsubscribeFn:
             return
         try:
             _execute_task(task)
-        except Exception as exc:
+        except BaseException as exc:  # until 25 Dec 2026 an asyncio.CancelledError ended the repeating
             logger.warning("Error in repeating task: %s", exc)
         if not state["cancelled"]:
             _plan()

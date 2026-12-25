@@ -39,6 +39,9 @@ _sspec.loader.exec_module(_signature)
 # stamped: true (24 Dec 2026). Given: every request under the rule carries the stamp of the rule,
 # and is refused when that is not the stamp of the rule it is judged by. A request that carries a
 # stamp is held to it under any rule.
+# log: a text (25 Dec 2026), the name of the one log the rule is for; only with stamped: true. It is
+# part of the stamp, so a request asked in one log is refused under rules that name another. Rules
+# that name two logs are refused together.
 Rules = Dict[str, dict]
 
 
@@ -50,9 +53,19 @@ def approval_message(kind: str, request_id: str, who: str, when: str) -> list:
 def request_message(after: str, who: str, what: str, rule: str, when: str, data: Any, stamp: Optional[str] = None) -> list:
     """What an asker signs: the place in the log the request is asked at (the seal of the record
     before it), who they are, what they ask, under which rule, when, and the data of the request.
-    A signature made for one place is good at no other, so a signed request cannot be copied.
+    A signature made for one place is good at no other, so a signed request copied to another place
+    is refused. The first place of every log is the same (64 zeros): what tells two logs apart is
+    `log` in the rule.
     stamp: the stamp of the rule, for a request that carries one; the asker then signs it too."""
     return ["uncode-gate", "request", after, who, what, rule, when, data] + ([] if stamp is None else [stamp])
+
+
+def _log_name(rule: Any) -> Optional[str]:
+    """The log a rule names, or None. Only a text that is not empty is a name, and not one that holds a
+    surrogate or U+FFFD: the hash reads what is not valid text as U+FFFD, and Go's JSON reader does so
+    before Go sees it, so two such names could have one stamp."""
+    name = rule.get("log") if isinstance(rule, dict) else None
+    return name if isinstance(name, str) and name and not re.search("[\ud800-\udfff\ufffd]", name) else None
 
 
 def rule_stamp(rule: dict) -> str:
@@ -60,10 +73,13 @@ def rule_stamp(rule: dict) -> str:
     (a list as it is written, a table by its names, `needs` as the count it means)."""
     listed = lambda name: list(rule.get(name)) if isinstance(rule.get(name), (list, tuple)) else []
     table = lambda name: dict(rule.get(name)) if isinstance(rule.get(name), dict) else {}
-    return _signature._hash.hash_value(["uncode-gate", "rule", {
+    parts = {
         "approval": rule.get("approval") is True, "approvers": listed("approvers"), "askers": table("askers"),
         "check": rule.get("check") is True, "checkers": listed("checkers"), "keys": table("keys"),
-        "needs": _count({"r": rule}, "r"), "stamped": rule.get("stamped") is True}])
+        "needs": _count({"r": rule}, "r"), "stamped": rule.get("stamped") is True}
+    if _log_name(rule) is not None:
+        parts["log"] = _log_name(rule)  # left out when the rule names none: the stamp is then what it was
+    return _signature._hash.hash_value(["uncode-gate", "rule", parts])
 
 
 def stamp_for(rules: Rules, rule: str) -> Optional[str]:
@@ -119,7 +135,7 @@ def _count(rules: Rules, rule: str) -> int:
     return int(n) if _whole(n) and n > 1 else 1
 
 
-_RULE_NAMES = ("approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped")
+_RULE_NAMES = ("approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped", "log")
 
 
 def _well_formed(rule: Any) -> bool:
@@ -138,6 +154,8 @@ def _well_formed(rule: Any) -> bool:
     askers = rule.get("askers")
     if askers is not None and not (isinstance(askers, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in askers.items())):
         return False
+    if rule.get("log") is not None and (_log_name(rule) is None or rule.get("stamped") is not True):
+        return False  # a name no stamp covers would promise what it does not give
     # (25 Dec 2026) Every rule is read as strictly as a stamped one: its lists are lists of texts and
     # its keys a table of texts. Until then `approvers: "person:ana"`, one text where a list belongs,
     # let anyone approve whose name is a part of it ("person", "ana"), and `keys: []` asked for no
@@ -175,6 +193,9 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
         listed = rules[r["rule"]].get("approvers") or []
         if _needs(rules, r["rule"]) and listed and _count(rules, r["rule"]) > len(set(listed) - {r["who"]}):
             return "rule asks for more approvers than it lists"
+        name = _log_name(rules[r["rule"]])
+        if name is not None and any(_log_name(other) not in (None, name) for other in rules.values()):
+            return "rules name more than one log"
         stamp = d.get("stamp")
         if stamp is None and rules[r["rule"]].get("stamped") is True:
             return "no rule stamp"

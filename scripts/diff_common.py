@@ -81,6 +81,9 @@ def run_json(cmd, cwd, payload, env=None):
                          env={**os.environ, **(env or {})})
     if out.returncode != 0:
         sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
+    for said in out.stderr.splitlines():
+        if said.startswith("diff_clock_go:"):  # how sure the Go clock is of its answers
+            print("   " + said)
     return json.loads(out.stdout)
 
 
@@ -127,18 +130,24 @@ def rust_rows(level, name, lines, release=False):
     return rows
 
 
-def report(langs, lean, case, note="", first=4, of="cases", label="case:"):
+def report(langs, lean, case, note="", first=4, of="cases", label="case:", skipped=False):
     """Say for each language how many answers are the Lean definition's, show the first that are not,
     and return how many are not. langs: {language: answers}; case(i): case i as text. lean and note
-    may be functions of the language, for one that is compared on less or on more than the others."""
+    may be functions of the language, for one that is compared on less or on more than the others.
+    skipped: an answer of None says that the language was not given that case; how many is printed."""
     words = lambda row: row if isinstance(row, str) else " ".join(row)
     bad = 0
     for lang, got in langs.items():
         want = lean(lang) if callable(lean) else lean
         said = note(lang) if callable(note) else note
-        diffs = [i for i in range(len(want)) if got[i] != want[i]]
+        if len(got) != len(want):
+            sys.exit("%s gave %d answers for %d %s" % (lang, len(got), len(want), of))
+        asked = [i for i in range(len(want)) if not (skipped and got[i] is None)]
+        if len(asked) < len(want):
+            said = "; ".join(filter(None, [said, "%d %s not given to it" % (len(want) - len(asked), of)]))
+        diffs = [i for i in asked if got[i] != want[i]]
         bad += len(diffs)
-        print("%-14s %d of %d %s agree with the Lean definition%s" % (lang, len(want) - len(diffs), len(want), of, " (%s)" % said if said else ""))
+        print("%-14s %d of %d %s agree with the Lean definition%s" % (lang, len(asked) - len(diffs), len(asked), of, " (%s)" % said if said else ""))
         for i in diffs[:first]:
             print("   " + label, case(i))
             print("   lean:", words(want[i]))

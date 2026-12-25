@@ -58,7 +58,7 @@ No other brick imports it.
 
 ## Rules proved
 
-65 theorems in `proofs/lean/Uncode/Level10.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+63 theorems in `proofs/lean/Uncode/Level10.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `empathy_kept_bounded`: No more interactions are kept of a user than the depth.
 - `empathy_kept_are_newest`: The interactions kept of a user are the newest observed of that user, in their order.

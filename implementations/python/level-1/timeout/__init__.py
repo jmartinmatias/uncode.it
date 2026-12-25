@@ -137,6 +137,10 @@ def timeout(
 ) -> T:
     """Execute *operation* with a time limit (sync API).
 
+    A plain function runs on a thread of its own and is left running when the limit passes. A coroutine
+    function runs on an event loop on this thread and is cancelled then; one that blocks its loop
+    (``time.sleep``) cannot be interrupted, and the call lasts as long as it does.
+
     Args:
         operation: Sync or async callable.
         ms: Timeout in milliseconds.
@@ -196,6 +200,9 @@ async def timeout_async(
     options: Optional[TimeoutOptions] = None,
 ) -> T:
     """Execute *operation* with a time limit (async API).
+
+    A plain function runs on a thread of its own and is left running when the limit passes. A coroutine
+    is cancelled then; one that blocks the event loop (``time.sleep``) cannot be interrupted.
 
     Args:
         operation: Sync or async callable.
@@ -312,23 +319,28 @@ def race_with_timeout(
         UncodeTimeoutError: If no operation completes in time.
     """
 
-    async def _race() -> T:
-        tasks = [asyncio.ensure_future(_to_the_end(op)) for op in operations]
+    if not ms > 0:  # also a limit that is not a number
+        raise TimeoutError("Immediate timeout (ms <= 0)")
 
-        try:
-            done, pending = await asyncio.wait(
-                tasks,
-                return_when=asyncio.FIRST_COMPLETED,
-                timeout=ms / 1000.0,
-            )
-            for task in pending:
-                task.cancel()
-            if done:
-                return _open(next(iter(done)).result())
-            raise TimeoutError(f"All operations timed out after {ms}ms")
-        except asyncio.TimeoutError:
-            for task in tasks:
-                task.cancel()
-            raise TimeoutError(f"All operations timed out after {ms}ms")
+    async def _race() -> T:
+        # In the order they end. `asyncio.wait` gives back a set, and two works that end one right after
+        # the other are both in it: which of them won was left to chance (until 25 Dec 2026).
+        ended: list = []
+
+        def _ended(task: asyncio.Task) -> None:
+            ended.append(task)
+            if not task.cancelled():
+                task.exception()  # read, so that asyncio does not report a loser's error as never retrieved
+
+        tasks = [asyncio.ensure_future(_to_the_end(op)) for op in operations]
+        for task in tasks:
+            task.add_done_callback(_ended)
+        # Whether the limit passed is read from the wait, never from the kind of error, as above.
+        _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED, timeout=ms / 1000.0)
+        for task in pending:
+            task.cancel()
+        if ended:
+            return _open(ended[0].result())
+        raise TimeoutError(f"All operations timed out after {ms}ms")
 
     return asyncio.run(_race())

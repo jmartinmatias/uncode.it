@@ -145,5 +145,22 @@ export async function askersCases(): Promise<{ passed: number; failed: number }>
       && keeper.audit(p, PLAIN).ok && keeper.audit(q, PLAIN).ok;
   });
 
+  // A rule names the log it is for (25 Dec 2026; specs/level-3/gate/SPEC.md).
+  await test('log: a call approved in one log and copied into a new log of another name is not run there', async () => {
+    const named = (log: string): Rules => ({ free: { ...RULES.free, stamped: true, log }, money: { ...RULES.money, stamped: true, log } });
+    const ours = named('tools-2026'), theirs = named('tools-2027'), p = fresh(), q = fresh(), ran: unknown[] = [];
+    const box = boxWith(p, ran, SA, 0, {}, ours);
+    const story = await box.call('pay', { n: 1 }, 'a');
+    keeper.answer(p, ours, 'approve', story.id, ANA, SB);
+    keeper.save(q, keeper.load(p)); // the request and its approval, copied before the first log acts on them
+    const paid = await box.call('pay', { n: 1 }, 'a'), noted = await box.call('note', { n: 2 }, 'b');
+    const said = [await why(() => boxWith(q, ran, SA, 0, {}, theirs).call('pay', { n: 1 }, 'a')), await why(() => boxWith(q, ran, SA, 0, {}, theirs).call('note', { n: 3 }, 'c'))];
+    const stamps = keeper.load(p).filter((link) => detailOf(link).kind === 'request').map((link) => (detailOf(link) as { stamp?: unknown }).stamp);
+    return story.status === 'waiting' && paid.status === 'done' && noted.status === 'done' && keeper.audit(p, ours).ok
+      && stamps.join() === [ours.money, ours.free].map(gate.ruleStamp).join()
+      && said.every((message) => message === 'gate: the log does not check out') && JSON.stringify(ran) === '[{"n":1},{"n":2}]'
+      && keeper.load(q).length === 2 && keeper.audit(q, theirs).reason === 'rule does not match its stamp';
+  });
+
   return { passed, failed };
 }

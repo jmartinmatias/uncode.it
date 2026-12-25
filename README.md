@@ -50,10 +50,10 @@ such a language. A wrong proof in Lean does not compile.
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
 - **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1553 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
-- **What is compared:** for 82 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (43 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 16 are not compared with Lean: three (hash, record, signature) are compared between the languages, and 13 are held by tests written by hand, five of them because their code takes time from a real clock (timeout, race, debounce, throttle, defer).
+- **What is compared:** for 95 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (56 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 3 are not compared with Lean: three (hash, record, signature) are compared between the languages. Agreement on random cases is a test, not a proof.
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
-the rules by tests, and for most bricks by running it side by side with the proved definition and
+the rules by tests, and by running it side by side with the proved definition and
 demanding the same answer.
 
 One more caveat, about the wax seals. The proofs assume a seal that never comes out the same for
@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 790 faults listed in `BUGS.md`: 376 failed the spec as it stood, 298 were choices where the spec was silent, 51 were wrong statements in the specs, 65 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 828 faults listed in `BUGS.md`: 405 failed the spec as it stood, 304 were choices where the spec was silent, 54 were wrong statements in the specs, 65 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -113,7 +113,9 @@ machine, your keys or your code. A changed, removed or reordered entry shows.
 Stops at: it checks the records, not the outside world; it rests on nobody finding two records with
 the same SHA-256 stamp; the stamp must reach the auditor by a route you do not control, and so
 must the rules file, unless its rules are stamped (24 Dec 2026: each request then names the rule
-it was asked under). [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
+it was asked under). Even then the name of the log you promised must reach the auditor by such a
+route, and be the name in the rules (25 Dec 2026): a copy of the start of a log, handed over with
+that log's own rules, checks out. [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
 
 **4. A call to a model or an API that times out.**
 A model call fails or is rate limited. retry, timeout, fallback and circuit-breaker give stated
@@ -427,7 +429,7 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. 16 bricks have no comparison with their Lean definition, and no proof reads the code of any.
+2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.

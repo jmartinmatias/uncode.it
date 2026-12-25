@@ -3,9 +3,10 @@
 #   verify/verify.sh <log.json> <rules.json> [--head <64 hex>] [--kept <stamps.txt>]
 # --head: the last stamp you expect, kept somewhere the log's keeper cannot reach. --kept: a file of
 # stamps kept there earlier, one a line; the log must go on from every one of them. Without either,
-# a log cut short or written anew still checks out. See verify/README.md and verify/keep.py.
+# a log cut short or written anew still checks out. See verify/README.md and verify/keep.py. The last
+# line also says which log the rules name: it must be the log you were promised.
 cd_root="$(cd "$(dirname "$0")/.." && pwd)"
-usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 # (25 Dec 2026) Everything given is read or refused. A stamp that was asked for and could not be read
 # was passed over: with --head "$(cat file)" and no such file, with --head=<stamp>, or with the option
 # misspelled, a log with its newest records cut off came out as "verified" with exit code 0.
@@ -43,4 +44,4 @@ else add "$(cd "$cd_root" && npx --yes tsx verify/verify.ts "$log" "$rules" "${k
 if ! command -v go >/dev/null 2>&1; then without Go "there is no go here (install Go)"
 else add "$(cd "$cd_root/verify/go" && go run . "$log" "$rules" "${kept[@]}")"; fi
 [ -n "$PY" ] || { echo "RESULT cannot summarise without python"; exit 2; }
-printf "%s" "$lines" | "$PY" "$cd_root/verify/agree.py" "$want" "$ran" "${#kept[@]}"
+printf "%s" "$lines" | "$PY" "$cd_root/verify/agree.py" "$want" "$ran" "${#kept[@]}" "$rules"

@@ -233,6 +233,13 @@ async function run() {
     src.take(2); src.map(x => x + 1).filter(x => x > 0).take(2)
     return closed === 2
   })
+  await test('R11: zip, scan and merge pass it on: the clean-up of what they read runs too', () => {
+    let closed = 0
+    const src = fromGenerator(function* () { try { let i = 0; while (true) yield i++ } finally { closed++ } })
+    const ended = (read: () => unknown): number => { closed = 0; read(); return closed }
+    return ended(() => src.zip(src).take(2)) === 2 && ended(() => src.zip(fromIterable([1])).take(9)) === 1
+      && ended(() => src.scan((a, x) => a + x, 0).take(2)) === 1 && ended(() => merge(src, repeat(1), src).take(3)) === 2
+  })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`stream: ${passed}/${passed + failed} scenarios passed`)

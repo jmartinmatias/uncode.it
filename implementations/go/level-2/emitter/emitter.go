@@ -69,8 +69,10 @@ func (e *Emitter) Once(event string, handler HandlerFunc) {
 // Off removes handlers for event.
 // With no argument (or nil), all handlers for the event are removed.
 // With a handler argument, it is matched by function pointer identity using
-// reflect.ValueOf. For reliable removal prefer the unsubscribe function
-// returned by On.
+// reflect.ValueOf. Functions made by one piece of code (closures made in a
+// loop, one method of two objects) can share that pointer: Off then removes
+// all of them. For reliable removal prefer the unsubscribe function returned
+// by On.
 func (e *Emitter) Off(event string, fn ...HandlerFunc) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
