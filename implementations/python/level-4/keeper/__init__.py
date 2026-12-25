@@ -1102,6 +1102,20 @@ def audit(path: str, rules) -> dict:
 _CHECKED: dict = {}
 
 
+def _plain_copy(value):
+    """A copy of rules that are plain data, whose repr tells them from any others. Raises TypeError for
+    a value of any other type. (The hash of level 0 will not do: it reads half a character as U+FFFD, and
+    the gate does not, so two tables of rules that judge a log differently had one hash.)"""
+    kind = type(value)
+    if kind is dict:
+        return {_plain_copy(name): _plain_copy(v) for name, v in value.items()}
+    if kind in (list, tuple, set, frozenset):
+        return kind([_plain_copy(v) for v in value])
+    if value is None or kind in (str, bool, int, float):
+        return value
+    raise TypeError("rules that are not plain data")
+
+
 def _all_check_out(real: str, rules, anew: bool = False) -> Optional[str]:
     """For a log in several files that checks out, every file of it: the seal of the carry record the
     newest starts with. None for every other log; `_audited` then says what is wrong, if anything is.
@@ -1113,14 +1127,14 @@ def _all_check_out(real: str, rules, anew: bool = False) -> Optional[str]:
     _CHECKED holds the three for each file that did, with the seal of its own carry record (None for
     the first file). So a file is read every time, and checked again only when one of the three is
     another. anew: every file is checked again, for audit, which believes nothing.
+    Rules that are not plain data are not remembered, and the files are judged by a copy of the rules,
+    the one the key is made of: a caller's own table may be changed by another thread meanwhile.
     (25 Dec 2026: every action checked every file again, 32 seconds on a log of 20 000 calls.)"""
-    if not os.path.lexists(real + ".1"):
+    if not os.path.lexists(f"{real}.1"):
         return None
     try:
-        # sets have no hash of their own: their names are hashed beside the rules, each set as a list
-        sets = [[name, field] for name, rule in rules.items() for field, v in rule.items() if isinstance(v, (set, frozenset))]
-        law = gate._record._hash.hash_value([sorted(sets), {name: {field: sorted(v) if [name, field] in sets else v for field, v in rule.items()}
-                                                            for name, rule in rules.items()}])
+        rules = _plain_copy(rules)
+        law = hashlib.sha256(repr(rules).encode("utf-8")).digest()
         log = _read_file(real)[0]
         gate.requests(rules, log)
         newest = seal = _carry_seal(log)
@@ -1139,7 +1153,7 @@ def _all_check_out(real: str, rules, anew: bool = False) -> Optional[str]:
                 own = _CHECKED[key] = _carry_seal(log)
             seal, number = own, number - 1
         return newest
-    except (KeeperError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
+    except Exception:  # whatever is wrong, _audited finds it again and says it
         return None
 
 

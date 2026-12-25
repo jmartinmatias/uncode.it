@@ -1452,7 +1452,8 @@ theorem rChecks_snoc_iff (headOf : RFile H F → H) (step : F → Nat → List R
 exactly when the check of every file from the first on does: provided that each file it knows did
 fit, under the same number and the same carry record after it. So a program that remembers only
 what it has checked itself may look at the newest file and at what changed, and is told the same.
-What it remembers is about one table of rules: under another table it knows nothing. -/
+The model has one table of rules and compares whole files, not fingerprints of them: that a program
+keeps what it knows under one table apart from another is not said here. -/
 theorem keeper_roll_a_check_that_remembers_is_the_check (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F)
     (known : Nat → H × RState × F → RFile H F → Prop) (hk : ∀ n c f, known n c f → rFits headOf step init n c f)
     (older : List (RFile H F)) (f : RFile H F) :

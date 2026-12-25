@@ -733,6 +733,30 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return ran === 0 && said.startsWith('keeper: the log does not check out') && same(act(log, RULES, id, () => ++ran, when(21)), { ok: true, result: 1 }) && !audit(log, two).ok;
   });
 
+  // The first form of the memory knew the rules by their level 0 hash, which these pairs share.
+  const hidden = Object.defineProperty({ approvers: ['person:\ufffd'] }, 'approval', { value: true, enumerable: false });
+  const ALIKE: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ['half a character in the name of an approver', { approval: true, approvers: ['person:\ufffd'] }, { 'pay\ufffd': { approval: true, approvers: ['person:\ud800'] } }],
+    ['half a character in the name of a rule', { approval: true, approvers: ['person:\ufffd'] }, { 'pay\ud800': { approval: true, approvers: ['person:\ufffd'] } }],
+    ['two as a bigint', { approval: true, approvers: ['person:\ufffd', 'person:bo'], needs: 2n }, { 'pay\ufffd': { approval: true, approvers: ['person:\ufffd', 'person:bo'], needs: 2 } }],
+    ['a field that does not show', hidden, { 'pay\ufffd': { approvers: ['person:\ufffd'] } }],
+  ];
+  for (const [name, pay, second] of ALIKE) {
+    test(`roll: two tables of rules are never taken for one: ${name}`, () => {
+      const log = join(dir(), 'log.json'), good = { notes: { approval: false }, 'pay\ufffd': pay } as unknown as Rules, other = { notes: { approval: false }, ...second } as unknown as Rules;
+      init(log, 4);
+      let id = request(log, good, 'agent:a', 'pay 9999', 'pay\ufffd', null, when(0)), ran = 0;
+      answer(log, good, 'approve', id, 'person:\ufffd', undefined, when(1));
+      for (let n = 2; n < 7; n++) {
+        act(log, good, id, () => 1, when(n));
+        id = request(log, good, 'agent:a', 'note', 'notes', { n }, when(n));
+      }
+      must(parts(log).length > 3 && audit(log, good).ok && !audit(log, other).ok, 'the two tables judge the log alike');
+      const said = why(() => act(log, other, id, () => ++ran, when(9)));
+      return ran === 0 && said.startsWith('keeper: the log does not check out, and nothing was run: ') && same(act(log, good, id, () => ++ran, when(9)), { ok: true, result: 1 });
+    });
+  }
+
   test('roll: act runs at every place in a file, its own roll-over among them', () => {
     const log = join(dir(), 'log.json');
     init(log, 4);

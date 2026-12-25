@@ -408,7 +408,7 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | `request`, `answer`, `resolve`, `pending`, `find`, `set_limit` | 1 | 1 |
 | `act` | 2: the start, the outcome. On a log in several files also every file once, first, to check the whole log ("Before anything runs", below); an older file the process has checked before is only compared | 2 |
 | `check` | 2: the look that finds the request; then, after what it was handed has run outside the lock, the save | 2 |
-| `audit`, `requests`, `parts` | every file, each once | the same |
+| `audit`, `requests`, `parts` | every file, each once; `audit` of a log that does not check out reads them a second time, to say what is wrong | each once |
 | toolbox `call` with a new key (asks, starts, ends) | 3, and the check of the whole log | 6, and 7 for a repeatable tool |
 | toolbox `call` with a key whose call has ended | 1, and the older file it ended in once | 3, and the older file twice |
 | toolbox `call` that waits for a person | 1 | 3 |
@@ -662,6 +662,11 @@ of an agent with 20 000 calls behind it one action took 34 s in Python, and it t
   after it, and its own bytes. A process that has checked a file keeps those three as fingerprints, with
   the seal of the carry record the file itself starts with; no record is kept. At the next action every
   file is read again, and one whose three are the same is not checked again.
+- **The rules are told apart by their exact text**, not by the hash of level 0, which reads half a
+  character as U+FFFD (and in TypeScript `2n` as `2`) where the gate does not. Under rules that are not
+  plain data (an object of a class, a field that does not show) nothing is remembered, and every file is
+  checked each time. In Python the files are judged by a copy of the rules, the one the fingerprint is
+  made of, so a table that another thread changes meanwhile is not remembered as what it was.
 - **So nothing is believed that was not read this time.** One byte changed in an older file, a file put in
   the place of another, a missing one, another carry record or another rule: the file is checked in full,
   and refused in the words of the table under "Checking". The times and the size of a file are not asked.
@@ -688,7 +693,7 @@ figures under "before" and "first" are one run each):
 | | each later one | 0.97 s (0.93 to 1.00) | 0.97 s (0.93 to 1.05) | 0.98 s (0.95 to 0.99) |
 
 What is left at a later one is mostly the newest file, whose carry record names every finished request
-(4.5 MB on the longer log): it is read and checked three times. The older files cost their reading and
+(4.5 MB on the longer log): it is read three times, and checked at each reading (in Python once more). The older files cost their reading and
 one SHA-256 over their bytes.
 
 ### What it costs (Python, measured 7 Dec 2026 on the machine of the measurements)
@@ -795,8 +800,10 @@ checks, no signatures, no lists of approvers, no slips and no disk.
 - **A check that remembers says what the check says** (25 Dec 2026). Read from the newest file back, and
   asking nothing again of a file it knows, it accepts exactly the files the check from the first on
   accepts, provided that each file it knows did check out under the same number and the same carry record
-  after it (`keeper_roll_a_check_that_remembers_is_the_check`). Under another table of rules it knows
-  nothing. Not in the Rust and lunna models below.
+  after it (`keeper_roll_a_check_that_remembers_is_the_check`). The model has one table of rules and
+  compares whole files and whole carry records. That the code tells two tables apart is tested, not
+  proved, and that two files with one SHA-256 are the same file is assumed. Not in the Rust and lunna
+  models below.
 - **The last stamp of the newest file stands for every file** (25 Dec 2026). Two logs in several
   files that both check out and end at the same stamp are the same log, file for file: no other
   older file, no file fewer and no file more (`keeper_roll_the_newest_stamp_pins_every_file`).
