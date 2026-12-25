@@ -270,39 +270,48 @@ def holds(path, log, head):
     return True
 
 
-def calls_in(path):
+def calls_in(path, noted=None):
     """The calls in a log, by asker and key, each as [who, key, tool, when]: those that began, and
     those of them that a tool ended, and not a person's word or a tool that could not begin. Read
     from the records as they are, and not judged: a rule that only an older file used may be gone.
-    Older files may have been moved away: the carry record of the oldest one there names their calls."""
-    files, real = [keeper.load(path, rolled=True)] if os.path.lexists(path) else [], keeper._real(path)
-    while files and gate.carried(files[-1]) and os.path.lexists(f"{real}.{gate.carried(files[-1])['file']}"):
-        files.append(file_before(path, files[-1]))
+    The newest file names every call that ended in an older one, and the file. That one is read, when
+    it is there, only for calls that `noted` lacks: all of them together grow with the square of the log."""
     asked, began, ended = {}, {}, {}
-    moved = gate.carried(files[-1]) if files else None
-    if moved:
-        how = {rid: how for by in moved["finished"].values() for how, ids in by.items() for rid in ids}
-        for who, key, rid in ((who, key, rid) for who, by in moved["keys"].items() for key, calls in by.items() for rid, _ in calls):
-            for calls in {"done": (began, ended), "failed": (began,)}.get(how.get(rid), ()):
-                calls[who, key] = [who, key, "a tool", "in a file that is not there"]
-        for row in moved["open"]:
+
+    def read(log):
+        for row in (gate.carried(log) or {"open": ()})["open"]:
             if isinstance(row["data"], dict) and isinstance(row["data"].get("key"), str):
                 asked[row["id"]] = [row["who"], row["data"]["key"], row["data"].get("tool")]
                 if row["status"] == "started":
                     began[row["who"], row["data"]["key"]] = [*asked[row["id"]], row["when"]]
-    for link in (link for log in reversed(files) for link in log):
-        entry, detail = link["entry"], link["entry"].get("detail") or {}
-        kind, data, ref = detail.get("kind"), detail.get("data"), detail.get("ref")
-        if kind == "request" and isinstance(data, dict) and isinstance(data.get("key"), str):
-            asked[link["seal"]] = [entry["who"], data["key"], data.get("tool")]
-        elif ref in asked and kind in ("start", "done", "failure"):
-            of, call = tuple(asked[ref][:2]), [*asked[ref], entry["when"]]
-            by_person = kind == "done" and isinstance(detail.get("result"), dict) and set(detail["result"]) == {"resolved_by", "found"}
-            if kind == "start":
-                began[of] = call
-            elif not by_person and not (kind == "failure" and str(detail.get("reason")).startswith(("resolved by ", box.LEFT_STARTED, NOT_BEGUN))):
-                ended[of] = call
-                began.setdefault(of, call)  # a copy put back while the tool worked has its end and not its start
+        for link in log:
+            entry, detail = link["entry"], link["entry"].get("detail") or {}
+            kind, data, ref = detail.get("kind"), detail.get("data"), detail.get("ref")
+            if kind == "request" and isinstance(data, dict) and isinstance(data.get("key"), str):
+                asked[link["seal"]] = [entry["who"], data["key"], data.get("tool")]
+            elif ref in asked and kind in ("start", "done", "failure"):
+                of, call = tuple(asked[ref][:2]), [*asked[ref], entry["when"]]
+                by_person = kind == "done" and isinstance(detail.get("result"), dict) and set(detail["result"]) == {"resolved_by", "found"}
+                if kind == "start":
+                    began[of] = call
+                elif not by_person and not (kind == "failure" and str(detail.get("reason")).startswith(("resolved by ", box.LEFT_STARTED, NOT_BEGUN))):
+                    ended[of] = call
+                    began.setdefault(of, call)  # a copy put back while the tool worked has its end and not its start
+
+    log, real, unknown = keeper.load(path, rolled=True) if os.path.lexists(path) else (), keeper._real(path), set()
+    before = gate.carried(log)
+    if before:
+        how = {rid: how for by in before["finished"].values() for how, ids in by.items() for rid in ids}
+        for who, key, rid, n in ((who, key, *call) for who, by in before["keys"].items() for key, calls in by.items() for call in calls):
+            if how.get(rid) in ("done", "failed"):
+                began[who, key] = [who, key, "a tool", "in an older file"]
+                if noted is not None and (who, key) not in noted and os.path.lexists(f"{real}.{n}"):
+                    unknown.add(n)
+                elif how[rid] == "done":
+                    ended[who, key] = began[who, key]
+        for n in sorted(unknown):
+            read(keeper._older_file(real, n, before["from"] if n == before["file"] else None))
+    read(log)
     return began, ended
 
 
@@ -327,7 +336,7 @@ def older(s):
     is read before the log to look for its last head, and after it to look for the calls that ended."""
     rows, there = read_started(started_file(s)), os.path.lexists(s.LOG)
     has = holds(s.LOG, keeper.load(s.LOG, rolled=True) if there else (), rows[-1]["head"]) if rows else True
-    began, ended = calls_in(s.LOG)
+    began, ended = calls_in(s.LOG, noted_calls(rows) if rows else None)
     rows = read_started(started_file(s)) if rows else []
     noted = noted_calls(rows)
     if not has:
@@ -383,6 +392,9 @@ def accept_log(s):
     keeper.open_log(s.LOG, getattr(s, "LIMIT", LOG_LIMIT))
     with locked(started_file(s), new=True) as fh:
         noted, began = noted_calls(read_started(started_file(s))), calls_in(s.LOG)[0]
+        for q in keeper.pending(s.LOG, s.RULES):  # another broker is at work on it, and writes its line when it has the lock
+            if q["status"] == "started" and isinstance(q["data"], dict) and (q["who"], q["data"].get("key")) not in noted and keeper.running(s.LOG, q["id"]) is True:
+                began.pop((q["who"], q["data"].get("key")), None)
         row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in began.items() if of not in noted]}
         add_line(fh, row)
     return row["head"], [c for of, c in noted.items() if of not in began]

@@ -830,7 +830,19 @@ def main():
             with broker.locked(s.STARTED):
                 try: broker.Broker(s)
                 except broker.Refused as err: print("[31]", "another broker has held" in str(err))
-            broker.MAX_WAIT = most""")
+            broker.MAX_WAIT = most
+
+            s, where, ran, b = fresh(); call(b, "a"); note, got = b.note, []
+            def accepted(): got.append(meanwhile(lambda: broker.accept_log(s))); got[0].join(20); note()
+            b.note = accepted; said = call(b, "K"); b.note = note  # accept-log of another broker's setup, between the start of K in the log and its line
+            print("[32]", said, ran, broker.problems(s))
+
+            s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(9)]; older_file, reads = broker.keeper._older_file, []
+            def counted(*of): reads.append(of[1]); return older_file(*of)
+            broker.keeper._older_file = counted; said = [broker.problems(s)]; few = len(reads)
+            rows = open(s.STARTED).read().splitlines(True); open(s.STARTED, "w").writelines(r for r in rows if '"key": "1"' not in r)
+            said += broker.problems(s); broker.keeper._older_file = older_file
+            print("[33]", len(broker.keeper.parts(s.LOG)) > 6, few <= 1, said[0], "are in the log (1): rate for agent:payer, key '1'" in said[1])""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
@@ -858,7 +870,9 @@ def main():
                               (28, "a call that begins while accept-log works is missed when a copy from before it comes back", "['a', 'K'] True"),
                               (29, "and so is one that begins while another broker starts for the first time", "['K'] True"),
                               (30, "a call that another ask ran is not said to have not run", "True []"),
-                              (31, "a start that waits too long for the record says for what", "True")):
+                              (31, "a start that waits too long for the record says for what", "True"),
+                              (32, "a call that has just begun is not taken for an old one by accept-log", "done ['a', 'K'] []"),
+                              (33, "older files are read only for a call that the record lacks, and then name it", "True True [] True")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")
