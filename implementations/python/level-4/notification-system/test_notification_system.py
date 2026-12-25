@@ -399,3 +399,20 @@ def test_a_setting_nothing_read_is_gone_and_no_other_takes_its_place():
         with pytest.raises(TypeError):
             call()
     assert NotificationConfig({}, {}, 'sms').default_channel == 'sms'
+
+
+@pytest.mark.asyncio
+async def test_nothing_goes_through_a_channel_the_user_switched_off():
+    """Until 25 Dec 2026 `channels_disabled` was taken and not read: the message was sent."""
+    got, failed = [], []
+    ns = notification_system(NotificationConfig(
+        channels={name: ChannelConfig(name=name, send=lambda to, *_, name=name: got.append((name, to))) for name in ('email', 'sms')},
+        templates={'t': TemplateConfig(name='t', body='hi')}))
+    ns.on('failed', failed.append)
+    ns.set_preferences('ana', UserPreferences(user_id='ana', channels_disabled=['sms']))
+    for priority in ('normal', 'urgent'):
+        await ns.send(Notification(to=['ana', 'bo'], template='t', channel='sms', priority=priority))
+    assert got == [('sms', 'bo')] * 2
+    assert [(r.recipient, r.status, r.error) for r in failed] == [('ana', 'failed', 'Channel "sms" disabled by user preference')] * 2
+    await ns.send(Notification(to='ana', template='t'))  # by email, which is left on
+    assert got[2:] == [('email', 'ana')]

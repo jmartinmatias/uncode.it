@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-309 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 156 faults fixed, 76 behaviours chosen where the spec was silent,
+310 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 157 faults fixed, 76 behaviours chosen where the spec was silent,
 41 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -347,6 +347,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **notification-system**
 - chosen (TypeScript): A user's quiet hours could name a `timezone`, and nothing read it: the hours were those of the machine that runs the program. [840]
+- fixed (Python): A user could switch a channel off (`channels_disabled`), and nothing read it: the message went through that channel all the same. [842]
 
 ### Level 4, 5
 

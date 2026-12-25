@@ -72,7 +72,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 19 | 6 | yes | 16 |
 | 067 | [data-pipeline](bricks/067-data-pipeline.md) | 4 | Systems | 2026-03-03 | 12 | 6 | yes | 15 |
 | 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 21 |
-| 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 10 |
+| 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 11 |
 | 070 | [task-engine](bricks/070-task-engine.md) | 4 | Systems | 2026-03-03 | 14 | 6 | yes | 15 |
 | 071 | [agent](bricks/071-agent.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 15 |
 | 072 | [cli-tool](bricks/072-cli-tool.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 18 |

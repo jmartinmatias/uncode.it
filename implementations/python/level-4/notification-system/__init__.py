@@ -293,13 +293,19 @@ class NotificationSystem:
         channel_name = self._resolve_channel(notification, recipient)
         channel = self._config.channels.get(channel_name)
 
+        prefs = self._preferences.get(recipient)
+        why = None
         if channel is None:
+            why = f'Channel not found: {channel_name}'
+        elif prefs and channel_name in prefs.channels_disabled:  # until 25 Dec 2026 nothing read it, and it was sent
+            why = f'Channel "{channel_name}" disabled by user preference'
+        if why:
             report = DeliveryReport(
                 notification_id=notification.id,
                 channel=channel_name,
                 status='failed',
                 recipient=recipient,
-                error=f'Channel not found: {channel_name}',
+                error=why,
             )
             self._emitter.emit('failed', report)
             return report
@@ -307,7 +313,6 @@ class NotificationSystem:
         # Quiet hours (not for urgent): the message is held and goes when they end. Until
         # 29 Nov 2026 it was reported 'delayed' and never sent.
         if notification.priority != 'urgent':
-            prefs = self._preferences.get(recipient)
             if prefs and prefs.quiet_hours:
                 now = datetime.datetime.fromtimestamp(self._now())
                 start = prefs.quiet_hours.get('start', 22)

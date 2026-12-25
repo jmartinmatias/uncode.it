@@ -45,6 +45,7 @@ Events: 'sent', 'failed', 'bounced', 'opened', 'clicked'
 - Priority: urgent goes at once, quiet hours or not
   (Corrected 25 Dec 2026: digests, several messages to one user sent as one, and a limit on the messages a second stood here, and no language had either; TypeScript took `digest` and `rateLimit` and read neither. Both settings are gone.)
 - User preferences: per-user channel preferences and quiet hours
+  - Nothing goes through a channel its user has switched off, urgent or not: the report says `failed`, `Channel "sms" disabled by user preference`. In TypeScript `channels: { sms: false }`, in Python `channels_disabled=['sms']` (read since 25 Dec 2026; until then the message was sent). Go's `Disabled` turns off every message that is not urgent.
 - Quiet hours: non-urgent notifications delayed until quiet hours end
   - Whose hours: those of the clock's local time. In TypeScript a user's quiet hours may name a zone by its IANA name (`timezone: 'Europe/Madrid'`): the hours are then read there, also on the nights the clock changes, and a name that is no zone is refused by `setPreferences` (25 Dec 2026; until then the setting was taken and not read). Python and Go have no such setting.
 - Retry: failed deliveries retry with backoff per channel
