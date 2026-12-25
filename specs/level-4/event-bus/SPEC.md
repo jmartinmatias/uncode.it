@@ -22,7 +22,7 @@ Options:
 bus.publish(topic, payload)          → void
 bus.subscribe(topic, handler)        → unsubscribe
 bus.subscribeOnce(topic, handler)    → unsubscribe
-bus.request(topic, payload, timeout) → Promise<response>  (request-reply pattern)
+bus.request(topic, payload, timeout) → Promise<response>  (request-reply pattern; timeout in ms, in Python in seconds)
 bus.replay(topic, from?, to?)        → void  (re-emit historical events)
 bus.history(topic, limit?)           → Event[]
 bus.topics()                         → string[]

@@ -13,7 +13,7 @@ circuitBreaker(fetchAPI, { failureThreshold: 5, timeout: 60000 })
 #### Options
 - `failureThreshold: n` — open after n failures
 - `successThreshold: n` — close after n successes in half-open
-- `timeout: ms` — when to retry (half-open)
+- `timeout: ms` — when to retry (half-open). **In Python this is seconds:** `timeout=60.0`, not 60000, which would keep the breaker open for 16 hours; `failure_timeout` too
 
 ## Holdout Scenarios
 1. Closed (normal): requests pass through

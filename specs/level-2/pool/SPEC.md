@@ -22,7 +22,7 @@ release(pool, conn)
 
 #### Options
 - `size: n` — pool size
-- `timeout: ms` — acquisition timeout
+- `timeout: ms` — acquisition timeout. **In Python this is seconds:** `timeout=30.0`; `max_idle_time` too
 
 ## Holdout Scenarios
 1. Available resource

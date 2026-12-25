@@ -6,6 +6,44 @@ Level 2 (Compounds) · family: Text and shape · introduced 2026-03-03
 
 Composable validators that return result<value, error>, enabling declarative validation pipelines.
 
+## Interface
+
+#### `validator(predicate, errorMsg) → fn`
+Create validator from predicate.
+```
+validator(x => x > 0, "must be positive") → fn: (x) => result
+```
+
+#### `validate(value, validators...) → result`
+Apply multiple validators, short-circuit on first error.
+```
+validate(5, [isPositive, isEven]) → Ok(5) or Err("not even")
+```
+
+#### `and(v1, v2) → validator`
+Combine validators, both must pass.
+```
+and(minLength(3), maxLength(10)) → combined validator
+```
+
+#### `or(v1, v2) → validator`
+Either validator must pass.
+```
+or(isEmail, isPhoneNumber) → accepts email or phone
+```
+
+#### `map(validator, fn) → validator`
+Transform value if validation succeeds.
+```
+map(parseInt, toUpperCase) → parse then uppercase
+```
+
+#### `async(asyncValidator) → validator`
+Support async validation (returns promise<result>).
+```
+async(checkEmailExists) → async validator
+```
+
 ## Built from
 
 Imports no other brick.

@@ -321,7 +321,7 @@ function create(path: string, limit?: number | null): boolean {
 /** Create an empty log. Refused when the file exists: a log is never started over.
  *  With a limit, the log goes on in a new file once a file holds that many records. */
 export function init(path: string, limit?: number | null): void {
-  if (!create(path, limit)) throw new KeeperError(`keeper: ${path} exists; a log is never started over`);
+  if (!create(path, limit)) throw new KeeperError(`keeper: ${path} exists; a log is never started over (openLog goes on with it)`);
 }
 
 /** Make sure there is a log at path: create an empty one if nothing is there, otherwise check that

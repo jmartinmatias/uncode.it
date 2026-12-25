@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Use one brick from each language, from a folder OUTSIDE this checkout, exactly as the README's
 # "Using the bricks from your own code" says. Run it after changing those instructions:
-#     bash examples/from-each-language/run.sh
+#     bash examples/from-each-language/run.sh             every language
+#     bash examples/from-each-language/run.sh go rust     only these
 # A language whose toolchain is not installed is skipped. Nothing is written into the checkout.
+# scripts/test_all.sh runs each language's part (24 Dec 2026): until then nothing did, and from
+# 7 Dec, when hash began to import valid-text, the Go part did not build.
 set -u
 R="$(cd "$(dirname "$0")/../.." && pwd)"
 W="$(mktemp -d)"
 fail=0
+only=" $* "
+wanted() { [ "$only" = "  " ] || case "$only" in *" $1 "*) true;; *) false;; esac; }
 say() { printf '%-10s %s\n' "$1" "$2"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 expect() { # name, wanted output, actual output
@@ -14,7 +19,7 @@ expect() { # name, wanted output, actual output
 }
 
 # ---- Python: the loader, never a level folder on the path
-if have python3; then
+if ! wanted python; then :; elif have python3; then
     mkdir -p "$W/py" && cat > "$W/py/main.py" <<PY
 import sys
 sys.path.insert(0, "$R/implementations/python")
@@ -32,7 +37,7 @@ PY
 else say python "skipped: no python3"; fi
 
 # ---- TypeScript: by path, run with tsx (levels 0 and 1 also come as the package @uncode/core)
-if have npx; then
+if ! wanted typescript; then :; elif have npx; then
     mkdir -p "$W/ts" && cat > "$W/ts/main.ts" <<TS
 import { queue } from '$R/implementations/typescript/level-3/queue/index';
 async function main() {
@@ -49,23 +54,11 @@ TS
 else say typescript "skipped: no npx"; fi
 
 # ---- Go: require the brick's module and replace it, and every module it needs, with the folder
-if have go; then
-    mkdir -p "$W/go" && cat > "$W/go/go.mod" <<GO
-module example.com/outside
-
-go 1.22
-
-require github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper v0.0.0
-
-replace (
-	github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper => $R/implementations/go/level-4/keeper
-	github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate => $R/implementations/go/level-3/gate
-	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record => $R/implementations/go/level-2/record
-	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain => $R/implementations/go/level-1/chain
-	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature => $R/implementations/go/level-1/signature
-	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash => $R/implementations/go/level-0/hash
-)
-GO
+if ! wanted go; then :; elif have go; then
+    # The require and replace lines are the ones of catalog/using.md, "From Go", so that what is written
+    # there is what is tried here: until 24 Dec 2026 each held a list of its own, and both had missed valid-text.
+    mkdir -p "$W/go" && { printf 'module example.com/outside\n\ngo 1.22\n\n'
+        sed -n '/^require github.com.*level-4\/keeper /,/^)/p' "$R/catalog/using.md" | sed "s#<checkout>#$R#"; } > "$W/go/go.mod"
     cat > "$W/go/main.go" <<'GO'
 package main
 
@@ -77,11 +70,11 @@ import (
 
 func main() { fmt.Println(keeper.Now(nil, "2026-11-24T00:00:00Z")) }
 GO
-    expect go "2026-11-24T00:00:00Z" "$(cd "$W/go" && GOFLAGS=-mod=mod go run . 2>&1 | tail -1)"
+    expect go "2026-11-24T00:00:00Z" "$(cd "$W/go" && GOPROXY=off GOFLAGS=-mod=mod go run . 2>&1 | tail -1)"
 else say go "skipped: no go"; fi
 
 # ---- Rust: a path dependency on the level's crate
-if have cargo; then
+if ! wanted rust; then :; elif have cargo; then
     mkdir -p "$W/rust/src" && cat > "$W/rust/Cargo.toml" <<RS
 [package]
 name = "outside"
@@ -103,7 +96,7 @@ RS
 else say rust "skipped: no cargo"; fi
 
 # ---- lunna: a file of one's own that uses a brick, and one expression against a brick's file
-if have python3; then
+if ! wanted lunna; then :; elif have python3; then
     mkdir -p "$W/lunna" && cat > "$W/lunna/mine.lunna" <<'LN'
 use retry
 test "the third try wins" = retry_run(5, always, [failure("a"), failure("b"), success(3)]).attempts == 3

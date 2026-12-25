@@ -6,6 +6,38 @@ Level 2 (Compounds) · family: Collections · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `stream(initial, nextFn) → stream`
+Create infinite lazy stream.
+```
+stream(1, x => x + 1) → [1, 2, 3, ...]
+```
+
+#### `take(stream, n) → list`
+Consume first n elements.
+```
+take(stream(1, x => x + 1), 5) → [1, 2, 3, 4, 5]
+```
+
+#### `map(stream, fn) → stream`
+Apply function lazily to each element.
+```
+map(stream(1, x => x + 1), x => x * 2) → [2, 4, 6, ...]
+```
+
+#### `filter(stream, predicate) → stream`
+Skip non-matching elements.
+```
+filter(stream(1, x => x + 1), x => x % 2 === 0) → [2, 4, 6, ...]
+```
+
+#### `repeat(value) → stream`
+Infinite repeat of single value.
+```
+repeat(42) → [42, 42, 42, ...]
+```
+
 ## Built from
 
 Imports no other brick.

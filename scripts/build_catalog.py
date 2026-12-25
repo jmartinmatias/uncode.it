@@ -313,7 +313,11 @@ def build():
         spec = read(f"specs/level-{level}/{name}/SPEC.md")
         secs = sections(spec)
         purpose = first_paragraph(secs.get("Purpose", "")) or "(the spec gives no purpose)"
-        interface = next((secs[h] for h in secs if h.startswith("Interface")), "")
+        # (24 Dec 2026: only "Interface" was looked for, so the 15 older level 2 specs, which call it Core
+        # Operations or Semantics, and the governor gave sheets with no interface, and nothing said so.)
+        interface = next((secs[h] for name_of in ("Interface", "Core Operations", "Semantics", "The common part") for h in secs if h.startswith(name_of)), "")
+        if not interface:
+            sys.exit(f"specs/level-{level}/{name}/SPEC.md has no section that gives the interface: the sheet would have none")
         limits = [(h, secs[h]) for h in secs if h.startswith(("Limits", "What it does not do", "Asked for by the earlier file"))]
         mine = rules.get(name, {"rules": [], "count": 0, "file": ""})
         where = places(level, name)
@@ -325,8 +329,7 @@ def build():
         out = [f"# {number[b]:03d} · {name}", "",
                f"Level {level} ({LEVEL_NAMES[level]}) · family: {family_of[name]} · introduced {introduced[f'level-{level}/{name}']}", "",
                "## What it is", "", purpose, ""]
-        if interface:
-            out += ["## Interface", "", interface, ""]
+        out += ["## Interface", "", interface, ""]
         out += ["## Built from", ""]
         out += [("Imports, in the TypeScript code: " + ", ".join(f"{link(o)} (level {o[0]})" for o in builds[b]) + ".") if builds[b]
                 else "Imports no other brick."]

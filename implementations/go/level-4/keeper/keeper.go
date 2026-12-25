@@ -418,7 +418,7 @@ func create(path string, limit []int) (bool, error) {
 func Init(path string, limit ...int) error {
 	made, err := create(path, limit)
 	if err == nil && !made {
-		err = fmt.Errorf("keeper: %s exists; a log is never started over", path)
+		err = fmt.Errorf("keeper: %s exists; a log is never started over (OpenLog goes on with it)", path)
 	}
 	return err
 }

@@ -11,11 +11,13 @@ PY=$(command -v python3 || command -v python)
 # looking at its types, and nothing ran go vet, gofmt or clippy, so 35 type errors (a pipe that took
 # no typed function, a test whose option was dropped) and a dozen lint faults had gone unseen; and
 # for Python, ruff runs pyflakes' checks.
+# One brick used from a folder outside the checkout, as catalog/using.md says (24 Dec 2026).
+t_outside() { bash examples/from-each-language/run.sh "$1" || { echo "$1: the steps in catalog/using.md do not work"; return 1; }; }
 t_typescript() { local dir t; npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
     for dir in implementations/typescript/level-*/*/; do
     # one at a time: tsx runs the first file it is given and hands it the others as arguments, so
     # until 24 Dec 2026 a second test file in a folder (signature has one) was skipped here
-    for t in "$dir"*.test.ts; do [ -e "$t" ] || continue; npx tsx "$t" || return 1; done; done; }
+    for t in "$dir"*.test.ts; do [ -e "$t" ] || continue; npx tsx "$t" || return 1; done; done; t_outside typescript; }
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
@@ -31,21 +33,26 @@ t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "pyt
         (cd implementations/python/$d && "$PY" -m pytest -q $W --import-mode=importlib) || return 1
     done
     # The first program written with the bricks from outside: it must keep working.
-    "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }; }
+    "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }
+    t_outside python; }
 t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] || { echo "go: not gofmt-formatted:"; echo "$bad"; return 1; }
     find implementations/go scripts -name go.mod -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go vet ./...) || { echo "go: vet failed in $d"; exit 1; }; done || return 1
     find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
-    (cd "$d" && go test -race ./...) || exit 1; done; }
+    (cd "$d" && go test -race ./...) || exit 1; done || return 1
+    t_outside go; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
-    cargo test --manifest-path implementations/rust/Cargo.toml; }
-t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py && "$PY" implementations/lunna/host_selftest.py; }
-t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check; }
+    cargo test --manifest-path implementations/rust/Cargo.toml && t_outside rust; }
+t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py && "$PY" implementations/lunna/host_selftest.py && t_outside lunna; }
+t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check &&
+    "$PY" scripts/build_taxonomy.py --check && "$PY" scripts/build_patterns_page.py --check; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
     # Logs forged at random (24 Dec 2026), then writers in Python, TypeScript and Go on one log at once,
     # some killed (29 Nov 2026). Both need all three languages.
-    { ! command -v npx >/dev/null || { "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6; }; } && broker; }
+    { ! command -v npx >/dev/null || { "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6; }; } &&
+    # The first program a reader is sent to: an agent, an approval, a restart and the check, in three languages.
+    bash examples/first-payment/run.sh && broker; }
 # The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
 # That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
 broker() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"

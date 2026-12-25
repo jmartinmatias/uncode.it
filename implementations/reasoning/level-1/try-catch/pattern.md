@@ -57,7 +57,7 @@ When working across systems that use different error models, try-catch is the tr
 Try-catch applies equally to async operations. The only difference is that the failure may arrive later — after an awaited operation resolves. The handler is invoked with the same contract: the error and the original input. The result is an async value that resolves to either the primary outcome or the recovered alternative.
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`tryCatch_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`tryCatch_*`) on a model; implementations are tested against them.
 - **A result passes through untouched**, and the recovery step is not run. An empty, zero or "no" result is still a result.
 - **On failure, what comes out is exactly what the recovery step gives**, for that error and the original input. It runs once.
 - **A recovery step that fails is not hidden**: its failure is what comes out, not the original one.

@@ -5,6 +5,7 @@
 // request in that log; the tool runs only inside the keeper's Act, so only when the gate allows
 // it and, unless the tool asks for more tries or is declared repeatable, once. The log is the same file the Python and TypeScript toolboxes write.
 //
+//	_, _ = keeper.OpenLog("log.json") // makes the log on the first run, goes on with it on every later one
 //	box, _ := toolbox.New("log.json", rules, "agent:a", map[string]toolbox.Tool{
 //		"write_file": {Fn: writeFile, Rule: "free"},
 //		"read_rate":  {Fn: readRate, Rule: "free", Attempts: 3, Wait: 100 * time.Millisecond}, // reading again harms nothing

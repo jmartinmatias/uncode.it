@@ -43,15 +43,15 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 037 | [timeout](bricks/037-timeout.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | no | 8 |
 | 038 | [try-catch](bricks/038-try-catch.md) | 1 | Failure handling | 2026-03-03 | 14 | 6 | yes | 1 |
 | 039 | [batch](bricks/039-batch.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 7 |
-| 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | no | 9 |
+| 040 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | Failure handling | 2026-03-03 | 12 | 6 | no | 10 |
 | 041 | [emitter](bricks/041-emitter.md) | 2 | Observation | 2026-03-03 | 17 | 6 | no | 9 |
-| 042 | [fetcher](bricks/042-fetcher.md) | 2 | Outside world | 2026-03-03 | 12 | 6 | no | 10 |
+| 042 | [fetcher](bricks/042-fetcher.md) | 2 | Outside world | 2026-03-03 | 12 | 6 | no | 11 |
 | 043 | [iterator](bricks/043-iterator.md) | 2 | Collections | 2026-03-03 | 14 | 6 | yes | 8 |
 | 044 | [lens](bricks/044-lens.md) | 2 | Collections | 2026-03-03 | 13 | 6 | yes | 5 |
 | 045 | [list](bricks/045-list.md) | 2 | Collections | 2026-03-03 | 17 | 6 | yes | 7 |
 | 046 | [matcher](bricks/046-matcher.md) | 2 | Text and shape | 2026-03-03 | 19 | 6 | yes | 8 |
 | 047 | [option](bricks/047-option.md) | 2 | Values | 2026-03-03 | 23 | 6 | yes | 7 |
-| 048 | [pool](bricks/048-pool.md) | 2 | Flow of work | 2026-03-03 | 21 | 6 | no | 7 |
+| 048 | [pool](bricks/048-pool.md) | 2 | Flow of work | 2026-03-03 | 21 | 6 | no | 8 |
 | 049 | [result](bricks/049-result.md) | 2 | Values | 2026-03-03 | 22 | 6 | yes | 2 |
 | 050 | [scheduler](bricks/050-scheduler.md) | 2 | Time | 2026-03-03 | 12 | 6 | no | 13 |
 | 051 | [stream](bricks/051-stream.md) | 2 | Collections | 2026-03-03 | 18 | 6 | no | 7 |
@@ -61,7 +61,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 055 | [cache](bricks/055-cache.md) | 3 | State | 2026-03-03 | 8 | 6 | yes | 3 |
 | 056 | [middleware](bricks/056-middleware.md) | 3 | Flow of work | 2026-03-03 | 4 | 6 | yes | 1 |
 | 057 | [monitor](bricks/057-monitor.md) | 3 | Observation | 2026-03-03 | 9 | 6 | yes | 12 |
-| 058 | [pipeline](bricks/058-pipeline.md) | 3 | Flow of work | 2026-03-03 | 5 | 6 | yes | 8 |
+| 058 | [pipeline](bricks/058-pipeline.md) | 3 | Flow of work | 2026-03-03 | 5 | 6 | yes | 9 |
 | 059 | [queue](bricks/059-queue.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 12 |
 | 060 | [router](bricks/060-router.md) | 3 | Flow of work | 2026-03-03 | 10 | 6 | yes | 8 |
 | 061 | [state-machine](bricks/061-state-machine.md) | 3 | State | 2026-03-03 | 12 | 6 | yes | 9 |
@@ -71,7 +71,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 065 | [auth-system](bricks/065-auth-system.md) | 4 | Systems | 2026-03-03 | 11 | 6 | yes | 27 |
 | 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 19 | 6 | yes | 16 |
 | 067 | [data-pipeline](bricks/067-data-pipeline.md) | 4 | Systems | 2026-03-03 | 12 | 6 | yes | 12 |
-| 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 17 |
+| 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 18 |
 | 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 7 |
 | 070 | [task-engine](bricks/070-task-engine.md) | 4 | Systems | 2026-03-03 | 14 | 6 | yes | 13 |
 | 071 | [agent](bricks/071-agent.md) | 5 | Programs | 2026-03-03 | 8 | 6 | yes | 14 |

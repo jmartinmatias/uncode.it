@@ -58,7 +58,7 @@ Two common variants:
 - **First-success**: Ignore failures; accept the result of whichever approach first succeeds. If all fail, the race fails. Use when failures are uninformative and you just need any working result.
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the race section).
+Proved in `proofs/lean/Uncode/Level1.lean` (the race section) on a model; implementations are tested against them.
 - **The first to finish wins, whether it finished well or badly.** A plain race does not wait for a good answer: a quick failure is the outcome.
 - **The winner is one of the approaches, with its own outcome**, and nothing else finished before it.
 - **A race ends only when something finishes.** If no approach ever finishes, the race never ends. Give a race a deadline when it must end.

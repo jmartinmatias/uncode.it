@@ -43,7 +43,7 @@ A jury deliberates. The accumulator starts as "undecided." Each piece of evidenc
 - **identity**: Reduce with identity as the combiner yields the last item — a useful degenerate case
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean`.
+Proved in `proofs/lean/Uncode/Level1.lean` on a model; implementations are tested against them.
 - **With a starting point, an empty collection gives the starting point back.** Without one, an empty collection has no answer, and a single item is the answer as it stands.
 - **A collection in parts can be combined part by part**: combine the first part, then carry on from there.
 - **Counting, transforming each item and keeping some items are all forms of combining.**

@@ -43,7 +43,7 @@ Resolving a disagreement: Approach 1: Direct conversation with the other party. 
 - **guard**: Validate the fallback result — a degraded answer might not meet all requirements
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the fallback section).
+Proved in `proofs/lean/Uncode/Level1.lean` (the fallback section) on a model; implementations are tested against them.
 - **The first approach that works wins.** Stop there; the remaining alternatives are not tried.
 - **Each alternative is tried at most once, in the order given**, on the same original problem. An earlier attempt must not change the problem the next one sees.
 - **If every alternative fails, report the last failure**, not the first: it is the most recent evidence.

@@ -60,7 +60,7 @@ Retry must be cancellable. A long retry loop is a commitment of time — externa
 - This is the behavioral contract that timeout composes with: timeout sends the cancellation signal; retry respects it
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the retry section).
+Proved in `proofs/lean/Uncode/Level1.lean` (the retry section) on a model; implementations are tested against them.
 - **At least one attempt, never more than the limit.** A limit below one still means one attempt.
 - **The first success wins.** Stop there; nothing is tried after it.
 - **What you report is the last attempt's outcome.** If every attempt failed, the failure to report is the last one, not the first or the most memorable.

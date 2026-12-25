@@ -177,7 +177,7 @@ func TestRefusals(t *testing.T) {
 		"bad kind":    {why(answer("maybe", sk)), `"approve" or "deny"`},
 		"deny":        {why(answer("deny", sk)), "accepted"},
 		"denied":      {why(run()), "denied, not allowed"},
-		"init again":  {why(Init(p)), "never started over"},
+		"init again":  {why(Init(p)), "never started over (OpenLog goes on with it)"},
 		"short id":    {why(func() error { _, err := Find(p, r, wire[:5]); return err }()), "request starts with"},
 		"unknown id":  {why(func() error { _, err := Find(p, r, "zzzzzzzz"); return err }()), "request starts with"},
 		"right id":    {why(func() error { _, err := Find(p, r, wire[:8]); return err }()), "accepted"},

@@ -6,6 +6,26 @@ Level 2 (Compounds) · family: Time · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `schedule(task, delayMs) → promise<result>`
+Run task after delay.
+```
+schedule(() => console.log('fired'), 5000) → runs after 5s
+```
+
+#### `scheduleRepeating(task, intervalMs) → unsubscribe`
+Run task repeatedly.
+```
+scheduleRepeating(() => tick(), 1000) → runs every 1s, returns unsubscribe()
+```
+
+#### `delay(ms) → promise`
+Pure delay.
+```
+await delay(1000)
+```
+
 ## Built from
 
 Imports no other brick.

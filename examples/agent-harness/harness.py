@@ -15,6 +15,9 @@ from uncode.kept_machine import kept_machine
 from uncode.toolbox import history, toolbox
 
 RULE = {"read_file": "free", "write_file": "free", "send_money": "money"}
+# How often the keeper may try a tool inside one start. Only a tool whose failed attempt changes nothing
+# gets several: a payment that failed may still have gone out, so send_money is tried once.
+TRIES = {"read_file": 3, "write_file": 3}
 EVENT = {"done": "OK", "failed": "FAIL", "denied": "REFUSED"}
 
 
@@ -76,9 +79,9 @@ class Harness:
             self.rules = json.load(f)
         os.makedirs(os.path.join(work, "box"), exist_ok=True)
         tools = tools or make_tools(os.path.join(work, "box"))
-        # the tries are the keeper's: a failed attempt of these tools changes nothing
+        # the tries are the keeper's (TRIES above); a tool that is not named there is tried once
         self.box = toolbox(self.log, self.rules, agent, {
-            name: {"fn": (lambda args, fn=fn: fn(**args)), "rule": RULE[name], "attempts": 3, "wait_ms": 10}
+            name: {"fn": (lambda args, fn=fn: fn(**args)), "rule": RULE[name], "attempts": TRIES.get(name, 1), "wait_ms": 10}
             for name, fn in tools.items()})
         self.m = workflow(self.log, self.rules, agent)     # kept in the log: a restart finds it where it was
 

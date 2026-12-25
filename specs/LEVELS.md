@@ -127,6 +127,7 @@ compare     — (a, b) → -1 | 0 | 1 (ordering)
 ### Types
 ```
 is-type     — value → type name (runtime type inspection)
+valid-text  — text → bool, or the text repaired (is this Unicode that can be written as UTF-8?)
 ```
 
 These 20 are the foundation (valid-text added 7 Dec 2026: hash, record and the keeper each had their own check of text that is not valid Unicode, and now share this one). The first 19 are the foundation (converge added 22 Nov 2026: with identity and constant it completes the I, K, S base; tap and memoize live in level 1, since level 0 allows no side effects and no hidden state). {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
@@ -264,22 +265,64 @@ data-pipeline        — ETL orchestration (pipeline + queue + worker + monitor 
 event-bus            — application event system (queue + router + store + worker + monitor)
 task-engine          — workflow orchestration (state-machine + pipeline + queue + worker + store + monitor)
 keeper               — a gate's log kept in a file: one writer at a time, and acting at most once (gate + store)
+bug-detector         — watches a running process and alerts when it goes wrong; it does not fix it (monitor + pipeline + state-machine)
 ```
 
-**Total: 7 organs** across 2 categories
+**Total: 8 organs** across 2 categories
 
 ## Level 5: Organisms (full applications)
-Built entirely from locked lower levels. No new code — only composition + configuration.
+Built on the lower levels.
 
 ```
 web-service     — complete web application (api-gateway + auth + data-pipeline + event-bus + task-engine + notifications)
 cli-tool        — command-line application (router + task-engine + data-pipeline + notification-system)
 agent           — autonomous AI agent (task-engine + event-bus + data-pipeline + api-gateway + notification-system)
+toolbox         — an agent's tools, reachable only through the gate (keeper)
+kept-machine    — a state machine whose only state is the log, so a restart finds it where it was (keeper + state-machine)
 ```
 
-**Total: 3 organisms**
+**Total: 5 organisms**
 
 The `agent` is the meta-layer: the organism that reads specs and builds all other organisms. Level 5 building Levels 0-4. The dark factory's soul.
+
+---
+
+Levels 6 to 10 are an experiment: what would it take for a system to describe and change itself? They are specified, built, proved on models and compared like the rest, and no program outside this repository uses them.
+
+## Level 6: Bricks that score and build bricks
+```
+council         — five lenses read one brick and give one weighted score
+factory         — reads specs, builds, has the council score, tries again, locks what passes
+evolver         — tries a changed way of building beside the present one, and keeps the better
+```
+
+## Level 7: Several factories together
+```
+registry        — every locked brick with what it is composed of, searchable
+federation      — a pool of factories; a request goes to the one that fits
+genesis         — a factory for one domain, made from a description of the domain
+```
+
+## Level 8: Watching use and proposing changes
+```
+observer        — finds patterns of use, and bricks to merge or retire
+discoverer      — finds two bricks often used together with no brick for the pair
+governor        — keeps rules the bricks must respect, and what a change would reach
+```
+
+## Level 9: Questioning the model
+```
+philosopher     — questions a system's structure and shows what a change would do
+synthesizer     — maps the bricks of one domain to those of another
+transcender     — puts the concepts of any domain into layers
+```
+
+## Level 10: A model of the system, its users and its story
+```
+mirror          — keeps each decision with its reasons, and looks for bias and blind spots
+empathy         — a model of each user, from what the user was seen to do and nothing else
+narrative       — the system's events in chapters
+```
 
 ---
 
@@ -288,15 +331,20 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | Level | Name | Count | What |
 |-------|------|-------|------|
 | -3 | Mathematics | 5 | Theoretical foundations: 5 law files checked in Lean (20 topics listed above) |
-| -2 | Hardware | 6 | Physical primitives (documentation only) |
-| -1 | Substrate | 16 | Runtime contract, probed in each language |
+| -2 | Hardware | 6 | Physical primitives: storage proved on a model, the other five named only |
+| -1 | Substrate | 15 | Runtime contract, probed in each language |
 | 0 | Axioms | 20 | Irreducible primitives |
 | 1 | Molecules | 23 | Single-purpose compositions |
 | 2 | Proteins | 16 | Functional building blocks |
 | 3 | Cells | 11 | Standalone services |
-| 4 | Organs | 7 | Multi-cell systems |
-| 5 | Organisms | 3 | Complete applications |
-| **Total** | | **115** | **From Turing to apps** |
+| 4 | Organs | 8 | Multi-cell systems |
+| 5 | Organisms | 5 | Complete applications |
+| 6 | | 3 | Bricks that score and build bricks |
+| 7 | | 3 | Several factories together |
+| 8 | | 3 | Watching use and proposing changes |
+| 9 | | 3 | Questioning the model |
+| 10 | | 3 | A model of the system, its users and its story |
+| **0 to 10** | | **98** | **The bricks** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.

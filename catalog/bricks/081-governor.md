@@ -6,6 +6,151 @@ Level 8 (Intelligence) · family: Reflection · introduced 2026-03-19
 
 Governance above the ecosystems. A governor keeps rules that primitives must respect, keeps the conflicts between primitives, audits primitives against the rules that are active, and says what a change to one primitive can break.
 
+## Interface
+
+### Names
+| | Python | TypeScript | Go |
+|---|---|---|---|
+| make a governor | `Governor(config)` or `governor(config)` | `governor(config)` | `New(options...)` |
+| cascade depth | `GovernorConfig.cascade_depth` | `cascadeDepth` | `WithCascadeDepth(n)` |
+| add a rule | `add_rule(name, description, check_fn)` | `addGovernanceRule(name, description, check)` | `AddRule(name, description, check)` |
+| evolve a rule | `evolve_rule(rule_id, new_check_fn, new_description?)` | `evolveRule(ruleId, check, description?)` | `EvolveRule(id, check, description)` |
+| deprecate a rule | `deprecate_rule(rule_id)` | `deprecateRule(ruleId)` | `DeprecateRule(id)` |
+| list the rules | `rules(active_only=False)` | `governanceRules(activeOnly?)` | `Rules(activeOnly)` |
+| register a conflict | `register_conflict(primitives, description, severity?)` | `registerConflict(primitives, description, severity?)` | `RegisterConflict(primitives, description, severity)` |
+| resolve a conflict | `resolve_conflict(conflict_id, resolution)` | `resolveConflict(conflictId, resolution)` | `ResolveConflict(id, resolution)` |
+| list the conflicts | `conflicts(unresolved_only=False)` | `registeredConflicts(unresolvedOnly?)` | `Conflicts(unresolvedOnly)` |
+| audit | `audit(primitives)` | `auditRules(primitives)` | `AuditRules(primitives)` |
+| past audits | `audit_reports()` | `ruleAuditReports()` | `RuleAudits()` |
+| cascade | `detect_cascades(primitives, name)` | `detectCascade(name)` | `Cascade(ctx, name)` |
+| status | `status()` | `status()` | `Status()` |
+| listen | `on(event, fn)` | `on(event, fn)` | `On(fn)` |
+
+The names differ where a language already used the plain name for something of its own (in
+TypeScript `addRule`, `rules`, `conflicts` and `audit`; in Go `Audit`). A refusal is an exception in
+Python (`KeyError` when the rule or conflict does not exist, `ValueError` otherwise) and in
+TypeScript (`Error`, with "not found" in its message when it does not exist), and an error in Go
+(`ErrNotFound`, or `ErrRefused`, to be tested with `errors.Is`).
+
+### Types
+```
+Rule:
+  id: string                 "rule-0001", "rule-0002", ... counted for the whole process
+  name: string
+  description: string
+  check: function            given a primitive, answers nothing or a violation
+  status: 'active' | 'deprecated' | 'superseded'
+  version: number            1 for a rule that was added
+  createdAt, updatedAt       times
+
+Violation (what a check answers when the primitive breaks the rule):
+  description: string
+  severity: 'info' | 'warning' | 'error' | 'critical'
+
+Primitive (what a check is shown):
+  name, level, lang, score, composes from, deprecated
+
+Conflict:
+  id: string                 "conflict-0001", ... counted for the whole process
+  primitives: string[]
+  description: string
+  severity: 'low' | 'medium' | 'high' | 'critical'
+  resolution: string         absent until resolved
+  resolved: boolean
+
+Finding:
+  rule id, primitive name, description, severity
+
+Audit report:
+  findings: Finding[]
+  rules checked: number      the active rules
+  primitives checked: number
+  passed: number
+  failed: number
+  run at: time
+
+Status:
+  rules active, rules total, conflicts total, conflicts resolved, audits run, cascades detected
+```
+In Python a violation also carries a rule id, a rule name and a primitive name; the audit does not
+read them. In Python the times are a monotonic clock, in TypeScript and Go the time of day.
+
+### Rules
+- Adding a rule needs a name that is not blank and a check that is a function; otherwise it is
+  refused. The rule is active, at version 1, with a new id.
+- Evolving a rule needs a rule that exists, is active, and a check that is a function. The rule
+  becomes superseded. A new rule is made: a new id, the same name, the version raised by one,
+  active, with the new check. An empty or absent description keeps the old one.
+- Deprecating a rule needs a rule that exists and is active. It becomes deprecated.
+- A rule that is deprecated or superseded never changes again. It cannot be evolved, deprecated
+  or made active.
+- The list of rules is in the order they were made. Every rule handed out is a copy: changing
+  it changes nothing in the governor.
+- Ids are counted for the whole process, not for one governor: two governors never share an id.
+  They are four digits wide, and wider past 9999.
+
+### Conflicts
+- Registering a conflict needs at least two different primitive names, a description that is not
+  blank, and a severity that is one of the four. The severity is medium when none is given.
+  Otherwise it is refused and nothing is kept.
+- Resolving a conflict needs a conflict that exists, is not resolved yet, and a resolution that is
+  not blank. Resolving is final: a second resolution is refused and the first one stays.
+- The list of conflicts is in the order they were made.
+
+### Audit
+- An audit runs every active rule on every primitive it is given: primitive by primitive, and for
+  each primitive rule by rule in the order the rules were made. Rules that are deprecated or
+  superseded are not run.
+- A check that answers nothing has passed. A check that answers a violation gives a finding with
+  the rule's id, the primitive's name, and the violation's description and severity.
+- A check that raises, throws or panics has not passed: it gives a finding of severity error whose
+  description starts with "the check failed". A check that answers anything else (not a violation,
+  or a violation whose severity is not one of the four) gives a finding of severity error with the
+  description "the check gave no verdict". The audit goes on with the next check.
+- passed counts the checks that passed, failed the findings. Together they are the primitives times
+  the active rules.
+- Every report is kept, with no limit, and counted in the status.
+
+### Cascade
+- A change to a primitive can break those that compose from it, then those that compose from them,
+  and so on. The cascade is every primitive so reached in 1 to `cascadeDepth` steps (default 3),
+  other than the changed one, each once with the fewest steps it takes, by distance then by name
+  (as text).
+- A name is one primitive however many ecosystems have it. A cascade from a name that is not a
+  primitive is an error.
+- A depth that is not a whole number of steps, 0 or more, is taken as the default 3.
+- A change that reaches at least one primitive is a cascade: it is counted in the status and
+  announced. A change that reaches nothing is neither.
+- How likely a change is to break a dependent is not defined and not computed.
+
+### Status
+- rules active counts the active rules; rules total every rule made. Active, deprecated and
+  superseded together are the total.
+- conflicts total counts the registered conflicts, conflicts resolved those resolved.
+- audits run counts the audits; cascades detected the changes that reached something.
+
+### Events
+| what happened | Python | TypeScript | Go (`Event.Type`) |
+|---|---|---|---|
+| a rule was added | `rule:added` {id, name} | `rule:added` {id, name} | `rule:added` |
+| a rule evolved | `rule:evolved` {old_id, new_id, version} | `rule:superseded` {oldId, newId, version} | `rule:evolved` |
+| a rule was deprecated | `rule:deprecated` {id, name} | `rule:deprecated` {id, name} | `rule:deprecated` |
+| a conflict was registered | `conflict:registered` {id, primitives, severity} | `conflict:registered` {id, primitives, severity} | `conflict:registered` |
+| a conflict was resolved | `conflict:resolved` {id, resolution} | `conflict:resolved` {conflict} | `conflict:resolved` |
+| an audit ended | `audit:completed` {findings, passed, failed} | `audit:completed` {findings, passed, failed} | `audit:completed` |
+| one finding of that audit | `audit:finding` {rule_id, primitive, severity} | `audit:finding` {ruleId, primitive, severity} | `audit:finding` |
+| a cascade | `cascade:detected` {root, affected_count, impact} | `cascade:detected` {breakage} | `cascade:detected` |
+
+- An operation that is refused announces nothing and changes nothing.
+- An audit announces that it ended first, then each finding in the order of the report.
+- A listener that fails does not stop the others or the operation.
+- In Python and TypeScript `on(event, fn)` listens to one event and returns its unsubscribe;
+  unsubscribing twice changes nothing more. In Go `On(fn)` hears every event, as an `Event` with a
+  type, a message in words and a time, and returns its unsubscribe.
+- In TypeScript the event is `rule:superseded` because `rule:evolved` was already the event of the
+  weights (below). In Go the rule audit and the policy audit (below) both announce
+  `audit:completed`; the message tells them apart.
+
 ## Built from
 
 Imports no other brick.

@@ -43,7 +43,7 @@ Making a career decision: Start with "I have a job offer." Step 1: Clarify what 
 - **compose**: Pipe is the N-ary generalization of compose
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean`.
+Proved in `proofs/lean/Uncode/Level1.lean` on a model; implementations are tested against them.
 - **No steps means no change; one step is that step.**
 - **Steps run in the order written, each once**, each taking what the one before produced.
 - **Pipelines join end to end**: a long one is the first part followed by the second.

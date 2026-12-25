@@ -6,6 +6,7 @@
  * unless the tool asks for more tries or is declared repeatable, once. The log is the same file the Python toolbox writes: a call asked in one language can
  * be read, and its story told, in the other.
  *
+ *   keeper.openLog('log.json');   // makes the log on the first run, goes on with it on every later one
  *   const box = toolbox('log.json', rules, 'agent:a', {
  *     write_file: { fn: writeFile, rule: 'free' },
  *     read_rate: { fn: readRate, rule: 'free', attempts: 3, waitMs: 100 },   // reading again harms nothing

@@ -225,15 +225,15 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
 
   // ---------- overview ----------
   $('fresh').textContent = 'Data of ' + D.date + ', branch ' + D.branch
-  $('next').innerHTML = esc('Decide the ' + open.length + ' open faults below (rows ' + open.map((f) => f.n).join(', ') +
-    '), then the remaining level 4 bricks: ' + bricks.filter((b) => b.level === '4' && !b.proved).map((b) => b.id).join(', ') + '.')
+  $('next').textContent = open.length ? 'Settle what BUGS.md still marks as not fixed: ' + open.map((f) => 'row ' + f.n + ' (' + f.bricks.join(', ') + ')').join(', ') + '.'
+    : 'None: every fault in BUGS.md is fixed or decided.'
   const kpi = [
     [D.levels.length, 'levels'], [bricks.length, 'bricks with a spec'], [proved.length, 'with proved rules'],
     [theorems, 'theorems in Lean'], [impl, 'implementations'], [faults.length, 'faults listed'],
     [faults.length - open.length, 'fixed'], [rcs.length, 'root causes']]
   $('kpis').innerHTML = kpi.map(([n, l]) => `<div class="kpi"><b class="num">${n}</b><span>${esc(l)}</span></div>`).join('')
-  $('stand').innerHTML = '<div class="panel-head"><h3>What stands out</h3><span class="muted">waits on the owner</span></div><ul>' +
-    open.map((f) => `<li><span class="tag">row ${f.n}</span><span>${esc(f.bricks.join(', '))}: ${esc(firstSentence(f.summary))}</span><span class="why">Open, class ${f.cls || f.class}, the fix needs a decision.</span></li>`).join('') + '</ul>'
+  $('stand').innerHTML = '<div class="panel-head"><h3>What stands out</h3><span class="muted">' + (open.length ? 'waits on the owner' : 'Nothing stands out.') + '</span></div><ul>' +
+    open.map((f) => `<li><span class="tag">row ${f.n}</span><span>${esc(f.bricks.join(', '))}: ${esc(firstSentence(f.summary))}</span><span class="why">Open, class ${f.class}, not fixed in the brick.</span></li>`).join('') + '</ul>'
 
   function firstSentence(s) { const m = s.match(/^(.+?\.)(\s|$)/); return m ? m[1] : s }
 
@@ -264,7 +264,9 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
       specLevels.map((l) => { const bs = bricks.filter((b) => b.level === l.level); return [levelLabel(l.level) + ' ' + l.name, bs.length, bs.filter((b) => b.proved).length] }),
       'Dark: proved. Light: specified, rules not yet proved.')
     bars($('c-faults-level'), 'Faults found, by level',
-      D.levels.map((l) => [levelLabel(l.level) + ' ' + l.name, faults.filter((f) => f.level === l.level).length]).filter((r) => r[1] > 0))
+      D.levels.map((l) => [levelLabel(l.level) + ' ' + l.name, faults.filter((f) => f.levels.includes(l.level)).length])
+        .concat([['Outside the levels', faults.filter((f) => !f.levels.length).length]]).filter((r) => r[1] > 0),
+      'A fault at several levels counts once in each. Outside: lunna, nolo, verify and the packages.')
     const cls = { A: 'A, broke the spec', B: 'B, spec silent', C: 'C, part missing', L: 'L, spec was wrong' }
     bars($('c-class'), 'Faults by class', Object.keys(cls).map((k) => [cls[k], faults.filter((f) => f.class === k).length, faults.filter((f) => f.class === k && !f.open).length]),
       'Dark: fixed. Light: listed.')
@@ -301,9 +303,9 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
   const lvHtml = D.levels.map((l) => {
     const bs = bricks.filter((b) => b.level === l.level)
     const secs = D.sections.filter((s) => s.level === l.level)
-    const fl = faults.filter((f) => f.level === l.level)
-    const thm = secs.reduce((n, s) => n + s.theorems.length, 0) + (l.level === '0' ? bs.reduce((n, b) => n + b.theorems, 0) : 0)
-    let items = bs.map((b) => `<button class="brick" type="button" data-brick="${esc(b.id)}"><b>${esc(b.id)}</b><span>${b.proved ? (b.theorems + ' rules proved') : 'no proved rules'}, ${b.faults.length} faults, ${b.langs.length} languages</span></button>`).join('')
+    const fl = faults.filter((f) => f.levels.includes(l.level))
+    const thm = secs.reduce((n, s) => n + s.theorems.length, 0)
+    let items = bs.map((b) => `<button class="brick" type="button" data-brick="${esc(b.id)}"><b>${esc(b.id)}</b><span>${b.proved ? (b.theorems + ' theorems') : 'no proved rules'}, ${b.faults.length} faults, ${b.langs.length} languages</span></button>`).join('')
     if (!bs.length && secs.length) items = secs.map((s) => `<button class="brick" type="button" data-section="${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.theorems.length} theorems${s.plain ? ', ' + esc(s.plain) : ''}</span></button>`).join('')
     if (!items) items = '<span class="muted">No specs at this level yet.</span>'
     const facts = [bs.length ? bs.length + ' bricks' : '', bs.length ? bs.filter((b) => b.proved).length + ' proved' : '', secs.length ? secs.length + ' proof sections' : '', thm ? thm + ' theorems' : '', fl.length ? fl.length + ' faults' : ''].filter(Boolean).join(', ')
@@ -328,7 +330,7 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
     s.theorems.forEach((t) => node('rule:' + s.id + '#' + t.name, 'theorem', t.name, t.name.replace(/_/g, ' ') + ' ' + t.says + ' ' + s.title, { level: s.level }))
   })
   rcs.forEach((r) => node('cause:' + r, 'root cause', r, (D.causes[r] || '') + ' ' + r))
-  faults.forEach((f) => node('fault:' + f.n, 'fault', 'fault ' + f.n, f.summary + ' ' + f.found + ' ' + f.bricks.join(' '), { level: f.level, f }))
+  faults.forEach((f) => node('fault:' + f.n, 'fault', 'fault ' + f.n, f.summary + ' ' + f.found + ' ' + f.bricks.join(' '), { level: f.levels[0], f }))
   bricks.forEach((b) => {
     edge('brick:' + b.id, 'is at', 'level:' + b.level)
     b.composed.forEach((c) => edge('brick:' + b.id, 'is composed of', 'brick:' + c))
@@ -389,8 +391,8 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
     return { seeds, keep: [...keep.values()], tri }
   }
   function describe(n) {
-    if (n.type === 'brick') { const b = brickById[n.label]; return `brick ${b.id}, ${levelLabel(b.level)} ${levelName[b.level]}: ${firstSentence(b.purpose)} ${b.proved ? b.theorems + ' rules proved in Lean.' : 'No proved rules yet.'} ${b.faults.length} faults listed. Languages: ${b.langs.map((l) => LN[l]).join(', ')}.` }
-    if (n.type === 'fault') { const f = n.f; return `fault ${f.n} (${f.bricks.join(', ')}, ${levelLabel(f.level)}, class ${f.class}, ${f.langs.map((l) => LN[l]).join(', ') || 'spec'}${f.open ? ', open' : ''}): ${f.summary}${f.found ? ' Found by ' + f.found : ''}` }
+    if (n.type === 'brick') { const b = brickById[n.label]; return `brick ${b.id}, ${levelLabel(b.level)} ${levelName[b.level]}: ${firstSentence(b.purpose)} ${b.proved ? b.theorems + ' theorems in Lean, on a model.' : 'No proved rules yet.'} ${b.faults.length} faults listed. Languages: ${b.langs.map((l) => LN[l]).join(', ')}.` }
+    if (n.type === 'fault') { const f = n.f; return `fault ${f.n} (${f.bricks.join(', ')}, ${f.levels.map(levelLabel).join(' and ') || 'outside the levels'}, class ${f.class}, ${f.langs.map((l) => LN[l]).join(', ') || 'spec'}${f.open ? ', open' : ''}): ${f.summary}${f.found ? ' Found by ' + f.found : ''}` }
     if (n.type === 'theorem') return `theorem ${n.label}${n.text.trim() ? ': ' + n.text.replace(/_/g, ' ').trim() : ''}`
     if (n.type === 'proof section') return `proof section ${n.label}: ${n.text.trim()}`
     if (n.type === 'root cause') return `root cause ${n.label}${D.causes[n.label] ? ': ' + D.causes[n.label] : ''}`
@@ -429,9 +431,9 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
       '\n\nSource: ' + SOURCE + ', data of ' + D.date + '.'
   }
   function community(l) {
-    const bs = bricks.filter((b) => b.level === l), fl = faults.filter((f) => f.level === l), secs = D.sections.filter((s) => s.level === l)
+    const bs = bricks.filter((b) => b.level === l), fl = faults.filter((f) => f.levels.includes(l)), secs = D.sections.filter((s) => s.level === l)
     const top = Object.entries(fl.reduce((m, f) => { f.bricks.forEach((b) => { m[b] = (m[b] || 0) + 1 }); return m }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3)
-    const thm = secs.reduce((n, s) => n + s.theorems.length, 0) + (l === '0' ? bs.reduce((n, b) => n + b.theorems, 0) : 0)
+    const thm = secs.reduce((n, s) => n + s.theorems.length, 0)
     return `${levelLabel(l)} ${levelName[l]}: ${bs.length} bricks, ${bs.filter((b) => b.proved).length} with proved rules, ${thm} theorems; ${fl.length} faults (${['A', 'B', 'C', 'L'].map((c) => c + ' ' + fl.filter((f) => f.class === c).length).join(', ')}), ${fl.filter((f) => f.open).length} open${top.length ? '; most in ' + top.map(([b, n]) => b + ' (' + n + ')').join(', ') : ''}.`
   }
   $('communities').innerHTML = D.levels.map((l) => `<div class="community">${esc(community(l.level))}</div>`).join('')
@@ -448,12 +450,12 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
     ['Level', 'level', 'A rung from mathematics (−3) to connection (10).'],
     ['Brick', 'brick', 'One building block with a spec, at one level.'],
     ['Proof section', 'proof section', 'A part of proofs/lean that holds one brick\'s rules (or a few bricks\' together).'],
-    ['Theorem', 'theorem', 'One rule, proved in Lean on a model.'],
+    ['Theorem', 'theorem', 'Proved in Lean on a model: a rule of a brick, or a step towards one.'],
     ['Language', 'language', 'TypeScript, Python, Go, Rust, lunna, or the reasoning pattern.'],
     ['Fault', 'fault', 'One row of BUGS.md: what went wrong, where, how it was found, fixed or open.'],
     ['Fault class', 'fault class', 'A (broke the spec), B (spec silent), C (missing part), L (wrong spec).'],
     ['Root cause', 'root cause', 'A shared cause behind one or more faults (RC ids).'],
-    ['Lean check', 'Lean check', 'A script that runs the code in three languages beside the Lean definition.']]
+    ['Lean check', 'Lean check', 'A script that runs the code beside the Lean definition on random cases.']]
   const count = (t) => [...N.values()].filter((n) => n.type === t).length
   $('kinds').innerHTML = '<tr><th>Kind</th><th class="num">How many</th><th>What it is</th></tr>' + KINDS.map(([k, t, d]) => `<tr><td>${k}</td><td class="num">${count(t)}</td><td>${esc(d)}</td></tr>`).join('')
   const rels = {}
@@ -497,7 +499,7 @@ pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/
   })
   $('copy-triples').addEventListener('click', (e) => copy(E.map(([a, r, b]) => a + '\t' + r + '\t' + b).join('\n'), e.currentTarget, E.length + ' triples copied'))
 
-  $('foot').textContent = 'Built by scripts/build_taxonomy.py from the repository on ' + D.date + ': ' + bricks.length + ' bricks, ' + N.size + ' entities and ' + E.length + ' relations in the graph. Nothing on this page was typed by hand.'
+  $('foot').textContent = 'Built by scripts/build_taxonomy.py from the repository on ' + D.date + ': ' + bricks.length + ' bricks, ' + N.size + ' entities and ' + E.length + ' relations in the graph. Every number on this page is counted from the repository.'
   drawAll()
 })()
 </script>

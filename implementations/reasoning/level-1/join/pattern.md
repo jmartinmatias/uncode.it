@@ -51,7 +51,7 @@ Join is the synchronization point for concurrent operations. Its behavioral cont
 A join that times out before all inputs arrive is a partial join — explicitly not the same as a full join. Partial results should be surfaced as incomplete, not silently passed to the combiner. If partial joining is needed, compose join with timeout and handle the incomplete case explicitly.
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`join_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`join_*`) on a model; implementations are tested against them.
 - **After splitting work into lines, the combining step sees one answer per line, in the order the lines were listed.**
 - **Combining by "keep them all as they are" loses nothing**: it gives back what the split produced.
 - **Summing up one by one is one way of combining.**

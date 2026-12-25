@@ -293,7 +293,7 @@ def init(path: str, limit: Optional[int] = None) -> None:
     """Create an empty log. Refused when the file exists: a log is never started over.
     With a limit, the log goes on in a new file once a file holds that many records."""
     if not _create(path, limit):
-        raise KeeperError(f"keeper: {path} exists; a log is never started over")
+        raise KeeperError(f"keeper: {path} exists; a log is never started over (open_log goes on with it)")
 
 
 def open_log(path: str, limit: Optional[int] = None) -> bool:

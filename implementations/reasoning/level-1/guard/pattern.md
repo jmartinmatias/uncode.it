@@ -43,7 +43,7 @@ Before submitting a grant proposal, guard it: Is the budget within limits? Is th
 - **try-catch**: Wrap guarded operations so validation failures are caught cleanly
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`guard_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`guard_*`) on a model; implementations are tested against them.
 - **Check every condition, not just up to the first failure.** Report all that fail, in order, so they can be fixed in one pass.
 - **It passes only when every condition passes**, and what passes goes on unchanged.
 - **Each condition is judged once.**

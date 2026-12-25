@@ -6,6 +6,30 @@ Level 2 (Compounds) · family: Flow of work · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `pool(create, options) → pool`
+Create resource pool.
+```
+pool(() => createConnection(), { size: 10 })
+```
+
+#### `acquire(pool) → promise<resource>`
+Get resource from pool or wait.
+```
+conn = await acquire(pool)
+```
+
+#### `release(pool, resource) → void`
+Return resource to pool.
+```
+release(pool, conn)
+```
+
+#### Options
+- `size: n` — pool size
+- `timeout: ms` — acquisition timeout. **In Python this is seconds:** `timeout=30.0`; `max_idle_time` too
+
 ## Built from
 
 Imports no other brick.
@@ -55,7 +79,7 @@ No comparison with the Lean definitions runs for this brick; it is held by its t
 
 ## Faults found
 
-7 rows in `BUGS.md`: 3 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 94 to 98, 715, 717.
+8 rows in `BUGS.md`: 3 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 94 to 98, 715, 717, 744.
 
 ## Spec
 

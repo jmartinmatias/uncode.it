@@ -139,7 +139,7 @@ test('a log written by another language is read, checked and continued', () => {
     act(p, RULES, wire.id, (q) => ({ sent: (q.data as { amount: number }).amount }), T[4]).ok &&
     head(load(p)) === readFileSync(join(FIXTURE, 'fixture-head-after-act.txt'), 'utf8').trim() && audit(p, RULES).ok;
 });
-test('init never starts a log over', () => why(() => init(fresh())).includes('never started over'));
+test('init never starts a log over', () => why(() => init(fresh())).includes('never started over (openLog goes on with it)'));
 test('requests, pending and find', () => {
   const p = fresh(); const [, wire] = story(p);
   return requests(p, RULES).map((q) => q.status).join() === 'done,allowed' && pending(p, RULES).length === 1 && find(p, RULES, wire.slice(0, 8)).what === 'wire 9000' &&

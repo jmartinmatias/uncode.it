@@ -11,6 +11,7 @@ it and, unless the tool asks for more tries or is declared repeatable, once. On 
                           (also `history(path, rules, who?)`, for a reader who does not hold the tools)
   stuck()                 calls left started by a process that died: a person has to look
 
+    keeper.open_log("log.json")   # makes the log on the first run, goes on with it on every later one
     box = toolbox("log.json", rules, "agent:a", {
         "write_file": {"fn": write_file, "rule": "free"},
         "read_rate": {"fn": read_rate, "rule": "free", "attempts": 3, "wait_ms": 100},   # reading again harms nothing

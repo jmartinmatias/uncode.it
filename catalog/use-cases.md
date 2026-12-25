@@ -33,7 +33,8 @@ failure, nothing tried while refused or waiting). See the sheets for the theorem
 **Tested, not proved.** The code in each language, against those rules, and compared with the Lean
 definitions on random cases in five languages.
 
-**Start from.** `examples/agent-harness/`: a supervised agent written against the installed Python
+**Start from.** `examples/first-payment/`: one tool, one approval, one restart and the check of the
+log, in Python, TypeScript and Go, 30 to 50 lines each. Then `examples/agent-harness/`: a supervised agent written against the installed Python
 package by an outside user, with a list of what it still had to write itself.
 
 **Where it stops.** One writer at a time on a log, held by a lock file. The log is written on
@@ -87,7 +88,8 @@ handles that by hand, each a little differently.
 [api-client](bricks/054-api-client.md), which combine them.
 
 **What you get.** Small functions with stated edge behaviour: how many attempts are made, which error
-comes out, how long is waited in total. The same behaviour in TypeScript, Python and Go.
+comes out, how long is waited in total. The same behaviour in TypeScript, Python and Go, with one
+trap: in Python the circuit-breaker and the fetcher take seconds where TypeScript takes milliseconds.
 
 **Where it stops.** In the proofs time is a number, not a clock. The Rust and lunna versions of the
 timing bricks are that model, not a working timer.

@@ -6,6 +6,32 @@ Level 2 (Compounds) · family: Observation · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `emitter() → emitter`
+Create event emitter.
+```
+const evt = emitter()
+```
+
+#### `on(emitter, event, handler) → unsubscribe`
+Listen for events.
+```
+on(evt, 'user:login', user => console.log(user)) → () => unsubscribe()
+```
+
+#### `emit(emitter, event, data) → void`
+Emit event to all listeners.
+```
+emit(evt, 'user:login', userData)
+```
+
+#### `once(emitter, event, handler) → void`
+Listen once, then auto-unsubscribe.
+```
+once(evt, 'ready', () => start())
+```
+
 ## Built from
 
 Imports no other brick.

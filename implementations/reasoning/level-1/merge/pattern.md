@@ -43,7 +43,7 @@ Two researchers study the same phenomenon independently. Researcher A focuses on
 - **compare**: Compare inputs before merging to understand where they agree and diverge
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`merge_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`merge_*`) on a model; implementations are tested against them.
 - **Where both sides speak to the same point, the later one wins; a point only one side makes is kept.** Nothing is lost and nothing is invented.
 - **Structured positions are combined point by point, not swapped wholesale.** Anything else under the same heading is replaced by the later one.
 - **Combining with nothing, or with itself, changes nothing.**

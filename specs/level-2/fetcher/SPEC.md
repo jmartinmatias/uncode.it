@@ -13,7 +13,7 @@ fetcher('/api/users/1') → promise<result<data, fetchError>>
 
 #### Options
 - `retry: { attempts: 3, backoff: 'exponential' }`
-- `timeout: 5000`
+- `timeout: 5000` (ms). **In Python this is seconds:** `timeout=5.0`; `total_timeout`, `base_delay` and `max_delay` too
 - `headers: { ... }`
 - `body: data`
 

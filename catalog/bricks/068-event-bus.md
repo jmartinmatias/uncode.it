@@ -19,7 +19,7 @@ Options:
 bus.publish(topic, payload)          → void
 bus.subscribe(topic, handler)        → unsubscribe
 bus.subscribeOnce(topic, handler)    → unsubscribe
-bus.request(topic, payload, timeout) → Promise<response>  (request-reply pattern)
+bus.request(topic, payload, timeout) → Promise<response>  (request-reply pattern; timeout in ms, in Python in seconds)
 bus.replay(topic, from?, to?)        → void  (re-emit historical events)
 bus.history(topic, limit?)           → Event[]
 bus.topics()                         → string[]
@@ -64,7 +64,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-17 rows in `BUGS.md`: 11 failed the spec as it stood, 5 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 255 to 264, 465 to 466, 493, 500 to 501, 528, 715.
+18 rows in `BUGS.md`: 11 failed the spec as it stood, 5 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 255 to 264, 465 to 466, 493, 500 to 501, 528, 715, 744.
 
 ## Spec
 

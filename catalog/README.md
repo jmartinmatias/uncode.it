@@ -86,7 +86,7 @@ row 661 of `BUGS.md`, fixed the same day.
 **The registry (level 7), tried and then adopted for one job.** `examples/catalog-on-registry/`
 put the catalog's data into it. It refused the 9 bricks of levels 8 to 10 (row 662 of `BUGS.md`,
 fixed). Since then the generator publishes every brick into a registry and takes "Used by" from
-it; the line "A change here reaches" on 23 sheets is new with it. The example's README lists
+it; the line "A change here reaches" on the sheets is new with it. The example's README lists
 seven more points that are not fixed, on its search and on what an entry can hold.
 
 **What is not used, and why.** pipe, map, filter and reduce were tried for the lists and tables.

@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-208 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 94 faults fixed, 58 behaviours chosen where the spec was silent,
-35 parts added, 21 spec statements corrected.
+219 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 98 faults fixed, 58 behaviours chosen where the spec was silent,
+36 parts added, 27 spec statements corrected.
 
 ### Not in this release
 
@@ -62,6 +62,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **keeper, toolbox, kept-machine, hash**
 - fixed (TypeScript, Go, Python): One ordinary value broke a log for good: a field left undefined (TypeScript), a nil list or map or a float32 (Go), a member of an `IntEnum` (Python). [727]
+
+### Level 0 to 2
+
+**reasoning patterns**
+- spec corrected (20 patterns): Twenty patterns told a model that the rules "hold in every implementation", which the project says it cannot claim. [750]
 
 ### Level 0
 
@@ -127,6 +132,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **circuit-breaker**
 - fixed (TypeScript, Python, Go): A state-change callback that throws lost a good answer and left old failures counted; in Go, and in Python when a trial was interrupted, every later call was refused for ever. [714]
+
+### Level 2, 3, 4
+
+**circuit-breaker, fetcher, pool, pipeline, event-bus**
+- spec corrected (documents): Five bricks take seconds in Python where the specs and TypeScript take milliseconds under the same name, and no page for users said so. [744]
 
 ### Level 2, 3
 
@@ -410,10 +420,37 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python, Go): Python (chapters opened by hand, turning points, tension by the clock) and Go (episodes from sources, themes, one arc for each domain) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 27 tests replaced by 70 and ... [643]
 - spec corrected (spec): SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. [644]
 
+### Documents
+
+**README**
+- spec corrected (the program for agents): The program in section 6 named two functions it did not define and opened its log with `keeper.init`, which refuses a log that exists, so it ended in an error at its first restart. [742]
+
+**catalog**
+- spec corrected (the sheets): Sixteen sheets had no interface, though the README says that each sheet gives it: the builder knew one heading of the four in use. [745]
+
+**catalog/using.md**
+- spec corrected (Go): The Go steps had not worked since 7 Dec 2026: the list of `replace` lines missed `valid-text`, and the script that shows the steps work failed too, but no test ran it. [743]
+
 ### Verify
 
 **checkers**
 - chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
+
+### Documents
+
+**docs/compose.html**
+- fixed (the page): The page showed an old recipe while it copied a new one, said nothing when copying failed, put `tap` at the wrong level, and could not be used from the keyboard. [747]
+
+**docs/index.html**
+- fixed (the page): The main button copied the wrong text, no pattern opened, and the patterns could not be reached from the keyboard, unless the site was served from the root of the repository. [746]
+
+**docs/taxonomy.html**
+- fixed (the map): The map told the owner to decide four faults that were decided on 30 Nov 2026, and left out 35 of the faults without a word. [748]
+
+### Examples
+
+**examples/agent-harness**
+- fixed (Python): The harness example, which the README names for its first use, gave every tool three tries. [741]
 
 ### N/a
 
@@ -423,6 +460,16 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **package**
 - added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]
+
+### Tools
+
+**package.json**
+- added (TypeScript): `tsx`, which runs every TypeScript test and the TypeScript checker of logs, was in neither `package.json` nor the lock file, so each new machine fetched whatever version was newest that day. [751]
+
+### Documents
+
+**specs/LEVELS.md**
+- spec corrected (levels 6 to 10): The README says that this file describes all levels and that the test suite checks its numbers. [749]
 
 ### −2
 

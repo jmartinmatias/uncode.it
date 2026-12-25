@@ -12,6 +12,7 @@ What the test shows:
 - **Nothing runs unasked.** A call that is not approved, or was denied, is refused; the agent cannot approve its own call; an approval without the approver's key is refused.
 - **The workflow holds.** No tool call after "done" or "failed"; three failed calls in a row end the run as failed.
 - **Two at a time,** and a flaky tool succeeds through the keeper's several tries with one "start".
+- **A payment is tried once.** Reading and writing a file get three tries; `send_money` gets one, because a payment that failed may still have gone out.
 - **A restart repeats nothing.** Killed in the middle of sending money, the harness restarts, does not send again, and reports the call as needing a person; after a person resolves it the run finishes.
 - **Two agents on one log** at the same time lose nothing, and the log audits clean. An edited log is found.
 

@@ -62,7 +62,7 @@ The distinction matters for composition: Result values are first-class and compo
 In languages with error-return conventions (Go's `(value, error)` tuple pattern), the error tuple is semantically equivalent to `Result` — the same behavioral contract, different syntax. The chain short-circuits when the error is non-nil, exactly as Err short-circuits a Result chain.
 
 ## Rules Proved (24 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level2.lean` (`result_*`).
+Proved in `proofs/lean/Uncode/Level2.lean` (`result_*`) on a model; implementations are tested against them.
 - **Every step ends as a success or a failure, never both, never neither.** Say which.
 - **After the first failure, do none of the later steps.** Carry that failure forward exactly as it was.
 - **Do not change a failure while passing it on**, unless changing it is the step's whole job.

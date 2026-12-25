@@ -68,7 +68,7 @@ def test_shared_vector_after_acting_on_the_fixture(path):
 
 
 def test_init_never_starts_a_log_over(path):
-    with pytest.raises(k.KeeperError, match="never started over"):
+    with pytest.raises(k.KeeperError, match=r"never started over \(open_log goes on with it\)"):
         k.init(path)
 
 

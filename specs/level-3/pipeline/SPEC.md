@@ -21,7 +21,7 @@ pipeline()
 Stage options:
   validate?: (input) → Result     (validate before stage runs)
   retry?: number                   (retry on failure)
-  timeout?: number                 (per-stage timeout)
+  timeout?: number                 (per-stage timeout, in ms; in Python it is seconds)
   rollback?: (input, error) → void (undo on failure)
 
 pipeline.run(input)    → Promise<Result<output, PipelineError>>

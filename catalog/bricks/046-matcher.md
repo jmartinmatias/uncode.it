@@ -6,6 +6,34 @@ Level 2 (Compounds) · family: Text and shape · introduced 2026-03-03
 
 Readable case expressions for matching on values, types, and predicates without if/else chains.
 
+## Interface
+
+#### `match(value)`
+Start pattern match.
+```
+match(result) → matcher builder
+```
+
+#### `case(pattern) → (handler) → matcher`
+Match pattern and handle.
+```
+case(Some(x)) => handler(x)
+case(Err(e)) => handler(e)
+```
+
+#### `default(handler) → result`
+Default case (must be last).
+```
+default(() => fallback)
+```
+
+#### `Pattern types`
+- Value matching: `case(5)`
+- Type matching: `case(isString)`
+- Predicate matching: `case(x => x > 0)`
+- Destructuring: `case([a, b])`
+- Exhaustiveness check (compiler-time in TS)
+
 ## Built from
 
 Imports no other brick.

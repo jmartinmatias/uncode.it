@@ -3,8 +3,8 @@
 
 Counts the primitives in specs/level-0 to level-10 and the implementations per
 language, then compares them with the "Unique primitives" and "Total
-implementations" lines and the Languages table in README.md. Exit 1 on any
-difference. Run from anywhere: python3 scripts/check_readme_counts.py
+implementations" lines, the shelf table and the Languages table in README.md,
+and with the bricks specs/LEVELS.md names. Exit 1 on any difference. Run from anywhere: python3 scripts/check_readme_counts.py
 """
 import os
 import re
@@ -63,11 +63,55 @@ def main():
         said = [int(c) for c in cells]
         if said != real + [sum(real)]:
             problems.append(f"{label} row: README says {said}, the folders hold {real + [sum(real)]}")
-    problems += prose_counts(readme)
+    problems += shelf_counts(readme, table) + levels_page() + prose_counts(readme)
     for line in problems:
         print("DIFFERENT " + line)
     print(f"README counts {'ok' if not problems else 'differ'}: {unique} primitives, {total} implementations")
     return 1 if problems else 0
+
+
+def shelf_counts(text, table):
+    """The shelf table (a level's count and the bricks it names), the Languages table's Total row and the
+    plain "98" in the prose (added 25 Dec 2026: each could be wrong and nothing said so)."""
+    problems = []
+    for level in LEVELS:
+        real = specs(level)
+        m = re.search(rf"^\| {level} \| (\d+) \| (.+) \|$", text, re.M)
+        if not m:
+            problems.append(f"README's shelf table has no row for level {level}")
+            continue
+        if int(m.group(1)) != len(real):
+            problems.append(f"README's shelf table says {m.group(1)} bricks at level {level}, the folders hold {len(real)}")
+        names = re.sub(r"^[^:,]*: ", "", m.group(2)).split(":")[0].replace(" and others", "").split(", ")
+        if set(names) - set(real) or (" and others" not in m.group(2) and set(names) != set(real)):
+            problems.append(f"README's shelf table names {names} at level {level}, the folders hold {real}")
+    sums = [sum(row[i] for row in table.values()) for i in range(len(LEVELS))]
+    m = re.search(r"^\| \*\*Total\*\* \|(.+)\|\s*$", text, re.M)
+    said = [int(c.strip().strip("*")) for c in m.group(1).split("|")] if m else None
+    if said != sums + [sum(sums)]:
+        problems.append(f"README's Total row says {said}, the folders hold {sums + [sum(sums)]}")
+    unique = sum(len(specs(level)) for level in LEVELS)
+    problems += [f"README says {n} {what}, the folders hold {unique}"
+                 for n, what in re.findall(r"\b(\d+) (small pieces of software|small parts|bricks from a checkout)", text) if int(n) != unique]
+    return problems
+
+
+def levels_page():
+    """specs/LEVELS.md, which the README says describes every level, must name each level's bricks and
+    count them (added 25 Dec 2026: it ended at level 5 and left out bug-detector, toolbox and kept-machine)."""
+    with open(os.path.join(ROOT, "specs", "LEVELS.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    problems = []
+    for level in LEVELS:
+        real = specs(level)
+        part = re.search(rf"^## Level {level}: .*?(?=^## |\Z)", text, re.M | re.S)
+        named = sorted(re.findall(r"^([a-z][a-z-]*) +— ", part.group(0), re.M)) if part else []
+        if set(named) != set(real):
+            problems.append(f"specs/LEVELS.md, level {level}: these differ from the folders: {sorted(set(named) ^ set(real))}")
+        row = re.search(rf"^\| {level} \|[^|]*\| (\d+) \|", text, re.M)
+        if not row or int(row.group(1)) != len(real):
+            problems.append(f"specs/LEVELS.md's summary says {row and row.group(1)} at level {level}, the folders hold {len(real)}")
+    return problems
 
 
 def prose_counts(text):
@@ -112,11 +156,13 @@ def compared_counts(text):
     scripts = len({s.split()[0] for runs in compared.values() for s in runs})
     said = re.search(r"for (\d+) bricks the Lean definition itself is run beside the code.*?\((\d+) scripts in the test suite.*?The other (\d+) are not compared with Lean", text, re.S)
     left = re.search(r"^2\. (\d+) bricks have no comparison with their Lean definition", text, re.M)
-    if not said or not left:
+    split = re.search(r"covers (\d+) plain functions.*?three \(hash, record, signature\) are compared between the languages, and (\d+) are held by tests", text, re.S)
+    if not said or not left or not split:
         return ["README's lines on what is compared with Lean are not in the form this check reads"]
-    real = (with_lean, scripts, len(names) - with_lean, len(names) - with_lean)
-    stated = tuple(map(int, said.groups() + left.groups()))
-    return [] if stated == real else [f"README says {stated} (bricks compared with Lean, scripts, bricks not, bricks not again); the scripts say {real}"]
+    pure = sum(1 for name in names if any("pure_diff" in s for s in compared.get(name, [])))
+    real = (with_lean, scripts, len(names) - with_lean, len(names) - with_lean, pure, len(names) - with_lean - 3)
+    stated = tuple(map(int, said.groups() + left.groups() + split.groups()))
+    return [] if stated == real else [f"README says {stated} (bricks compared with Lean, scripts, bricks not, bricks not again, by pure_diff, by hand only); the scripts say {real}"]
 
 
 if __name__ == "__main__":
