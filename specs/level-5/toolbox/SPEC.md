@@ -82,7 +82,8 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 - **It does not keep a workflow.** Which step comes next is the caller's. The kept-machine brick
   keeps a workflow's state machine in the same log (see `examples/agent-harness/`).
 - **It cannot stop code that holds a tool's function from calling it directly.** It never does
-  so itself. Give the functions to the toolbox and to nothing else.
+  so itself. Give the functions to the toolbox and to nothing else. To keep them from the agent
+  altogether, run the toolbox in the broker (`broker/README.md`, 25 Dec 2026).
 - **The whole result goes into the log.** A tool that returns a large value makes every later
   write slower; return a summary or a fingerprint.
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
@@ -155,6 +156,14 @@ resolving the newest request. Proved about it:
 - **A tool that is not repeatable has at most one request per key.**
 - **A call refused for its moment tries nothing,** and **a tool whose newest request waits for an
   approval tries nothing.**
+- **A tool under an approval rule is attempted only on an approval** (25 Dec 2026,
+  `toolbox_call_attempts_need_approvals`): however calls, approvals, denials, deaths, resolves and
+  retries fall, the attempts under a key are at most the tries times the approvals. So with no
+  approval there is none (`toolbox_call_without_an_approval_never_runs`), and a repeatable tool
+  asked again after a death needs a new approval before it runs again.
+- **A tool that is not repeatable runs once for a key** (25 Dec 2026,
+  `toolbox_call_never_runs_a_key_twice`): in whatever order those same things fall, the attempts
+  under the key are at most the tries of one call. With one try, that is at most once.
 
 `scripts/toolbox_diff.py` runs that very definition, through Lean's interpreter
 (`proofs/lean/diff/ToolboxDiff.lean`), beside the toolbox in Python, TypeScript and Go, each on a
@@ -325,7 +334,7 @@ and `Timeline` read every file. Its tests are those of `test_toolbox_rollover.py
   stories, steps, state, timeline and verdict from it, and each key called or sent once more by
   either runs and writes nothing.
 
-`scripts/toolbox_diff.py` runs the rolled cases for Go too (`ROLLERS`): 100 cases in the test
+`scripts/toolbox_diff.py` runs the rolled cases for Go too: 100 cases in the test
 suite, 450 events, 726 roll-overs, every answer the one `tStep` gives, every log checking out
 and every carry record naming the calls of the key. Seven faults were planted one at a time in
 the Go toolbox and taken out again (the comparison run with 10 rolled cases); the tests caught
@@ -341,7 +350,7 @@ Found on the way, on a log in one file too: **a key under which a kept machine o
 had recorded a step was taken for a new key by the Go toolbox**, and the call was asked and run;
 the Python toolbox refuses it ("was already used for a different call"), on one file and on
 several. This spec did not say which is right. Go now refuses it as Python does, and a test
-holds it. The TypeScript toolbox reads a key from tool calls only, as Go did.
+holds it. The TypeScript toolbox did as Go had, until its own change below.
 
 ### TypeScript (7 Dec 2026, later)
 The TypeScript toolbox reads and writes a log in several files as the Python toolbox does: the
@@ -385,7 +394,7 @@ read from the newest file and its carry record; a story read from the file the p
 to the file that holds its start, its request or its denial; `history` and `timeline` over
 every file; the file at the name of the log read
 as the file before while a roll-over is under way; then the tests of
-`test_toolbox_rollover.py` in their style and a runner in `ROLLERS` of `toolbox_diff.py`. The
+`test_toolbox_rollover.py` in their style and the rolled cases of `toolbox_diff.py`. The
 models in Rust and lunna keep no file: they need `xIds`, `xNewest` and the two readings, to be
 compared with Lean if wanted.
 

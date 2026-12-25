@@ -43,7 +43,7 @@ Writing an essay. Initial state: a rough draft. Step: revise one section for cla
 - **reduce**: Loop is reduce over an implicit collection of iterations
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`iterate_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`iterate_*`) on a model; implementations are tested against them.
 - **Set a limit before you start.** With one, repeating always ends.
 - **Stop at the first point where the goal is met.** Do not take one more step "to be sure".
 - **If the goal is already met, do nothing.**

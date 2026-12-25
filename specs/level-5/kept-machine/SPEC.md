@@ -223,7 +223,7 @@ in Go (`rollover_test.go`), with these differences:
 - A test of both languages on one log, with tool calls beside the steps: `scripts/rolled_cross_go`
   (the toolbox's spec, "In Go").
 
-`scripts/machine_diff.py` runs the rolled cases for Go too (`ROLLERS`; compared, as everywhere,
+`scripts/machine_diff.py` runs the rolled cases for Go too (compared, as everywhere,
 with the definition started after Go's entry step): 133 cases in the test suite, 851 events, 430
 roll-overs, every answer and every count of steps the one the Lean definition gives, every log
 checking out and every carry record counting the steps and naming the last. Seven faults were
@@ -275,7 +275,7 @@ the newest file; a key is looked for in the files the pairs of `keys[who][key]` 
 the first that is a step of this machine, then in the newest file;
 what was read of an older file kept by its last stamp; `events` over every file; the file at
 the name of the log read as the file before while a roll-over is under way; then the tests of
-`test_kept_machine_rollover.py` in their style and a runner in `ROLLERS` of `machine_diff.py`.
+`test_kept_machine_rollover.py` in their style and the rolled cases of `machine_diff.py`.
 The models in Rust and lunna keep the log as a list in memory: they need `kmWalk` over a list
 of lists if the rolled cases are to be compared for them.
 

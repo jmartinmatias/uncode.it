@@ -5,6 +5,7 @@
 // request in that log; the tool runs only inside the keeper's Act, so only when the gate allows
 // it and, unless the tool asks for more tries or is declared repeatable, once. The log is the same file the Python and TypeScript toolboxes write.
 //
+//	_, _ = keeper.OpenLog("log.json") // makes the log on the first run, goes on with it on every later one
 //	box, _ := toolbox.New("log.json", rules, "agent:a", map[string]toolbox.Tool{
 //		"write_file": {Fn: writeFile, Rule: "free"},
 //		"read_rate":  {Fn: readRate, Rule: "free", Attempts: 3, Wait: 100 * time.Millisecond}, // reading again harms nothing
@@ -160,6 +161,13 @@ func (b *Toolbox) mine(q gate.RequestInfo) bool {
 func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, error) {
 	if _, ok := b.tools[tool]; !ok {
 		return "", fmt.Errorf("toolbox: no tool %q", tool)
+	}
+	if _, err := hash.Hash(args); err != nil {
+		return "", errors.New("toolbox: the args of a call must be plain data")
+	}
+	args, err := keeper.Plain(args) // as the log will hold them
+	if err != nil {
+		return "", err
 	}
 	fingerprint, err := hash.Hash(args)
 	if err != nil {

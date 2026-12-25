@@ -12,6 +12,7 @@ package apigateway
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"sort"
@@ -576,7 +577,7 @@ func (g *Gateway) allowRequest(clientIP string) bool {
 	// A sliding window: a request counts while now is before its time + the window (until
 	// 29 Nov 2026 a fixed window that started again, whole, at its end).
 	now := g.now()
-	window := time.Duration(g.rateLimit.WindowMs) * time.Millisecond
+	window := millis(g.rateLimit.WindowMs)
 	// Every 1024 checks, the clients with nothing left in the window are dropped: they count as new ones anyway. Until 29 Nov 2026 a client was kept for ever once seen, so a stream of new clients (new addresses, or new x-client-id values where that header is read) grew it without end.
 	g.rateChecks++
 	if g.rateChecks%1024 == 0 {
@@ -663,4 +664,13 @@ func (r *responseRecorder) Write(b []byte) (int, error) {
 		}
 	}
 	return r.ResponseWriter.Write(b)
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and no request was ever refused. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

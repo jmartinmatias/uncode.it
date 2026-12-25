@@ -70,7 +70,7 @@ import shutil
 import sys
 
 from diff_clock import TICK_MS, HandClock
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 FAR = 1000  # ticks between the failures of the lunna model's `failures_in_a_row`
 DEFAULTS = {"fail": 5, "succ": 1, "wait": 480}  # 5 failures, 1 good trial, 60 s: what Python, TypeScript and Go take when told nothing
@@ -285,7 +285,7 @@ def shown(c, log):
 
 
 def run_python(cases):
-    module = fresh_python(2, "circuit-breaker")
+    module = python_brick(2, "circuit-breaker")
     return [shown(c, one_python(module, c, i)) for i, c in enumerate(cases)]
 
 
@@ -386,7 +386,7 @@ def main():
     count = [sum(int(x.split()[i]) for x in extra) for i in range(3)]
     print("%d cases with calls one at a time, %d with calls side by side (%d refused because a trial was out, %d ended on an open breaker, %d ended too late to count), %d of failures in a row, %d with the default options"
           % (sum(alone(c) and c["form"] != "in a row" for c in cases), sum(not alone(c) for c in cases), *count, sum(c["form"] == "in a row" for c in cases), sum(c["defaults"] for c in cases)))
-    report(list(rows), langs, lines, sum(len(c["events"]) for c in cases))
+    sys.exit(1 if report(langs, list(rows), lines.__getitem__, "%d events" % (sum(len(c["events"]) for c in cases)), skipped=True) else 0)
 
 
 if __name__ == "__main__":

@@ -104,6 +104,57 @@ func TestEachRequestIsSignedForTheHeadItIsAddedTo(t *testing.T) {
 	}
 }
 
+// A stamped rule on a keeper log (gate SPEC, "A request names its rule (24 Dec 2026)"), as the
+// Python keeper has it in test_keeper_stamp.py: each request carries the stamp of its rule, signed
+// or not, taken from a slip or not, and in the next file too; a log is refused under a changed rule.
+func TestRequestsUnderAStampedRuleCarryItsStamp(t *testing.T) {
+	stamped := func(change func(*gate.Rule)) gate.Rules {
+		money := gate.Rule{Approval: true, Approvers: []string{ana}, Keys: map[string]string{ana: publicB}, Askers: map[string]string{asker: publicA}, Stamped: true}
+		if change != nil {
+			change(&money)
+		}
+		return gate.Rules{"money": money, "notes": {Stamped: true}, "free": {}}
+	}
+	r := stamped(nil)
+	p := rollLog(t, 6)
+	id, err := RequestSigned(p, r, asker, "pay", "money", n(1), secretA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(Request(p, r, asker, "look", "free", nil))(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	must(Submit(inbox, asker, "note", "notes", n(1)))(t)
+	if report := must(Ingest(p, r, inbox, nil))(t); len(report.Taken) != 1 {
+		t.Fatalf("%+v", report)
+	}
+	for at, rule := range []string{"money", "free", "notes"} {
+		d, _ := mustLoad(t, p)[at].Entry.(map[string]any)["detail"].(map[string]any)
+		if got, _ := d["stamp"].(string); got != gate.StampFor(r, rule) {
+			t.Fatalf("%s: stamp %q, want %q", rule, got, gate.StampFor(r, rule))
+		}
+	}
+	for i := 2; i < 6; i++ { // the log goes on in new files
+		must(RequestSigned(p, r, asker, "pay", "money", n(i), secretA))(t)
+	}
+	if files := len(must(Parts(p))(t)); files < 2 || !Audit(p, r).Ok {
+		t.Fatalf("%d files, audit %+v", files, Audit(p, r))
+	}
+	before, _ := os.ReadFile(p)
+	other := stamped(func(m *gate.Rule) {
+		m.Approvers = []string{ana, bo}
+		m.Keys = map[string]string{ana: publicB, bo: publicA}
+	})
+	if _, err := Answer(p, other, "approve", id, bo, secretA); err == nil || Audit(p, other).Ok {
+		t.Fatalf("under a changed rule: %v, audit %+v", err, Audit(p, other))
+	}
+	if after, _ := os.ReadFile(p); string(after) != string(before) {
+		t.Fatal("something was written under a changed rule")
+	}
+	if q, err := Answer(p, r, "approve", id, ana, secretB); err != nil || q.Status != gate.Allowed || !Audit(p, r).Ok {
+		t.Fatal(q, err, Audit(p, r))
+	}
+}
+
 func TestTheHolderOfTheAskersKeyCannotApproveUnderAnotherName(t *testing.T) {
 	p := fresh(t)
 	id, err := RequestSigned(p, askRules, asker, "pay", "money", n(1), secretA)
@@ -274,5 +325,38 @@ func TestAskersReadFromAFileAndAnEmptyTableIsNoTable(t *testing.T) {
 	}
 	if !Audit(p, r).Ok {
 		t.Errorf("audit %+v", Audit(p, r))
+	}
+}
+
+// (24 Dec 2026) Go's JSON reader takes null for false and a name in any letters. So a rule whose
+// approval was null, or that was null itself, asked for no approval, and a second "Approval": false
+// opened a rule that wanted one. Python and TypeScript answer "rule is not well formed" to the
+// first two and do not read the third.
+func TestARuleThatCannotBeReadIsNotReadAsOpen(t *testing.T) {
+	for _, rule := range []string{`null`, `{"approval": null}`, `{"approval": true, "check": null}`, `{"stamped": null}`, `{"approval": 1}`, `{"approval": "true"}`,
+		`{"approval": true, "Approval": false}`, `{"Approval": true}`, `{"approval": true, "approvers": ["person:ana"], "APPROVERS": ["agent:x"]}`, `{"approval": true, "\u212aeys": {}}`} {
+		_, err := rulesFile(t, `{"m": `+rule+`}`)
+		if err == nil || !strings.HasSuffix(err.Error(), `rule "m" is not well formed`) {
+			t.Errorf("rule %s: %s", rule, why(err))
+		}
+	}
+	for _, rule := range []string{`[]`, `3`, `{"approvers": "person:ana"}`, `{"needs": "2"}`, `{"keys": []}`} {
+		if _, err := rulesFile(t, `{"m": `+rule+`}`); err == nil || !strings.HasPrefix(err.Error(), "keeper: cannot read rules from ") {
+			t.Errorf("rule %s: %s", rule, why(err))
+		}
+	}
+	n, err := rulesFile(t, `{"m": {"approval": true, "needs": 2.0}, "n": {"approval": true, "needs": 1.5}, "o": {"approval": true, "needs": 2e0}}`)
+	if err != nil || n["m"].Needs != 2 || n["n"].Needs != 1 || n["o"].Needs != 2 {
+		t.Errorf("counts: %+v, %v", n, err)
+	}
+	for _, rule := range []string{`{"approval": true, "needs": 9007199254740992}`, `{"approval": true, "approvers": [null]}`, `{"approval": true, "keys": {"person:ana": null}}`} {
+		if r, err := rulesFile(t, `{"m": `+rule+`}`); err == nil {
+			t.Errorf("rule %s was read as %+v", rule, r["m"])
+		}
+	}
+	r, err := rulesFile(t, `{"m":  {"approval"  :
+ true  , "approvers": ["person:ana"], "needs": null, "keys": null, "checkers": null, "check": false, "note": "a remark"}}`)
+	if err != nil || !r["m"].Approval || len(r["m"].Approvers) != 1 || r["m"].Check {
+		t.Errorf("a good rule: %+v, %v", r["m"], err)
 	}
 }

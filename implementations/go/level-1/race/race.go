@@ -4,6 +4,7 @@ package race
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 type result[T any] struct {
@@ -15,6 +16,7 @@ type result[T any] struct {
 // Returns the result of whichever function completes first.
 // If the first to settle is an error, Race returns that error.
 // Returns a TypeError if no functions are provided.
+// A function that panics finishes with an error, also when the race is long over.
 //
 // Losing goroutines are not cancelled; the result channel is buffered
 // so they never block on send. For cancellation, use RaceWithContext.
@@ -28,7 +30,7 @@ func Race[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 		ch := make(chan result[T], len(fns))
 		for _, fn := range fns {
 			go func(f func(any) (T, error)) {
-				v, err := f(input)
+				v, err := runSafe(func() (T, error) { return f(input) })
 				ch <- result[T]{v, err}
 			}(fn)
 		}
@@ -53,7 +55,7 @@ func RaceWithContext[T any](fns ...func(ctx context.Context, input any) (T, erro
 		ch := make(chan result[T], len(fns))
 		for _, fn := range fns {
 			go func(f func(context.Context, any) (T, error)) {
-				v, err := f(ctx, input)
+				v, err := runSafe(func() (T, error) { return f(ctx, input) })
 				ch <- result[T]{v, err}
 			}(fn)
 		}
@@ -75,7 +77,7 @@ func RaceSettled[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 		ch := make(chan result[T], len(fns))
 		for _, fn := range fns {
 			go func(f func(any) (T, error)) {
-				v, err := f(input)
+				v, err := runSafe(func() (T, error) { return f(input) })
 				ch <- result[T]{v, err}
 			}(fn)
 		}
@@ -92,4 +94,21 @@ func RaceSettled[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 		var zero T
 		return zero, lastErr
 	}
+}
+
+// runSafe calls f. A panic in it becomes f's error: f runs on a goroutine of its own, where nobody
+// could recover it, so it ended the whole program, also when the race was long over.
+func runSafe[T any](f func() (T, error)) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero T
+			v = zero
+			if e, ok := p.(error); ok {
+				err = fmt.Errorf("panic in raced function: %w", e)
+			} else {
+				err = fmt.Errorf("panic in raced function: %v", p)
+			}
+		}
+	}()
+	return f()
 }

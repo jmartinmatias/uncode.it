@@ -16,16 +16,11 @@ every operation of every case. Not a proof that the code is right: a check that 
     python3 scripts/federation_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
-import importlib.util
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 STRATEGIES = ["capability", "load", "domain"]
 
 
@@ -76,21 +71,8 @@ def lean_line(c):
     return "%d %d ; %s" % (c["strategy"], c["max"], " ; ".join(lean_op(o) for o in c["ops"]))
 
 
-def run_lean(cases):
-    return lean_rows("FederationDiff", [lean_line(c) for c in cases])
-
-
 def name_of(n):
     return "" if n == 0 else "f%d" % n
-
-
-def load_python():
-    path = os.path.join(ROOT, "implementations", "python", "level-7", "federation", "__init__.py")
-    spec = importlib.util.spec_from_file_location("federation_diff_mod", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["federation_diff_mod"] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 class Fake:
@@ -109,8 +91,8 @@ class Fake:
         return {}
 
 
-def run_python(cases, fm=None):
-    fm = fm or load_python()
+def run_python(cases):
+    fm = python_brick(7, "federation")
     out = []
     for c in cases:
         fed = fm.Federation(fm.FederationConfig(routing_strategy=STRATEGIES[c["strategy"]], max_factories=c["max"]))
@@ -146,26 +128,14 @@ def run_python(cases, fm=None):
     return out
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def run_models(cases):
     """The Rust and lunna federations are models of the pool: no factory builds and none is asked
     for its status, the names that fail a health check are given. Health 0 is healthy, 1 degraded,
     2 offline; an update that is no health check changes nothing in the model."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level7", "federation_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    spec = importlib.util.spec_from_file_location("lunna_federation", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-7", "federation.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(7, "federation", [lean_line(c) for c in cases])
+    fn = lunna_model(7, "federation")
     applied = lambda pool, fails: ",".join("%d:%d" % (f["name"], int(f["name"] not in fails)) for f in pool) or "-"
     rows = []
     for c in cases:
@@ -173,24 +143,24 @@ def run_models(cases):
         for op in c["ops"]:
             if op[0] == "a":
                 f = {"name": op[1], "langs": tuple(op[2]), "levels": tuple(op[3]), "domain": op[4], "health": 0, "builds": 0}
-                said.append("ok" if fn("valid", c["max"], pool, f) is True else "bad")
-                pool = fn("add", c["max"], pool, f)
+                said.append("ok" if fn("valid")(c["max"], pool, f) is True else "bad")
+                pool = fn("add")(c["max"], pool, f)
             elif op[0] == "d":
-                d = fn("remove", pool, op[1])
+                d = fn("remove")(pool, op[1])
                 pool = d["pool"]
                 said.append("true" if d["found"] is True else "false")
             elif op[0] == "r":
                 r = {"lang": op[1], "level": op[2], "domain": op[3]}
-                chosen = fn("select", s, r, pool)
+                chosen = fn("select")(s, r, pool)
                 said.append(str(chosen["name"]) if chosen is not None else "-")
-                pool = fn("route", s, r, pool)
+                pool = fn("route")(s, r, pool)
             elif op[0] == "h":
-                pool = fn("check", pool, tuple(op[1]))
+                pool = fn("check")(pool, tuple(op[1]))
                 said.append(applied(pool, op[1]))
             elif op[0] == "u":
                 said.append(applied(pool, []))
             elif op[0] == "s":
-                said.append("%d %d %d %d %d" % (len(pool), *(sum(f["health"] == h for f in pool) for h in (0, 1, 2)), fn("total", pool)))
+                said.append("%d %d %d %d %d" % (len(pool), *(sum(f["health"] == h for f in pool) for h in (0, 1, 2)), fn("total")(pool)))
             else:
                 said.append(",".join(str(f["name"]) for f in pool) or "-")
         rows.append(" ; ".join(said))
@@ -199,27 +169,12 @@ def run_models(cases):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "federation_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "federation_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    lean = lean_rows("FederationDiff", [lean_line(c) for c in cases])
+    langs = {"python": run_python(cases), **other_languages("federation", cases), **run_models(cases)}
     ops = sum(len(c["ops"]) for c in cases)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), "%d operations" % ops) else 0)
 
 
 if __name__ == "__main__":

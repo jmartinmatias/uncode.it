@@ -325,10 +325,38 @@ async function run() {
     return a.getState() === 'open' && b.getState() === 'half-open'
   })
 
+  await test('outside the model: a state-change callback that fails changes neither the breaker nor the answer', async () => {
+    let t = 0; let up = false; let late = 0
+    const onLate = (): void => { late++ }
+    process.on('unhandledRejection', onLate)
+    const counts: number[] = []
+    for (const listener of [() => { throw new Error('listener') }, async () => { throw new Error('listener') }]) {
+      const cb = circuitBreaker(() => { if (!up) throw new Error('down'); return 'up' }, {
+        failureThreshold: 3, successThreshold: 2, timeout: 10, now: () => t, onStateChange: listener,
+      })
+      const answer = (): string => { try { return cb.call() } catch (e) { return (e as Error).message } }
+      up = false
+      if (answer() + answer() + answer() !== 'downdowndown' || cb.getState() !== 'open') return false
+      t += 20; up = true
+      if (answer() !== 'up' || cb.getState() !== 'half-open') return false
+      if (answer() !== 'up' || cb.getState() !== 'closed') return false
+      counts.push(cb.getFailureCount())
+      up = false
+      if (answer() !== 'down' || cb.getState() !== 'closed') return false // one failure of three
+      cb.forceOpen(); cb.reset()
+      counts.push(cb.getFailureCount())
+    }
+    await new Promise((r) => setTimeout(r, 5))
+    process.off('unhandledRejection', onLate)
+    return late === 0 && counts.every((n) => n === 0)
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`circuit-breaker: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }
 }
 
-run()
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 })

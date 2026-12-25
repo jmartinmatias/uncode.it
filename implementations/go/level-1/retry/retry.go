@@ -5,6 +5,7 @@ package retry
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -37,7 +38,7 @@ func withDefaults(o Options) Options {
 		o.MaxAttempts = 3
 	}
 	if o.DelayMs < 0 {
-		o.DelayMs = 0
+		o.DelayMs = 0 // a negative delay means no delay; it was the default of 1000 ms
 	}
 	if o.Backoff == "" {
 		o.Backoff = BackoffExponential
@@ -48,17 +49,24 @@ func withDefaults(o Options) Options {
 	return o
 }
 
+// delay is the wait after an attempt. One that a duration cannot hold (about 292 years) is as long
+// as a duration can be; it used to wrap round, and then there was no wait at all.
 func delay(base, attempt int, backoff string) time.Duration {
-	var ms int
+	const longest = int64(math.MaxInt64 / time.Millisecond)
+	ms := int64(base)
 	switch backoff {
 	case BackoffLinear:
-		ms = base * attempt
-	case BackoffExponential:
-		ms = base << (attempt - 1) // base * 2^(attempt-1)
-	default: // fixed
-		ms = base
+		if ms > longest/int64(attempt) {
+			ms = longest
+		} else {
+			ms *= int64(attempt)
+		}
+	case BackoffExponential: // base * 2^(attempt-1)
+		for i := 1; i < attempt && ms > 0 && ms <= longest; i++ {
+			ms *= 2
+		}
 	}
-	return time.Duration(ms) * time.Millisecond
+	return time.Duration(min(ms, longest)) * time.Millisecond
 }
 
 // Retry executes operation up to MaxAttempts times, sleeping between failures.

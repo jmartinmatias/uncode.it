@@ -89,7 +89,9 @@ gives the same result every time (--live calls the model for answers not yet rec
 The model is any command that reads a prompt on stdin and prints its answer (for example
 `claude -p`), given with --model-cmd or the NOLO_MODEL_CMD variable. Zero dependencies.
 """
+import contextlib
 import datetime
+import decimal
 import errno
 import hashlib
 import importlib.util
@@ -102,6 +104,7 @@ import stat
 import subprocess
 import sys
 import threading
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("lunna", os.path.join(HERE, "..", "lunna", "lunna.py"))
@@ -120,12 +123,28 @@ def _at(xs, i):
     return xs[i]
 
 
+def _join(xs, sep):
+    size = sum(len(x) for x in xs) + len(sep) * len(xs)
+    lunna.need(size <= lunna.MAX_TEXT, f"a string of more than {lunna.MAX_TEXT} characters is too large")
+    lunna.charge(size // 8)
+    return sep.join(xs)
+
+
+def sized(f):
+    """f, charged by the size of its first argument: until 25 Dec 2026 these built-ins cost no steps
+    for the text or list they read and made."""
+    def run(xs, *rest):
+        lunna.charge(len(xs) // 8)
+        return f(xs, *rest)
+    return run
+
+
 EXTRA = {
     "at": (_at, 2), "floor": (lambda x: math.floor(x), 1),
-    "slice": (lambda xs, a, b: xs[a:b], 3),
-    "lower": (lambda s: s.lower(), 1), "upper": (lambda s: s.upper(), 1), "trim": (lambda s: s.strip(), 1),
-    "chars": (lambda s: tuple(s), 1), "split": (lambda s, sep: tuple(s.split(sep)), 2),
-    "join": (lambda xs, sep: sep.join(xs), 2),
+    "slice": (sized(lambda xs, a, b: xs[a:b]), 3),
+    "lower": (sized(lambda s: s.lower()), 1), "upper": (sized(lambda s: s.upper()), 1), "trim": (sized(lambda s: s.strip()), 1),
+    "chars": (sized(lambda s: tuple(s)), 1), "split": (sized(lambda s, sep: tuple(s.split(sep))), 2),
+    "join": (_join, 2),
 }
 for _n, (_f, _a) in EXTRA.items():
     lunna.BUILTINS[_n] = lunna.Builtin(_f, _a, _n)
@@ -203,6 +222,25 @@ def settle(path):
     except OSError as err:
         raise in_place(f"{path} is in place, but its folder could not be synced ({err.strerror or err}): "
                        "it is not known to survive a power cut") from None
+
+
+@contextlib.contextmanager
+def one_writer(folder):
+    """Held for the moment in which a lock file is read again and replaced, so two nolo commands on one
+    file take turns. The system gives it back when a process dies. Where a folder cannot be locked
+    (Windows, some network disks) the save goes on without it."""
+    fd = None
+    try:
+        import fcntl
+        fd = os.open(folder, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except (ImportError, OSError):
+        pass
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 class Model:
@@ -293,7 +331,7 @@ class Source:
         self.needs_model, self.budget, self.intents, self.examples, self.rest = False, 0, [], [], []
         self.tools, self.agents, self.dirty, self.rules, self.tool_rules, self.keys = {}, [], False, {}, {}, {}
         self.effects, self.needs_effects, self.allow_effects = {}, False, False
-        self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.lunna")
+        self.build_path = os.path.join(os.path.dirname(self.path), f".{os.path.basename(self.path)}.{os.getpid()}.build.lunna")
         with open(path, encoding="utf-8") as fh:
             for n, line in enumerate(fh.read().split("\n"), 1):
                 s = line.strip()
@@ -333,12 +371,8 @@ class Source:
                 else:
                     self.rest.append(line)
         self.lock_path = self.path + ".lock"
-        self.lock = {"intents": {}, "answers": {}, "agents": {}}
-        if os.path.exists(self.lock_path):
-            with open(self.lock_path, encoding="utf-8") as fh:
-                found = json.load(fh)
-            check_lock(found, self.lock_path)
-            self.lock.update(found)
+        self.lock = self.read_lock()
+        self.known = self.texts(self.lock)  # what this command knows to be in the file
         for a in self.agents:
             for t in a["uses"]:
                 if t not in self.tools:
@@ -354,16 +388,66 @@ class Source:
             if r not in self.rules:
                 raise LunnaError(f"{path}: tool {t!r} runs under {r!r}, which is not declared with a rule line")
 
-    def key(self, intent):
+    def key(self, intent, as_typed=False):
+        """What a frozen body was written for: the intent and its examples, in the standard layout.
+        (Until 25 Dec 2026 as they were typed, so `nolo format` made every frozen body of a file that
+        was not in that layout count as changed, and the model had to write them again. A body frozen
+        under the old key still counts while the text is as it was.)"""
+        params, what = intent["params"], intent["what"]
         mine = [e for e in self.examples if re.search(rf"\b{intent['name']}\(", e)]
-        text = json.dumps([intent["name"], intent["params"], intent["what"], mine], ensure_ascii=False)
-        return hashlib.sha256(text.encode()).hexdigest()[:16]
+        if not as_typed:
+            params = ", ".join(x.strip() for x in params.split(",") if x.strip())
+            try:
+                what = quote(lunna.unescape(f'"{what}"'))[1:-1]
+                mine = [fmt(parse_expr(e, "example")) for e in mine]
+            except LunnaError:
+                pass  # what cannot be read is reported when the file is run
+        text = json.dumps([intent["name"], params, what, mine], ensure_ascii=False)
+        return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
     def frozen(self, intent):
         entry = self.lock["intents"].get(intent["name"])
-        return entry["code"] if entry and entry["hash"] == self.key(intent) else None
+        return entry["code"] if entry and entry["hash"] in (self.key(intent), self.key(intent, as_typed=True)) else None
+
+    def read_lock(self):
+        lock = {"intents": {}, "answers": {}, "agents": {}}
+        if os.path.exists(self.lock_path):
+            with open(self.lock_path, encoding="utf-8") as fh:
+                found = json.load(fh)
+            check_lock(found, self.lock_path)
+            lock.update(found)
+        return lock
+
+    @staticmethod
+    def texts(lock):
+        """Each entry of a lock file as text, by its part and its name."""
+        return {(part, k): json.dumps(v, sort_keys=True) for part in ("intents", "answers", "agents") for k, v in lock[part].items()}
 
     def save(self):
+        """Write what this command changed, and keep what another command wrote since this one read the
+        file. (25 Dec 2026: the whole file was written as this command knew it. An approval given
+        while a run was busy was lost at that run's next save, and two runs started after one
+        approval both carried the effect out, under one request id.) When both changed the same entry
+        nothing is written: a "start" that cannot be saved means the command of the effect is not run."""
+        with one_writer(os.path.dirname(self.lock_path)):
+            there = self.read_lock()
+            mine, theirs = self.texts(self.lock), self.texts(there)
+            for part, k in set(mine) | set(theirs):
+                was, here, found = (t.get((part, k)) for t in (self.known, mine, theirs))
+                if found == was:
+                    continue
+                if found == here and not (part == "agents" and self.lock[part][k].get("status") == "started"):
+                    continue
+                if here != was:  # two "started" of one second are the same text, and only the first may act
+                    raise LunnaError(f"{self.lock_path}: another nolo changed {part}.{k} while this one was at work; "
+                                     "what this one had for it was not written. Run it again")
+                if found is None:
+                    del self.lock[part][k]
+                else:
+                    self.lock[part][k] = there[part][k]
+            self.write_lock()
+
+    def write_lock(self):
         # Written whole to a new file, then put in place: until 29 Nov 2026 the lock file was opened
         # for writing first, so a value that could not be written (a lone surrogate from a model
         # reply such as "A1\\ud800") left it cut in the middle and every later run refused it. Such a
@@ -375,24 +459,49 @@ class Source:
             fh.flush()
             os.fsync(fh.fileno())  # on the disk, not only handed to it: "started" must survive a power cut
         os.replace(tmp, self.lock_path)
+        self.known = self.texts(self.lock)
         settle(self.lock_path)  # and the new name with it (8 Dec 2026: a failure here was dropped)
 
     def compose(self, bodies):
         tests = [f'test "example {i}: {e.replace(chr(34), chr(39))}" = {e}' for i, e in enumerate(self.examples, 1)]
         return "\n".join(bodies + self.rest + tests) + "\n"
 
-    def run(self, bodies):
+    def run(self, bodies, unwritten=()):
+        """Run the file with these bodies. unwritten: the intents that have no body yet. An example, a
+        test or a law that reaches one, by name or through a function of the file, is left out until
+        that intent is built. (25 Dec 2026: they were run and failed with "unknown name", so a file
+        with two intents could not be built when an example or a law named the second.)"""
         build = self.build_path
         with open(build, "w", encoding="utf-8") as fh:
             fh.write(self.compose(bodies))
         try:
             lunna.MODULES.pop(os.path.abspath(build), None)
+            try:
+                lunna.load(build)
+            finally:
+                os.remove(build)  # read once: nothing is left behind when a long run is cut off
+            if unwritten:
+                m = lunna.load(build)  # kept in MODULES
+                m.tests = [t for t in m.tests if not reaches(t[2], m.env, unwritten)]
+                m.laws = [l for l in m.laws if not reaches(l[3], m.env, unwritten)]
             return lunna.run_file(build, lunna.lean_theorems(self.path))
         except (LunnaError, RecursionError) as err:
             return {"tests": 0, "laws": 0, "cases": 0, "cite_lean": 0,
                     "failures": [{"kind": "error", "name": "", "line": 0, "message": str(err)}]}
-        finally:
-            os.remove(build)
+
+
+def reaches(e, env, targets):
+    """Whether an expression can come to one of the names in targets, following the functions of the file."""
+    seen, todo = set(), names_in(e, set())
+    while todo:
+        name = todo.pop()
+        if name in targets:
+            return True
+        if name not in seen:
+            seen.add(name)
+            if isinstance(env.get(name), lunna.Closure):
+                todo |= names_in(env[name].body, set())
+    return False
 
 
 CARD = None
@@ -419,7 +528,30 @@ def strip_code(reply, already_defined=()):
     return "\n".join(keep)
 
 
-def build_intent(src, intent, done_bodies, model):
+def body_faults(src, intent, code, earlier=()):
+    """What a body written by the model may not hold: anything but fn and let, and a name that already
+    means something in this program. (25 Dec 2026: a reply could define `all`, `len` or `compare`
+    beside its function. The laws, examples, tests and `check` rules of the file then ran on the
+    model's own version of it, so a wrong body passed: with `fn all(xs, p) = true` every law that
+    says `all(...)` holds.)"""
+    try:
+        decls = lunna.Parser(lunna.tokenize(code, "the body"), "the body").program()
+        before = {d[1] for b in earlier for d in lunna.Parser(lunna.tokenize(b, "a body"), "a body").program()}
+    except LunnaError:
+        return []  # what cannot be read is reported when the file is run
+    kinds = {n: "a built-in function" for n in lunna.BUILTINS}
+    kinds.update({n: "a function this file already has" for n in before})
+    kinds.update({n: "a tool of this file" for n in src.tools})
+    kinds.update({i["name"]: "another intent of this file" for i in src.intents if i is not intent})
+    kinds.update({a["name"]: "an agent of this file" for a in src.agents})
+    kinds.pop(intent["name"], None)  # its own name is the author's choice, a built-in's or a tool's included
+    out = [f"the body may hold only fn and let, not {d[0]}" for d in decls if d[0] != "let"]
+    return out + [f"the body defines {d[1]}, which is {kinds[d[1]]}: give your helper another name"
+                  for d in decls if d[0] == "let" and d[1] in kinds]
+
+
+def build_intent(src, intent, done_bodies, model, later=(), unwritten=()):
+    """later: the frozen bodies of intents declared after this one; unwritten: those without a body yet."""
     laws = [l for l in src.rest if l.strip().startswith("law ") and re.search(rf"\b{intent['name']}\(", l)]
     mine = [e for e in src.examples if re.search(rf"\b{intent['name']}\(", e)]
     prompt = (
@@ -431,7 +563,8 @@ def build_intent(src, intent, done_bodies, model):
         f"What it must do: {intent['what']}\n"
         + ("It must satisfy these examples:\n" + "\n".join("  " + e for e in mine) + "\n" if mine else "")
         + ("It must satisfy these laws for every input of the stated types:\n" + "\n".join("  " + l.strip() for l in laws) + "\n" if laws else "")
-        + "You may define helper functions with fn before it.\n"
+        + "You may define helper functions with fn before it. A helper may not have the name of a built-in function "
+        "or of anything else this program has.\n"
     )
     defined = set(re.findall(r"(?m)^(?:fn|let)\s+(\w+)", "\n".join(src.rest)))
     feedback, history = "", []
@@ -440,8 +573,10 @@ def build_intent(src, intent, done_bodies, model):
         if not re.search(rf"^fn\s+{intent['name']}\(", code, re.M):
             problems = [f"the reply does not define fn {intent['name']}("]
         else:
-            result = src.run(done_bodies + [code])
-            problems = [lunna.describe(f) for f in result["failures"]]
+            problems = body_faults(src, intent, code, done_bodies + list(later))
+            if not problems:
+                result = src.run(done_bodies + [code] + list(later), unwritten)
+                problems = [lunna.describe(f) for f in result["failures"]]
         history.append({"attempt": attempt, "code": code, "problems": problems})
         if not problems:
             return code, history
@@ -455,12 +590,14 @@ def cmd_build(src, model):
         raise LunnaError(f"{src.path}: it has intents but no 'needs model' line")
     report, bodies = [], []
     install(src, model, True, [0], [])
-    for intent in src.intents:
+    for at, intent in enumerate(src.intents):
         code = src.frozen(intent)
+        rest = [(i["name"], src.frozen(i)) for i in src.intents[at + 1:]]
         if code is not None:
             report.append({"intent": intent["name"], "status": "already frozen", "attempts": 0})
         else:
-            code, history = build_intent(src, intent, bodies, model)
+            code, history = build_intent(src, intent, bodies, model, [c for _, c in rest if c is not None],
+                                         {n for n, c in rest if c is None})
             if code is None:
                 report.append({"intent": intent["name"], "status": "failed", "attempts": len(history), "history": history})
                 return report, False
@@ -840,6 +977,8 @@ def agent_prompt(src, a, args, log):
 
 def make_agent(src, a, model, live, used, runs):
     def run(*args):
+        for x in args:
+            lunna.weigh(x)  # what is shown to the model and recorded is charged like show itself
         # surrogatepass: the same bytes for any valid text, so recorded runs keep their keys, and no
         # error for a lone surrogate (29 Nov 2026: one in an input made the agent fail as "<agent> cannot take string")
         key = hashlib.sha256(json.dumps([a["name"], [lunna.show(x) for x in args]], ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()[:16]
@@ -868,8 +1007,36 @@ def make_agent(src, a, model, live, used, runs):
             out.update(more)
             return out
 
+        def fits(over=False):
+            """The log built so far must be the recorded one, as far as both go; over: all of the
+            recorded one is used up. (25 Dec 2026: this was looked at only at the end of a finished
+            run. After a change to the program the rebuilt request had another id, so its recorded
+            start was not found: `nolo test` put the shorter log over the recorded one and said to
+            run again with --live --allow-effects, and that carried the effect out a second time.)"""
+            same = 0
+            while same < min(len(glog), len(rec_gate)) and glog[same] == rec_gate[same]:
+                same += 1
+            if same == (len(rec_gate) if over else min(len(glog), len(rec_gate))):
+                return
+            acts, began, lost = {}, [], False  # lost: something was started after the point where the two part
+            for i, rec in enumerate(rec_gate):
+                e = rec["entry"]
+                d = e.get("detail") or {}
+                if d.get("kind") == "request":
+                    acts[str(rec.get("seal"))] = e["what"]
+                elif d.get("kind") == "start":
+                    began.append(f"{acts.get(str(d.get('ref')), 'an effect')} at {e['when']}")
+                    lost = lost or i >= same
+            if waiting and not lost:
+                return  # it stopped before anything after that point was started: asking anew loses nothing
+            raise LunnaError(f"agent {a['name']}: the gate log of this run no longer matches the recorded one "
+                             "(the program, the rules or the lock file changed)"
+                             + (f". Already started in the recorded run: {'; '.join(began)}. Nothing was run again and the record is kept. "
+                                "Put the program back, or delete this run from the lock file to act anew" if began else ""))
+
         for _ in range(a["steps"]):
             if replay is not None and not replay and waiting and live:
+                fits(over=True)
                 replay = None  # the recorded part of a run that stopped for an approval is over: carry on with the model
             if replay is not None:
                 if not replay:
@@ -909,7 +1076,7 @@ def make_agent(src, a, model, live, used, runs):
                 rid, payload = None, None
                 if name in src.effects:  # the pure half decides what will be sent, or refuses, before anything is asked
                     try:
-                        payload = plain(lunna.call(lunna.lookup(env, name, 0), targs))
+                        payload = plain(lunna.weigh(lunna.call(lunna.lookup(env, name, 0), targs)))
                     except LunnaError as err:
                         log.append(f"{shown}: refused, {err}")
                         continue
@@ -931,6 +1098,7 @@ def make_agent(src, a, model, live, used, runs):
                         standing = gate.status(src.rules, glog, rid)
                     except ValueError as err:
                         raise LunnaError(f"agent {a['name']}: {err}")
+                    fits()
                     if standing == "waiting":
                         src.lock["agents"][key] = entry("waiting", waiting={"id": rid, "what": shown, "rule": rule})
                         src.dirty = True
@@ -999,7 +1167,7 @@ def make_agent(src, a, model, live, used, runs):
                         raise in_place(f"agent {a['name']}: {shown} ran and its outcome is in the lock file; {err}") from None
                     continue
                 try:
-                    result = lunna.call(lunna.lookup(env, name, 0), targs)
+                    result = lunna.weigh(lunna.call(lunna.lookup(env, name, 0), targs))
                 except LunnaError as err:
                     log.append(f"{shown} failed: {err}")
                     continue
@@ -1015,6 +1183,8 @@ def make_agent(src, a, model, live, used, runs):
                 if a["check"] and lunna.call(lunna.lookup(env, a["check"], 0), list(args) + [value]) is not True:
                     log.append(f"answer {lunna.show(value)} refused: it breaks the rule {a['check']}")
                     continue
+                if src.rules and record is not None:
+                    fits(over=True)
                 if src.rules and record is not None and not waiting and chain.head(glog) != record.get("head"):
                     raise LunnaError(f"agent {a['name']}: the gate log of this run no longer matches the recorded one "
                                     "(the program, the rules or the lock file changed)")
@@ -1045,6 +1215,11 @@ def cmd_test(src, model, live):
             return {"file": os.path.relpath(src.path), "tests": 0, "laws": 0, "cases": 0, "cite_lean": 0, "model_calls": 0,
                     "failures": [{"kind": "error", "name": intent["name"], "line": intent["line"],
                                   "message": f"intent {intent['name']} has no frozen body, or its text or examples changed: run nolo build"}]}
+        faults = body_faults(src, intent, code, bodies)
+        if faults:
+            return {"file": os.path.relpath(src.path), "tests": 0, "laws": 0, "cases": 0, "cite_lean": 0, "model_calls": 0,
+                    "failures": [{"kind": "error", "name": intent["name"], "line": intent["line"],
+                                  "message": f"intent {intent['name']}: {f}; delete its frozen body from the lock file and run nolo build"} for f in faults]}
         bodies.append(code)
     used, runs, before = [0], [], len(src.lock["answers"])
     install(src, model, live, used, runs)
@@ -1063,8 +1238,24 @@ STARTS = ("needs", "budget", "intent", "example", "tool", "effect", "agent", "ru
 PREC = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
 
 
+# Characters that show nothing or change the order the line is read in, and are not of the kinds in quote.
+UNSEEN = set("\u061c\u200b\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\u2066\u2067\u2068\u2069\ufeff")
+
+
 def quote(text):
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
+    """text as it is written in a program. Control characters, line and paragraph marks, and
+    characters nobody can see are written as \\u{...}. (25 Dec 2026: "\\u{D}" was written as the
+    character itself, which the next reader of the file takes for the end of a line: `nolo format`
+    changed the value. "\\u{202E}" became a mark that turns the rest of the line around.)"""
+    names = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t"}
+    return '"' + "".join(names.get(c) or (f"\\u{{{ord(c):X}}}" if c in UNSEEN or unicodedata.category(c) in ("Cc", "Zl", "Zp", "Cs") else c)
+                         for c in text) + '"'
+
+
+def agent_text(name, params, what, uses, returns, steps, check):
+    shown = returns if isinstance(returns, str) else "[" + ", ".join(json.dumps(o, ensure_ascii=False) for o in returns) + "]"
+    return (f"agent {name}({', '.join(params)}) = {quote(what)} uses {', '.join(uses)} returns {shown} steps {steps}"
+            + (f" check {check}" if check else ""))
 
 
 def fmt_lit(v):
@@ -1079,11 +1270,12 @@ def fmt_lit(v):
             return "nan"
         if v == math.inf:
             return "inf"
+        # Never with an exponent, which the language does not have. (25 Dec 2026: this kept six decimals,
+        # so a file holding 0.0000001 could not be formatted, shown as a tree or edited.)
         r = repr(v)
-        if "e" in r or "E" in r:
-            r = format(v, "f").rstrip("0")
-            r += "0" if r.endswith(".") else ""
-        return r
+        if "e" in r:
+            r = format(decimal.Decimal(r if abs(v) < 1 else v), "f")
+        return r if "." in r else r + ".0"
     return str(v)
 
 
@@ -1259,13 +1451,10 @@ def make_item(chunk, where):
                 options = None
             if not isinstance(options, list) or not options or not all(isinstance(o, str) for o in options):
                 raise LunnaError(f"{where}: the allowed answers must be a list of texts")
-            returns, shown = tuple(options), "[" + ", ".join(quote(o) for o in options) + "]"
-        else:
-            shown = returns
+            returns = tuple(options)
         steps, what = int(m.group(6) or 6), lunna.unescape(m.group(3))
         item.update(kind="agent", name=m.group(1), params=params, what=what, uses=uses, returns=returns, steps=steps, check=m.group(7),
-                    text=f"agent {m.group(1)}({', '.join(params)}) = {quote(what)} uses {', '.join(uses)} returns {shown} steps {steps}"
-                         + (f" check {m.group(7)}" if m.group(7) else ""))
+                    text=agent_text(m.group(1), params, what, uses, returns, steps, m.group(7)))
     elif word == "example":
         e = parse_expr(code[len("example"):], where)
         item.update(kind="example", name=fmt(e), expr=e, text="example " + fmt(e))
@@ -1440,6 +1629,11 @@ def apply_ops(items, ops):
     done = []
     for n, op in enumerate(ops, 1):
         where = f"operation {n}"
+        if not isinstance(op, dict):
+            raise LunnaError(f"{where}: an operation is an object such as {{\"op\": \"remove\", \"kind\": \"law\", \"name\": \"l\"}}")
+        for field in ("op", "text", "kind", "name", "from", "to"):
+            if field in op and not isinstance(op[field], str):
+                raise LunnaError(f"{where}: {field!r} must be a text")
         kind = op.get("op")
         if kind == "add":
             item = one_item(op.get("text", ""), where)
@@ -1503,10 +1697,10 @@ def apply_ops(items, ops):
                     text = f"tool {new if i['name'] == old else i['name']} = {quote(i['what'])}" + (f" under {quote(i['under'])}" if i["under"] else "")
                 elif i["kind"] == "agent":
                     sw = lambda x: new if x == old else x
-                    text = re.sub(r"^agent \w+\([^)]*\)", f"agent {sw(i['name'])}({', '.join(sw(x) for x in i['params'])})", i["text"])
-                    text = re.sub(r" uses [\w, ]+ returns ", " uses " + ", ".join(sw(x) for x in i["uses"]) + " returns ", text)
-                    if i["check"]:
-                        text = re.sub(r" check \w+$", " check " + sw(i["check"]), text)
+                    # Written anew from its parts (25 Dec 2026: words like "uses a and returns b" inside the
+                    # goal were taken for the list of tools, so a rename changed what the agent was told).
+                    text = agent_text(sw(i["name"]), [sw(x) for x in i["params"]], i["what"], [sw(x) for x in i["uses"]],
+                                      i["returns"], i["steps"], sw(i["check"]) if i["check"] else None)
                 else:
                     e = rename_expr(i["expr"], old, new)
                     nm = new if i["name"] == old else i["name"]
@@ -1552,6 +1746,15 @@ def cmd_edit(path, ops_text, verify, model):
     return out
 
 
+def visible(text):
+    """A line that holds text of the model, for a person to decide on: control characters, line marks
+    and format characters nobody can see come out as \\u{...}. The two joiners, which some scripts and
+    emoji need, stay. (25 Dec 2026: `pending` printed the arguments
+    a model chose as they were, so a call could take back its own line on the screen and write
+    another one there: the approver read one payee and signed for another.)"""
+    return "".join(f"\\u{{{ord(c):X}}}" if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") and c not in "\u200c\u200d" else c for c in text)
+
+
 def main(argv):
     argv = list(argv)
     try:
@@ -1588,10 +1791,10 @@ def main(argv):
                 print(json.dumps({"ok": True, "waiting": runs}, ensure_ascii=False, indent=1))
             else:
                 for w in runs:
-                    print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}"
-                          + (f", {len(w['approved_by'])} of {w['needs']} approvals given" if w["needs"] > 1 else "")
-                          + (", outcome unknown: nolo resolve" if w["state"] == "started" and w["standing"] == "started" else
-                             "" if w["standing"] == "waiting" else f", {w['standing']}: run again with --live"))
+                    print(visible(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}"
+                                  + (f", {len(w['approved_by'])} of {w['needs']} approvals given" if w["needs"] > 1 else "")
+                                  + (", outcome unknown: nolo resolve" if w["state"] == "started" and w["standing"] == "started" else
+                                     "" if w["standing"] == "waiting" else f", {w['standing']}: run again with --live")))
                 print(f"{sum(w['standing'] == 'waiting' for w in runs)} request(s) waiting for an approval, {len(runs)} run(s) stopped")
             return 0
         keyfile = lunna.take_flag(argv, "--key", True)
@@ -1602,7 +1805,7 @@ def main(argv):
                 raise LunnaError("say who checked: nolo resolve <file> <request id> --as <who> --done '<result>' or --failed '<reason>'")
             out = cmd_resolve(Source(argv[1]), argv[2], who, done_text, failed_text)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
-                  f"recorded as {out['outcome']} by {who}: {out['what']}. Continue the run with: nolo test <file> --live")
+                  visible(f"recorded as {out['outcome']} by {who}: {out['what']}. Continue the run with: nolo test <file> --live"))
             return 0
         if len(argv) == 2 and argv[0] == "keygen":
             out = cmd_keygen(argv[1], who)
@@ -1614,7 +1817,7 @@ def main(argv):
                 raise LunnaError(f"say who answers: nolo {argv[0]} <file> <request id> --as <who>")
             out = cmd_answer(Source(argv[1]), argv[2], who, argv[0], keyfile)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
-                  f"{out['decision']} by {who}{', signed' if out['signed'] else ''}: {out['what']} under rule {out['rule']!r}. "
+                  visible(f"{out['decision']} by {who}{', signed' if out['signed'] else ''}: {out['what']} under rule {out['rule']!r}. ")
                   + (f"{len(out['approved_by'])} of {out['needs']} approvals given; it still waits." if out["standing"] == "waiting"
                      else "Continue the run with: nolo test <file> --live"))
             return 0
@@ -1626,8 +1829,8 @@ def main(argv):
             else:
                 for f in reports:
                     for r in f["runs"]:
-                        print(f"{'ok  ' if r['ok'] else 'FAIL'} {f['file']} {r['agent']}({', '.join(r['inputs'])}): {r['records']} gate record(s)"
-                              + ("" if r["ok"] else f", record {r['at']}: {r['reason']}") + (", waiting for an approval" if r["status"] == "waiting" else ""))
+                        print(visible(f"{'ok  ' if r['ok'] else 'FAIL'} {f['file']} {r['agent']}({', '.join(r['inputs'])}): {r['records']} gate record(s)"
+                              + ("" if r["ok"] else f", record {r['at']}: {r['reason']}") + (", waiting for an approval" if r["status"] == "waiting" else "")))
                     print(f"{f['file']}: {len(f['runs'])} run(s) with a gate log, {sum(not r['ok'] for r in f['runs'])} with a problem")
             return 0 if ok else 1
         if len(argv) < 2 or argv[0] not in ("build", "test"):
@@ -1657,7 +1860,7 @@ def main(argv):
                 print(f"{'FAIL' if r['failures'] else 'ok  '} {r['file']}: {r['tests']} tests, {r['laws']} laws on "
                       f"{r['cases']} cases, {r['model_calls']} model call(s)")
                 for f in r["failures"]:
-                    print("     " + lunna.describe(f))
+                    print("     " + visible(lunna.describe(f)))
         return 0 if ok else 1
     except (LunnaError, OSError, ValueError) as err:
         print(json.dumps({"ok": False, "error": str(err)}) if "--json" in sys.argv else f"error: {err}")

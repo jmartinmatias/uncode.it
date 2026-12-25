@@ -18,7 +18,7 @@ done(rules, log, id, when, result?)                → log    (the requester car
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
-requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked }
+requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp? }
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
@@ -49,7 +49,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-28 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+61 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `gate_step_keeps_rule`: A step never changes who asked, what the rule demands, or who may approve.
 - `gate_past_needs_approval`: The point of the gate.
@@ -72,6 +72,38 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `gate_no_self_check`: Nobody checks their own request.
 - `gate_passing_check_opens`: A rule that wants only a check: one passing check, by a permitted person other than the requester, opens the request.
 - `gate_no_approval_unchecked`: Under a rule that wants a check, no approval counts before a check has passed.
+- `gate_state_is_pinned_by_the_head`: Two logs with the same head replay to the same gate state: the head pins down what the gate decided.
+- `gate_presented_log_is_the_true_log`: A chain of links that verifies and ends in the pinned head is the true log, link for link: nobody can present a different history for that head.
+- `gate_done_on_a_pinned_log_was_approved`: The trust column in one statement.
+- `gate_a_cut_log_has_another_head`: Cutting the newest events off a log changes its head (unless nothing was cut): with the head pinned, a shortened log is noticed.
+- `gate_approvers_are_in_the_events`: Every approver of a request that started with none appears in the events as an approval: the gate invents no approver.
+- `gate_every_approver_signed`: Every approver of a request the log was accepted for really signed their approval.
+- `gate_done_was_approved_and_signed`: The trust column with signatures: a signed log that replays to "done" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.
+- `gate_a_wrong_signature_spoils_the_log`: A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.
+- `gate_on_a_record_log`: In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.
+- `gate_keyed_step_is_a_step`: Comparing keys only ever refuses more: what the keyed gate accepts, the gate accepts, with the same result.
+- `gate_keyed_run_is_a_run`: The same for a whole history.
+- `gate_no_self_approval_by_key`: Nobody approves their own request under a second name: an approval from whoever holds the asker's key is refused.
+- `gate_no_second_approval_by_key`: Nobody approves twice under a second name: an approval made with a key that has approved already is refused.
+- `gate_no_self_decision_by_key`: Nor do they deny or check it under a second name.
+- `gate_keyed_step_keeps_other_keys`: One keyed step keeps this true: every approver holds a key that is not the asker's.
+- `gate_keyed_approvers_hold_another_key`: Whatever events arrive, in whatever order: every approver of a request the keyed gate has handled holds a key that is not the asker's.
+- `gate_keyed_step_keeps_keys_different`: One keyed step keeps this true: the keys of the approvers are all different.
+- `gate_keyed_approvers_hold_different_keys`: Whatever events arrive, in whatever order: the approvers of a request the keyed gate has handled hold keys that are all different.
+- `gate_request_was_signed_by_its_asker`: A request the gate took was signed by its asker, for the place it stands at.
+- `gate_a_request_is_signed_for_one_place`: A signature made for one place opens no other.
+- `gate_done_was_asked_and_approved_under_different_keys`: The trust column with keys on both sides.
+- `gate_stamped_request_matches_its_rule`: A request the gate took carries the stamp of the rule it is judged by, and is opened as that rule says.
+- `gate_wrong_stamp_is_refused`: A request stamped for another rule is refused.
+- `gate_wrong_stamp_refuses_the_log`: And nothing that follows it is taken either: the whole log is refused.
+- `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
+- `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
+- `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
+- `gate_a_request_in_a_log_goes_its_own_way`: Each request in a log goes its own way: where a request stands after a whole log is where it stands after its own events alone, from the record that asked for it, whatever stands between them.
+- `gate_the_checker_is_in_the_events`: The last passing check of a request that had none is in its events.
+- `gate_in_a_whole_log_nothing_runs_unearned`: The gate's promise for a whole log.
+- `gate_a_whole_pinned_log_shows_only_what_was_earned`: The same for whoever holds the head.
+- `gate_an_id_names_one_request`: An id names one request: two records of a log that ask have the same seal only when they stand at the same place.
 
 ## How the code is held to the rules
 
@@ -88,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-8 rows in `BUGS.md`: 1 failed the spec as it stood, 2 were choices where the spec was silent, 1 were missing parts, 4 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692.
+19 rows in `BUGS.md`: 4 failed the spec as it stood, 8 were choices where the spec was silent, 1 were missing parts, 6 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701, 704 to 708, 739 to 740, 766.
 
 ## Limits and open points
 

@@ -61,6 +61,9 @@ pub fn request_message_stamped(after: &str, who: &str, what: &str, rule: &str, w
     }
 }
 
+/// The largest whole number every language reads back as it was written.
+const MAX_COUNT: u64 = (1 << 53) - 1;
+
 /// The stamp of a rule: the level 0 hash of what the gate reads of it, each part in one form (a
 /// list as it is written, a table by its names, `needs` as the count it means).
 pub fn rule_stamp(rule: &Rule) -> String {
@@ -98,6 +101,12 @@ impl Rule {
             (Some(mine), Some(theirs)) => mine == theirs,
             _ => false,
         }
+    }
+
+    /// Whether the key listed for `who` is the key of someone who has approved already: two names
+    /// with one key are one party, and count once (25 Dec 2026).
+    fn key_used(&self, who: &str, approved: &[String]) -> bool {
+        self.keys.get(who).is_some_and(|mine| approved.iter().any(|a| self.keys.get(a) == Some(mine)))
     }
 }
 
@@ -142,6 +151,11 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     let kind = if let Some(Value::Str(k)) = d.get("kind") { k.as_str() } else { "" };
     if kind == "request" {
         let Some(rule) = rules.get(&r.rule) else { return "unknown rule" };
+        // (24 Dec 2026) A count above the largest whole number every language reads back as
+        // written is refused: the stamp of such a rule differed between the languages.
+        if rule.needs as u64 > MAX_COUNT {
+            return "rule is not well formed";
+        }
         let status = if rule.approval || rule.check { Status::Waiting } else { Status::Allowed };
         let usable: std::collections::BTreeSet<&String> = rule.approvers.iter().filter(|a| **a != r.who).collect();
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
@@ -174,6 +188,17 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     }
     let Some(Value::Str(id)) = d.get("ref") else { return "no such request" };
     let Some(q) = state.get_mut(id) else { return "no such request" };
+    // (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+    // sealed again as a record that reads "deny" under another rule, and the audit passed it.
+    let word = match kind {
+        "approval" => "approve",
+        "denial" => "deny",
+        "failure" => "fail",
+        same => same,
+    };
+    if r.what != word || r.rule != q.rule {
+        return "not a gate record";
+    }
     if matches!(kind, "start" | "done" | "failure") {
         let (ready, next) = match kind {
             "start" => (q.status == Status::Allowed, Status::Started),
@@ -247,6 +272,9 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     if q.approved.contains(&r.who) {
         return "already approved by this person";
     }
+    if rule.key_used(&r.who, &q.approved) {
+        return "already approved with this key";
+    }
     q.approved.push(r.who.clone());
     if q.approved.len() >= rule.count() {
         q.status = Status::Allowed;
@@ -299,7 +327,7 @@ pub fn carried(log: &[Link]) -> Option<&BTreeMap<String, Value>> {
 /// something a request that is open cannot hold.
 fn open_row(row: &Value) -> Option<(&str, Req)> {
     let Value::Object(m) = row else { return None };
-    if m.len() != 9 || !m.contains_key("data") {
+    if m.len() != 9 + usize::from(m.contains_key("stamp")) || !m.contains_key("data") {
         return None;
     }
     let id = as_id(m.get("id")?)?;
@@ -375,6 +403,11 @@ fn machines_ok(machines: Option<&Value>, top: f64) -> bool {
     })
 }
 
+/// The stamp a carried row holds, when it holds one.
+fn row_stamp(row: &Value) -> Option<&Value> {
+    if let Value::Object(m) = row { m.get("stamp") } else { None }
+}
+
 /// Take the state from a carry record. Returns the reason it is refused, or "".
 /// `open` holds every request that is waiting, allowed or started, in full, oldest first.
 /// `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
@@ -382,7 +415,7 @@ fn machines_ok(machines: Option<&Value>, top: f64) -> bool {
 /// `keys` and `machines` (the second form) must have their shape; the gate reads nothing from
 /// them. A carry record with neither is the first form and is refused by that name, before
 /// anything else is asked of it, as the Python keeper does when it reads the file.
-fn seed(state: &mut State, r: &Record) -> &'static str {
+fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
     let Value::Object(d) = &r.detail else { return BAD_CARRY };
     if !d.contains_key("keys") && !d.contains_key("machines") {
         return FIRST_FORM;
@@ -399,6 +432,16 @@ fn seed(state: &mut State, r: &Record) -> &'static str {
         let Some((id, q)) = open_row(row) else { return BAD_CARRY };
         if state.contains_key(id) {
             return BAD_CARRY;
+        }
+        // An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+        // held to it as on the day it was asked: the carried request is judged by the same rule.
+        let judged = rules.get(&q.rule);
+        match row_stamp(row) {
+            Some(Value::Nothing) => return BAD_CARRY,
+            Some(Value::Str(s)) if judged.is_some_and(|rule| *s == rule_stamp(rule)) => {}
+            Some(_) => return "rule does not match its stamp",
+            None if judged.is_some_and(|rule| rule.stamped) => return "no rule stamp",
+            None => {}
         }
         state.insert(id.to_string(), q);
     }
@@ -469,7 +512,7 @@ fn replay(rules: &Rules, log: &[Link]) -> (State, usize, &'static str) {
     for (at, link) in log.iter().enumerate() {
         let Some(r) = Record::from_value(&link.entry) else { return (state, at, "not a record") };
         if at == 0 && carried(log).is_some() {
-            let reason = seed(&mut state, &r);
+            let reason = seed(&mut state, &r, rules);
             if !reason.is_empty() {
                 return (state, 0, reason);
             }
@@ -483,27 +526,29 @@ fn replay(rules: &Rules, log: &[Link]) -> (State, usize, &'static str) {
     (state, log.len(), "")
 }
 
-/// Replay the whole log against the rules: the first entry that should not be there.
-pub fn audit(rules: &Rules, log: &[Link]) -> Check {
+/// The log checked and replayed, once: its state, or the first entry that should not be there.
+fn judge(rules: &Rules, log: &[Link]) -> Result<State, Check> {
     let c = record::check(log);
     if !c.ok {
-        return c;
+        return Err(c);
     }
     match replay(rules, log) {
-        (_, _, "") => Check { ok: true, at: None, reason: "" },
-        (_, at, reason) => Check { ok: false, at: Some(at), reason },
+        (state, _, "") => Ok(state),
+        (_, at, reason) => Err(Check { ok: false, at: Some(at), reason }),
     }
+}
+
+/// Replay the whole log against the rules: the first entry that should not be there.
+pub fn audit(rules: &Rules, log: &[Link]) -> Check {
+    judge(rules, log).err().unwrap_or(Check { ok: true, at: None, reason: "" })
 }
 
 fn state_of(rules: &Rules, log: &[Link]) -> Result<State, String> {
-    if !audit(rules, log).ok {
-        return Err("gate: the log does not check out".into());
-    }
-    Ok(replay(rules, log).0)
+    judge(rules, log).map_err(|_| "gate: the log does not check out".into())
 }
 
-fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
-    let mut state = state_of(rules, log)?;
+/// Add one record, if the rules let it. state: that of this same log.
+fn put(rules: &Rules, log: &[Link], mut state: State, r: Record) -> Result<Vec<Link>, String> {
     let reason = step(rules, &mut state, &r, "", &chain::head(log));
     if !reason.is_empty() {
         return Err(format!("gate: {reason}"));
@@ -514,7 +559,8 @@ fn put(rules: &Rules, log: &[Link], r: Record) -> Result<Vec<Link>, String> {
 /// Ask to do something under a rule. The id of the request is the head of the log returned.
 /// Under a stamped rule the request carries the stamp of the rule; the gate puts it there.
 pub fn request(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value) -> Result<Vec<Link>, String> {
-    put(rules, log, record::make(who, what, rule, when, asked(rules, rule, data, None))?)
+    let r = record::make(who, what, rule, when, asked(rules, rule, data, None))?;
+    put(rules, log, state_of(rules, log)?, r)
 }
 
 /// The detail of a request: its data, the stamp of its rule when the rule is stamped, its signature when it has one.
@@ -537,63 +583,65 @@ fn asked(rules: &Rules, rule: &str, data: Value, sig: Option<&str>) -> Value {
 /// signature is of request_message_stamped(..., the stamp of the rule).
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 pub fn request_signed(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, when: &str, data: Value, sig: &str) -> Result<Vec<Link>, String> {
-    put(rules, log, record::make(who, what, rule, when, asked(rules, rule, data, Some(sig)))?)
+    let r = record::make(who, what, rule, when, asked(rules, rule, data, Some(sig)))?;
+    put(rules, log, state_of(rules, log)?, r)
 }
 
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
-fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &str, what: &str, sig: Option<&str>) -> Result<Vec<Link>, String> {
+fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, what: &str, mut d: Value, sig: Option<&str>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
-    let mut d = detail(kind, "ref", Value::Str(id.to_string()));
     if let (Value::Object(m), Some(sig)) = (&mut d, sig) {
         m.insert("sig".to_string(), Value::Str(sig.to_string()));
     }
-    put(rules, log, record::make(who, what, &q.rule, when, d)?)
+    let r = record::make(who, what, &q.rule, when, d)?;
+    put(rules, log, state, r)
+}
+
+/// The detail of a record about the request with this id.
+fn referring(kind: &str, id: &str) -> Value {
+    detail(kind, "ref", Value::Str(id.to_string()))
 }
 
 /// Record that who ran the request's check and whether it passed, with what they saw.
 /// sig: the checker's signature of check_message(...), when the rule lists keys.
 #[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 pub fn checked(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, passed: bool, evidence: Value, sig: Option<&str>) -> Result<Vec<Link>, String> {
-    let state = state_of(rules, log)?;
-    let q = state.get(id).ok_or("gate: no such request")?;
     let s = |x: &str| Value::Str(x.to_string());
-    let mut m = BTreeMap::from([("kind".to_string(), s("check")), ("ref".to_string(), s(id)), ("passed".to_string(), Value::Bool(passed)), ("evidence".to_string(), evidence)]);
-    if let Some(sig) = sig {
-        m.insert("sig".to_string(), s(sig));
-    }
-    put(rules, log, record::make(who, "check", &q.rule, when, Value::Object(m))?)
+    let d = BTreeMap::from([("kind".to_string(), s("check")), ("ref".to_string(), s(id)), ("passed".to_string(), Value::Bool(passed)), ("evidence".to_string(), evidence)]);
+    answer(rules, log, who, id, when, "check", Value::Object(d), sig)
 }
 
 pub fn approve(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "approval", "approve", None)
+    answer(rules, log, who, id, when, "approve", referring("approval", id), None)
 }
 
 /// A denial is final.
 pub fn deny(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "denial", "deny", None)
+    answer(rules, log, who, id, when, "deny", referring("denial", id), None)
 }
 
 /// For a rule that lists keys: sig is the approver's signature of approval_message("approval", id, who, when).
 pub fn approve_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, sig: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "approval", "approve", Some(sig))
+    answer(rules, log, who, id, when, "approve", referring("approval", id), Some(sig))
 }
 
 pub fn deny_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, sig: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "denial", "deny", Some(sig))
+    answer(rules, log, who, id, when, "deny", referring("denial", id), Some(sig))
 }
 
 fn own(rules: &Rules, log: &[Link], id: &str, when: &str, kind: &str, what: &str, extra: Option<(&str, Value)>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
-    let mut d = detail(kind, "ref", Value::Str(id.to_string()));
+    let mut d = referring(kind, id);
     if let (Value::Object(m), Some((key, value))) = (&mut d, extra) {
         m.insert(key.to_string(), value);
     }
     // A request that finished in an older file: the carry record holds its rule and how it
     // ended, not who asked. It is refused as it would be with the whole history in one file.
     let Some(who) = &q.who else { return Err(format!("gate: {}", if kind == "failure" { "not started" } else { "not allowed" })) };
-    put(rules, log, record::make(who, what, &q.rule, when, d)?)
+    let r = record::make(who, what, &q.rule, when, d)?;
+    put(rules, log, state, r)
 }
 
 /// Record that the requester is about to act on the outside world. Refused unless the request is
@@ -649,13 +697,15 @@ pub struct RequestInfo {
     pub approvals: Vec<String>,
     /// None when no check was recorded, else whether the last one passed.
     pub checked: Option<bool>,
+    /// The stamp of the rule the request was asked under, when it carries one.
+    pub stamp: Option<String>,
 }
 
 impl RequestInfo {
     /// The request as plain data.
     pub fn value(&self) -> Value {
         let s = |x: &str| Value::Str(x.to_string());
-        Value::Object(BTreeMap::from([
+        let mut out = BTreeMap::from([
             ("id".to_string(), s(&self.id)),
             ("who".to_string(), s(&self.who)),
             ("what".to_string(), s(&self.what)),
@@ -665,7 +715,11 @@ impl RequestInfo {
             ("status".to_string(), s(self.status.name())),
             ("approvals".to_string(), Value::List(self.approvals.iter().map(|a| s(a)).collect())),
             ("checked".to_string(), self.checked.map(Value::Bool).unwrap_or(Value::Nothing)),
-        ]))
+        ]);
+        if let Some(stamp) = &self.stamp {
+            out.insert("stamp".to_string(), s(stamp));
+        }
+        Value::Object(out)
     }
 }
 
@@ -681,7 +735,8 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
             let s = |key: &str| text(m.get(key)).unwrap_or_default().to_string();
             let Some(q) = state.get(&s("id")) else { continue };
             out.push(RequestInfo { id: s("id"), who: s("who"), what: s("what"), rule: s("rule"), when: s("when"),
-                data: m.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked });
+                data: m.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked,
+                stamp: text(m.get("stamp")).map(str::to_string) });
         }
     }
     for link in log {
@@ -692,7 +747,8 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
         }
         if let Some(q) = state.get(&link.seal) {
             out.push(RequestInfo { id: link.seal.clone(), who: r.who.clone(), what: r.what.clone(), rule: r.rule.clone(), when: r.when.clone(),
-                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked });
+                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked,
+                stamp: text(d.get("stamp")).map(str::to_string) });
         }
     }
     Ok(out)
@@ -797,6 +853,9 @@ mod tests {
         assert_eq!(audit(&r, &slip(&a[3], BOT, "approve", OVER, T2, detail("approval", "ref", id()))), found(3, "self approval"));
         assert_eq!(audit(&r, &slip(&a[4], "person:eve", "done", OVER, T6, detail("done", "ref", id()))), found(4, "wrong actor"));
         assert_eq!(audit(&r, &slip(&a[5], BOT, "note", "none", T6, Value::Nothing)), found(5, "not a gate record"));
+        // 25 Dec 2026: an approval whose own words say "deny", or name another rule
+        assert_eq!(audit(&r, &slip(&a[3], "person:ana", "deny", OVER, T2, detail("approval", "ref", id()))), found(3, "not a gate record"));
+        assert_eq!(audit(&r, &slip(&a[3], "person:ana", "approve", "refunds-under-50", T2, detail("approval", "ref", id()))), found(3, "not a gate record"));
         assert_eq!(audit(&r, &slip(&a[5], BOT, "done", OVER, T6, detail("done", "ref", Value::Number(7.0)))), found(5, "no such request"));
         let mut forged = a[5].clone();
         let mut ben = Record::from_value(&forged[3].entry).unwrap();
@@ -1366,6 +1425,24 @@ mod tests {
         assert_eq!(why(ask(&few, &[], "agent:x", SA, "money", D0, n(1.0))), "gate: rule asks for more approvers than it lists");
     }
 
+    /// 25 Dec 2026, `gate_keyed_approvers_hold_different_keys` in Level3.lean: ana and cy are
+    /// listed with one key under a rule that wants two people.
+    #[test]
+    fn two_names_with_one_key_count_as_one_approver() {
+        const CY: &str = "person:cy";
+        let key = |s: &str| signature::public_key(s).unwrap();
+        let (mut r, log, id) = asked("money");
+        let rule = r.get_mut("money").unwrap();
+        (rule.needs, rule.approvers) = (2, vec![ANA.into(), CY.into(), BO.into()]);
+        rule.keys = table(&[(ANA, key(SB)), (CY, key(SB)), (BO, key(SC))]);
+        let say = |who: &str, when: &str, secret: &str| signature::sign(&approval_message("approval", &id, who, when), secret).unwrap();
+        let once = approve_signed(&r, &log, ANA, &id, D1, &say(ANA, D1, SB)).unwrap();
+        assert_eq!(why(approve_signed(&r, &once, CY, &id, D2, &say(CY, D2, SB))), "gate: already approved with this key");
+        assert!(status(&r, &once, &id) == Ok(Status::Waiting));
+        let twice = approve_signed(&r, &once, BO, &id, D2, &say(BO, D2, SC)).unwrap(); // a second key is a second person
+        assert!(status(&r, &twice, &id) == Ok(Status::Allowed) && audit(&r, &twice).ok);
+    }
+
     #[test]
     fn a_signature_covers_every_part_of_the_request() {
         let r = asker_rules();
@@ -1589,5 +1666,52 @@ mod tests {
         d.insert("stamp".to_string(), Value::Str(rule_stamp(&other)));
         let restamped = record::add(&[], &record::make(ASKER, "pay", "money", D0, Value::Object(d)).unwrap()).unwrap();
         assert_eq!(audit(&changed, &restamped), found(0, "bad signature"));
+    }
+
+    /// The carry record after a stamped request and a free one, its open rows changed by `change`.
+    fn stamped_carry(change: &dyn Fn(&mut Vec<Value>)) -> Vec<Link> {
+        let r = stamp_rules(money());
+        let log = request(&r, &[], ASKER, "pay", "money", D0, n(1.0)).unwrap();
+        let log = request(&r, &log, ASKER, "look", "free", D0, Value::Nothing).unwrap();
+        let next = carry_after(&r, &log, D1);
+        let Value::Object(mut d) = first_detail(&next) else { panic!("a detail") };
+        if let Some(Value::List(open)) = d.get_mut("open") {
+            change(open);
+        }
+        record::add(&[], &record::make("keeper", "carry", "carry", D1, Value::Object(d)).unwrap()).unwrap()
+    }
+    fn set(row: &mut Value, stamp: Option<Value>) {
+        let Value::Object(m) = row else { panic!("a row") };
+        match stamp {
+            Some(stamp) => m.insert("stamp".to_string(), stamp),
+            None => m.remove("stamp"),
+        };
+    }
+
+    #[test]
+    fn a_carried_request_keeps_the_stamp_of_its_rule() {
+        let r = stamp_rules(money());
+        let next = stamped_carry(&|_| {});
+        let rows = requests(&r, &next).unwrap();
+        assert!(audit(&r, &next).ok && rows[0].stamp == Some(rule_stamp(&money())) && rows[1].stamp.is_none());
+        // the new file alone is refused under a changed rule
+        let other = stamp_rules(Rule { approvers: vec![ANA.into(), "person:eve".into()], ..money() });
+        assert_eq!(audit(&other, &next), found(0, "rule does not match its stamp"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], None))), found(0, "no rule stamp"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Nothing)))), found(0, "carry record is not well formed"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Number(7.0))))), found(0, "rule does not match its stamp"));
+        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[1], Some(Value::Str(rule_stamp(&money())))))), found(0, "rule does not match its stamp"));
+    }
+
+    // 24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript: a
+    // count above the largest whole number every language reads alike gave the rule two stamps.
+    #[test]
+    fn a_count_above_the_largest_safe_whole_number_is_refused() {
+        for stamped in [true, false] {
+            let r = Rules::from([("r".to_string(), Rule { approval: true, needs: 1 << 53, stamped, ..Rule::default() })]);
+            assert_eq!(why(request(&r, &[], ASKER, "pay", "r", D0, Value::Nothing)), "gate: rule is not well formed");
+        }
+        let top = Rules::from([("r".to_string(), Rule { approval: true, needs: (1 << 53) - 1, ..Rule::default() })]);
+        assert!(audit(&top, &request(&top, &[], ASKER, "pay", "r", D0, Value::Nothing).unwrap()).ok);
     }
 }

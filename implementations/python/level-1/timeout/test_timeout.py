@@ -412,6 +412,147 @@ class TestProvedRules:
             timeout(lambda: time.sleep(1.0), 50, TimeoutOptions(on_timeout=cleanup))
         assert time.time() - start < 0.5
 
+    @pytest.mark.parametrize("ms", [float("inf"), 1e300, 2 ** 63])
+    def test_a_limit_beyond_what_a_wait_can_hold_is_no_limit(self, ms):
+        def work():
+            time.sleep(0.03)
+            return "ok"
+
+        assert timeout(work, ms) == "ok"
+        assert asyncio.run(timeout_async(work, ms)) == "ok"
+
+    def test_a_limit_that_is_not_a_number_fails_at_once_like_zero(self):
+        started = []
+        with pytest.raises(TimeoutError, match="Immediate"):
+            timeout(lambda: started.append(1), float("nan"))
+        with pytest.raises(TimeoutError, match="Immediate"):
+            asyncio.run(timeout_async(lambda: started.append(1), float("nan")))
+        assert not started
+
+
+class TestAsyncWorkHandedBack:
+    """The limit is on the work, however the operation hands it over (SPEC: "The limit is a limit")."""
+
+    @staticmethod
+    async def _slow():
+        await asyncio.sleep(0.5)
+        return "late"
+
+    @staticmethod
+    async def _quick():
+        await asyncio.sleep(0.01)
+        return "ok"
+
+    def test_a_plain_function_that_hands_back_async_work_is_under_the_limit(self):
+        with pytest.raises(TimeoutError):
+            asyncio.run(timeout_async(lambda: self._slow(), 50))
+        with pytest.raises(TimeoutError):
+            timeout(lambda: self._slow(), 50)
+        with pytest.raises(TimeoutError):
+            race_with_timeout(lambda: self._slow(), ms=50)
+
+    def test_and_its_result_comes_out_not_the_work_itself(self):
+        assert asyncio.run(timeout_async(lambda: self._quick(), 1000)) == "ok"
+        assert timeout(lambda: self._quick(), 1000) == "ok"
+        assert race_with_timeout(lambda: self._slow(), lambda: self._quick(), ms=1000) == "ok"
+
+    def test_its_own_error_comes_out(self):
+        async def fails():
+            raise KeyError("mine")
+
+        with pytest.raises(KeyError):
+            asyncio.run(timeout_async(lambda: fails(), 1000))
+        with pytest.raises(KeyError):
+            timeout(lambda: fails(), 1000)
+
+    def test_with_timeout_limits_an_async_function(self):
+        ended = []
+
+        @with_timeout(50, "Too slow")
+        async def fetch(x):
+            await asyncio.sleep(0.3)
+            ended.append(x)
+            return x
+
+        @with_timeout(1000)
+        async def quick(x):
+            return x
+
+        async def main():
+            with pytest.raises(TimeoutError, match="Too slow"):
+                await fetch(1)
+            return await quick(2)
+
+        assert asyncio.run(main()) == 2
+        assert ended == []
+
+    def test_with_timeout_limits_async_work_behind_another_decorator(self):
+        def logged(func):
+            def wrapper(*args):
+                return func(*args)
+            return wrapper
+
+        @with_timeout(50, "Too slow")
+        @logged
+        async def slow():
+            await asyncio.sleep(0.5)
+
+        @with_timeout(1000)
+        @logged
+        async def quick(lock):  # the caller's loop, so its locks and connections work
+            async with lock:
+                return "ok"
+
+        async def main():
+            with pytest.raises(TimeoutError, match="Too slow"):
+                await slow()
+            lock = asyncio.Lock()
+            await lock.acquire()
+            asyncio.get_running_loop().call_later(0.02, lock.release)
+            return await quick(lock)
+
+        assert asyncio.run(main()) == "ok"
+        assert with_timeout(1000)(lambda: self._quick())() == "ok"  # no loop: run to its end
+
+    def test_an_exit_in_a_plain_function_can_still_be_caught(self):
+        def leave():
+            raise SystemExit(3)
+
+        async def main():
+            with pytest.raises(SystemExit):
+                await timeout_async(leave, 1000)
+            return "still here"
+
+        assert asyncio.run(main()) == "still here"
+
+
+class TestStuckWork:
+    """Work that does not end must not cost the calls after it."""
+
+    def test_quick_work_after_many_stuck_calls_still_runs(self):
+        import threading
+        free = threading.Event()
+        end = threading.Timer(3.0, free.set)  # so that a failing run of this test ends too
+        end.start()
+
+        async def main():
+            for _ in range(40):  # more than the event loop's own pool ever holds
+                with pytest.raises(TimeoutError):
+                    await timeout_async(free.wait, 5)
+            return await timeout_async(lambda: "quick", 1000)
+
+        try:
+            assert asyncio.run(asyncio.wait_for(main(), 5)) == "quick"
+        finally:
+            free.set()
+            end.cancel()
+
+    def test_the_program_does_not_wait_for_stuck_work(self):
+        start = time.time()
+        with pytest.raises(TimeoutError):
+            asyncio.run(timeout_async(lambda: time.sleep(1.0), 50))
+        assert time.time() - start < 0.5
+
 
 class TestEveryFormKeepsTheRules:
     """The rules hold for every form of the brick, not only for `timeout` on a plain function (25 Dec 2026)."""

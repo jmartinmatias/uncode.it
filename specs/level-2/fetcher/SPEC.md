@@ -13,7 +13,7 @@ fetcher('/api/users/1') → promise<result<data, fetchError>>
 
 #### Options
 - `retry: { attempts: 3, backoff: 'exponential' }`
-- `timeout: 5000`
+- `timeout: 5000` (ms). **In Python this is seconds:** `timeout=5.0`; `total_timeout`, `base_delay` and `max_delay` too
 - `headers: { ... }`
 - `body: data`
 
@@ -104,3 +104,9 @@ Found on 25 Dec 2026, while running the Lean definition beside the code (`script
 - **The fallback of Python and Go, and TypeScript's `fallback()`, is not given the error**; TypeScript's `fallbackFn` is.
 - **Nothing stops a request that is already in flight** when a limit passes. Its result is dropped.
 - The scenarios use another style (`fetcher(fn, { retries, timeoutMs, fallbackFn })` over any async function). Read them for the behaviour.
+
+### Redirects (25 Dec 2026)
+- **A redirect to another place does not take the caller's headers along.** Another place is another scheme, host or port; the same host from http to https on the usual ports is the same place. Only `Accept`, `Accept-Language`, `Content-Type` and `User-Agent` go on: any other header may carry a credential.
+- Until this date Python sent every header on, the `Authorization` token among them, to whatever host the answer named; TypeScript and Go sent on an API key in a header of its own (their libraries take off only `Authorization` and `Cookie`).
+- In a browser, where a page is not told where a redirect goes, a request with such a header is not followed and fails.
+- **Only http and https URLs are fetched,** in Python too, where a `file:` URL read a file of the machine; `follow_redirects=False`, which was read by nothing, is now kept.

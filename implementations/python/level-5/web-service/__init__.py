@@ -317,6 +317,9 @@ class WebService:
             'path': request.path,
         })
 
+        # x-user-id is this service's word on who asks, so one the request brought itself is dropped
+        # (until 25 Dec 2026 a handler on a public route read the caller's own).
+        request.headers = {k: v for k, v in request.headers.items() if k.lower() != 'x-user-id'}
         response = await self._gateway.handle(request)
 
         self._event_bus.publish('request.completed', {
@@ -361,36 +364,26 @@ class WebService:
         route_key = f'{method.upper()}:{path}'
         self._auth_actions[route_key] = auth_action if auth_required else None
 
-        if auth_required:
-            auth_self = self
+        async def check(req: Request, params: dict) -> Optional[Response]:
+            # Extract token from Authorization header
+            auth_header = req.headers.get('Authorization', req.headers.get('authorization', ''))
+            if not auth_header.startswith('Bearer '):
+                return Response(status=401, body={'error': 'Missing or invalid token'})
 
-            async def authed_handler(req: Request, params: dict) -> Response:
-                # Extract token from Authorization header
-                auth_header = req.headers.get('Authorization', '')
-                if not auth_header.startswith('Bearer '):
-                    return Response(status=401, body={'error': 'Missing or invalid token'})
+            session = self._auth.session(auth_header[7:])
+            if session is None:
+                return Response(status=401, body={'error': 'Invalid or expired token'})
 
-                token = auth_header[7:]
-                session = auth_self._auth.session(token)
-                if session is None:
-                    return Response(status=401, body={'error': 'Invalid or expired token'})
+            # Check authorization if action specified
+            if auth_action and _is_err(await self._auth.authorize(session, auth_action)):
+                return Response(status=403, body={'error': 'Forbidden'})
 
-                # Check authorization if action specified
-                if auth_action:
-                    authz = await auth_self._auth.authorize(session, auth_action)
-                    if _is_err(authz):
-                        return Response(status=403, body={'error': 'Forbidden'})
+            req.headers['x-user-id'] = session.user_id
+            return None
 
-                # Call handler with session context
-                req.headers['x-user-id'] = session.user_id
-                result = handler(req, params)
-                if asyncio.iscoroutine(result):
-                    result = await result
-                return result
-
-            self._gateway.route(method, path, authed_handler)
-        else:
-            self._gateway.route(method, path, handler)
+        # Asked before the cache. Until 25 Dec 2026 the check was made in the handler, so a revoked or
+        # expired session went on reading its cached pages for as long as the cache kept them (30 s).
+        self._gateway.route(method, path, handler, before=check if auth_required else None)
 
     def _register_routes(self) -> None:
         """Register routes from config."""

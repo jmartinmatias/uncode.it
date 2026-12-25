@@ -94,47 +94,6 @@ def _steps(links) -> dict:
     return out
 
 
-def _older_file(real: str, number: int, stamp: Optional[str], older: Optional[Dict[int, tuple]] = None) -> tuple:
-    """The older file with this number. When the stamp it must end at is known (the file after it
-    names it), it is checked. While a roll-over is under way (inside the keeper's update, or
-    after a kill half way through one) the file before the new one still stands at the name of
-    the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
-    the name of the log is the one. `older` holds the older files one call has read already, by
-    number (7 Dec 2026, evening: a call that needed two steps of one older file read and checked
-    that file twice): one of them is given again when it ends at the stamp, and what is read is
-    put in. It lives as long as the one call."""
-    if older is not None and number in older and (stamp is None or _chain.head(older[number]) == stamp):
-        return older[number]
-    part = _read_older(real, number, stamp)
-    if older is not None:
-        older[number] = part
-    return part
-
-
-def _read_older(real: str, number: int, stamp: Optional[str]) -> tuple:
-    held = keeper._rolling(real, number)  # inside a roll-over: the full file the keeper has just read and checked
-    if held is not None and stamp is not None and _chain.head(held) == stamp:
-        return held
-    name = f"{real}.{number}"
-    for file in ((name, real) if stamp is not None else (name,)):
-        if not os.path.lexists(file):
-            continue
-        try:
-            part = keeper.load(file, rolled=True)
-        except keeper.KeeperError:
-            if file == name and stamp is not None:
-                continue
-            raise
-        if stamp is None or _chain.head(part) == stamp:
-            earlier = _gate.carried(part)
-            if (earlier["file"] if earlier else 0) != number - 1:
-                raise keeper.KeeperError(f"keeper: {file} is not file {number} of the log")
-            return part
-    if not os.path.lexists(name):
-        raise keeper.KeeperError(f"keeper: {name} is missing: the log goes on from it")
-    raise keeper.KeeperError(f"keeper: {name} does not end at the stamp the file after it names: it was changed, cut or replaced")
-
-
 def _seen(path: str, log, rid: str, number: int, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
     """The step a finished request is, ((who, machine), its record), or None when it is no step
     of a machine: read from the older file the carry record of `log` says it ended in. Read once
@@ -143,7 +102,7 @@ def _seen(path: str, log, rid: str, number: int, older: Optional[Dict[int, tuple
         if rid in _SEEN:
             return copy.deepcopy(_SEEN[rid])
     before = _gate.carried(log)
-    part = _older_file(keeper._real(path), number, before["from"] if before["file"] == number else None, older)
+    part = keeper._older_file(keeper._real(path), number, before["from"] if before["file"] == number else None, older)
     step = _steps(part)["done"].get(rid)
     with _SEEN_LOCK:
         _SEEN[rid] = step
@@ -275,7 +234,9 @@ class KeptMachine:
             if key is not None:
                 was = self._under(log, steps, key, older)
                 if was is not None:
-                    if was[0] != event or was[1] != payload:
+                    # compared as the seals see them, as the TypeScript and Go ones do (24 Dec 2026: a
+                    # tuple comes back from the log as a list, so the same call made again was refused)
+                    if was[0] != event or not keeper._same(was[1], payload):
                         raise KeptMachineError(f"kept-machine: the key {key!r} was already used for a different event")
                     out.append(_ok(machine.state()))
                     return log

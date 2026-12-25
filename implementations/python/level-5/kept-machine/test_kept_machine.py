@@ -59,6 +59,18 @@ def test_rule_a_new_process_finds_the_machine_where_it_was(path):
     assert again.send("PROPOSE") and machine(path).state() == "acting"
 
 
+def test_an_event_sent_again_with_a_tuple_in_its_payload_is_the_same_event(path):
+    # 24 Dec 2026: the log gives a tuple back as a list, and the two were compared with ==. The same
+    # event sent again under its key was refused as "already used for a different event".
+    m = machine(path)
+    assert m.send("PROPOSE", {"size": (3, 4)}, key="a")
+    size = len(k.load(path))
+    for again in ({"size": (3, 4)}, {"size": [3, 4]}):
+        assert m.send("PROPOSE", again, key="a").value == "acting" and len(k.load(path)) == size
+    with pytest.raises(km.KeptMachineError, match="already used for a different event"):
+        m.send("PROPOSE", {"size": [3, 4.5]}, key="a")
+
+
 def test_rule_stopping_anywhere_gives_the_same_log_as_not_stopping(tmp_path):
     events = [("PROPOSE", None), ("FAIL", None), ("nope", None), ("FAIL", None), ("FAIL", None), ("OK", None), ("NEXT", 7), ("FINISH", None)]
     logs = []

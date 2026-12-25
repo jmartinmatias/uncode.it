@@ -358,6 +358,48 @@ class TestProvedRules:
         with pytest.raises(DeferCancelledError):
             asyncio.run(_await(cancelled.promise))
 
+    @pytest.mark.asyncio
+    async def test_a_waiter_that_gives_up_does_not_stop_the_work(self):
+        # SPEC: "fn runs whether or not anybody awaits the promise"; "awaited any number of times".
+        ran = []
+        d = defer(lambda: ran.append(1) or "value", delay_ms=60)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(d.promise, 0.01)
+        assert await asyncio.wait_for(d.promise, 1) == "value"
+        assert ran == [1]
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_while_async_work_runs_changes_nothing(self):
+        # SPEC: "Cancelled" is reported only when fn did not run.
+        log = []
+
+        async def work():
+            log.append("start")
+            await asyncio.sleep(0.04)
+            log.append("end")
+            return 7
+
+        d = defer(work)
+        while not log:
+            await asyncio.sleep(0.001)
+        d.cancel()
+        assert await d.promise == 7
+        assert log == ["start", "end"]
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_from_inside_fn_changes_nothing(self):
+        d = defer(lambda: d.cancel() or "ran")
+        assert await asyncio.wait_for(d.promise, 1) == "ran"
+
+    @pytest.mark.asyncio
+    async def test_a_cancellation_that_fn_raises_settles_the_promise(self):
+        # Reading a cancelled future raises CancelledError, which is no Exception in Python.
+        gone = asyncio.get_running_loop().create_future()
+        gone.cancel()
+        d = defer(gone.result)
+        done, _ = await asyncio.wait({asyncio.ensure_future(_await(d.promise))}, timeout=0.5)
+        assert done and done.pop().cancelled()
+
 
 async def _await(promise):
     return await promise

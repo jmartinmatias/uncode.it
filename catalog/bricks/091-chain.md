@@ -35,12 +35,15 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 
 ## Rules proved
 
-7 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+11 theorems in `proofs/lean/Uncode/Level1.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `chain_valid_is_build`: A valid chain holds nothing beyond its entries: it is the chain built from them.
 - `chain_tamper_needs_collision`: The honest statement, with no assumption about the hash: if a chain was valid, one entry was changed to a different value, and the chain still verifies, then the tamperer holds two different entries with the same seal: a hash collision.
 - `chain_tamper_breaks`: So when the seal never gives two entries the same value, a changed entry always breaks the chain.
 - `chain_head_injective`: The head pins down the whole history: two lists of entries with the same head are the same list, when the seal never repeats (`hinj`) and never lands back on genesis (`hg`).
+- `chain_link_stands_after_its_prev`: A link of a chain says where it stands: its `prev` is the head of the entries before it.
+- `chain_only_the_tail_can_go`: (25 Dec 2026) Links taken out of a chain, moved or repeated break it: a chain that verifies and is made only of links of another that verifies is that other one with its tail cut, or whole.
+- `chain_kept_stamp_pins_the_log_before_it`: A stamp kept earlier pins the log up to it: a chain that verifies and holds, anywhere, the head that the log `es` once had starts with that log, link for link.
 
 ## How the code is held to the rules
 
@@ -53,11 +56,11 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 | lunna | `implementations/lunna/level-1/chain.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-1/chain` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/chain_diff.py`, 300 cases.
 
 ## Faults found
 
-2 rows in `BUGS.md`: 0 failed the spec as it stood, 1 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 661, 692.
+5 rows in `BUGS.md`: 2 failed the spec as it stood, 1 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 661, 692, 778 to 780.
 
 ## Limits and open points
 
@@ -65,6 +68,9 @@ No comparison with the Lean definitions runs for this brick; it is held by its t
 
 - **A cut tail.** Dropping the newest links leaves a chain that verifies. Only the head shows it,
   so keep the head somewhere the log's keeper cannot change (another system, a signed receipt).
+  A head kept earlier still serves when the chain has gone on: a chain that verifies and holds that
+  seal anywhere starts with the links there were when it was kept
+  (`chain_kept_stamp_pins_the_log_before_it`). It says nothing about the links after it.
 - **A full rewrite.** Someone who can replace every link from a point onward, and the head you
   kept, has a valid chain. The chain shows edits; it does not stop them or say who made them.
   Who wrote an entry is the job of signing (level −1, contract 12) and of the levels above.

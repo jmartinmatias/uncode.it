@@ -13,6 +13,10 @@ import sys
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_kit_spec = importlib.util.spec_from_file_location("rolled_kit", os.path.join(HERE, "..", "..", "level-4", "keeper", "test_rolled_kit.py"))
+kit = importlib.util.module_from_spec(_kit_spec)
+_kit_spec.loader.exec_module(kit)
+when = kit.when
 
 
 def fresh(name="toolbox_roll_module"):
@@ -26,10 +30,6 @@ def fresh(name="toolbox_roll_module"):
 t = fresh()
 k = t.keeper
 RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"]}}
-
-
-def when(n):
-    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
 
 
 def box_with(path, ran, mod=None, fail_times=0, **extra):
@@ -220,18 +220,6 @@ def test_an_approval_given_after_a_roll_over_lets_the_call_run_once(tmp_path):
 
 
 # ---- what a call reads ----
-def _counting(monkeypatch, mod):
-    read, real = [], mod.keeper._read_file
-
-    def counting(path):
-        links, limit = real(path)
-        read.append((os.path.basename(path), len(links)))
-        return links, limit
-
-    monkeypatch.setattr(mod.keeper, "_read_file", counting)
-    return read
-
-
 def test_a_call_reads_the_newest_file_and_no_more_however_long_the_history(tmp_path, monkeypatch):
     """Counted, not timed: once this process has read the older files, a call with a new key and
     a call with an old one read the newest file a fixed number of times and no older file."""
@@ -241,7 +229,7 @@ def test_a_call_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
         box = box_with(path, ran)
         box.call("note", "first", key="first", at=when(0))
         fill(path, box, calls, start=1)
-        read = _counting(monkeypatch, t)
+        read, _ = kit.counted(monkeypatch, t.keeper, sizes=True)
         box.call("note", "new", key="new-key", at=when(200))
         new = list(read)
         del read[:]
@@ -261,7 +249,7 @@ def test_a_call_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
 def _cold(monkeypatch, name, path, tools=None):
     """A toolbox as a new process has it, with every file it reads counted: (box, ran, read)."""
     cold, ran = fresh(name), []
-    read = _counting(monkeypatch, cold)
+    read, _ = kit.counted(monkeypatch, cold.keeper, sizes=True)
     box = cold.toolbox(path, RULES, "agent:a", tools) if tools else box_with(path, ran, mod=cold)
     return box, ran, read
 
@@ -340,23 +328,6 @@ def test_a_key_a_machine_step_was_recorded_under_is_refused_for_a_call_on_a_roll
     assert files(str(tmp_path / "one.json")) == 1 and files(str(tmp_path / "rolled.json")) >= 3
 
 
-def _forge(path, change):
-    """Rewrite the carry record of the newest file and seal the file again."""
-    import json
-    with open(path, encoding="utf-8") as fh:
-        stored = json.load(fh)
-    change(stored["rolled"][0]["entry"]["detail"])
-    links, now = (), {}
-    for link in stored["rolled"]:  # a request of this file has a new id once the carry record has changed
-        detail = link["entry"]["detail"]
-        if isinstance(detail, dict) and detail.get("ref") in now:
-            detail["ref"] = now[detail["ref"]]
-        links = t._chain.append(links, link["entry"])
-        now[link["seal"]] = links[-1]["seal"]
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"rolled": list(links), "head": t._chain.head(links), "limit": stored["limit"]}, fh)
-
-
 def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_path):
     """The toolbox believes the carry record, as every writer does; `audit` does not. A carry
     record that names a file which does not hold the request is found at the first call."""
@@ -365,7 +336,7 @@ def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_p
     box.call("note", 1, key="k", at=when(0))
     fill(path, box, 5, start=1)
     assert files(path) >= 3
-    _forge(path, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2))
+    kit.forge(t._chain, path, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2))
     cold = fresh("toolbox_roll_forged")
     with pytest.raises(cold.ToolboxError, match="does not hold the request .* the carry record names under a key"):
         box_with(path, ran, mod=cold).call("note", 1, key="k", at=when(60))
@@ -374,11 +345,30 @@ def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_p
     assert verdict["ok"] is False and "names another file than the one a request ended in" in verdict["reason"]
 
 
+def test_an_older_file_that_was_changed_is_refused_at_a_call_of_a_key_that_ended_in_it(tmp_path):
+    """The older file must end at the stamp the carry record names. Here the last record of the
+    file, how the keyed call ended, is rewritten and the file is made whole again: it reads as a
+    good file, and what it says must not be handed back as the result of the call."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    fill(path, box, 1)
+    box.call("note", "first", key="first", at=when(5))
+    box.call("note", "later", key="later", at=when(10))
+    assert files(path) == 2 and k.load(path + ".1", rolled=True)[-1]["entry"]["detail"]["result"] == {"did": "first"}
+    entries = [link["entry"] for link in k.load(path + ".1", rolled=True)]
+    entries[-1] = dict(entries[-1], detail=dict(entries[-1]["detail"], result={"did": "nothing of the kind"}))
+    k.save(path + ".1", t._chain.build(entries))
+    cold = fresh("toolbox_roll_changed_older")
+    with pytest.raises((cold.ToolboxError, cold.keeper.KeeperError), match="does not end at the stamp the file after it names"):
+        box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(11))
+    assert ran.count("first") == 1
+
+
 def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path):
     path, ran = new_log(tmp_path, limit=6), []
     box = box_with(path, ran)
     fill(path, box, 4)
-    _forge(path, lambda d: (d.pop("keys"), d.pop("machines")))
+    kit.forge(t._chain, path, lambda d: (d.pop("keys"), d.pop("machines")))
     for use in (lambda: box.call("note", 9, key="new", at=when(60)), lambda: box.story("fill-0"), box.stuck, box.history):
         with pytest.raises(t.ToolboxError, match="carry record of the first form"):
             use()
@@ -436,40 +426,10 @@ def test_a_repeatable_step_killed_on_a_log_that_rolls_is_asked_again_and_the_job
 # kills itself at `moment` of the roll-over number `roll` that the call makes (a call writes three
 # times: the request, the start, the outcome; with a limit of 2 each of them rolls the log over).
 # The moments are those of specs/level-neg2/STORAGE.md, "A log that goes on in a new file".
-KILLED = r"""
-import importlib.util, os, signal, sys
-spec = importlib.util.spec_from_file_location("tb", sys.argv[1]); tb = importlib.util.module_from_spec(spec); spec.loader.exec_module(tb)
-k = tb.keeper
+KILLED = kit.DIE_AT + r"""
+tb, k = brick, brick.keeper
 work, first, count, die, roll, moment = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7])
-log = os.path.join(work, "log.json")
-now, rolls, syncs = [first], [0], [0]
-link, replace, fsync = os.link, os.replace, os.fsync
-
-def stop(at):
-    if now[0] == die and rolls[0] == roll and moment == at:
-        os.kill(os.getpid(), signal.SIGKILL)
-
-def my_link(src, dst, **kw):
-    if src == log:
-        rolls[0] += 1
-        syncs[0] = 0
-        stop(0)
-    link(src, dst, **kw)
-    if src == log:
-        stop(1)
-
-def my_replace(src, dst):
-    replace(src, dst)
-    if dst.startswith(log + ".") and dst[len(log) + 1:].isdigit():
-        stop(2)
-    if dst == log:
-        stop(5)
-
-def my_fsync(fd):
-    fsync(fd)
-    if now[0] == die:
-        syncs[0] += 1
-        stop({1: 3, 2: 4, 3: 6}.get(syncs[0], -1))
+log, now = os.path.join(work, "log.json"), [first]
 
 def mark(args):
     with open(os.path.join(work, "out.txt"), "a") as fh:
@@ -477,9 +437,9 @@ def mark(args):
     return args
 
 box = tb.toolbox(log, {"free": {"approval": False}}, "agent:a", {"mark": {"fn": mark, "rule": "free"}})
-k.os.link, k.os.replace, k.os.fsync = my_link, my_replace, my_fsync
+die_at(k, log, moment, lambda n: now[0] == die and n == roll)
 for n in range(first, first + count):
-    now[0], rolls[0] = n, 0
+    now[0], rolled[0] = n, 0
     print("TRY", n, flush=True)
     print("END", n, box.call("mark", n, key="call-%d" % n)["status"], flush=True)
 """

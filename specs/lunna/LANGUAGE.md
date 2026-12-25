@@ -67,6 +67,17 @@ elements, a whole number of 1,000,000 bits (about 300,000 digits). Until this da
 counted evaluations only, so a few dozen steps could exhaust the machine: doubling a string 40
 times ran 17 s and ended in MemoryError, and `range(10^12)` tried to build its list.
 
+Since 25 Dec 2026 the work inside `==`, `<`, `show`, `hash` and every other built-in costs steps
+too: one for each pair of values compared, one for each call of a built-in, and for a built-in that
+reads a whole value one for each value inside it and one per 8 characters. Dividing large whole
+numbers costs steps by the product of their sizes. A check of a signature costs 2,000. Until then that work was free. A list that holds one part twice, 40 times over, is
+built in 200 steps and has 2^40 ends, so one `==` of two such lists never ended. A value too large
+to write out is named in a report ("a list too large to show").
+
+A whole number past about 1.8e308 has no decimal form: adding a decimal number to it, or dividing it
+with a rest, is an error like any other. `has(xs, x)` looks for an element of a list by `==`. Two
+files may not use each other. (25 Dec 2026)
+
 Names starting with `__` are kept for the interpreter (29 Nov 2026): until then `__parent__`, the
 link from a scope to the one around it, could be read as a record of every name in reach and
 rebound with `let`.

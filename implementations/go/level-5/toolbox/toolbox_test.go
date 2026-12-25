@@ -461,3 +461,32 @@ func TestTimelineIsTheSameAsInPythonAndTypeScript(t *testing.T) {
 		t.Fatalf("timeline differs:\n got %s\nwant %s", gotJSON, data)
 	}
 }
+
+// A nil slice in the args or the result of a call (24 Dec 2026): the call is recorded, is safe to
+// repeat, and the log goes on. The seal was made over the nil slice and the file holds null.
+func TestANilSliceInTheArgsOrTheResultOfACall(t *testing.T) {
+	p, rules := setup(t)
+	runs := 0
+	box, err := New(p, rules, "agent:a", map[string]Tool{"find": {Rule: "free", Fn: func(any) (any, error) {
+		runs++
+		var rows []any // nothing found
+		return map[string]any{"rows": rows}, nil
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"tags": []any(nil)}
+	first, err := box.Call("find", args, "k")
+	if err != nil || first.Status != gate.Done {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	if again, err := box.Call("find", args, "k"); err != nil || again.ID != first.ID || runs != 1 {
+		t.Errorf("again: %+v, %v, %d runs", again, err, runs)
+	}
+	if other, err := box.Call("find", nil, "k2"); err != nil || other.Status != gate.Done {
+		t.Errorf("the next call: %+v, %v", other, err)
+	}
+	if v := keeper.Audit(p, rules); !v.Ok {
+		t.Errorf("audit: %+v", v)
+	}
+}

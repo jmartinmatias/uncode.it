@@ -29,13 +29,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 
 ## Rules proved
 
-5 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
-
-- `gate_approvers_are_in_the_events`: Every approver of a request that started with none appears in the events as an approval: the gate invents no approver.
-- `gate_every_approver_signed`: Every approver of a request the log was accepted for really signed their approval.
-- `gate_done_was_approved_and_signed`: The trust column with signatures: a signed log that replays to "done" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.
-- `gate_a_wrong_signature_spoils_the_log`: A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.
-- `gate_on_a_record_log`: In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.
+No section of the Lean library carries this brick's name. Either it has no proved rule or its rules sit in a section named for another brick: search `proofs/lean/LIBRARY.md`.
 
 ## How the code is held to the rules
 
@@ -48,11 +42,11 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0).
 | lunna | `implementations/lunna/level-1/signature.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-1/signature` |
 
-Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/signature_diff.py`, 600 cases.
+Compared between Python, TypeScript, Go, Rust and lunna on random cases, not with a Lean definition: `scripts/signature_diff.py`, 600 cases.
 
 ## Faults found
 
-2 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 459, 693.
+3 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 459, 693, 699.
 
 ## Limits and open points
 

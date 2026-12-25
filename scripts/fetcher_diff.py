@@ -19,7 +19,7 @@ first and the last of each among them, a failure of the network, a timeout error
 and takes 0 to 5 ticks. The pauses are fixed, linear or exponential. The limits lie near the end of an
 attempt or of the chain, so many fall exactly on it: then the limit comes first, as in Lean (Python is given
 it some hairs short, Go half a tick; TypeScript's timer for it is the older one). In some cases the first
-attempt is cut and the last fails in time with its own error. The network is a stand-in: `urlopen` in
+attempt is cut and the last fails in time with its own error. The network is a stand-in: `open_url` in
 Python, `requestFn` in TypeScript, the HTTP client's transport in Go. The clocks are those of
 scripts/diff_clock.py: moved by hand in Python and TypeScript, the real one in Go. A clock moved by hand
 cannot wait for a thread, so in Python the brick's `_on_thread` is replaced too; its own tests cover it.
@@ -35,7 +35,7 @@ shared between the two, and its fallback option or `fallback()`; Python `fetcher
 `FallbackFn` and `Fallback()`.
 
 Compared too, though Lean does not speak of it: in Python the type of an error (network, timeout or HTTP),
-"retry exhausted" after the last of several attempts and only then, and the limit handed to `urlopen`; in
+"retry exhausted" after the last of several attempts and only then, and the limit handed to `open_url`; in
 Go the URL handed to `FallbackFn`, and that no goroutine is left at the end.
 
 Held to common ground, or left out:
@@ -65,7 +65,7 @@ import sys
 from urllib.error import HTTPError, URLError
 
 from diff_clock import HAIR, TICK_MS, run
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 TICK = TICK_MS / 1000.0
 PAUSE = {"fixed": lambda base, k: base, "linear": lambda base, k: base * k, "exponential": lambda base, k: base * 2 ** (k - 1)}
@@ -159,7 +159,7 @@ class LostInTime(TimeoutError):  # a timeout, but the request's own
 
 
 def give(out, k, url):
-    """What the stand-in for urlopen does on attempt k. An even one fails while the body is read."""
+    """What the stand-in for open_url does on attempt k. An even one fails while the body is read."""
     kind, code = out[0], int(out[1:])
     late = LostInTime("the request's own")
     late.code = code
@@ -219,7 +219,7 @@ async def play(m, c, loop):
     def now(n):  # a limit ends some hairs before its tick, and so may all that follows it
         return math.ceil(loop.now) - n * c["gap"]
 
-    def urlopen(req, timeout=None):
+    def open_url(req, timeout=None, follow_redirects=True):
         n = int(req.full_url[-1])
         starts[n].append(now(n))
         k, net = len(starts[n]), c["nets"][n]
@@ -256,14 +256,14 @@ async def play(m, c, loop):
         r = await (first if c["fb"] is None else m.fallback(first, second(n)))
         return ("v%s" % getattr(r.value, "data", r.value) if r.is_ok() else python_error(m, r.error, len(starts[n]), 1 if c["all"] else len(c["pauses"]) + 1)), now(n)
 
-    m.urlopen, m._on_thread = urlopen, on_thread
+    m.open_url, m._on_thread = open_url, on_thread
     answers = await asyncio.gather(*(fetch(n) for n in range(len(c["nets"]))))
     await loop.at(loop.now + sum(c["pauses"]) + sum(sum(n["durs"]) for n in c["nets"]) + 2)  # what was still under way has ended
     return " ; ".join(row(a, at, starts[n], [], used[n]) for n, (a, at) in enumerate(answers))
 
 
 def run_python(cases):
-    m = fresh_python(2, "fetcher")
+    m = python_brick(2, "fetcher")
     return [run(lambda loop: play(m, c, loop)) if for_python(c) else None for c in cases]
 
 
@@ -272,7 +272,7 @@ def run_python(cases):
 def run_lunna(cases):
     fn = lunna_model(2, "fetcher")
     attempts, plain, with_fallback, took, limited, per_attempt = (fn(f) for f in ("fetch_attempts", "fetch_run", "fetch_with_fallback", "chain_time", "fetch_whole_limit", "per_attempt"))
-    builtin = sys.modules["uncode_diff_lunna"].Builtin
+    builtin = fn.lunna.Builtin
 
     def given(f, arity):  # a function made here, for lunna to call
         return builtin(f, arity, "given")
@@ -306,7 +306,7 @@ def run_lunna(cases):
             r = plain(1, never, one) if c["fb"] is None else with_fallback(1, never, one, given(second, 1))
             at, starts = min(ends[-1], whole), [s for s in starts if s < whole]
         if c["tell"]:
-            call = sys.modules["uncode_diff_lunna"].call
+            call = fn.lunna.call
             told = ["%d:%s@%d" % (k, name(call(outs, [k])["value"]), t) for k, t in enumerate(ends[:-1], 1) if whole is None or t < whole]
         return row("v%d" % r["value"] if r["ok"] else name(r["error"]), at, starts, told, len(used))
 
@@ -332,7 +332,8 @@ def main():
     if shutil.which("cargo"):
         langs["rust (model)"] = rust_example("uncode-level2", "fetcher_diff", "".join(x + "\n" for x in lines)).splitlines()
     langs["lunna (model)"] = run_lunna(cases)
-    report(lean_rows("FetcherDiff", lines), langs, lines, sum(len(c["nets"]) for c in cases), notes)
+    events = sum(len(c["nets"]) for c in cases)
+    sys.exit(1 if report(langs, lean_rows("FetcherDiff", lines), lines.__getitem__, lambda lang: "; ".join(filter(None, ["%d events" % events, notes.get(lang, "")])), skipped=True) else 0)
 
 
 if __name__ == "__main__":

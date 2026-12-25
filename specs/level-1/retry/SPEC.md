@@ -38,6 +38,7 @@ Where:
 - **shouldRetry false stops at once**: no wait, no further attempt.
 - **One wait between two attempts, none after the last.** An attempt count of n means n − 1 waits and n − 1 onRetry calls, numbered 1 to n − 1.
 - **A negative delay means no delay.** It never replaces the operation's error with one of its own.
+- **A delay longer than one timer can hold is still a delay**: waited in full (TypeScript), or at least 100 years of it (Python, Go). After an infinite one no further attempt comes.
 - **Whatever the operation returns is waited for** when it can be: a plain function that returns a promise or coroutine is run to its end, not handed back.
 - **TypeScript makes at most 50 attempts**, whatever `maxAttempts` says, so that a wrong number cannot retry without end. Python, Go, Rust and lunna have no such cap.
 - **A wait longer than one timer can hold is waited in full** (TypeScript, about 24.8 days).

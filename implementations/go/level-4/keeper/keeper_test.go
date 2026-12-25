@@ -177,7 +177,7 @@ func TestRefusals(t *testing.T) {
 		"bad kind":    {why(answer("maybe", sk)), `"approve" or "deny"`},
 		"deny":        {why(answer("deny", sk)), "accepted"},
 		"denied":      {why(run()), "denied, not allowed"},
-		"init again":  {why(Init(p)), "never started over"},
+		"init again":  {why(Init(p)), "never started over (OpenLog goes on with it)"},
 		"short id":    {why(func() error { _, err := Find(p, r, wire[:5]); return err }()), "request starts with"},
 		"unknown id":  {why(func() error { _, err := Find(p, r, "zzzzzzzz"); return err }()), "request starts with"},
 		"right id":    {why(func() error { _, err := Find(p, r, wire[:8]); return err }()), "accepted"},
@@ -458,6 +458,19 @@ func TestOpenLogCreatesOnceAndNeverReplaces(t *testing.T) {
 	}
 }
 
+// Python and TypeScript read a file as one whole; Go reads value by value, and looks for more.
+func TestAFileWithSomethingAfterTheLogIsNotALog(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	good, _ := os.ReadFile(p)
+	for _, more := range []string{"x", "{}", "]", string(good)} {
+		os.WriteFile(p, append(append([]byte{}, good...), more...), 0o644)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "cannot read a log") {
+			t.Fatalf("%.10q after the log: %v", more, err)
+		}
+	}
+}
+
 func TestALockSaysWhoHoldsIt(t *testing.T) {
 	p := fresh(t)
 	var seen string
@@ -522,6 +535,23 @@ func TestALockThatMayBeAliveIsNeverCleared(t *testing.T) {
 	}
 }
 
+func TestResolveTakesExactlyOneOfFoundAndFailed(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	id, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	Update(p, func(log []chain.Link) ([]chain.Link, error) { return gate.Start(r, log, id, ts(1)) })
+	for _, how := range []struct {
+		found  any
+		failed string
+	}{{"seen at the bank", "it never landed"}, {nil, ""}} {
+		if _, err := Resolve(p, r, id, "person:ops", how.found, how.failed); err == nil || !strings.Contains(err.Error(), "say how it ended") {
+			t.Fatalf("%+v: %v", how, err)
+		}
+	}
+	if q, err := Find(p, r, id); err != nil || q.Status != gate.Started {
+		t.Fatalf("something was recorded: %v %v", q.Status, err)
+	}
+}
+
 func TestWhoeverAskedCannotResolveItsOwnRequest(t *testing.T) {
 	p, r := fresh(t), rules(t)
 	id, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))
@@ -531,6 +561,30 @@ func TestWhoeverAskedCannotResolveItsOwnRequest(t *testing.T) {
 	}
 	if q, err := Resolve(p, r, id, "person:ops", nil, "it did not land"); err != nil || q.Status != gate.Failed {
 		t.Fatalf("resolved by someone else: %v %v", q.Status, err)
+	}
+}
+
+// The data 3015666 was searched for (a few seconds of tries), so that both ids start with fbcf12.
+// Whoever asks picks the data, so a start of 6 characters must never pick one of them.
+func TestTheStartOfAnIdThatFitsTwoRequestsNamesNeither(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	first, _ := Request(p, r, "agent:a", "note", "notes", map[string]any{"n": 0}, ts(0))
+	second, _ := Request(p, r, "agent:a", "note", "notes", map[string]any{"n": 3015666}, ts(1))
+	if len(first) != 64 || len(second) != 64 || first[:6] != "fbcf12" || second[:6] != "fbcf12" || first[:7] == second[:7] {
+		t.Fatal(first, second)
+	}
+	if _, err := Find(p, r, first[:6]); !strings.Contains(why(err), "more than one request starts with") {
+		t.Fatal(err)
+	}
+	ran := false
+	_, err := Act(p, r, first[:6], func(gate.RequestInfo) (any, error) { ran = true; return nil, nil }, ts(2))
+	if !strings.Contains(why(err), "more than one request starts with") || ran {
+		t.Fatal(err, ran)
+	}
+	for _, id := range []string{first, second} {
+		if q, err := Find(p, r, id[:7]); err != nil || q.ID != id || q.Status != gate.Allowed {
+			t.Fatal(q, err)
+		}
 	}
 }
 
@@ -734,7 +788,8 @@ func TestValuesAnotherLanguageCannotReadAreRefusedBeforeAnythingIsWritten(t *tes
 			_, e5 := Update(p, func(log []chain.Link) ([]chain.Link, error) {
 				return append(log, chain.Link{Entry: map[string]any{"n": raw}, Prev: chain.Head(log), Seal: "x"}), nil
 			})
-			for n, err := range []error{e1, e2, e3, e4, e5} {
+			e6 := Save(p, append(must(Load(p))(t), chain.Link{Entry: map[string]any{"n": raw}, Prev: chain.Genesis, Seal: "x"}))
+			for n, err := range []error{e1, e2, e3, e4, e5, e6} {
 				if err == nil || !strings.HasPrefix(err.Error(), "keeper: ") || !strings.Contains(err.Error(), bad.words) {
 					t.Fatalf("%v, call %d: %v", bad.words, n+1, err)
 				}
@@ -1134,6 +1189,39 @@ func TestLoadRefusesNamesInTheWrongCase(t *testing.T) {
 	os.WriteFile(p, good, 0o644)
 	if _, err := Load(p); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// (24 Dec 2026) Four files Go's reader made whole and the other two keepers refuse: a byte that is not
+// text, half of a pair of escapes, and a seal or prev said again as null.
+func TestLoadRefusesWhatIsNotJSONText(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	Request(p, r, "agent:a", "odd \uFFFD here \\ud800 and \U0001F600", "notes", nil, ts(0))
+	good, _ := os.ReadFile(p)
+	last := mustLoad(t, p)[0].Seal
+	pair := strings.Replace(string(good), "\U0001F600", `\ud83d\ude00`, 1)
+	if os.WriteFile(p, []byte(pair), 0o644); pair == string(good) || len(mustLoad(t, p)) != 1 {
+		t.Fatal("a whole pair of escapes is the character it stands for")
+	}
+	// beside the records it is a remark, as in Python and TypeScript
+	if os.WriteFile(p, []byte(strings.Replace(string(good), "{", `{"\ud800": "\udc00", `, 1)), 0o644); len(mustLoad(t, p)) != 1 || !Audit(p, r).Ok {
+		t.Fatal("half of a pair in a remark beside the records")
+	}
+	Request(p, r, "agent:a", "a second record", "notes", nil, ts(1))
+	two, _ := os.ReadFile(p)
+	if os.WriteFile(p, []byte(strings.Replace(string(two), "a second record", `a second \udfff`, 1)), 0o644); Audit(p, r).Ok {
+		t.Fatal("half of a pair in a later record")
+	} else if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "cannot read a log from") {
+		t.Fatalf("half of a pair in a later record: %v", err)
+	}
+	for _, c := range [][2]string{{"\uFFFD", "\xff"}, {"\uFFFD", `\ud800`}, {"\uFFFD", `\udc00`}, {"\U0001F600", `\ude00\ud83d`},
+		{`"` + last + `"`, `"` + last + `", "seal": null`}, {`"` + chain.Genesis + `"`, `"` + chain.Genesis + `", "prev": null`}} {
+		bad := strings.Replace(string(good), c[0], c[1], 1)
+		os.WriteFile(p, []byte(bad), 0o644)
+		_, err := Load(p)
+		if bad == string(good) || (err == nil && c[0] != `"`+chain.Genesis+`"`) || Audit(p, r).Ok {
+			t.Errorf("%q for %q: %v, audit %+v", c[1], c[0], err, Audit(p, r))
+		}
 	}
 }
 

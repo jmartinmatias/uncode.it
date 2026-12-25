@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,9 +17,65 @@ def brick(level, name):
     return mod
 
 
+def kept_stamps(path):
+    """The stamps of a file of stamps kept earlier (see keep.py): the first 64 characters of each
+    line that is not blank. What follows a space is for people. (line number, stamp) of each."""
+    with open(path, "rb") as fh:
+        lines = fh.read().split(b"\n")
+    stamps = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip(b" \t\r"):
+            continue
+        if not re.match(rb"[0-9a-f]{64}(?![^ \t\r])", line):
+            raise ValueError(f"line {number} of the kept stamps does not start with a stamp")
+        stamps.append((number, line[:64].decode()))
+    if not stamps:
+        raise ValueError("the file of kept stamps holds none")
+    return stamps
+
+
+def last_kept(files, stamps):
+    """Where the last of the kept stamps is in the log, counted in records from the first file on,
+    and the fault when one of them is not there. The audit has made sure that every stamp of the
+    log is the right one, so a record that carries a kept stamp has the same history behind it."""
+    places, count = {"0" * 64: 0}, 0
+    for links in files:
+        for link in links:
+            count += 1
+            places[link["seal"]] = count
+    for number, stamp in stamps:
+        if stamp not in places:
+            return 0, f"the log does not hold the stamp {stamp[:16]} kept earlier (line {number}): it was cut or written anew since"
+    return max(places[stamp] for _, stamp in stamps), ""
+
+
+def uncovered(path):
+    """Why the file holds words that no stamp covers, or "". (25 Dec 2026: a remark put beside a sealed
+    record, or a second "entry" in front of the real one, was read past, and the log was verified
+    with its head pinned while the file said something else.)"""
+    name = os.path.basename(path)
+
+    def once(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise KeyError
+        return dict(pairs)
+
+    try:
+        with open(path, encoding="utf-8") as fh:
+            stored = json.load(fh, object_pairs_hook=once)
+    except KeyError:
+        return f"{name} gives a name twice in one object, so two readers can read two logs in it"
+    if set(stored) - {"log", "rolled", "head", "limit"}:
+        return f"{name} holds a field beside the log that no stamp covers"
+    for at, link in enumerate(stored.get("log", stored.get("rolled"))):
+        if set(link) - {"entry", "prev", "seal"}:
+            return f"{name}: record {at} holds a field that no stamp covers"
+    return ""
+
+
 def main(argv):
-    if len(argv) != 2:
-        print("usage: verify.py <log.json> <rules.json>")
+    if len(argv) not in (2, 3):
+        print("usage: verify.py <log.json> <rules.json> [<stamps.txt>]")
         return 2
     out = {"checker": "python", "ok": False, "records": 0, "head": "", "reason": ""}
     try:
@@ -41,8 +98,16 @@ def main(argv):
         out["ok"], out["reason"] = bool(verdict["ok"]), verdict["reason"]
         if not verdict["ok"]:
             out["at"] = verdict["at"]
+        elif len(argv) == 3:
+            out["kept"], out["reason"] = last_kept(keeper.parts(argv[0]), kept_stamps(argv[2]))
+            out["ok"] = not out["reason"]
+        for path in [argv[0]] + [f"{argv[0]}.{n}" for n in range(1, out.get("files", 1))]:
+            if out["ok"]:
+                out["ok"] = False  # until the file was seen to hold nothing else: an error on the way is a refusal
+                out["reason"] = uncovered(path)
+                out["ok"] = out["reason"] == ""
     except Exception as err:  # noqa: BLE001 - any failure to read or check is a refusal
-        out["reason"] = f"could not check: {err}"
+        out["ok"], out["reason"] = False, f"could not check: {err}"
     print(json.dumps(out, sort_keys=True))
     return 0 if out["ok"] else 1
 

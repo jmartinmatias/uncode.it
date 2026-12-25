@@ -54,7 +54,7 @@ Operations that cannot be interrupted (e.g., a single atomic step) cannot be mea
 When composing with retry, say which you mean. A timeout inside each attempt, `retry(() => timeout(work))`, limits every attempt on its own: this is the form the spec names. A timeout around the whole retry limits the total across all attempts.
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the timeout section).
+Proved in `proofs/lean/Uncode/Level1.lean` (the timeout section) on a model; implementations are tested against them.
 - **One outcome.** A bounded task ends in exactly one of: its conclusion, its own failure, or "timed out". Whichever comes first stands; a conclusion that arrives after the deadline does not replace the timeout.
 - **The deadline is a deadline.** When the budget is spent you stop waiting, even if the work is still going. The work itself is not stopped by the deadline: it carries on in the background unless someone cancels it. Do not assume it has stopped.
 - **A failure in time is the work's own failure.** If the work fails before the deadline, report that failure as it is, even when it looks like a timeout (a source that itself timed out). "Timed out" is decided by the clock, never by what the failure is called.

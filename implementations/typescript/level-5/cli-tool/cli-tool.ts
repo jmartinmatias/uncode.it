@@ -2,16 +2,9 @@
  * cli-tool --- Level 5 Organism
  *
  * Complete CLI application framework. Parses arguments, routes to commands,
- * executes workflows, and reports results. Pure composition from lower levels.
+ * executes workflows, and reports results.
  *
- * Composes from:
- *   - Level-4 task-engine          (command execution as workflows)
- *   - Level-4 data-pipeline        (input processing: stdin, files)
- *   - Level-4 event-bus            (inter-command communication)
- *   - Level-4 notification-system  (output formatting and delivery)
- *   - Level-3 router               (command routing from parsed args)
- *   - Level-3 store                (configuration and state persistence)
- *   - Level-3 middleware            (pre/post command hooks)
+ * Imports event-bus (level 4), store and middleware (level 3).
  */
 
 import { eventBus } from '../../level-4/event-bus/event-bus'

@@ -30,7 +30,10 @@ Where:
 - A chain made with `append` or `build` always verifies, and `entries` gives back what was put in.
 - Change one entry and leave the rest: `verify` is false and `first_broken` is that position.
 - Change one entry and recompute its seal: the next link's `prev` no longer matches, so that link breaks.
-- Remove or swap links other than cutting the tail: `verify` is false.
+- Remove or swap links other than cutting the tail: `verify` is false. Proved in Lean on a model
+  (25 Dec 2026, `chain_only_the_tail_can_go`): a chain that verifies and is made only of links of
+  another that verifies is that other one, whole or with its tail cut. So links taken out, moved
+  or repeated show without a kept head.
 - An entry is compared by content, as level 0 `hash` does: `1` for `1.0`, or the same keys in another order, is not a change.
 - An entry can be any value `hash` accepts, nested at most 199 lists deep: a seal is taken over a list that holds the entry, one level deeper, and `hash` stops at 200. A function has no hash, so appending one is an error.
 - The same entries in the same order give the same head in every language.
@@ -38,6 +41,9 @@ Where:
 ## What it does not do
 - **A cut tail.** Dropping the newest links leaves a chain that verifies. Only the head shows it,
   so keep the head somewhere the log's keeper cannot change (another system, a signed receipt).
+  A head kept earlier still serves when the chain has gone on: a chain that verifies and holds that
+  seal anywhere starts with the links there were when it was kept
+  (`chain_kept_stamp_pins_the_log_before_it`). It says nothing about the links after it.
 - **A full rewrite.** Someone who can replace every link from a point onward, and the head you
   kept, has a valid chain. The chain shows edits; it does not stop them or say who made them.
   Who wrote an entry is the job of signing (level −1, contract 12) and of the levels above.
@@ -46,10 +52,12 @@ Where:
 ## Proofs
 `proofs/lean/Uncode/Level1.lean`: `chain_build_valid`, `chain_entries_build`, `chain_valid_is_build`,
 `chain_tamper_needs_collision` (an edit that still verifies means two different entries with the
-same seal, with no assumption about the hash), `chain_tamper_breaks`, `chain_head_injective`.
-The last two assume a seal that never gives the same value for two different inputs (`hinj`).
+same seal, with no assumption about the hash), `chain_tamper_breaks`, `chain_head_injective`,
+`chain_only_the_tail_can_go` (links taken out, moved or repeated show; 25 Dec 2026),
+`chain_kept_stamp_pins_the_log_before_it` (25 Dec 2026).
+The last four assume a seal that never gives the same value for two different inputs (`hinj`).
 That is an ideal no real hash meets: SHA-256 has colliding inputs, and the working assumption
-is only that nobody can find them. Read those two as "a changed chain is detected unless a
+is only that nobody can find them. Read those four as "a changed chain is detected unless a
 collision was found", which is what `chain_tamper_needs_collision` proves outright. None of
 them is a statement about SHA-256 itself.
 

@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level4
 
 /-!
@@ -13,12 +14,7 @@ times the records are given, in seconds, starting from no record before them.
 
 open Uncode.L4
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  let clocks := ((String.ofList (line.toList.filter (· ≠ '\n'))).splitOn " ").filterMap String.toNat?
-  o.putStrLn (" ".intercalate ((kStamps 0 clocks).map toString))
-  loop h o
+def runCase (line : String) : String :=
+  " ".intercalate ((kStamps 0 ((line.splitOn " ").filterMap String.toNat?)).map toString)
 
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

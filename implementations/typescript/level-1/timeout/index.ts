@@ -13,6 +13,9 @@ export class TimeoutError extends Error {
   }
 }
 
+/** The longest wait one JavaScript timer can hold. A longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 /** Options for configuring timeout behavior. */
 export interface TimeoutOptions {
   /** Cleanup callback invoked when the timer fires. */
@@ -21,14 +24,13 @@ export interface TimeoutOptions {
   readonly message?: string
 }
 
-/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one fires after 1 ms. */
-const MAX_TIMER_MS = 2147483647
-
 /**
  * Execute `operation` with a time limit of `ms` milliseconds.
  *
  * @param operation - The function to execute (sync or async)
- * @param ms - Time limit in milliseconds. Values <= 0 fail immediately.
+ * @param ms - Time limit in milliseconds. Values <= 0, and a limit that is not a number, fail
+ *   immediately. A limit longer than one timer can hold (about 24.8 days) is kept in full;
+ *   Infinity is no limit. Before, both failed after 1 ms.
  * @param options - Optional `onTimeout` callback and custom `message`
  * @returns The operation's result if it completes in time
  * @throws TimeoutError if the operation exceeds the time limit
@@ -39,7 +41,7 @@ export const timeout = async <T>(
   ms: number,
   options?: TimeoutOptions,
 ): Promise<T> => {
-  if (ms <= 0) {
+  if (ms <= 0 || Number.isNaN(ms)) {
     options?.onTimeout?.()
     throw new TimeoutError(options?.message)
   }
@@ -48,8 +50,13 @@ export const timeout = async <T>(
     let settled = false
 
     let timer: ReturnType<typeof setTimeout> | undefined
+    const arm = (remaining: number): void => {
+      if (remaining === Infinity) return
+      const slice = Math.min(remaining, MAX_TIMER_MS)
+      timer = setTimeout(() => (remaining > slice ? arm(remaining - slice) : expire()), slice)
+    }
 
-    const limitPassed = (): void => {
+    const expire = (): void => {
       if (settled) return
       settled = true
       // A cleanup that throws must not leave the caller without an outcome: the call then
@@ -63,15 +70,6 @@ export const timeout = async <T>(
       reject(new TimeoutError(options?.message))
     }
 
-    // A limit longer than one timer can hold is waited in slices; an infinite one never passes.
-    const arm = (remaining: number): void => {
-      if (remaining === Infinity) return
-      const slice = Math.min(remaining, MAX_TIMER_MS)
-      timer = setTimeout(() => {
-        if (remaining > slice) arm(remaining - slice)
-        else limitPassed()
-      }, slice)
-    }
     arm(ms)
 
     Promise.resolve()

@@ -25,3 +25,4 @@ Where:
 - Symbols as keys: preserved
 - undefined values in objects: preserved
 - The clone shares no references with the original (except functions and primitives)
+- Go: private struct fields are copied too. A `reflect.Type` and a `*time.Location` are returned as they are. A pointer into a struct or slice that is copied as well gets its own copy of what it points to; it does not point into the new struct

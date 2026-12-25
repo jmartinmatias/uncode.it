@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level7
 
 /-!
@@ -17,8 +18,6 @@ or `bad`; for status the spawned, subsystems and gaps. `;` between the answers.
 
 open Uncode.L7
 
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
-def nums (s : String) : List Nat := if s = "-" then [] else (words s ".").filterMap String.toNat?
 def spec (s : String) : List (List Nat) := if s = "-" then [] else (s.splitOn "|").map nums
 def common : List Nat := [0, 1, 2, 3]
 def dflt : Nat := 999
@@ -48,11 +47,4 @@ def runCase (line : String) : String :=
     " ; ".intercalate out
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

@@ -364,6 +364,43 @@ func LoadRolled(path string) ([]chain.Link, error) {
 	return log, err
 }
 
+// OlderFile is the older file with this number of the log at path, for the toolbox and the kept
+// machine. When the stamp it must end at is known (the file after it names it), it is checked.
+// While a roll-over is under way (inside Update, or after a kill half way through one) the file
+// before the new one still stands at the name of the log, and `<log>.<number>` is not there yet or
+// holds an earlier length: then the file at the name of the log is the one. load reads one file:
+// LoadRolled, or a caller's own that counts.
+func OlderFile(path string, n int, stamp any, load func(string) ([]chain.Link, error)) ([]chain.Link, error) {
+	path = RealPath(path)
+	name := fmt.Sprintf("%s.%d", path, n)
+	candidates := []string{name}
+	if stamp != nil {
+		candidates = append(candidates, path)
+	}
+	for _, file := range candidates {
+		if _, err := os.Lstat(file); err != nil {
+			continue
+		}
+		part, err := load(file)
+		if err != nil {
+			if file == name && stamp != nil {
+				continue
+			}
+			return nil, err
+		}
+		if stamp == nil || chain.Head(part) == stamp {
+			if whole(gate.Carried(part)["file"]) != n-1 {
+				return nil, fmt.Errorf("keeper: %s is not file %d of the log", file, n)
+			}
+			return part, nil
+		}
+	}
+	if _, err := os.Lstat(name); err != nil {
+		return nil, fmt.Errorf("keeper: %s is missing: the log goes on from it", name)
+	}
+	return nil, fmt.Errorf("keeper: %s does not end at the stamp the file after it names: it was changed, cut or replaced", name)
+}
+
 // Parts gives every file of the log, oldest first, each as Load gives a log: the newest is the
 // file at path, the others stand beside it as `<path>.1`, `<path>.2` and so on. Each file is
 // checked against its own head, and each must end at the stamp the carry record after it names and
@@ -374,7 +411,7 @@ func Parts(path string) ([][]chain.Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	path = realPath(path)
+	path = RealPath(path)
 	out := [][]chain.Link{log}
 	for before := gate.Carried(log); before != nil; {
 		number := whole(before["file"])
@@ -409,7 +446,7 @@ func SetLimit(path string, limit ...int) error {
 	if err != nil {
 		return err
 	}
-	path = realPath(path)
+	path = RealPath(path)
 	lock, token, err := lockOf(path, Wait)
 	if err != nil {
 		return err

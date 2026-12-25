@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>uncode.it: the patterns</title>
+<style>
+/* One self-contained page: scripts/build_patterns_page.py puts every pattern's text into it, so it
+   works opened as a file, from any folder and without a network. */
+:root {
+  --ground: #eceef2; --glass: rgba(255,255,255,.82); --solid: #fbfbfd; --line: rgba(18,22,30,.16);
+  --ink: #15181d; --ink-2: #4a505a; --accent: #0b5fcf; color-scheme: light;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --ground: #0e1013; --glass: rgba(30,33,38,.82); --solid: #1b1e23; --line: rgba(255,255,255,.16);
+  --ink: #eceef1; --ink-2: #a9afb8; --accent: #74abff; color-scheme: dark } }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)) }
+.wrap { max-width: 1240px; margin: 0 auto }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: 20px; letter-spacing: -.01em }
+a { color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+button, input, select { font: inherit; color: inherit }
+button, input, select, nav a { min-height: 44px }
+.muted { color: var(--ink-2) }
+.glass { background: var(--glass); border: 1px solid var(--line); border-radius: 14px }
+header { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; padding: 6px 0 }
+nav { display: flex; gap: 0 16px; flex-wrap: wrap; margin-left: auto }
+nav a { display: inline-flex; align-items: center; min-width: 44px }
+.next { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 10px 14px; margin: 10px 0 }
+.next p { flex: 1 1 320px }
+.do { background: var(--ink); color: var(--ground); border: 0; border-radius: 10px; padding: 0 18px; font-weight: 600; cursor: pointer }
+.plain { background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 0 14px; cursor: pointer }
+.find { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px }
+.find input, .find select { background: var(--solid); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px }
+.find input { flex: 1 1 220px; min-width: 0 }
+::placeholder { color: var(--ink-2); opacity: 1 }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0 }
+.card { width: 100%; height: 100%; text-align: left; padding: 8px 12px; cursor: pointer; display: grid; gap: 2px; align-content: start }
+.card:hover, .plain:hover { border-color: var(--ink-2) }
+.card b { font-weight: 650 }
+.card small { font-size: 12px; font-weight: 400; color: var(--ink-2) }
+dialog { width: min(720px, calc(100vw - 24px)); max-height: 88vh; overflow-y: auto; background: var(--solid); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 14px; padding: 0 20px 20px }
+dialog::backdrop { background: rgba(0,0,0,.5) }
+.top { position: sticky; top: 0; background: var(--solid); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid var(--line) }
+.top h2 { font-size: 18px; margin-right: auto }
+#text { overflow-wrap: anywhere }
+#text h3 { font-size: 14px; margin: 16px 0 4px }
+#text p, #text ul, #text ol { margin: 6px 0 }
+#text ul, #text ol { padding-left: 20px }
+#text pre { font: 12.5px/1.5 var(--mono); white-space: pre-wrap; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 8px 0 }
+#text code { font-family: var(--mono); font-size: .92em }
+footer { margin-top: 20px; color: var(--ink-2); font-size: 12px }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>uncode.it patterns</h1>
+  <nav aria-label="Other pages"><a href="compose.html">Compose a recipe</a><a href="taxonomy.html">Map of the project</a><a href="https://github.com/jmartinmatias/uncode.it">GitHub</a></nav>
+</header>
+<main>
+  <p class="muted"><span id="total"></span> patterns, one for each brick of the library: the brick's rule, written for a person or a model to think with.</p>
+  <div class="glass next">
+    <p><strong>To use them now:</strong> copy the system prompt and paste it at the start of a chat with any AI. It holds <span id="in-prompt"></span> patterns, a line each. Or open one pattern below and copy that.</p>
+    <button class="do" type="button" id="copy-prompt">Copy the system prompt</button>
+    <span id="said" role="status"></span>
+  </div>
+  <div class="find" role="search">
+    <input type="search" id="search" aria-label="Search the patterns" placeholder="Search a name or a word, such as failure" autocomplete="off">
+    <select id="level" aria-label="Level"></select>
+    <span class="muted" id="count" role="status"></span>
+  </div>
+  <ul class="grid" id="grid"></ul>
+</main>
+<footer>Written by scripts/build_patterns_page.py from implementations/reasoning and examples/system-prompt. Nothing here is checked against a model: these are prose.</footer>
+</div>
+
+<dialog id="one" aria-labelledby="one-name">
+  <div class="top"><h2 id="one-name"></h2><span id="one-said" role="status"></span><button class="plain" type="button" id="copy-one">Copy this pattern</button><button class="plain" type="button" id="close">Close</button></div>
+  <div id="text"></div>
+</dialog>
+
+<script type="application/json" id="texts">/*TEXTS*/{}</script>
+<script>
+// The words for each level are those of the README's shelf table.
+const LEVELS = ['functions and values', 'control flow', 'patterns', 'units', 'components', 'programs', 'scoring and building bricks',
+  'several factories', 'watching use', 'questioning the model', 'a model of the system and its users']
+// Level, name and one line. scripts/build_patterns_page.py stops when these are not the bricks of implementations/reasoning.
+const PATTERNS = [
+  [0, "identity", "Accept a thought as-is, without interpretation or judgment."],
+  [0, "compose", "Chain two thinking steps: the output of A feeds into B."],
+  [0, "not", "Invert a conclusion to examine what the opposite reveals."],
+  [0, "and", "Require ALL conditions to hold simultaneously."],
+  [0, "or", "Accept if at least one sufficient condition holds."],
+  [0, "apply", "Use a mental model on a specific situation to produce insight."],
+  [0, "constant", "Hold a fixed principle regardless of what input is presented."],
+  [0, "curry", "Break a multi-factor decision into sequential single-factor decisions."],
+  [0, "partial", "Fix known factors upfront to simplify what remains."],
+  [0, "flip", "Reverse priority of two factors to test perspective bias."],
+  [0, "compare", "Rank two options on a defined criterion."],
+  [0, "equals", "Test structural equivalence, not just surface similarity."],
+  [0, "clone", "Copy a line of reasoning to test destructively without contamination."],
+  [0, "is-type", "Classify what kind of thing you're dealing with first."],
+  [0, "pair", "Bind two related facts as a single unit that travels together."],
+  [0, "nothing", "Explicitly represent absence rather than silently ignoring it."],
+  [0, "noop", "Deliberately choose inaction as a conscious strategy."],
+  [0, "converge", "Look at one thing two ways, then put the two answers together."],
+  [0, "hash", "Reduce a thing to a short fingerprint, to ask 'is it the same as before?' without comparing the whole."],
+  [0, "valid-text", "Ask whether input is well formed at all, and decide in one place what is done with input that is not."],
+  [1, "pipe", "Chain multiple steps into a complete reasoning pipeline."],
+  [1, "map", "Apply the same analysis to every item in a set."],
+  [1, "filter", "Keep only what satisfies a criterion, discard the rest."],
+  [1, "reduce", "Synthesize a collection into a single conclusion."],
+  [1, "guard", "Validate all preconditions before proceeding."],
+  [1, "if-then", "Branch reasoning based on a testable condition."],
+  [1, "select", "Multi-way branch matching input to the first fitting handler."],
+  [1, "fallback", "Try preferred approach first, then alternatives in order."],
+  [1, "retry", "Try again when failure might be transient."],
+  [1, "try-catch", "Transform failures into recoverable outcomes."],
+  [1, "timeout", "Set a hard boundary on deliberation time."],
+  [1, "split", "Send one input to multiple independent analyses simultaneously."],
+  [1, "join", "Combine parallel results into a unified conclusion."],
+  [1, "merge", "Integrate multiple knowledge bases, resolving conflicts."],
+  [1, "race", "Pursue multiple approaches, commit to the fastest."],
+  [1, "loop", "Iterate until a termination condition is met."],
+  [1, "memo", "Cache analysis results for recurring questions."],
+  [1, "debounce", "Wait for input to settle before responding."],
+  [1, "throttle", "Limit response frequency to a sustainable cadence."],
+  [1, "defer", "Postpone a decision to a more appropriate time."],
+  [1, "tap", "Observe and record intermediate pipeline results."],
+  [1, "chain", "Make each step carry a fingerprint of all before it, so a later change shows."],
+  [1, "signature", "Before relying on 'X said so', ask for something only X could have made, tied to the exact statement."],
+  [2, "option", "Acknowledge that something might not exist."],
+  [2, "result", "Every conclusion is valid-with-value OR invalid-with-reason."],
+  [2, "circuit-breaker", "Stop investing in a failing approach after N failures."],
+  [2, "stream", "Process observations one at a time, lazily."],
+  [2, "emitter", "Broadcast a conclusion to all interested parties."],
+  [2, "pool", "Manage limited cognitive resources with queuing."],
+  [2, "lens", "Focus on one aspect of complexity without losing the whole."],
+  [2, "batch", "Group similar problems for collective processing."],
+  [2, "iterator", "Step through a collection systematically."],
+  [2, "list", "Accumulate items into an ordered, immutable collection."],
+  [2, "matcher", "Pattern-match to classify and respond to observations."],
+  [2, "validator", "Check criteria before acting, one rule at a time."],
+  [2, "transformer", "Convert information from one form to another."],
+  [2, "fetcher", "Resilient information retrieval with retry and fallback."],
+  [2, "scheduler", "Decide not just what to think about but when."],
+  [2, "record", "Before acting, write down who acts, what they do, under which rule and when."],
+  [3, "cache", "Don't re-derive what you've already concluded."],
+  [3, "router", "Direct different problem types to different strategies."],
+  [3, "state-machine", "Structured progression through phases with defined transitions."],
+  [3, "pipeline", "Multi-stage analysis with per-stage error handling."],
+  [3, "store", "Maintain a coherent worldview as single source of truth."],
+  [3, "middleware", "Intercept and enrich information before/after processing."],
+  [3, "monitor", "Watch for drift outside acceptable bounds."],
+  [3, "queue", "Buffer work between production and consumption."],
+  [3, "api-client", "Structured communication with external knowledge systems."],
+  [3, "worker", "Delegate long-running work to a managed background process."],
+  [3, "gate", "Name the rule that covers the action; act only when it allows, and wait for the second person when it asks for one."],
+  [4, "api-gateway", "Route problems to the right specialized thinking process."],
+  [4, "auth-system", "Verify that reasoning has real credentials: evidence, expertise."],
+  [4, "bug-detector", "Continuously monitor reasoning for errors and inconsistency."],
+  [4, "data-pipeline", "Process information through ordered transformation stages."],
+  [4, "event-bus", "Broadcast reasoning events to multiple independent processes."],
+  [4, "notification-system", "Deliver insights to the right audience at the right time."],
+  [4, "task-engine", "Orchestrate multi-step workflows with dependencies."],
+  [4, "keeper", "Give a shared record one home and one way in; nobody else writes while you add your step."],
+  [5, "agent", "Autonomous reasoning that plans, uses tools, and self-corrects."],
+  [5, "cli-tool", "Structured, command-driven reasoning with explicit operations."],
+  [5, "web-service", "Persistent reasoning system that composes subsystems."],
+  [5, "toolbox", "Keep the tools behind one door, with a clerk who writes every use down."],
+  [5, "kept-machine", "Write down each stage reached before doing anything else, so whoever picks the work up reads the last line."],
+  [6, "factory", "Produce new reasoning capabilities: write the spec, build, evaluate, lock."],
+  [6, "council", "Evaluate through multiple lenses, synthesize weighted verdict."],
+  [6, "evolver", "Improve reasoning via controlled A/B experiments."],
+  [7, "federation", "Coordinate multiple reasoning systems via capability routing."],
+  [7, "registry", "Searchable catalog of reasoning capabilities with dependencies."],
+  [7, "genesis", "Analyze a domain and spawn purpose-built reasoning systems."],
+  [8, "observer", "Detect recurring patterns and generate meta-insights."],
+  [8, "discoverer", "Find gaps in the reasoning toolkit and propose new capabilities."],
+  [8, "governor", "Evolve the rules governing a reasoning federation."],
+  [9, "synthesizer", "Find isomorphisms across domains to generate novel insights."],
+  [9, "philosopher", "Question a system's own assumptions and simulate consequences."],
+  [9, "transcender", "Decompose any domain into learnable layers automatically."],
+  [10, "mirror", "Trace every decision: what was decided, and the hidden why."],
+  [10, "empathy", "Model another mind from observed interactions."],
+  [10, "narrative", "Transform events into a coherent story with meaning."],
+]
+const $ = (id) => document.getElementById(id)
+const DATA = JSON.parse($('texts').textContent)
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+$('total').textContent = PATTERNS.length
+$('in-prompt').textContent = DATA.inPrompt
+$('level').innerHTML = '<option value="">All levels</option>' + LEVELS.map((w, l) => `<option value="${l}">Level ${l}: ${w}</option>`).join('')
+
+function draw() {
+  const q = $('search').value.trim().toLowerCase(), l = $('level').value
+  const shown = PATTERNS.filter(([level, name, line]) => (l === '' || level === +l) && (name + ' ' + line).toLowerCase().includes(q))
+  $('grid').innerHTML = shown.map(([level, name, line]) =>
+    `<li><button class="glass card" type="button" data-name="${name}"><b>${name} <small>level ${level}</small></b><span class="muted">${esc(line)}</span></button></li>`).join('')
+  $('count').textContent = shown.length ? shown.length + ' shown' : 'Nothing matches: try another word or all levels.'
+}
+$('search').addEventListener('input', draw)
+$('level').addEventListener('change', draw)
+draw()
+
+// The markdown the patterns use: headings, fenced blocks, lists, bold, code. Everything is escaped first.
+function html(md) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  let out = '', list = '', para = []
+  const flush = () => { if (para.length) out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; if (list) out += `</${list}>`; list = '' }
+  const parts = md.split(/^```.*\n([\s\S]*?)^```$/m)
+  parts.forEach((part, i) => {
+    if (i % 2) { flush(); out += '<pre>' + esc(part.trimEnd()) + '</pre>'; return }
+    for (const line of part.split('\n')) {
+      const h = line.match(/^(#+) (.*)/), li = line.match(/^\s*(?:([-*])|\d+\.) (.*)/)
+      if (h) { flush(); if (h[1] !== '#') out += '<h3>' + inline(h[2]) + '</h3>' }
+      else if (li) {
+        const kind = li[1] ? 'ul' : 'ol'
+        if (para.length || list !== kind) { flush(); out += `<${kind}>`; list = kind }
+        out += '<li>' + inline(li[2]) + '</li>'
+      } else if (!line.trim()) flush()
+      else if (list && /^\s/.test(line)) out = out.replace(/<\/li>$/, ' ' + inline(line.trim()) + '</li>')
+      else { if (list) flush(); para.push(line.trim()) }
+    }
+  })
+  flush()
+  return out
+}
+
+let open = null
+$('grid').addEventListener('click', (e) => {
+  const card = e.target.closest('[data-name]'); if (!card) return
+  open = card.dataset.name
+  $('one-name').textContent = open
+  $('one-said').textContent = ''
+  $('text').innerHTML = html(DATA.patterns[open])
+  $('one').showModal()
+  $('one').scrollTop = 0
+})
+$('close').addEventListener('click', () => $('one').close())
+$('one').addEventListener('click', (e) => { if (e.target === $('one')) $('one').close() })
+
+// Says what happened, always. Where the browser refuses the clipboard, the text is shown selected instead.
+function copy(text, said) {
+  const refused = () => {
+    if (!$('one').open) { $('one-name').textContent = 'The text to copy'; open = null; $('one').showModal() }
+    $('text').innerHTML = '<pre>' + esc(text) + '</pre>'
+    getSelection().selectAllChildren($('text'))
+    $('one-said').textContent = 'The browser refused the clipboard: the text is selected, copy it from here.'
+  }
+  if (!navigator.clipboard) return refused()
+  navigator.clipboard.writeText(text).then(() => { said.textContent = 'Copied.' }, refused)
+}
+$('copy-prompt').addEventListener('click', () => copy(DATA.prompt, $('said')))
+$('copy-one').addEventListener('click', () => copy(open ? DATA.patterns[open] : $('text').textContent, $('one-said')))
+</script>
+</body>
+</html>

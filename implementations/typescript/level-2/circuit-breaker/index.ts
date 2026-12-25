@@ -17,7 +17,7 @@ export interface CircuitBreakerOptions {
   readonly successThreshold?: number
   /** Milliseconds to wait before probing (half-open). Default: 60000. */
   readonly timeout?: number
-  /** Callback on state transitions. */
+  /** Callback on state transitions. One that throws changes nothing: it is dropped. */
   readonly onStateChange?: (from: CircuitState, to: CircuitState) => void
   /** Injectable clock for testability. Default: Date.now. */
   readonly now?: () => number
@@ -88,7 +88,6 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
   // In half-open, one trial at a time. Others are refused as if the breaker were open.
   let trialInFlight = false
 
-  // Wipe the counts before calling this: the listener may look at the breaker, or use it.
   const changeState = (next: CircuitState): void => {
     const prev = state
     if (prev === next) return
@@ -96,12 +95,27 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     lastStateChangeTime = now()
     epoch++
     trialInFlight = false
-    onStateChange?.(prev, next)
+    // The counts belong to the new state before anyone hears of the change. They were set after
+    // the callback: one that threw left a breaker just closed with its old failures counted, and
+    // the next single failure opened it again.
+    if (next !== 'open') successCount = 0
+    if (next === 'closed') failureCount = 0
+    tell(prev, next)
+  }
+
+  // A callback that fails changes nothing: not the breaker, and not the answer of the call that
+  // happened to bring the change about.
+  const tell = (from: CircuitState, to: CircuitState): void => {
+    try {
+      const heard = onStateChange?.(from, to) as unknown
+      if (heard !== null && typeof heard === 'object' && typeof (heard as Promise<unknown>).then === 'function') {
+        ;(heard as Promise<unknown>).then(undefined, () => {})
+      }
+    } catch { /* it has nowhere to go */ }
   }
 
   const checkState = (): void => {
     if (state === 'open' && now() - lastStateChangeTime >= wait) {
-      successCount = 0
       changeState('half-open')
     }
   }
@@ -109,10 +123,7 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
   const onSuccess = (): void => {
     if (state === 'half-open') {
       successCount++
-      if (successCount >= succMax) {
-        failureCount = 0
-        changeState('closed')
-      }
+      if (successCount >= succMax) changeState('closed')
     } else if (state === 'closed') {
       failureCount = 0
     }

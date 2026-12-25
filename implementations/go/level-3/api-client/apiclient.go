@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -301,6 +302,53 @@ func (c *Client) Patch(ctx context.Context, path string, body ...any) (*Response
 	return c.Request(ctx, http.MethodPatch, path, RequestOptions{Body: b})
 }
 
+// ---------- Redirects ----------
+
+// goAnywhere are the headers that may follow a redirect to another place; every other may carry a
+// credential.
+var goAnywhere = map[string]bool{"Accept": true, "Accept-Language": true, "Content-Type": true, "User-Agent": true, "Referer": true}
+
+// samePlace is the same scheme, host and port; or the same host, from http to https on their usual ports.
+func samePlace(a, b *url.URL) bool {
+	if a.Scheme == b.Scheme && a.Host == b.Host {
+		return true
+	}
+	return a.Hostname() == b.Hostname() && a.Scheme == "http" && b.Scheme == "https" &&
+		(a.Port() == "" || a.Port() == "80") && (b.Port() == "" || b.Port() == "443")
+}
+
+// carefulRedirects is the client given, but once a redirect goes to another place the caller's
+// headers do not go along. net/http takes off Authorization and Cookie there and leaves every other
+// header on: until 25 Dec 2026 an API key in a header of its own went to whatever host the answer
+// named. The client's own CheckRedirect is still asked.
+func carefulRedirects(client *http.Client) *http.Client {
+	careful := *client
+	careful.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		for i, from := range via {
+			to := req
+			if i+1 < len(via) {
+				to = via[i+1]
+			}
+			if !samePlace(from.URL, to.URL) {
+				for name := range req.Header {
+					if !goAnywhere[name] {
+						req.Header.Del(name)
+					}
+				}
+				break
+			}
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &careful
+}
+
 // ---------- Core request ----------
 
 // Request performs an HTTP request with retry, circuit breaker, and middleware.
@@ -441,7 +489,7 @@ func (c *Client) doRequest(ctx context.Context, method, fullURL string, bodyRead
 	reqCtx := ctx
 	var cancel context.CancelFunc
 	if c.timeoutMs > 0 {
-		reqCtx, cancel = context.WithTimeout(ctx, time.Duration(c.timeoutMs)*time.Millisecond)
+		reqCtx, cancel = context.WithTimeout(ctx, millis(c.timeoutMs))
 		defer cancel()
 	}
 
@@ -463,7 +511,7 @@ func (c *Client) doRequest(ctx context.Context, method, fullURL string, bodyRead
 
 	// Middleware chain
 	doer := func(r *http.Request) (*http.Response, error) {
-		return c.httpClient.Do(r)
+		return carefulRedirects(c.httpClient).Do(r)
 	}
 
 	var httpResp *http.Response
@@ -520,4 +568,13 @@ func (c *Client) buildURL(path string, params map[string]string) string {
 		u += "?" + strings.ReplaceAll(v.Encode(), "+", "%20")
 	}
 	return u
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and every request timed out at once. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

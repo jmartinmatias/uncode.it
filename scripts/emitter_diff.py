@@ -59,7 +59,7 @@ import random
 import shutil
 import sys
 
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 # The events, by number. "*" is an event like any other in Python and TypeScript; the last is never listened to.
 NAMES = ["a", "", "__proto__", "*", "nobody"]
@@ -371,7 +371,7 @@ def play_all(plays):
 
 
 def run_python(cases, waits):
-    module = fresh_python(2, "emitter")
+    module = python_brick(2, "emitter")
 
     class Log(logging.Handler):
         def emit(self, record):
@@ -412,7 +412,7 @@ def main():
     langs["lunna (model)"] = run_lunna(cases)
     want = lean_rows("EmitterDiff", lines)
     said = {lang: sum(len(w.split()) - 1 for w, g in zip(want, got) if g is not None) for lang, got in langs.items()}
-    report(want, langs, lines, 0, {lang: "%d calls, counts and errors" % k for lang, k in said.items()})
+    sys.exit(1 if report(langs, want, lines.__getitem__, lambda lang: "%d calls, counts and errors" % said[lang], skipped=True) else 0)
 
 
 if __name__ == "__main__":

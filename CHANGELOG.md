@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-162 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 66 faults fixed, 47 behaviours chosen where the spec was silent,
-33 parts added, 16 spec statements corrected.
+272 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 131 faults fixed, 64 behaviours chosen where the spec was silent,
+40 parts added, 31 spec statements corrected, 6 found and not fixed.
 
 ### Not in this release
 
@@ -23,18 +23,23 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties. The comparison of the code with the Lean definition makes cases with keys since 24 Dec 2026 (`gate_diff.py --keys`, 600 cases against `stepKeyed`); it does not make a wrong or missing signature, which the tests of each language and `verify/selftest.py` do.
-- Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, without askers a stamp is as good as the head, and a request carried into a new file at a roll-over is not checked against its stamp again; the head that makes a log complete is kept wherever the user puts it; and nothing prevents an agent from calling a tool directly, since the gate is a library in the agent's own process and that process holds the credentials. Only what passes through the gate is checked. The second part of step 7 and steps 6 and 8 are not built.
+- Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, and without askers a stamp is as good as the head; the head that makes a log complete is kept wherever the user puts it; and with the library alone nothing prevents an agent from calling a tool directly, since its own process holds the credentials: the broker (step 8, built 25 Dec 2026, `broker/README.md`) holds them in a program of another user, on Linux, for rules without a check. The second part of step 7 and step 6 are not built.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
+- Comparison with the Lean definitions: 95 of the 98 bricks have one since 25 Dec 2026 (rows 769 to 804 are what the last 13 showed); hash, record and signature are compared between the languages. Six faults found then are not fixed, rows 767, 773, 774 and 788 to 790: each is in its SPEC with the reason. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ### Level 0
+
+**clone**
+- fixed (Go): A struct's private fields came out as zero unless the struct was reached through a pointer or a slice: [696]
+- fixed (Go): A slice that holds itself (`s[0] = s`) crashed the program with a stack overflow: pointers and maps already copied were remembered, slices were not. [697]
+- fixed (Go): A struct with a pointer to its own first field made `Clone` panic: what was already copied was remembered by address alone, and a struct has the address of its first field. [698]
 
 **hash**
 - added (scripts): No comparison with the Lean definition carried a deeply nested value for hash, so a planted fault (Python's limit off by one) passed every check. [659]
@@ -47,6 +52,21 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **is-type, list**
 - added (lunna): lunna's is-type had no `is_nothing_type`, and its list offered no map, filter, fold or length under the brick's names. [674]
+
+### Level 0 to 5
+
+**keeper, toolbox, gate, agent, cli-tool, hash, record, signature**
+- spec corrected (spec): Statements that were wrong: the keeper SPEC and `verify/README.md` said "Python only" of what all three keepers and checkers have done since 7 Dec 2026; the gate SPEC said signed requests are not compared with the model, one paragraph after describing that ... [699]
+
+### Level 0, 4, 5
+
+**keeper, toolbox, kept-machine, hash**
+- fixed (TypeScript, Go, Python): One ordinary value broke a log for good: a field left undefined (TypeScript), a nil list or map or a float32 (Go), a member of an `IntEnum` (Python). [727]
+
+### Level 0 to 2
+
+**reasoning patterns**
+- spec corrected (20 patterns): Twenty patterns told a model that the rules "hold in every implementation", which the project says it cannot claim. [750]
 
 ### Level 0
 
@@ -62,6 +82,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **chain**
 - chosen (Python): `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. [661]
+- fixed (lunna): `verify` and `first_broken` stopped with an error on a link whose entry has no hash, on a link with a part missing, and on nothing or a number in the place of the chain. [778]
+- fixed (lunna): An empty text and an empty object verified as a chain. [779]
+- spec corrected (spec): "An entry can be any value `hash` accepts" is off by one level: a seal is taken over a list that holds the entry, so an entry nested 200 lists deep has a hash and cannot be appended. [780]
 
 ### Level 1, 3
 
@@ -70,19 +93,103 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 ### Level 1
 
+**defer**
+- fixed (Python): A waiter that gave up cancelled the work for everybody, and a cancel while the work ran answered "cancelled" although it ran to its end. [712]
+- fixed (Python): Work that ended with an error outside `Exception`, or with StopIteration before Python 3.13, left the promise open for ever. [802]
+- fixed (Go): The delay counted from the moment its goroutine ran: 20 ms became 28 ms behind a busy caller. [803]
+
+### Level 1, 2
+
+**defer, scheduler**
+- fixed (Go): A cancel right after `Defer` or `Schedule` with a delay of 0 still let the function run about half the time: two things were ready at once and Go picks one at random. [713]
+
+### Level 1
+
 **pipe**
 - added (Go): Go had no pipe of steps that return an error, though the pipe SPEC states the error rule (the first error comes out and no later step runs). [672]
 
 **race**
 - fixed (Python): When every function of `race_settled` failed, the failure given was the last in the order of the arguments whenever two failures landed between two looks of its loop, not the last to arrive. [664]
+- fixed (Python): When two functions ended in one turn of the event loop, the one listed first won, not the one that ended first: on a program busy for 50 ms a 30 ms function beat a 10 ms one. [781]
+- fixed (Python): `race_settled` ended with CancelledError when one function's own work was cancelled, although another succeeded later. [782]
+- fixed (Python): A loser that failed in the same instant as the winner was reported as "Task exception was never retrieved". [783]
+- chosen (Python): After a race was given up by a timeout around it, a later failure of one of its functions was reported in the same way. [784]
+
+### Level 1, 2
+
+**race, timeout, split, fetcher**
+- fixed (Go): A panic in a function given to race or timeout ended the whole program, even when it had lost the race or its limit was over, and the caller could not catch it. [716]
+
+### Level 1
+
+**retry**
+- spec corrected (spec): TypeScript makes at most 50 attempts whatever the limit says, and the SPEC gave only two reasons to stop: the limit, and shouldRetry. [775]
+- fixed (Python): A strategy given by the word the SPEC uses (`"linear"`, `"fixed"`) was taken as exponential; only the member of the enum worked. [776]
+- fixed (Python): A limit that is not a finite number (NaN, infinity, None) raised an error of the brick's own, and the operation never ran. [777]
 
 **signature**
 - fixed (TypeScript): The TypeScript signature check takes its answer from the OpenSSL inside Node. [693]
+
+**throttle**
+- chosen (Go): Seen from inside the throttled function, two runs could be closer than the interval by the time between deciding to fire and running (29.998 ms on 30 measured). [702]
+- spec corrected (Python, Go): Row 148 and row 702 said that a run cannot start sooner than one interval after the last one ended. [710]
+- fixed (Python, Go): A run could start while the last one still ran, when the function was slower than the interval, and 1 to 3 ms too close to it under load. [791]
+- fixed (TypeScript): A call that found a waiting call late, on a busy page, was put in line only after that call's function had run: it was lost when the function threw, and came in the wrong order when the function called or cancelled. [792]
+
+**timeout**
+- fixed (Python): The limit did not hold for an async function under the decorator, for a plain function that hands back a coroutine, or for quick work behind eight stuck calls (they shared one pool of threads). [711]
+- fixed (Python): `race_with_timeout` gave the work's own TimeoutError as the brick's. [785]
+- fixed (Python): `race_with_timeout` started its functions with a limit of 0 or less. [786]
+- fixed (Python): `race_with_timeout` picked by chance between two functions that ended one turn of the loop apart: 100 against 100 in 200 races. [787]
+- found, not fixed (Python): A coroutine is cancelled at the limit, where a plain function runs on. **Not fixed:** the reasoning SCENARIOS S4 asks for the cancelling and the SPEC for the running on; the owner has to say which. [788]
+- found, not fixed (Python): A coroutine that blocks its event loop is not limited: 1.0 s under a limit of 50 ms. **Not fixed:** it needs a thread of its own, which ends the cancelling of the row above and loses the caller's context variables. [789]
+- found, not fixed (Go): `TimeoutWithContext`: when the machine stalls at the wrong moment, work that watches its context can hand back "context deadline exceeded" in place of TimeoutError. [790]
+
+### Level 1 to 8
+
+**timeout, retry, pool, batch, monitor, event-bus, bug-detector, observer, debounce, throttle, scheduler, fetcher, api-client, api-gateway, circuit-breaker**
+- fixed (TypeScript, Python, Go): A limit or wait longer than a timer can hold, or Infinity, became about 1 ms in TypeScript, a negative time in Go and an OverflowError in Python. [715]
+
+### Level 2
+
+**circuit-breaker**
+- fixed (TypeScript, Python, Go): A state-change callback that throws lost a good answer and left old failures counted; in Go, and in Python when a trial was interrupted, every later call was refused for ever. [714]
+- chosen (Go): A trial that ended its goroutine (`runtime.Goexit`, which `t.FailNow` calls) was never over: the breaker refused every later call. [793]
+
+### Level 2, 3, 4
+
+**circuit-breaker, fetcher, pool, pipeline, event-bus**
+- spec corrected (documents): Five bricks take seconds in Python where the specs and TypeScript take milliseconds under the same name, and no page for users said so. [744]
+
+### Level 2
+
+**emitter**
+- fixed (Python): `emit` and `emit_async` looked up the `on_any` listeners after the event's own listeners had run, so one added by them was told and one removed by them was not. [769]
+- fixed (Python): `off` did not find a method of an object: two readings of `obj.method` are equal but not the same object, and the code asked for the same one. [770]
+- chosen (Python): `emit_async(event, None)` counted as "no data" and called a listener of one argument with none, where `emit(event, None)` passes None. [771]
+- chosen (Python): `emit` with no data gave an `on_any` listener the private marker for "no data"; `emit_async` gave None. [772]
+- found, not fixed (Python): `TypedEmitter.emit` with no data calls the listener with None. **Not fixed:** listeners of one argument that get None today would then fail. [773]
+- found, not fixed (Go): `Off` with a handler takes out other listeners made by the same code: a method of another object, or all closures of a loop. **Not fixed:** Go cannot compare functions. [774]
+
+**fetcher**
+- fixed (TypeScript): With `attemptTimeout`, a `TimeoutError` of the request itself was called "Attempt timed out". [797]
+- fixed (Python): `retry` with 0 or fewer attempts made none and answered with an error that held nothing, so a fallback was used although the first way worked. [798]
+- fixed (Python): Abandoned requests filled the event loop's pool of threads: a quick fetch behind them was told "timed out" and was never sent, and a program with a 0.2 s limit ended after 3 s. [799]
+- fixed (Python): A connection that broke after it was made was an UNKNOWN error, not a network one. [800]
+
+### Level 2, 3
+
+**fetcher, api-client**
+- chosen (Python, TypeScript, Go): When a server answered with a redirect to another host, the caller's credentials went along. [722]
 
 ### Level 2
 
 **option**
 - added (Go, lunna): Go's option had no `from_nullable` and lunna's had no `equals`. [673]
+
+**pool**
+- fixed (Python): In both pools the first in line could wait until its limit ran out while the resource was given back 90 times: a waiter was woken and handed nothing. [717]
+- fixed (TypeScript): At the closing, the first idle resource that failed to go kept the others from being destroyed. [804]
 
 **record**
 - fixed (lunna): `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. [645]
@@ -95,19 +202,62 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 ### Level 2
 
+**scheduler**
+- fixed (Python): The classes Scheduler and CronScheduler ran a failing hourly job every 0.1 s, never ran async tasks, and lost tasks whose id was in use. [718]
+- fixed (Go): The delay counted from the moment its goroutine ran: 20 ms became 28 ms behind a busy caller. [794]
+- fixed (Python): A task that ended with CancelledError or SystemExit gave None as its result. [795]
+- fixed (Python): A turn that ended with CancelledError ended the repeating task. [796]
+
+**stream**
+- chosen (TypeScript): `zip`, `scan` and `merge` did not tell their source they were done, so a generator's own clean-up did not run. [801]
+
 **transformer**
 - added (Python): Python's chainable transformer had no tap. [675]
 
 ### Level 3
 
+**api-client**
+- fixed (Python, TypeScript): The time limit ended at the headers: a server that sent its body slowly held the call for as long as it liked. [725]
+
 **gate**
 - chosen (Python): `start`, `done`, `fail`, `approve` and `deny` checked the whole log twice: once to find the request and once to add the record. [681]
 - chosen (Rust, lunna): Two choices where the spec was silent, written in the SPEC and left: a Rust number is a float, so the Rust gate takes a file number written `2.0` as 2 where lunna, Python and Go refuse it; and the Rust and lunna gates refuse a carry record of the first form ... [689]
+- fixed (Python, TypeScript, Go, Rust, lunna): The stamp of a rule (24 Dec 2026) was not the same in every language for a rule whose `needs` is a whole number above 2**53 - 1: [695]
+- chosen (Python, TypeScript, Go, Rust): Every step of the gate replayed the whole log at least twice: once to see that it checks out and once more for its state. [701]
+- chosen (Python, TypeScript, lunna): `approvers` written as one text instead of a list let anyone approve whose name is a part of it ("ana" for "person:ana"), and `keys: []` asked for no signature. [704]
+- chosen (Python, TypeScript, lunna): `"Approval": true` was a remark here and a rule that wants approval in Go, so the same file asked for an approval in one language and for none in the others. [705]
+- chosen (Python, TypeScript, Go, Rust, lunna): A key listed under two names counted as two approvers, so one person could give both approvals of a rule that needs two. [707]
+- fixed (lunna): A count of 2.5 was kept as 2.5 and a name listed twice counted as two approvers, so the same rule had another stamp and another verdict than in the other four languages. [708]
+- chosen (Python, TypeScript, Go, Rust, lunna): A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. [739]
+- spec corrected (spec): The SPEC said that a signed request copied to another log no longer checks out. [740]
+- fixed (Python, TypeScript, lunna): Whether a rule can be read was asked of the record of a request only. [766]
+
+### Level 3, 4
+
+**gate**
+- chosen (Python, TypeScript, Go, lunna): A rule that lists approvers and forgets or misspells `approval` was read as "no approval needed", and the payment ran at once. [706]
 
 ### Level 3, 4, 5
 
 **gate, keeper, toolbox, kept-machine, verify**
 - spec corrected (spec): Sentences that were no longer true after the ports: the gate SPEC said TypeScript and Go do not know a carry record; the keeper SPEC and `verify/README.md` said they refuse a log in several files; the toolbox SPEC said the first keyed call reads every older ... [687]
+
+### Level 3, 4
+
+**keeper**
+- fixed (Go): A rules file with `null` for a whole rule, or for its `approval`, was read as a rule that needs no approval, so the action ran with nobody asked; and an `"Approval": false` behind `"approval": true` opened the rule. [703]
+
+### Level 3, 4, 5
+
+**tests of the keeper, the toolbox and the gate's signatures**
+- added (Python, TypeScript, Go): Ten guards could be taken out of the code with no test noticing, among them: [753]
+
+### Level 3, 4
+
+**verify**
+- fixed (Go): For a log in several files whose carry record writes a count as `8.0`, the Go checker refused the log with the right words and printed 0 records and an empty head, where the Python and TypeScript checkers print the count and the head: [700]
+
+### Level 3, 4, 5
 
 **verify, keeper, toolbox, gate**
 - spec corrected (spec): `verify/README.md` said a verified log shows "Nothing ran twice", and the README and two catalog pages said an effect is "done at most once" without condition. [690]
@@ -117,10 +267,19 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **auth-system**
 - chosen (Go): A failed read of the random source was not looked at when a session id was made, so the id was then sixteen zero bytes, the same for every session, and anyone could name it. [646]
 - chosen (Python): A session id was `uuid4`: 122 random bits, random in CPython today but not promised to come from the secure source. [647]
+- fixed (TypeScript): The middleware read a token issued elsewhere by rules of its own, so revoking it did not stop it and one without an expiry never ended. [721]
+- fixed (TypeScript): The lockout after wrong passwords was avoided by sending the username as a list, so guesses had no limit. [723]
+- chosen (Go, Python): Go held its lock while it hashed a password, and Python hashed on the event loop, so anyone sending wrong logins slowed down every other user (in Go from 2 us to 80 ms). [726]
+
+**auth-system, api-gateway**
+- fixed (Python, Go): In Python the auth middleware plugged into the gateway let every request through, a revoked token included: it looked inside a dict and got an object. [720]
 
 **bug-detector**
 - fixed (Python, TypeScript, Go): The circuit was looked at before the probe and never again: any check that asked while the one trial's probe was out probed too, and each result moved the circuit. [668]
 - chosen (Python, TypeScript, Go, Rust, lunna): Whether a manual check while the circuit is open counts as the one trial was open. [669]
+
+**event-bus**
+- chosen (Rust): The Rust model matched a pattern with many `**` by trying every way to share out the topic, which takes longer than anyone can wait. [765]
 
 **keeper**
 - added (Python, TypeScript, Go): `submit` made a missing inbox and did not sync the folder above it, so a power cut could take a first slip together with its inbox after `submit` had returned. [652]
@@ -131,6 +290,18 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (lunna): The lunna law `times_never_go_back` asked whether a clock had the type "int", a name lunna never gives (it says "number"), so every clock became 0 and the law ran on one case. [686]
 - chosen (TypeScript): A key, an asker or a machine whose name looks like a whole number stands first in a file TypeScript writes, where Python keeps the order of asking: the bytes of the two files differ, the stamps are equal and each reads the other's file. [688]
 - fixed (Python, TypeScript, Go): On a system without `/proc` (a Mac), a writer that was killed but not yet collected by its parent (a zombie) still counted as alive, so its lock could not be cleared and every other writer on the log waited for ever. [694]
+- spec corrected (spec): The keeper's SPEC and a Lean comment said that a request which stays started had its effect run exactly once. [709]
+- fixed (Python, TypeScript, Go): When an effect ended with text that is not valid Unicode, its outcome was not recorded and the request stayed started; the keeper made such text itself when it cut a long reason in the middle of a character. [728]
+- chosen (Python, TypeScript, Go): A container that is killed and started again gives its new program the same process number, so the dead program's lock and its running call looked alive for as long as the new one ran. [729]
+- spec corrected (spec): The SPEC said that a refused slip is renamed. [731]
+- fixed (Python package): With the package installed, `python -m uncode.keeper` did nothing and ended with exit code 0: an approval was not recorded, and an audit of an edited log found nothing wrong. [732]
+- added (Python command): The command had no `resolve`, though the SPEC sends a person there after a crash, and `done --as person:ana` was written down as the agent's own word with no trace of ana. [733]
+- added (Python command): `pending` showed neither the amount nor the receiver of a payment asked for through the toolbox, so two requests, for 10 and for 9999, looked the same to the person who approves. [734]
+- fixed (Go, TypeScript): `resolve` took both answers or neither: an empty reason in Go recorded a payment that never landed as done. [752]
+- found, not fixed (Python, TypeScript, Go): `act` and `find` believe the carry record at the start of a log file. [767]
+
+**keeper, checkers**
+- fixed (Go, TypeScript, Python): Some damaged log files were read as whole by one language and refused by the others: bytes that are not UTF-8 and half of a surrogate pair (Go, TypeScript), a second seal of null (Go), a log that is no list and a NaN beside it (Python). [737]
 
 ### Level 4, 3
 
@@ -151,6 +322,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python): With the two fields a cold toolbox call read 2 files instead of 11 and took longer than before: 163 ms against 120 ms with a known key, 430 ms against 231 ms with a new one (10 012 records, limit 1 000). [680]
 - added (Python, TypeScript, Go): Four gaps in the tests, each shown by a planted fault that went through: a failed step counted as a step of a machine (Python and Go; only `scripts/keeper_diff.py` saw it); the stamp of an older file not checked by the TypeScript toolbox; the last step a ... [685]
 
+**web-service, api-gateway**
+- fixed (Python): A revoked or expired session went on getting protected pages from the gateway's cache for up to 30 s, and a stranger could send an `x-user-id` of its own to a public route. [724]
+
 ### Level 5
 
 **toolbox**
@@ -160,6 +334,10 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **toolbox, kept-machine**
 - added (Python, TypeScript, Go): The toolbox and the kept machine read the whole history from the one file, so on a log in several files they stopped with an error (and would otherwise have run a finished call of the same key a second time). [678]
 - added (Python): On a full newest file the toolbox and the kept machine read that file a second time from disk under the lock, and the kept machine read one older file twice when its last step and the keyed step were two requests in it. [682]
+- fixed (Python): The same call made again under its key was refused as a different call when its args held a tuple, and a call with True in place of 1 was taken for the same call. [730]
+
+**web-service**
+- fixed (Go): The service had its own login and token code, which none of the fixes of auth-system reached: a token signed with a secret written in the source, or one with no expiry, opened every protected route. [719]
 
 ### Level 7
 
@@ -190,6 +368,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, Go): A change that reached nothing was kept, counted and announced as a cascade in Python, not in TypeScript; Go counted and announced no cascade at all. [548]
 - chosen (Python, TypeScript): A cascade depth below zero reached nothing in Python and TypeScript and meant 3 in Go; 1.5 failed in Python at the first cascade and was 1 in TypeScript. [549]
 - spec corrected (spec): SPEC.md and its 25 scenarios described `govern`, `stop`, `policies()`, `evolveRules(council, evidence)`, `resolve` with four strategies, `audit(level, language)` with an overall health, and a breakage probability; no language had any of it. [550]
+
+**observer**
+- spec corrected (Python, TypeScript, Go): The outlier rule was said to be exact on whole numbers. [768]
 
 ### Level 9
 
@@ -301,24 +482,103 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python, Go): Python (chapters opened by hand, turning points, tension by the clock) and Go (episodes from sources, themes, one arc for each domain) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 27 tests replaced by 70 and ... [643]
 - spec corrected (spec): SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. [644]
 
+### Documents
+
+**README**
+- spec corrected (the program for agents): The program in section 6 named two functions it did not define and opened its log with `keeper.init`, which refuses a log that exists, so it ended in an error at its first restart. [742]
+
+**catalog**
+- spec corrected (the sheets): Sixteen sheets had no interface, though the README says that each sheet gives it: the builder knew one heading of the four in use. [745]
+
+**catalog/using.md**
+- spec corrected (Go): The Go steps had not worked since 7 Dec 2026: the list of `replace` lines missed `valid-text`, and the script that shows the steps work failed too, but no test ran it. [743]
+
+### Verify
+
+**checkers**
+- chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
+
+### Tools
+
+**council.yml**
+- added (the workflow): The Council Evaluation workflow let a model rewrite bricks and pushed the result to the branch without running a test. [756]
+
+### Documents
+
+**docs/compose.html**
+- fixed (the page): The page showed an old recipe while it copied a new one, said nothing when copying failed, put `tap` at the wrong level, and could not be used from the keyboard. [747]
+
+**docs/index.html**
+- fixed (the page): The main button copied the wrong text, no pattern opened, and the patterns could not be reached from the keyboard, unless the site was served from the root of the repository. [746]
+
+**docs/taxonomy.html**
+- fixed (the map): The map told the owner to decide four faults that were decided on 30 Nov 2026, and left out 35 of the faults without a word. [748]
+
+### Examples
+
+**examples/agent-harness**
+- fixed (Python): The harness example, which the README names for its first use, gave every tool three tries. [741]
+
+### Lunna
+
+**lunna**
+- fixed (the budget): The step budget did not count the work inside `==`, `<`, `show`, `hash` and other built-ins, so a program of under 200 steps could run without end. [763]
+- fixed (the runner): Some numbers and texts ended a run in a Python traceback, and one bad file made the runner report other files wrongly. [764]
+
 ### N/a
 
 **nolo**
 - added (nolo): `nolo format` and `nolo edit` wrote over the source file itself, so a crash while they wrote could leave it cut. [651]
 - spec corrected (spec): `specs/nolo/LANGUAGE.md` said "the 18 level 0 bricks and the level −1 probe" pass under `nolo test`; level 0 has 20 lunna files and the suite runs levels 0 to 10, −1 and −2. [676]
 
+### Nolo
+
+**nolo**
+- fixed (the effects): Changing one word of a program after an effect had run made the effect run a second time, and the record of the first was lost. [758]
+- fixed (two commands at once): Two commands at work on one file could send one approved effect twice, or lose an approval a person had just given. [759]
+- fixed (bodies written by a model): A body written by the model could define `all`, `len` or `compare` anew, and the laws of the file then ran on the model's own version. [760]
+- fixed (two intents): A file with two intents could not be built when an example or a law named the second one. [761]
+- fixed (format, edit): `nolo format` could break a working program (a control character, a small decimal), and `nolo edit rename` changed words in an agent's goal. [762]
+
+### N/a
+
 **package**
 - added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]
+
+### Tools
+
+**package.json**
+- added (TypeScript): `tsx`, which runs every TypeScript test and the TypeScript checker of logs, was in neither `package.json` nor the lock file, so each new machine fetched whatever version was newest that day. [751]
+
+**packages**
+- spec corrected (Python, TypeScript): The Python package said that it runs on Python 3.9, where 25 of its 83 bricks cannot be imported, and neither package carried the licence or the NOTICE. [757]
+
+### Documents
+
+**specs/LEVELS.md**
+- spec corrected (levels 6 to 10): The README says that this file describes all levels and that the test suite checks its numbers. [749]
 
 ### −2
 
 **storage**
 - spec corrected (spec): STORAGE.md gave as a rule that the next `ingest` "counts it as known and removes the file". [671]
 
+### Tools
+
+**test suite**
+- added (TypeScript): A test file whose promise never settles ended early with exit code 0, so the group passed with most of its tests not run. [754]
+- added (the lean, verify and go groups): The lean group passed without comparing Go, TypeScript or Rust where their tools were missing, verify left out its writers, and no group ran the test of one log written by Python and Go in turn. [755]
+
 ### N/a
 
 **verify**
 - added (Python): The cases of `verify/selftest.py` for a log in several files accepted any refusal: every forgery was refused as "no such request" whatever had been forged, and the test passed. [684]
+
+### Verify
+
+**verify.sh**
+- fixed (the command): A stamp given with `--head` that was empty, cut short, misspelled, joined with `=` or put before the files was passed over, and a log with its newest records cut off came out as verified with exit code 0. [735]
+- fixed (agree.py): A checker that was started and died without a word was dropped, and the log was verified by the two that were left. [736]
 
 ## 0.1.1 (2026-12-06)
 
@@ -401,8 +661,8 @@ used from the repository at branch `release-0.1.1` (tag `v0.1.1`). The version b
 Packages: `@uncode/core` 0.1.0 (TypeScript) and `uncode` 0.1.0 (Python), built in `packages/`; the Go and Rust code is
 used from the repository at branch `release-0.1.0` (tag `v0.1.0`). The version before was 0.0.1.
 
-299 changes since 25 Nov 2026 (commit 508a12c): 157 faults fixed, 118 behaviours chosen where the spec was silent,
-21 parts added, 3 spec statements corrected.
+299 changes since 25 Nov 2026 (commit 508a12c): 154 faults fixed, 117 behaviours chosen where the spec was silent,
+21 parts added, 3 spec statements corrected, 4 found and not fixed.
 
 ### Level 0
 
@@ -490,7 +750,7 @@ used from the repository at branch `release-0.1.0` (tag `v0.1.0`). The version b
 - fixed (Go): A stage that panicked took the panic up to the caller of `Run`, and nothing was rolled back. [215]
 - chosen (Go, TypeScript): The three languages read odd retry counts differently: in Go one below zero gave three tries (retry's own default); in TypeScript 1.5 retried twice. [216]
 - chosen (Python): A timeout of 0 failed every call at once; in TypeScript and Go 0 means no timeout. [217]
-- fixed (Python, TypeScript): A rollback is given the stage's input and **output**; the spec, and Go, give it the input and the **error**. **Not fixed:** changing it breaks every rollback written to undo what a stage produced, which is what the output is for; the owner's call. [218]
+- found, not fixed (Python, TypeScript): A rollback is given the stage's input and **output**; the spec, and Go, give it the input and the **error**. **Not fixed:** changing it breaks every rollback written to undo what a stage produced, which is what the output is for; the owner's call. [218]
 - fixed (Go): An unsubscribe function removed the callback at the position it was added at. [414]
 - fixed (Python, TypeScript): Row 218 fixed (decision 5): a rollback is given the stage's input and the error, as the spec and Go say; it was given the input and the output. [492]
 
@@ -518,7 +778,7 @@ used from the repository at branch `release-0.1.0` (tag `v0.1.0`). The version b
 **store**
 - fixed (Python): Concurrent updates were lost: the store had no lock, and four threads each adding 1 twenty thousand times lost 9,600 to 17,900 of the 80,000 updates. [209]
 - added (Python): No history limit, although the spec describes one: the undo history grew without end. [210]
-- fixed (Go): A transaction that calls `Set` or `Update` on the same store waits for ever: [211]
+- found, not fixed (Go): A transaction that calls `Set` or `Update` on the same store waits for ever: [211]
 - chosen (Python, TypeScript): Its own list of handlers (subscribe and select): an unsubscribe removed the first entry holding the same function. [418]
 - chosen (Python, TypeScript): A subscriber that threw stopped the subscribers after it, and the error came out of the change that told them (set, update, undo, redo, a transaction), after the change was made; the same for subscribers of a `select`. [448]
 - fixed (Python): `with store.transaction() as draft:` kept only the draft: [453]
@@ -606,7 +866,7 @@ used from the repository at branch `release-0.1.0` (tag `v0.1.0`). The version b
 - fixed (Go): `Publish` waited for every handler to finish (a 200 ms handler made it take 200 ms). [261]
 - chosen (Go): A one-event subscription stayed until a delivery succeeded, so one whose handler failed got every later event too. [262]
 - chosen (Python, TypeScript): Python's `replay` dropped a handler's failure without a word; TypeScript's `replay` and `history` took only the exact topic, where Python and Go take a pattern. [263]
-- fixed (Python): `publish` runs a plain (not async) handler before it returns. **Not fixed:** making it return at once needs an event loop for every caller that uses plain functions; the owner's call. [264]
+- found, not fixed (Python): `publish` runs a plain (not async) handler before it returns. **Not fixed:** making it return at once needs an event loop for every caller that uses plain functions; the owner's call. [264]
 - fixed (TypeScript): Each persistent publish copied the whole log to add one event, so publishing slowed with the length of the log: 10,000 took 112 ms, 20,000 took 1,273 ms. [466]
 - fixed (Python): Row 264 fixed (decision 6): with an event loop running, a plain handler runs after `publish` has returned; it ran inside `publish`. [493]
 - chosen (Python): Answering a request (decision 14): Python used the handler's return value, TypeScript and Go a reply topic. [500]
@@ -631,7 +891,7 @@ used from the repository at branch `release-0.1.0` (tag `v0.1.0`). The version b
 - fixed (Python, TypeScript, Go): A message sent in its user's quiet hours was reported `delayed` (Python) or `pending` (TypeScript, Go) and then nothing kept it: it was never sent. [284]
 - fixed (TypeScript): `schedule` for more than 24.8 days ahead (2^31 − 1 ms) sent the message at once: [285]
 - chosen (Python, TypeScript, Go): No way to give the system a clock: quiet hours were read from the real clock, a schedule waited by it, and nothing could send what was due at a given time. [286]
-- chosen (Go): `UserPreferences` has an `Enabled` field whose zero value is false, so `SetPreferences(u, UserPreferences{Channel: [287]
+- found, not fixed (Go): `UserPreferences` has an `Enabled` field whose zero value is false, so `SetPreferences(u, UserPreferences{Channel: [287]
 - chosen (Go): Row 287 fixed (decision 8): `UserPreferences.Enabled`, false when not set, turned off the messages of a user who only chose a channel. [495]
 
 ### Level 4, 6

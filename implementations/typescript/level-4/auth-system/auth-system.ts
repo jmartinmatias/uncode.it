@@ -234,6 +234,50 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
   // a limit of 5 were all tested, the right one among them).
   const inFlight = new Map<string, number>()
 
+  // ---- A token's session ----
+  // The one reading of a token, for authenticate and the middleware. Until 25 Dec 2026 the middleware
+  // had a reading of its own: a token issued elsewhere opened a new session after each revoke, and
+  // one with no expiry was taken and never ended.
+  function sessionOfToken(providerName: string, secret: string, token: string): Result<Session, AuthError> {
+    const decoded = jwtDecode(token, secret, clock())
+    if (decoded.kind === 'err') {
+      return err({ code: 'INVALID_TOKEN', message: decoded.error })
+    }
+    const payload = decoded.value
+    // A refresh token is not a way in (until 6 Dec 2026 it was accepted here like an access token).
+    if (payload.type === 'refresh') {
+      return err({ code: 'INVALID_TOKEN', message: 'A refresh token cannot be used to sign in' })
+    }
+    // A token this system issued names its session: it is good only while that session is open
+    // (until 29 Nov 2026 the token of a revoked or refreshed session opened a new session).
+    if (typeof payload.sid === 'string') {
+      const stored = storedSession(payload.sid)
+      if (!stored || clock() > stored.expiresAt) {
+        return err({ code: 'INVALID_TOKEN', message: 'Session revoked, refreshed or expired' })
+      }
+      return ok(stored)
+    }
+    if (typeof payload.exp !== 'number') {
+      return err({ code: 'INVALID_TOKEN', message: 'A token issued elsewhere must say when it expires' })
+    }
+    const id = outsideId(token)
+    if (outsideRevoked.has(id)) {
+      return err({ code: 'INVALID_TOKEN', message: 'Session revoked' })
+    }
+    const open = storedSession(id)
+    if (open) return ok(open)
+    return ok({
+      id,
+      userId: payload.sub as string,
+      roles: payload.roles as string[] ?? [],
+      token,
+      expiresAt: payload.exp,
+      createdAt: clock(),
+      provider: providerName,
+      metadata: payload.metadata as Record<string, unknown>,
+    })
+  }
+
   // ---- Provider: JWT ----
   async function authenticateJwt(
     providerName: string,
@@ -241,46 +285,7 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
     credentials: Credentials,
   ): Promise<Result<Session, AuthError>> {
     // If a token is provided, validate it
-    if (credentials.token) {
-      const decoded = jwtDecode(credentials.token, providerConfig.secret, clock())
-      if (decoded.kind === 'err') {
-        return err({ code: 'INVALID_TOKEN', message: decoded.error })
-      }
-      const payload = decoded.value
-      // A refresh token is not a way in (until 6 Dec 2026 it was accepted here like an access token).
-      if (payload.type === 'refresh') {
-        return err({ code: 'INVALID_TOKEN', message: 'A refresh token cannot be used to sign in' })
-      }
-      // A token this system issued names its session: it is good only while that session is open
-      // (until 29 Nov 2026 the token of a revoked or refreshed session opened a new session).
-      if (typeof payload.sid === 'string') {
-        const stored = storedSession(payload.sid)
-        if (!stored || clock() > stored.expiresAt) {
-          return err({ code: 'INVALID_TOKEN', message: 'Session revoked, refreshed or expired' })
-        }
-        return ok(stored)
-      }
-      if (typeof payload.exp !== 'number') {
-        return err({ code: 'INVALID_TOKEN', message: 'A token issued elsewhere must say when it expires' })
-      }
-      const id = outsideId(credentials.token)
-      if (outsideRevoked.has(id)) {
-        return err({ code: 'INVALID_TOKEN', message: 'Session revoked' })
-      }
-      const open = storedSession(id)
-      if (open) return ok(open)
-      const session: Session = {
-        id,
-        userId: payload.sub as string,
-        roles: payload.roles as string[] ?? [],
-        token: credentials.token,
-        expiresAt: payload.exp as number,
-        createdAt: clock(),
-        provider: providerName,
-        metadata: payload.metadata as Record<string, unknown>,
-      }
-      return ok(session)
-    }
+    if (credentials.token) return sessionOfToken(providerName, providerConfig.secret, credentials.token)
 
     // Username/password authentication
     if (!credentials.username || !credentials.password) {
@@ -443,6 +448,17 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       const providerConfig = config.providers[credentials.provider]
       if (!providerConfig) {
         return err({ code: 'PROVIDER_ERROR', message: `Unknown provider: ${credentials.provider}` })
+      }
+
+      // Credentials often come straight from a JSON body, where a type is only a hope. A name that is
+      // no text is refused before anything counts: until 25 Dec 2026 {"username": ["alice"]} was a new
+      // key of the lockout table on every request, while a lookup such as users[username] still found
+      // alice, so guesses had no limit.
+      for (const field of ['username', 'password', 'token', 'apiKey'] as const) {
+        if (credentials[field] != null && typeof credentials[field] !== 'string') {
+          events.emit('auth-failure', { provider: credentials.provider, reason: `${field} is not text` })
+          return err({ code: 'INVALID_CREDENTIALS', message: `The ${field} must be text` })
+        }
       }
 
       // A user locked out by wrong passwords is refused, even with the right one.
@@ -665,29 +681,15 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
 
         const session = findSession(token)
         if (!session) {
-          // Try to decode as JWT for any configured JWT provider
+          // Read it as a JWT of any configured JWT provider, by the rules authenticate uses.
           let foundSession: Session | null = null
           for (const [name, pConfig] of Object.entries(config.providers)) {
-            if (pConfig.type === 'jwt') {
-              const decoded = jwtDecode(token, pConfig.secret, clock())
-              // A token naming a session that is no longer open is refused (until 29 Nov 2026 the
-              // middleware took a revoked session's token, and cached it).
-              if (decoded.kind === 'ok' && typeof decoded.value.sid !== 'string') {
-                const payload = decoded.value
-                foundSession = {
-                  id: (payload.sid as string) || generateId(),
-                  userId: payload.sub as string,
-                  roles: (payload.roles as string[]) ?? [],
-                  token,
-                  expiresAt: payload.exp as number,
-                  createdAt: (payload.iat as number) ?? clock(),
-                  provider: name,
-                  metadata: payload.metadata as Record<string, unknown>,
-                }
-                // Kept, so authorize and revoke know it
-                storeSession(foundSession)
-                break
-              }
+            if (pConfig.type !== 'jwt') continue
+            const read = sessionOfToken(name, pConfig.secret, token)
+            if (read.kind === 'ok') {
+              foundSession = read.value
+              storeSession(foundSession) // kept, so authorize and revoke know it
+              break
             }
           }
 

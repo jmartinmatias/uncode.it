@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level10
 
 /-!
@@ -23,8 +24,6 @@ Out: the answer of each op, `;` between them.
 
 open Uncode.L10
 
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
-def nums (s : String) : List Nat := if s = "-" then [] else (words s ".").filterMap String.toNat?
 def dots (xs : List Nat) : String := if xs.isEmpty then "-" else ".".intercalate (xs.map toString)
 def commas (xs : List String) : String := if xs.isEmpty then "-" else ",".intercalate xs
 
@@ -92,11 +91,4 @@ def runCase (line : String) : String :=
     | _ => "bad case"
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

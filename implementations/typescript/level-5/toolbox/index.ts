@@ -6,6 +6,7 @@
  * unless the tool asks for more tries or is declared repeatable, once. The log is the same file the Python toolbox writes: a call asked in one language can
  * be read, and its story told, in the other.
  *
+ *   keeper.openLog('log.json');   // makes the log on the first run, goes on with it on every later one
  *   const box = toolbox('log.json', rules, 'agent:a', {
  *     write_file: { fn: writeFile, rule: 'free' },
  *     read_rate: { fn: readRate, rule: 'free', attempts: 3, waitMs: 100 },   // reading again harms nothing
@@ -16,7 +17,6 @@
  * A tool is a function of one argument, the `args` given to `ask`, which must be plain data. It may
  * return a promise.
  */
-import { lstatSync } from 'node:fs';
 import { hash } from '../../level-0/hash/index';
 import { Chain, head } from '../../level-1/chain/index';
 import { publicKey } from '../../level-1/signature/index';
@@ -100,7 +100,6 @@ const keyOf = (data: unknown): string | null => {
 };
 type Carry = gate.Carried & { file: number; from: string; keys: Record<string, Record<string, [string, number][]>> };
 const carried = (log: Chain): Carry | null => gate.carried(log) as Carry | null;
-const there = (file: string): boolean => { try { lstatSync(file); return true; } catch { return false; } };
 /** One request of a key: its id, the data it was asked with, and the number of the older file it ended in (null: it is in the newest file). */
 type Keyed = [id: string, data: Data, file: number | null];
 
@@ -115,38 +114,12 @@ function keyedIn(links: Chain, who: string, key: string): [string, Data][] {
   return out;
 }
 
-/** The older file with this number. When the stamp it must end at is known (the file after it
- *  names it), it is checked. While a roll-over is under way (inside the keeper's update, or after
- *  a kill half way through one) the file before the new one still stands at the name of the log,
- *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
- *  the log is the one. */
-function olderFile(real: string, number: number, stamp: string | null): Chain {
-  const name = `${real}.${number}`;
-  for (const file of stamp !== null ? [name, real] : [name]) {
-    if (!there(file)) continue;
-    let part: Chain;
-    try {
-      part = keeper.load(file, true);
-    } catch (e) {
-      if (e instanceof keeper.KeeperError && file === name && stamp !== null) continue;
-      throw e;
-    }
-    if (stamp === null || head(part) === stamp) {
-      const earlier = carried(part);
-      if ((earlier ? earlier.file : 0) !== number - 1) throw new keeper.KeeperError(`keeper: ${file} is not file ${number} of the log`);
-      return part;
-    }
-  }
-  if (!there(name)) throw new keeper.KeeperError(`keeper: ${name} is missing: the log goes on from it`);
-  throw new keeper.KeeperError(`keeper: ${name} does not end at the stamp the file after it names: it was changed, cut or replaced`);
-}
-
 /** The older file with this number, of the log whose newest file is `log`. The file just before
  *  the newest must end at the stamp the carry record names; an older one is read as the keeper's
  *  `find` reads it, by its name and its own head. */
 function fileOf(path: string, log: Chain, number: number): Chain {
   const before = carried(log)!;
-  return olderFile(keeper.real(path), number, before.file === number ? before.from : null);
+  return keeper.olderFile(keeper.real(path), number, before.file === number ? before.from : null);
 }
 
 /** The request with this id as one file holds it: { data }, from its request record or from the
@@ -380,7 +353,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       }
       while (number > 1 && !told(found[0])) {
         number -= 1;
-        found.unshift(olderFile(real, number, carried(found[0])!.from));
+        found.unshift(keeper.olderFile(real, number, carried(found[0])!.from));
       }
       return found;
     });
@@ -392,13 +365,13 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   const ask = (tool: string, args: unknown = null, key: string | null = null, at?: string): string => {
     if (!kept.has(tool)) throw new ToolboxError(`toolbox: no tool '${tool}'`);
     if (key !== null && (typeof key !== 'string' || !key)) throw new ToolboxError('toolbox: a key is a text that is not empty');
-    const data: CallData = { tool, args: args ?? null, key };
-    let fingerprint: string;
     try {
-      fingerprint = hash(data.args);
+      hash(args ?? null);
     } catch {
       throw new ToolboxError('toolbox: the args of a call must be plain data');
     }
+    const data: CallData = { tool, args: guard(() => keeper.plain(args ?? null)), key }; // as the log will hold them
+    const fingerprint = hash(data.args);
     let id = '';
     guard(() => keeper.update(path, (log: Chain) => {
       if (key !== null) { // asked again inside the lock: another process may have asked meanwhile

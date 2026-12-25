@@ -43,7 +43,7 @@ Evaluating a business opportunity. Split into three analyses: (1) Financial anal
 - **pipe**: Split is a fan-out stage in a pipeline; join is the fan-in that follows
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`split_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`split_*`) on a model; implementations are tested against them.
 - **One answer per line of work, in the order the lines were listed**, not the order they finished in.
 - **Every line starts from the same input.** One line must not change what the others are looking at.
 - **The whole succeeds only when every line does.** If one fails, that failure is the outcome and there are no partial answers.

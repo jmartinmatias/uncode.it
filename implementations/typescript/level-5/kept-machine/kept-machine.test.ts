@@ -146,6 +146,13 @@ test('what a kept machine refuses', () => {
   return reasons.every((r, i) => r.includes(words[i]));
 });
 
+test('undefined in a payload or in the context: the step is recorded and the machine goes on', () => { // 24 Dec 2026
+  const p = fresh(); const m = machine(p);
+  // NEXT keeps its payload in the context, and with no payload that is undefined
+  const sent = isOk(m.send('PROPOSE', { note: undefined }, 'k')) && isOk(m.send('NEXT')) && isOk(m.send('PROPOSE', { note: undefined }, 'k')) && isOk(m.send('PROPOSE'));
+  return sent && machine(p).state() === 'acting' && machine(p).events().length === 3 && keeper.audit(p, RULES).ok;
+});
+
 // The log is the same in every language: the same events at the same times give the same head.
 test('shared head: the same events give the same log as in Python', () => {
   const p = fresh(); const m = machine(p);
@@ -157,6 +164,8 @@ test('shared head: the same events give the same log as in Python', () => {
 
 // A log in several files (7 Dec 2026): the cases of rollover.cases.ts, run here because the
 // runner takes the first test file of a brick only.
+// "Failed" until the last step has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1;
 rolloverCases().then((more) => {
   passed += more.passed; failed += more.failed;
   // Signed requests (13 Dec 2026): the cases of askers.cases.ts, run here for the same reason.

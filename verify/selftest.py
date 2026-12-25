@@ -57,7 +57,7 @@ def run(name, stored, rules, expect_ok, head=None):
     with tempfile.TemporaryDirectory() as tmp:
         log_path, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
         with open(log_path, "w") as fh:
-            json.dump(stored, fh)
+            fh.write(stored if isinstance(stored, str) else json.dumps(stored))
         with open(rules_path, "w") as fh:
             json.dump(rules, fh)
         cmd = [os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path] + (["--head", head] if head else [])
@@ -89,6 +89,16 @@ run("the approval moved before its request, seals recomputed", resealed([ENTRIES
 run("a start recorded twice, seals recomputed", resealed(ENTRIES[:2] + [ENTRIES[1]] + ENTRIES[2:]), RULES, False)
 run("time made to run backwards, seals recomputed", resealed(edited(ENTRIES, 2, lambda e: e.update(when="2026-11-22T09:00:00Z"))), RULES, False)
 
+# (25 Dec 2026) words in the file that no stamp covers: the head is the good one, and only the file differs
+beside = copy.deepcopy(GOOD)
+beside["log"][4]["note"] = "approved up to 5000"
+run("a remark put beside a sealed record", beside, RULES, False)
+run("a remark put beside the log", {**GOOD, "note": "audited"}, RULES, False)
+run("a second entry written in front of the sealed one", json.dumps(GOOD).replace('"entry": ', '"entry": {"who": "person:bob"}, "entry": ', 1), RULES, False)
+long = resealed(edited(ENTRIES[:1], 0, lambda e: e.update(what="wire " + "9" * 12_000_000)))
+run("a remark put beside a log that holds a text of twelve million characters", {**long, "note": "audited"}, RULES, False)
+run("a second name inside a sealed record", json.dumps(GOOD).replace('"who": ', '"who": "person:bob", "who": ', 1), RULES, False)
+
 other_key = copy.deepcopy(RULES)
 other_key["wires"]["keys"]["person:ana"] = flip(other_key["wires"]["keys"]["person:ana"])
 run("the same log against a different public key", GOOD, other_key, False)
@@ -97,9 +107,98 @@ stricter = copy.deepcopy(RULES)
 stricter["notes"] = {"approval": True, "approvers": ["person:ana"], "keys": RULES["wires"]["keys"]}
 run("the same log against a rule that wanted approval", GOOD, stricter, False)
 
+# (25 Dec 2026) null is not "no": the Go checker read both as a rule that needs no approval
+run("the same log against a rule whose approval is null", GOOD, dict(RULES, notes={"approval": None}), False)
+run("the same log against a rule that is null", GOOD, dict(RULES, notes=None), False)
+run("the same log against a rule with approval in capitals", GOOD, dict(RULES, notes={"Approval": False}), False)
+# (24 Dec 2026) a remark beside the log, whose name differs from "head" only in its letters
+run("a good log with a remark named HEAD, which no stamp covers", dict(GOOD, HEAD="kept by ana", LOG=[]), RULES, False)
+
 cut = resealed(ENTRIES[:4])
 run("the newest record cut off and resealed: accepted without a pinned head (the known limit)", cut, RULES, True)
 run("the same cut log with the head pinned: refused", cut, RULES, False, head=GOOD["head"])
+
+
+# ---- a stamp that does not reach the checker (25 Dec 2026) ----
+# A cut log, and the stamp that would show it, handed over in a way verify.sh cannot read. It must
+# never answer "verified": the caller believes the stamp was compared.
+def unread_stamps():
+    head = GOOD["head"]
+    with tempfile.TemporaryDirectory() as tmp:
+        log_path, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
+        for path, value in ((log_path, cut), (rules_path, RULES)):
+            with open(path, "w") as fh:
+                json.dump(value, fh)
+        for name, options in [("empty, as from a file that is not there", ["--head", ""]), ("missing", ["--head"]), ("empty behind an equals sign", ["--head="]),
+                              ("behind a misspelled option", ["--haed", head]), ("without the option", [head]), ("cut short", ["--head", head[:16]]),
+                              ("followed by something else", ["--head", head, "x"]), ("in a file that is not there", ["--kept", os.path.join(tmp, "none")]),
+                              ("in a file that is not named", ["--kept"])]:
+            r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path] + options, capture_output=True, text=True)
+            good = r.returncode == 2 and "RESULT not verified" in r.stdout
+            results.append(good)
+            print(("ok   " if good else "FAIL ") + f"a cut log, and the expected stamp {name}: not verified" + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip().splitlines()[-1:]}"))
+        for name, args in [("behind an equals sign", [log_path, rules_path, "--head=" + head]), ("before the files", ["--head", head, log_path, rules_path])]:
+            r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh")] + args, capture_output=True, text=True)
+            good = r.returncode == 1 and "RESULT refused" in r.stdout
+            results.append(good)
+            print(("ok   " if good else "FAIL ") + f"a cut log, and the expected stamp {name}: read, and refused" + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip().splitlines()[-1:]}"))
+        r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path + ".none"], capture_output=True, text=True)
+        results.append(r.returncode == 2 and "there is no file" in r.stdout)
+        print(("ok   " if results[-1] else "FAIL ") + "a rules file that is not there: not verified")
+
+
+unread_stamps()
+
+
+# ---- a checker that was started and says nothing (24 Dec 2026) ----
+# It is not one that agreed. A `go` that stops at once stands in for one that was killed or cannot build.
+def silent_checker():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "go"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 2\n")
+        os.chmod(os.path.join(tmp, "go"), 0o755)
+        r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), os.path.join(FIX, "fixture-log.json"), os.path.join(FIX, "fixture-rules.json")],
+                           capture_output=True, text=True, env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]))
+    last = r.stdout.strip().splitlines()[-1]
+    results.append(r.returncode == 1 and last.startswith("RESULT not verified"))
+    print(("ok   " if results[-1] else "FAIL ") + "a good log is not verified when one checker was started and gave no verdict" + ("" if results[-1] else "\n     " + last))
+
+
+silent_checker()
+
+
+# ---- what agree.py makes of the verdicts, handed to it as text (25 Dec 2026) ----
+def decided(name, lines, expect_ok, says, head="", started=None):
+    text = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "verify", "agree.py"), head, str(started or len(lines))],
+                       input=text, capture_output=True, text=True)
+    good = r.returncode == (0 if expect_ok else 1) and says in r.stdout
+    results.append(good)
+    print(("ok   " if good else "FAIL ") + name + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip()}{r.stderr.strip()[-120:]}"))
+
+
+def decisions():
+    py = {"checker": "python", "ok": True, "head": GOOD["head"], "records": 5, "reason": ""}
+    ts, go = dict(py, checker="typescript"), dict(py, checker="go")
+    no = {"ok": False, "reason": "broken link"}
+    decided("three verdicts that agree", [py, ts, go], True, "verified by 3 independent checkers")
+    decided("two verdicts that agree, where only two could run", [py, ts], True, "verified by 2 independent checkers")
+    decided("one verdict is not enough", [py], False, "not verified: only 1 checker ran")
+    for i, lang in enumerate(("python", "typescript", "go")):
+        verdicts = [py, ts, go]
+        verdicts[i] = dict(verdicts[i], **no)
+        decided(f"one refusal is enough: {lang}", verdicts, False, f"refused by {lang}: broken link")
+        verdicts[i] = ""  # it was started and stopped without a word
+        decided(f"a checker that gave no verdict: {lang}", verdicts, False, "3 checkers were started and 2 gave a verdict")
+    decided("a refusal is said even when another gave no verdict", [dict(py, **no), ts, ""], False, "refused by python: broken link")
+    decided("a line that is no verdict", [py, ts, "panic: out of memory"], False, "refused by ?: no verdict")
+    decided("another last stamp read by one", [py, ts, dict(go, head="0" * 64)], False, "disagree on what they read")
+    decided("another number of records read by one", [py, dict(ts, records=4), go], False, "disagree on what they read")
+    decided("the head that was expected", [py, ts, go], True, "verified by 3", head=GOOD["head"])
+    decided("another head than the one that was expected", [py, ts, go], False, "records are missing or added", head="0" * 64)
+
+
+decisions()
 
 
 # ---- signed requests (13 Dec 2026; specs/level-3/gate/SPEC.md) ----
@@ -187,7 +286,7 @@ def stamped_rules():
     run("stamped rules: the signed request restamped for the changed rules, seals recomputed",
         resealed(edited(entries, pay, lambda e: e["detail"].update(stamp=gate.rule_stamp(eve["money"])))), eve, False)
     # the known limit: an unsigned request can be restamped by whoever holds the log, and only a pinned head tells
-    wants = changed(lambda r: r["notes"].update(checkers=["person:ana"]))
+    wants = changed(lambda r: r["notes"].update(check=False, checkers=["person:ana"]))
     restamped = resealed(edited(entries[:note + 1], note, lambda e: e["detail"].update(stamp=gate.rule_stamp(wants["notes"]))))
     run("stamped rules: an unsigned request restamped and resealed: accepted without a pinned head (the known limit)", restamped, wants, True)
     run("stamped rules: the same with the head pinned: refused", restamped, wants, False, head=good["head"])
@@ -195,103 +294,13 @@ def stamped_rules():
 
 stamped_rules()
 
-# ---- a log in several files, by the Go checker (7 Dec 2026; verify/README.md) ----
-# The Python keeper rolls a log over into three files; the Go checker must give the verdict of
-# the Python checker on it, to the word, and refuse each forgery with the same reason.
-def go_rolled():
-    import shutil
-    if not shutil.which("go"):
-        return
-    keeper = brick(4, "keeper")
-    rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
-
-    def verdict(cmd, cwd, log, rules_path):
-        r = subprocess.run(cmd + [log, rules_path], cwd=cwd, capture_output=True, text=True)
-        out = json.loads(r.stdout.strip().splitlines()[-1])
-        out.pop("checker")
-        return r.returncode, out
-
-    def both(name, log, rules_path, expect_ok, why=None):
-        py = verdict([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT, log, rules_path)
-        go = verdict(["go", "run", "."], os.path.join(ROOT, "verify", "go"), log, rules_path)
-        good = go == py and go[1]["ok"] is expect_ok and go[0] == (0 if expect_ok else 1) and (why or "") in go[1]["reason"]
-        results.append(good)
-        print(("ok   " if good else "FAIL ") + name + "  [go, as python]" + ("" if good else "\n     go: %s\n     python: %s" % (go, py)))
-
-    def forged(log, change):
-        with open(log) as fh:
-            stored = json.load(fh)
-        entries = [link["entry"] for link in stored["rolled"]]
-        change(entries[0]["detail"])
-        links = chain.build(entries)
-        with open(log, "w") as fh:
-            json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
-
-    forgeries = [
-        ("a finished request the file before does not show", lambda d: d["finished"]["notes"]["done"].append("f" * 64), "claims a finished request"),
-        ("a finished request left out", lambda d: d["finished"]["notes"]["done"].pop(0), "leaves out a finished request"),
-        ("the waiting wire called done", lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]}), "claims a finished request"),
-        ("the waiting wire made allowed", lambda d: d["open"][0].update(status="allowed"), "alters an open request"),
-        ("the amount of the waiting wire changed", lambda d: d["open"][0]["data"].update(amount=9), "alters an open request"),
-        ("a slip claimed as taken", lambda d: d["slips"].append("a" * 64), "does not hold the slips"),
-        ("the count of records changed", lambda d: d.update(records=d["records"] + 1), "does not count the records"),
-        ("another stamp named for the file before", lambda d: d.update({"from": "c" * 64}), "does not end at the stamp"),
-        # the number of the file before made 1: the machine's last step is then said to be in a file after
-        # the one the record goes on from, which no carry record holds; with that put right too, the link fails
-        ("the second file skipped", lambda d: d.update(file=1), "does not hold a log"),
-        ("the second file skipped, and the machine's file with it", lambda d: (d.update(file=1), d["machines"]["agent:a"]["run"].update(file=1)), "does not end at the stamp"),
-        # the keys and the machines of the carry record (7 Dec 2026)
-        ("a call of a key moved to another file", lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2), "names another file than the one a request ended in"),
-        ("a key dropped", lambda d: d["keys"].clear(), "leaves out a request asked with a key"),
-        ("a call added under a key", lambda d: d["keys"]["agent:a"]["k"].append(["f" * 64, 2]), "names under a key a request the files before it do not show"),
-        ("the steps of a machine counted wrongly", lambda d: d["machines"]["agent:a"]["run"].update(steps=2), "does not count the steps of a machine rightly"),
-        ("another request named as the last step of a machine", lambda d: d["machines"]["agent:a"]["run"].update(last=d["keys"]["agent:a"]["k"][0][0]), "names a last step of a machine that is not its last"),
-        ("the last step of a machine put in another file", lambda d: d["machines"]["agent:a"]["run"].update(file=1), "names another file than the one the last step of a machine is in"),
-        ("a machine dropped", lambda d: d["machines"].clear(), "leaves out a machine of the files before it"),
-        ("the carry record in its first form, without keys and machines", lambda d: (d.pop("keys"), d.pop("machines")), "carry record of the first form"),
-    ]
-    for at in range(-1, len(forgeries) + 2):
-        with tempfile.TemporaryDirectory() as tmp:
-            log, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
-            with open(rules_path, "w") as fh:
-                json.dump(rules, fh)
-            keeper.init(log, limit=4)
-            keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
-            # two finished requests, each in a file of its own: a tool call asked with a key, and a step of a machine
-            asked = [{"tool": "t", "args": 0, "key": "k"}, {"machine": "run", "event": "GO", "payload": None, "key": None}]
-            for n in range(2):
-                rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", asked[n], at="2026-12-07T10:00:0%dZ" % n)
-                keeper.act(log, rules, rid, lambda q: {"state": "gone", "context": {}}, at="2026-12-07T10:00:0%dZ" % n)
-            # the newest file: the carry record and one request that refers to nothing, so that a
-            # forger can rewrite the carry record and seal the file again
-            keeper.request(log, rules, "agent:a", "last", "notes", at="2026-12-07T10:00:09Z")
-            if at < 0:
-                both("a log in three files is accepted, with its records and files counted", log, rules_path, True)
-            elif at < len(forgeries):
-                forged(log, forgeries[at][1])
-                both("a carry record forged and sealed again: " + forgeries[at][0], log, rules_path, False, forgeries[at][2])
-            elif at == len(forgeries):
-                os.remove(log + ".1")
-                both("an older file is missing", log, rules_path, False, "is missing")
-            else:
-                with open(log + ".2") as fh:
-                    stored = json.load(fh)
-                stored["rolled"][1]["entry"]["what"] = "wire 999"
-                with open(log + ".2", "w") as fh:
-                    json.dump(stored, fh)
-                both("a record changed inside an older file, seals untouched", log, rules_path, False, "broken link")
-
-
-go_rolled()
-
-
 # ---- a log in several files (7 Dec 2026) ----
-# verify.sh wants every checker to agree, and not every checker reads a log in several files yet.
-# So these cases call the checkers that do, one by one, beside the Python one: each must accept
-# the good log with the same records, files and last stamp, and refuse each forgery with the
-# reason the Python checker gives. To add a checker, add its command here.
+# The checkers of the other languages, one by one, beside the Python one: each must accept the good
+# log with the same records, files and last stamp, and refuse each forgery with the reason the
+# Python checker gives. To add a checker, add its command here.
 ROLLED_CHECKERS = {
     "typescript": (["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT, lambda: shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))),
+    "go": (["go", "run", "."], os.path.join(ROOT, "verify", "go"), lambda: shutil.which("go")),
 }
 
 
@@ -299,9 +308,16 @@ def rolled_cases():
     keeper = brick(4, "keeper")
     rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
 
-    def make(tmp):
+    held = {"approval": True, "approvers": ["person:ana"], "stamped": True}
+
+    def make(tmp, stamped=False):
         log = os.path.join(tmp, "log.json")
         keeper.init(log, limit=4)
+        if stamped:  # a waiting request under a stamped rule, carried from file to file with its stamp
+            rules["held"] = held
+            keeper.request(log, rules, "agent:a", "hold 5", "held", {"amount": 5}, at="2026-12-07T10:00:00Z")
+        else:
+            rules.pop("held", None)
         keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
         # three finished requests, each in a file of its own: tool calls asked with a key (1 and 3) and
         # a step of a machine (2). The newest file holds the carry record, which names the three, and
@@ -327,12 +343,14 @@ def rolled_cases():
         with open(log, "w") as fh:
             json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
 
-    def old_file_changed(log):
-        with open(log + ".1") as fh:
-            stored = json.load(fh)
-        stored["log"][0]["entry"]["detail"]["data"]["amount"] = 9
-        with open(log + ".1", "w") as fh:
-            json.dump(stored, fh)
+    def old_file_changed(number, change):
+        def edit(log):
+            with open(f"{log}.{number}") as fh:
+                stored = json.load(fh)
+            change(stored.get("log") or stored["rolled"])
+            with open(f"{log}.{number}", "w") as fh:
+                json.dump(stored, fh)
+        return edit
 
     def count_respelled(log):
         with open(log) as fh:
@@ -357,10 +375,23 @@ def rolled_cases():
         ("a log in several files is accepted", lambda log: None, True),
         ("the count of a carry record written 8.0, which seals as 8", count_respelled, False, "does not hold a log"),
         ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False, "claims a finished request"),
+        ("a finished request left out", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].pop(0)), False, "leaves out a finished request"),
+        ("the waiting wire called done", lambda log: forged(log, lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})), False, "claims a finished request"),
+        ("the waiting wire made allowed", lambda log: forged(log, lambda d: d["open"][0].update(status="allowed")), False, "alters an open request"),
+        ("a slip claimed as taken", lambda log: forged(log, lambda d: d["slips"].append("a" * 64)), False, "does not hold the slips"),
+        ("the count of records changed", lambda log: forged(log, lambda d: d.update(records=d["records"] + 1)), False, "does not count the records"),
+        ("another stamp named for the file before", lambda log: forged(log, lambda d: d.update({"from": "c" * 64})), False, "does not end at the stamp"),
+        # the number of the file before made one less: the last call of the key is then said to be in a
+        # file no carry record can name; with that put right too, the link fails
+        ("the file before skipped", lambda log: forged(log, lambda d: d.update(file=2)), False, "does not hold a log"),
+        ("the file before skipped, and the file of the key's last call with it", lambda log: forged(log, lambda d: (d.update(file=2), d["keys"]["agent:a"]["k"][1].__setitem__(1, 2))), False, "does not end at the stamp"),
         ("an open request dropped from a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"].clear()), False, "drops an open request"),
         ("the amount of an open request changed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"][0]["data"].update(amount=9)), False, "alters an open request"),
         ("an older file removed", lambda log: os.remove(log + ".2"), False, "is missing"),
-        ("an amount changed in an older file", old_file_changed, False, "broken link"),
+        ("the oldest file removed", lambda log: os.remove(log + ".1"), False, "is missing"),
+        ("an amount changed in an older file", old_file_changed(1, lambda links: links[0]["entry"]["detail"]["data"].update(amount=9)), False, "broken link"),
+        ("a remark put beside a record of an older file", old_file_changed(1, lambda links: links[0].update(note="agreed")), False, "log.json.1: record 0 holds a field that no stamp covers"),
+        ("a name changed in an older file that itself starts with a carry record", old_file_changed(2, lambda links: links[1]["entry"].update(what="wire 999")), False, "broken link"),
         # the keys and the machines of the carry record (7 Dec 2026)
         ("a call of a key moved to another file", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2)), False, "names another file than the one a request ended in"),
         ("a key dropped", lambda log: forged(log, lambda d: d["keys"].clear()), False, "leaves out a request asked with a key"),
@@ -379,27 +410,148 @@ def rolled_cases():
         ("the steps of a machine written 1e0, which seals as 1", respelled(r'"steps": 1\b', '"steps": 1e0'), False, "does not hold a log"),
         ("the file of a machine written 2.0, which seals as 2", respelled(r'("last": "[0-9a-f]{64}",\s+"file": 2)\b', r'\1.0'), False, "does not hold a log"),
     ]
+    # a carried request keeps the stamp of its rule (24 Dec 2026)
+    def held_row(d):
+        return next(row for row in d["open"] if row["rule"] == "held")
+
+    def rules_changed(log):
+        with open(os.path.join(os.path.dirname(log), "rules.json"), "w") as fh:
+            json.dump(dict(rules, held=dict(held, approvers=["person:ana", "person:eve"])), fh)
+
+    stamped_cases = [
+        ("a log in several files with a stamped request carried is accepted", lambda log: None, True),
+        ("the same log against rules with an approver added to the stamped rule", rules_changed, False, "rule does not match its stamp"),
+        ("the stamp of a carried request removed, seals recomputed", lambda log: forged(log, lambda d: held_row(d).pop("stamp")), False),
+        ("the stamp of a carried request altered, seals recomputed", lambda log: forged(log, lambda d: held_row(d).update(stamp="0" * 64)), False),
+    ]
+    checkers = {"python": ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT)}
     for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items():
-        if not there():
+        if there():
+            checkers[lang] = (cmd, cwd)
+        else:
             print(f"skip several files, {lang}: it cannot run here")
-            continue
-        for name, change, expect_ok, *why in cases:
-            with tempfile.TemporaryDirectory() as tmp:
-                log = make(tmp)
-                change(log)
-                got = []
-                for one in ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], cmd):
-                    r = subprocess.run(one + [log, os.path.join(tmp, "rules.json")], cwd=cwd, capture_output=True, text=True)
-                    lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
-                    got.append(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]})
-            py, other = got
-            agree = all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at"))
-            good = agree and py["ok"] is expect_ok and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
+    for case in cases + stamped_cases:
+        name, change, expect_ok, *why = case
+        got = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = make(tmp, stamped=case in stamped_cases)
+            change(log)
+            for lang, (cmd, cwd) in checkers.items():
+                r = subprocess.run(cmd + [log, os.path.join(tmp, "rules.json")], cwd=cwd, capture_output=True, text=True)
+                lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
+                got[lang] = dict(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]}, exit=r.returncode)
+        py = got.pop("python")
+        right = py["ok"] is expect_ok and py["exit"] == (0 if expect_ok else 1) and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
+        for lang, other in got.items():
+            good = right and all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at", "exit"))
             results.append(good)
             print(("ok   " if good else "FAIL ") + f"several files: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
 
 
 rolled_cases()
+
+
+# ---- stamps kept earlier (25 Dec 2026; "A stamp kept earlier" in README.md) ----
+# Whoever can write the log can write another one, whole and by the rules, in its place. A stamp
+# kept out of reach tells the two apart, also when the honest log has gone on since: the honest log
+# holds the stamp, the other does not. Every checker, one by one, must say so in the same words.
+def kept_stamps():
+    keeper = brick(4, "keeper")
+    checkers = {"python": ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT)}
+    checkers.update({lang: (cmd, cwd) for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items() if there()})
+    rules = {"notes": {"approval": False}}
+
+    def judged(name, log, rules_path, stamps, expect_ok, says="", place=None):
+        path = os.path.join(os.path.dirname(rules_path), "stamps.txt")
+        with open(path, "wb") as fh:
+            fh.write(stamps)
+        got = {}
+        for lang, (cmd, cwd) in checkers.items():
+            r = subprocess.run(cmd + [log, rules_path, path], cwd=cwd, capture_output=True, text=True)
+            lines = [line for line in r.stdout.splitlines() if line.startswith("{")]
+            got[lang] = dict(json.loads(lines[-1]) if lines else {"reason": r.stderr.strip()[-200:]}, exit=r.returncode)
+        first = got["python"]
+        good = (first.get("ok") is expect_ok and first["exit"] == (0 if expect_ok else 1) and says in first["reason"] and first.get("kept") == place
+                and all({k: v for k, v in g.items() if k != "checker"} == {k: v for k, v in first.items() if k != "checker"} for g in got.values()))
+        results.append(good)
+        print(("ok   " if good else "FAIL ") + f"stamps kept earlier: {name}  [{', '.join(got)}]" + ("" if good else f"\n     {got}"))
+
+    def keep(name, args, code, says):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "verify", "keep.py")] + args, capture_output=True, text=True, timeout=120)
+        good = r.returncode == code and says in (r.stderr if code else r.stdout)
+        results.append(good)
+        print(("ok   " if good else "FAIL ") + f"keep.py: {name}" + ("" if good else f"\n     exit {r.returncode}: {r.stdout}{r.stderr}"))
+
+    def write(folder, amounts, limit=None):
+        """A log a keeper wrote by the rules: one finished request for each amount."""
+        os.mkdir(folder)
+        log = os.path.join(folder, "log.json")
+        keeper.init(log, limit=limit)
+        for n, amount in enumerate(amounts):
+            rid = keeper.request(log, rules, "agent:a", "pay %d" % amount, "notes", at="2026-12-25T10:00:0%dZ" % n)
+            keeper.act(log, rules, rid, lambda q: "paid", at="2026-12-25T10:00:0%dZ" % n)
+        return log
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rules_path, kept = os.path.join(tmp, "rules.json"), os.path.join(tmp, "kept.txt")
+        with open(rules_path, "w") as fh:
+            json.dump(rules, fh)
+        # the honest log, and one written anew that says another amount was paid the second time
+        honest, anew = write(os.path.join(tmp, "a"), [1, 900, 3]), write(os.path.join(tmp, "b"), [1, 9, 3])
+        seals = [link["seal"].encode() for link in keeper.load(honest)]
+        judged("two of them, the log has gone on since", honest, rules_path, seals[2] + b" 3 records\n\n" + seals[5] + b"\r\n", True, place=6)
+        judged("the last stamp itself, with no end of line", honest, rules_path, seals[8], True, place=9)
+        judged("the stamp of the empty log says nothing, and is held by every log", anew, rules_path, b"0" * 64, True, place=0)
+        judged("a log written anew by the rules", anew, rules_path, seals[2] + b"\n" + seals[5] + b"\n", False, "(line 2): it was cut or written anew since", 0)
+        judged("a file that holds none", honest, rules_path, b" \n\n", False, "holds none")
+        judged("a stamp cut short", honest, rules_path, seals[2] + b"\n" + seals[5][:40] + b"\n", False, "line 2 of the kept stamps does not start with a stamp")
+        judged("a stamp in capitals", honest, rules_path, seals[2].upper(), False, "line 1 of the kept stamps does not start with a stamp")
+        judged("a stamp with a character too many", honest, rules_path, seals[2] + b"0", False, "line 1 of the kept stamps does not start with a stamp")
+        # the same in several files: the stamps are in the first and the second file, not in the newest
+        long, other = write(os.path.join(tmp, "c"), [1, 900, 3, 4], limit=4), write(os.path.join(tmp, "d"), [1, 9, 3, 4], limit=4)
+        files = [[link["seal"].encode() for link in part] for part in keeper.parts(long)]
+        both = files[0][3] + b"\n" + files[1][1] + b"\n"
+        judged("in the older files of a log in several files", long, rules_path, both, True, place=len(files[0]) + 2)
+        judged("a log in several files written anew by the rules", other, rules_path, both, False, "(line 1): it was cut or written anew since", 0)
+
+        # verify.sh, and the command that keeps the stamps
+        with open(kept, "wb") as fh:
+            fh.write(seals[5] + b"\n")
+        back = os.path.join(tmp, "back.json")
+        with open(back, "w") as fh:
+            json.dump(resealed([link["entry"] for link in keeper.load(honest)[:6]]), fh)
+        for name, log, options, code, says in [
+                ("a log written anew is verified without a stamp (the known limit)", anew, [], 0, "no --head given"),
+                ("and refused with one kept earlier", anew, ["--kept", kept], 1, "refused by " + ", ".join(checkers) + ": the log does not hold the stamp"),
+                ("the honest log, gone on since, is refused with that stamp as --head", honest, ["--head", seals[5].decode()], 1, "records are missing or added"),
+                ("and verified with it as --kept", honest, ["--kept", kept], 0, "the last of them at record 6 (this cannot show whether records after that one, 3 here,"),
+                ("the same log cut back to that stamp is verified, and the verdict says what it cannot show", back, ["--kept", kept], 0, "at record 6 (this cannot show whether records after that one, 0 here, were changed or cut off since)"),
+                ("and with the last stamp as well", honest, ["--kept", kept, "--head", seals[8].decode()], 0, "the last of them at record 6\n")]:
+            r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log, rules_path] + options, capture_output=True, text=True)
+            results.append(r.returncode == code and says in r.stdout)
+            print(("ok   " if results[-1] else "FAIL ") + f"verify.sh: {name}" + ("" if results[-1] else f"\n     exit {r.returncode}: {r.stdout[-300:]}"))
+        os.remove(kept)
+        live = write(os.path.join(tmp, "live"), [1, 900])
+        keep("a file of stamps that is not there is not taken for a first time", [live, rules_path, kept], 1, "there is no")
+        keep("the first stamp", [live, rules_path, kept, "--new"], 0, "kept: 6 records")
+        keep("--new a second time", [live, rules_path, kept, "--new"], 1, "is there already")
+        keep("the same log again", [live, rules_path, kept], 0, "nothing new: 6 records")
+        keeper.request(live, rules, "agent:a", "one more", "notes")
+        keep("the log has gone on", [live, rules_path, kept], 0, "kept: 7 records")
+        with open(kept) as fh:
+            held = fh.read()
+        shutil.copyfile(anew, live)
+        keep("the log was written anew", [live, rules_path, kept], 1, "it was cut or written anew since")
+        os.remove(live)
+        os.mkfifo(live)
+        keep("a pipe put in the place of the log does not hold it up", [live, rules_path, kept], 1, "is not a plain file")
+        with open(kept) as fh:
+            same = fh.read() == held and [line.split()[1] for line in held.splitlines()] == ["6", "7"]
+        results.append(same)
+        print(("ok   " if same else "FAIL ") + "keep.py: two stamps are kept, and a refusal adds none")
+
+
+kept_stamps()
 
 print(f"{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

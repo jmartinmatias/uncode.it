@@ -11,13 +11,22 @@ PY=$(command -v python3 || command -v python)
 # looking at its types, and nothing ran go vet, gofmt or clippy, so 35 type errors (a pipe that took
 # no typed function, a test whose option was dropped) and a dozen lint faults had gone unseen; and
 # for Python, ruff runs pyflakes' checks.
-t_typescript() { npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
+# One brick used from a folder outside the checkout, as catalog/using.md says (24 Dec 2026).
+t_outside() { bash examples/from-each-language/run.sh "$1" || { echo "$1: the steps in catalog/using.md do not work"; return 1; }; }
+t_typescript() { local dir t; npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
+    # Node ends with code 0 when it has nothing left to wait for, also in the middle of a file whose
+    # promise never settles; until 25 Dec 2026 a brick that never answered passed here with the rest
+    # of its tests not run. So a file that waits says "failed" until its last test has ended.
+    for t in $(grep -lE '\bawait\b|^[^ ].*\.then\(' implementations/typescript/level-*/*/*.test.ts); do
+    grep -q '^ *process\.exitCode = 1' "$t" || { echo "typescript: $t waits for promises and does not set process.exitCode = 1 until it has ended"; return 1; }; done
     for dir in implementations/typescript/level-*/*/; do
-    if ls "$dir"*.test.ts >/dev/null 2>&1; then npx tsx "$dir"*.test.ts || return 1; fi; done; }
+    # one at a time: tsx runs the first file it is given and hands it the others as arguments, so
+    # until 24 Dec 2026 a second test file in a folder (signature has one) was skipped here
+    for t in "$dir"*.test.ts; do [ -e "$t" ] || continue; npx tsx "$t" || return 1; done; done; t_outside typescript; }
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
-    ruff check --select F -q implementations/python examples scripts verify || { echo "python: ruff found faults"; return 1; }
+    ruff check --select F -q implementations/python examples scripts verify broker || { echo "python: ruff found faults"; return 1; }
     # A coroutine never awaited, a file or socket left open, an error in a finaliser: each fails
     # the run (29 Nov 2026; before, a warning at the end of the output said so and nobody looked).
     local W="-W error::ResourceWarning -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning"
@@ -29,35 +38,66 @@ t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "pyt
         (cd implementations/python/$d && "$PY" -m pytest -q $W --import-mode=importlib) || return 1
     done
     # The first program written with the bricks from outside: it must keep working.
-    "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }; }
+    "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }
+    t_outside python; }
 t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] || { echo "go: not gofmt-formatted:"; echo "$bad"; return 1; }
     find implementations/go scripts -name go.mod -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go vet ./...) || { echo "go: vet failed in $d"; exit 1; }; done || return 1
-    find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
-    (cd "$d" && go test -race ./...) || exit 1; done; }
+    # scripts too: rolled_cross_go is the test of one log written by Python and Go in turn, and
+    # until 25 Dec 2026 no group ran it
+    find implementations/go scripts -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
+    (cd "$d" && go test -race ./...) || exit 1; done || return 1
+    t_outside go; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
-    cargo test --manifest-path implementations/rust/Cargo.toml; }
-t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py && "$PY" implementations/lunna/host_selftest.py; }
-t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check; }
+    cargo test --manifest-path implementations/rust/Cargo.toml && t_outside rust; }
+t_lunna() { local t; "$PY" implementations/lunna/lunna.py test implementations/lunna || return 1
+    for t in names parse host budget runner; do "$PY" implementations/lunna/${t}_selftest.py || return 1; done; t_outside lunna; }
+t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check &&
+    "$PY" scripts/build_taxonomy.py --check && "$PY" scripts/build_patterns_page.py --check; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
-    # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
-    { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; }; }
+    # Logs forged at random (24 Dec 2026), then writers in Python, TypeScript and Go on one log at once,
+    # some killed (29 Nov 2026).
+    "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6 &&
+    # The first program a reader is sent to: an agent, an approval, a restart and the check, in three languages.
+    bash examples/first-payment/run.sh && broker; }
+# The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
+# That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
+broker() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"
+    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B broker/test_broker.py
+    else echo "broker: NOT RUN here, it needs Linux and root: sudo python3 broker/test_broker.py"; [ -z "$CI" ]; fi; }
+# Each comparison runs the Lean definitions a brick's theorems are about beside its code in every
+# language, on this many random cases: name, cases, options (28 Nov 2026 on; pure is one driver for 42
+# bricks of levels 0 to 2, 7 Dec 2026). They share no file, so they run COMPARE_JOBS at a time: every
+# processor (up to 4) when the group is named, one when the other groups run beside it (24 Dec 2026).
+COMPARISONS="
+    gate_diff 3000, gate_diff 600 --keys, keeper_diff 600, machine_diff 400, toolbox_diff 300, slips_diff
+    300, record_diff 400, hash_diff 3000, hash_diff 3000 7 --surrogates, valid_text_diff 3000,
+    signature_diff 600, lock_diff 500, clock_diff 300, queue_diff 400, worker_diff 400, cache_diff 600,
+    store_diff 600, middleware_diff 800, pipeline_diff 800, router_diff 1000, monitor_diff 800,
+    api_client_diff 600, task_engine_diff 600, event_bus_diff 800, auth_diff 800, gateway_diff 800,
+    notification_diff 800, data_pipeline_diff 800, bug_detector_diff 800, agent_diff 800, cli_diff 800,
+    web_service_diff 800, council_diff 800, factory_diff 800, evolver_diff 800, registry_diff 800,
+    federation_diff 800, genesis_diff 800, observer_diff 800, discoverer_diff 800, governor_diff 800,
+    philosopher_diff 800, synthesizer_diff 800, transcender_diff 800, mirror_diff 800, empathy_diff 800,
+    narrative_diff 800, debounce_diff 300, throttle_diff 300, defer_diff 300, retry_diff 300, timeout_diff 300,
+    race_diff 300, chain_diff 300, emitter_diff 300, stream_diff 300, circuit_breaker_diff 300, scheduler_diff
+    300, pool_diff 300, fetcher_diff 300, pure_diff 300"
 t_lean() { "$PY" scripts/check_proofs.py &&
-    # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
-    "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/gate_diff.py 600 --keys && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300 && "$PY" scripts/slips_diff.py 300 && "$PY" scripts/record_diff.py 400 && "$PY" scripts/hash_diff.py 3000 && "$PY" scripts/hash_diff.py 3000 7 --surrogates && "$PY" scripts/valid_text_diff.py 3000 && "$PY" scripts/signature_diff.py 600 && "$PY" scripts/lock_diff.py 500 && "$PY" scripts/clock_diff.py 300 && "$PY" scripts/queue_diff.py 400 && "$PY" scripts/worker_diff.py 400 && "$PY" scripts/cache_diff.py 600 && "$PY" scripts/store_diff.py 600 && "$PY" scripts/middleware_diff.py 800 && "$PY" scripts/pipeline_diff.py 800 && "$PY" scripts/router_diff.py 1000 && "$PY" scripts/monitor_diff.py 800 && "$PY" scripts/api_client_diff.py 600 && "$PY" scripts/task_engine_diff.py 600 && "$PY" scripts/event_bus_diff.py 800 && "$PY" scripts/auth_diff.py 800 && "$PY" scripts/gateway_diff.py 800 && "$PY" scripts/notification_diff.py 800 && "$PY" scripts/data_pipeline_diff.py 800 && "$PY" scripts/bug_detector_diff.py 800 && "$PY" scripts/agent_diff.py 800 && "$PY" scripts/cli_diff.py 800 && "$PY" scripts/web_service_diff.py 800 && "$PY" scripts/council_diff.py 800 && "$PY" scripts/factory_diff.py 800 && "$PY" scripts/evolver_diff.py 800 && "$PY" scripts/registry_diff.py 800 && "$PY" scripts/federation_diff.py 800 && "$PY" scripts/genesis_diff.py 800 && "$PY" scripts/observer_diff.py 800 && "$PY" scripts/discoverer_diff.py 800 && "$PY" scripts/governor_diff.py 800 && "$PY" scripts/philosopher_diff.py 800 && "$PY" scripts/synthesizer_diff.py 800 && "$PY" scripts/transcender_diff.py 800 && "$PY" scripts/mirror_diff.py 800 && "$PY" scripts/empathy_diff.py 800 && "$PY" scripts/narrative_diff.py 800 &&
-    # The bricks that wait, retry or keep state between calls, on a clock the test moves (25 Dec 2026).
-    "$PY" scripts/debounce_diff.py 300 && "$PY" scripts/throttle_diff.py 300 && "$PY" scripts/defer_diff.py 300 && "$PY" scripts/retry_diff.py 300 && "$PY" scripts/timeout_diff.py 300 && "$PY" scripts/race_diff.py 300 && "$PY" scripts/chain_diff.py 300 && "$PY" scripts/emitter_diff.py 300 && "$PY" scripts/stream_diff.py 300 && "$PY" scripts/circuit_breaker_diff.py 300 && "$PY" scripts/scheduler_diff.py 300 && "$PY" scripts/pool_diff.py 300 && "$PY" scripts/fetcher_diff.py 300 &&
-    # The plain functions of levels 0 to 2, one driver for 42 bricks (7 Dec 2026).
-    "$PY" scripts/pure_diff.py 300; }
+    echo "$COMPARISONS" | tr ',\n' '\n ' | sed 's/^ *//; s/ *$//; /^$/d' |
+    PY="$PY" xargs -P "${COMPARE_JOBS:-1}" -I{} bash -c 'set -- $1; name=$1; shift
+        out=$("$PY" "scripts/$name.py" "$@" 2>&1) && echo "$out" || { echo "$out"; echo "FAILED $name $*"; exit 1; }' _ {}; }
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
-    "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py && "$PY" $n/parse_selftest.py && "$PY" $n/lock_selftest.py && "$PY" $n/model_selftest.py &&
+    for t in gate effects parse lock model build parallel format; do "$PY" $n/${t}_selftest.py || return 1; done &&
     "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-4/*.lunna $l/level-5/*.lunna $l/level-6/*.lunna $l/level-7/*.lunna $l/level-8/*.lunna $l/level-9/*.lunna $l/level-10/*.lunna $l/level-neg1/substrate.lunna $l/level-neg2/storage.lunna &&
     "$PY" $n/nolo.py format --check $e $l; }
 
-needs() { case $1 in typescript|package) echo npx;; lean) echo lake;; verify) echo go;; go) echo go;; rust) echo cargo;; *) echo "$PY";; esac; }
+# Every tool a group cannot do its work without. The comparisons of the lean group leave out a
+# language whose tool is missing, and verify leaves out its writers: until 25 Dec 2026 only lake and
+# go were asked for here, so both passed on a machine where Go, Rust or TypeScript was never compared.
+needs() { case $1 in typescript|package) echo npx;; lean) echo lake npx go cargo;; verify) echo go npx;; go) echo go;; rust) echo cargo;; *) echo "${PY:-python}";; esac; }
 
 ALL="typescript python go rust lunna nolo readme package verify lean"
 named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
@@ -66,7 +106,7 @@ named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
 # 9 on four processors (29 Nov 2026). Named groups, as CI runs them, run one after another as before.
 JOBS=${JOBS:-$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1) | head -1)}
 [ "$JOBS" -gt 4 ] 2>/dev/null && JOBS=4
-[ $named -eq 1 ] && JOBS=1
+[ $named -eq 1 ] && { COMPARE_JOBS=${COMPARE_JOBS:-$JOBS}; JOBS=1; }
 fail=0; summary=""; logs=$(mktemp -d)
 run_one() {  # group -> its log file and its result file
   if "t_$1" > "$logs/$1.log" 2>&1; then echo PASS > "$logs/$1.result"; else echo FAIL > "$logs/$1.result"; fi
@@ -74,10 +114,10 @@ run_one() {  # group -> its log file and its result file
 todo=""
 for lang in "$@"; do
   case " $ALL " in *" $lang "*) ;; *) echo "unknown language: $lang (one of: $ALL)"; exit 2;; esac
-  tool=$(needs "$lang")
-  if [ -z "$tool" ] || ! command -v "$tool" >/dev/null 2>&1; then
-    if [ $named -eq 1 ]; then echo "FAIL  $lang (no ${tool:-python} on this machine)" > "$logs/$lang.skip"
-    else echo "SKIP  $lang (no ${tool:-python} on this machine)" > "$logs/$lang.skip"; fi
+  missing=""; for tool in $(needs "$lang"); do command -v "$tool" >/dev/null 2>&1 || missing="${missing:+$missing, }$tool"; done
+  if [ -n "$missing" ]; then
+    if [ $named -eq 1 ]; then echo "FAIL  $lang (no $missing on this machine)" > "$logs/$lang.skip"
+    else echo "SKIP  $lang (no $missing on this machine)" > "$logs/$lang.skip"; fi
     continue
   fi
   todo="$todo $lang"

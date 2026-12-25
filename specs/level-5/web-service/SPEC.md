@@ -1,9 +1,10 @@
 # SPEC: web-service
 
 ## Purpose
-A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+A complete web application, composed of six level 4 bricks.
 
 ## Composed From (Level 4)
+Python and TypeScript import these six; the Go version imports the auth-system and has small versions of its own of the others.
 - `api-gateway`: HTTP interface, routing, middleware
 - `auth-system`: authentication and authorization
 - `data-pipeline`: background data processing
@@ -39,10 +40,6 @@ service.health()    → HealthReport  (per-organ health)
 - Every HTTP request: gateway → auth middleware → route handler → response
 - Background work: data pipelines and task engine run independently
 - Events flow through event-bus connecting all organs
-- This is Level 5: the organism. No new primitives. Only composition.
-
-## The Proof
-If this works: if a web service can be built entirely by composing locked, tested primitives from Levels 0-4: then uncode.it's thesis is validated. Software IS composition. The dark factory builds the primitives. Humans compose the application.
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`ws_*` in `proofs/lean/Uncode/Level5.lean`) on a model of the lifecycle: a service is
@@ -78,3 +75,13 @@ in Go no rollback (77) and health never degraded (19).
 - **Go: `Start` while running started a second server.**
 - **Python and Go: health did not follow the parts; Python and TypeScript: a stopped service was not `stopped`.**
 - **All three: the service could not be given parts of its own** (`organs`).
+
+### Logins and tokens in Go (25 Dec 2026)
+- **The Go service uses the auth-system brick** for logins, tokens, sessions and permissions, so the auth-system's rules are its rules: a random secret when none is given, a lockout after five wrong passwords, passwords kept only as salted hashes, expired sessions dropped, a token issued elsewhere must say when it expires, and `Revoke` stops a token.
+- Until this date it had a login and a token check of its own, which none of the auth-system's fixes had reached. With no `Secret` given, tokens were signed with the fixed text `default-secret`, so anyone who had read the code could make a token with any role.
+- A login refused by the lockout is answered 429. A route reads at most 10 MB of body (`MaxBodyBytes`), and a client has 60 s to send its whole request, as in the api-gateway.
+
+### Access is checked before the cache (25 Dec 2026)
+- **A route that needs a login checks the session on every request, before the gateway's cache.** Until this date Python made the check in the handler, which a cached answer does not reach: a revoked or expired session went on reading its cached pages for up to the cache's 30 s. TypeScript checks at the gateway, before the cache; Go has no cache here.
+- In Python the gateway's `route` takes a `before` check, asked on every request for that route.
+- **`x-user-id` is set by the Python service, never taken from the request.**

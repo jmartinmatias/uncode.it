@@ -20,26 +20,18 @@ func (e *TimeoutError) Error() string {
 	return e.Message
 }
 
-// limit is ms as a wait. Above about 292 years the multiplication wraps round, often to a wait below
-// zero, and the call timed out at once (until 25 Dec 2026): such a limit waits as long as a timer can.
-func limit(ms int) time.Duration {
-	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
-		return time.Duration(math.MaxInt64)
-	}
-	return time.Duration(ms) * time.Millisecond
-}
-
 // Timeout runs operation concurrently and returns its result if it completes
 // within ms milliseconds. If the timer fires first, a TimeoutError is returned
 // and onTimeout (if provided) is called.
 //
 // ms <= 0 causes an immediate TimeoutError without starting the operation.
 // The operation's own errors propagate unchanged (not wrapped as TimeoutError).
+// A panic in the operation is the operation's error.
 //
 // For cancellable operations, use TimeoutWithContext.
 func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
-	dur := limit(ms)
+	dur := millis(ms)
 
 	if ms <= 0 {
 		if len(onTimeout) > 0 {
@@ -58,7 +50,7 @@ func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T
 	ch := make(chan result, 1)
 
 	go func() {
-		v, err := operation()
+		v, err := runSafe(operation)
 		ch <- result{v, err}
 	}()
 
@@ -83,7 +75,7 @@ func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T
 // When the timeout expires, the context is cancelled for cooperative cancellation.
 func TimeoutWithContext[T any](ctx context.Context, operation func(context.Context) (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
-	dur := limit(ms)
+	dur := millis(ms)
 
 	if ms <= 0 {
 		if len(onTimeout) > 0 {
@@ -106,7 +98,7 @@ func TimeoutWithContext[T any](ctx context.Context, operation func(context.Conte
 	ch := make(chan result, 1)
 
 	go func() {
-		v, err := operation(ctx)
+		v, err := runSafe(func() (T, error) { return operation(ctx) })
 		ch <- result{v, err}
 	}()
 
@@ -149,4 +141,30 @@ func isTimeoutError(err error, te **TimeoutError) bool {
 		}
 	}
 	return false
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the work timed out at once. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// runSafe calls f. A panic in it becomes f's error: f runs on a goroutine of its own, where nobody
+// could recover it, so it ended the whole program, also after the caller had its answer.
+func runSafe[T any](f func() (T, error)) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero T
+			v = zero
+			if e, ok := p.(error); ok {
+				err = fmt.Errorf("panic in timed operation: %w", e)
+			} else {
+				err = fmt.Errorf("panic in timed operation: %v", p)
+			}
+		}
+	}()
+	return f()
 }

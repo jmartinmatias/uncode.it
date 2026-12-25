@@ -307,9 +307,20 @@ async function run() {
     return mon.history().length === count
   })
 
+  await test('an interval longer than one timer can hold does not poll every millisecond', async () => {
+    let probes = 0
+    const mon = monitor(() => { probes++; return 1 }, { intervalMs: 30 * 86400000 })
+    mon.start()
+    await new Promise((r) => setTimeout(r, 40))
+    mon.stop()
+    return probes === 1
+  })
+
   console.log(`monitor: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }
 }
 
-run()
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 })

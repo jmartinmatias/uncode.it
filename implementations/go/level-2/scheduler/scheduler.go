@@ -39,26 +39,23 @@ func Schedule[T any](task func() T, delayMs int) *Scheduled[T] {
 		done:   make(chan struct{}),
 		cancel: cancel,
 	}
-	due := time.After(wait(delayMs)) // here and not in the goroutine: the delay counts from the call
+	due := time.After(millis(delayMs)) // here and not in the goroutine: the delay counts from the call
 	go func() {
 		select {
 		case <-ctx.Done():
-			s.once.Do(func() {
+		case <-due:
+		}
+		s.once.Do(func() {
+			defer close(s.done)
+			// A select with both ready picks one at random, so a task cancelled in time could
+			// still run (one in two, with a delay of 0). The cancel is asked for on its own.
+			if ctx.Err() != nil {
 				var zero T
 				s.result = outcome[T]{zero, ErrCancelled}
-				close(s.done)
-			})
-		case <-due:
-			s.once.Do(func() {
-				// The cancel may have come as well. Go picks either when both are ready, so ask.
-				if ctx.Err() != nil {
-					s.result.err = ErrCancelled
-				} else {
-					s.result = runTask(task)
-				}
-				close(s.done)
-			})
-		}
+				return
+			}
+			s.result = runTask(task)
+		})
 	}()
 	return s
 }
@@ -87,16 +84,15 @@ type RepeatingTask struct {
 // ScheduleRepeating runs task every intervalMs milliseconds until Stop is called.
 func ScheduleRepeating(task func(), intervalMs int) *RepeatingTask {
 	rt := &RepeatingTask{
-		ticker: time.NewTicker(wait(atLeastOne(intervalMs))),
+		ticker: time.NewTicker(millis(atLeastOne(intervalMs))),
 		done:   make(chan struct{}),
 	}
 	go func() {
 		for {
 			select {
 			case <-rt.ticker.C:
-				// A tick that waited behind a slow turn may stand here next to the stop.
 				select {
-				case <-rt.done:
+				case <-rt.done: // stopped while this turn stood in line: nothing runs after Stop
 					return
 				default:
 				}
@@ -126,7 +122,7 @@ func (rt *RepeatingTask) Stop() {
 func Delay(ms int) <-chan struct{} {
 	ch := make(chan struct{})
 	go func() {
-		time.Sleep(wait(ms))
+		time.Sleep(millis(ms))
 		close(ch)
 	}()
 	return ch
@@ -164,9 +160,9 @@ func atLeastOne(ms int) int {
 	return ms
 }
 
-// wait gives ms milliseconds as a Duration. Above about 292 years they do not fit: until 25 Dec 2026
-// they wrapped round to a wait below zero, over at once. Now that is as long as a timer can wait.
-func wait(ms int) time.Duration {
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the task ran at once. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
 	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
 		return time.Duration(math.MaxInt64)
 	}

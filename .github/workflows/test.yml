@@ -1,5 +1,12 @@
 name: Test Suite
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'  # every Monday, so that a change outside the repository shows too
+# The tests read the repository and write nothing back to it.
+permissions:
+  contents: read
 jobs:
   typescript:
     runs-on: ubuntu-latest
@@ -106,6 +113,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      # Go for the same reason, and because a comparison leaves out a language that is not there.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
       - run: npm ci
       - name: Install Lean (the version in proofs/lean/lean-toolchain)
         run: |

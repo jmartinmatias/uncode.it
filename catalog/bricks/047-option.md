@@ -6,6 +6,100 @@ Level 2 (Compounds) · family: Values · introduced 2026-03-03
 
 Eliminates null pointer exceptions by encoding "nothing" as a first-class value type.
 
+## Interface
+
+### Structure
+```
+option<T> = Some(T) | None
+```
+
+A value is either `Some` (contains a value) or `None` (represents absence).
+
+### Core Operations
+
+#### `some(value) → option<value>`
+Create an option containing a value.
+```
+some(42) → Some(42)
+some(null) → Some(null)  // null is a valid value
+some(undefined) → Some(undefined)
+```
+
+#### `none() → option`
+Create an empty option (no value).
+```
+none() → None
+```
+
+#### `isSome(opt) → boolean`
+Check if option contains a value.
+```
+isSome(Some(42)) → true
+isSome(None) → false
+```
+
+#### `isNone(opt) → boolean`
+Check if option is empty.
+```
+isNone(Some(42)) → false
+isNone(None) → true
+```
+
+#### `unwrap(opt) → T`
+Extract the value. Throws/errors if None.
+```
+unwrap(Some(42)) → 42
+unwrap(None) → ERROR: "Called unwrap on None"
+```
+
+#### `unwrapOr(opt, defaultValue) → T`
+Extract value or return default.
+```
+unwrapOr(Some(42), 0) → 42
+unwrapOr(None, 0) → 0
+```
+
+#### `map(opt, fn) → option`
+Apply function to inner value if present.
+```
+map(Some(5), x => x * 2) → Some(10)
+map(None, x => x * 2) → None
+```
+**Law:** `map(opt, identity) === opt`
+
+#### `flatMap(opt, fn) → option`
+Apply function that returns option, flatten result.
+```
+flatMap(Some(5), x => Some(x * 2)) → Some(10)
+flatMap(Some(5), x => None) → None
+flatMap(None, x => Some(x)) → None
+```
+**Law:** `flatMap(opt, some) === opt`
+
+#### `filter(opt, predicate) → option`
+Keep value if predicate is true, else None.
+```
+filter(Some(5), x => x > 3) → Some(5)
+filter(Some(2), x => x > 3) → None
+filter(None, x => x > 3) → None
+```
+
+#### `fold(opt, whenNone, whenSome) → T`
+Extract value using function for each case (case expression).
+```
+fold(Some(5), () => "empty", x => `value: ${x}`) → "value: 5"
+fold(None, () => "empty", x => `value: ${x}`) → "empty"
+```
+
+#### `equals(opt1, opt2, eqFn?) → boolean`
+Compare two options for equality.
+```
+equals(Some(5), Some(5)) → true
+equals(Some(5), Some(6)) → false
+equals(None, None) → true
+equals(Some(5), None) → false
+```
+
 ## Built from
 
 Imports no other brick.

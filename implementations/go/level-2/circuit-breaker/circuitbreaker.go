@@ -9,12 +9,13 @@
 //	           Any failure -> Open (timeout reset).
 //
 // The wrapped function fn is called outside the mutex to prevent deadlocks.
-// The OnStateChange callback is also invoked outside the mutex.
+// The OnStateChange callback is also invoked outside the mutex; a panic in it is dropped.
 package circuitbreaker
 
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -130,7 +131,7 @@ func New(fn func(any) (any, error), opts Options) *CircuitBreaker {
 		cb.succThresh = opts.SuccessThreshold
 	}
 	if opts.TimeoutMs > 0 {
-		cb.timeout = time.Duration(opts.TimeoutMs) * time.Millisecond
+		cb.timeout = millis(opts.TimeoutMs)
 	}
 	if opts.OnStateChange != nil {
 		cb.onChange = opts.OnStateChange
@@ -292,12 +293,27 @@ func (cb *CircuitBreaker) Reset() {
 	fireCBs(cb.onChange, ts)
 }
 
-// fireCBs invokes the state-change callback for each recorded transition.
+// fireCBs invokes the state-change callback for each recorded transition. One that panics
+// changes nothing: neither the breaker nor the answer of the call. The panic is dropped. It used
+// to go up through Call, and at the start of a trial it left the trial open for ever: the breaker
+// then refused every call.
 func fireCBs(fn func(from, to State), ts []transition) {
 	if fn == nil {
 		return
 	}
 	for _, t := range ts {
-		fn(t.from, t.to)
+		func() {
+			defer func() { _ = recover() }()
+			fn(t.from, t.to)
+		}()
 	}
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the breaker never stayed open. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

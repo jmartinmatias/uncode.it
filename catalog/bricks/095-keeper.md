@@ -11,20 +11,20 @@ Keep a gate's log in a file, so that programs and people can share one gate acro
 ```
 init(path, limit?)                                     creates an empty log; refused when the file exists
 open_log(path, limit?)             → created?          makes sure a log is there: creates an empty one if missing, never replaces one
-set_limit(path, limit)                                 after how many records the log goes on in a new file (Python; see "A log in several files")
-parts(path)                        → list of logs      every file of the log, oldest first (Python)
+set_limit(path, limit)                                 after how many records the log goes on in a new file (see "A log in several files")
+parts(path)                        → list of logs      every file of the log, oldest first
 lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
 clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
-update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
+update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
-resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name
+resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name; both, or neither, is refused
 
 submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
 slips(inbox)                                            → the slips waiting
@@ -43,7 +43,7 @@ Where:
 
 ## Built from
 
-Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [gate](094-gate.md) (level 3).
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098-valid-text.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [gate](094-gate.md) (level 3).
 
 ## Used by
 
@@ -51,7 +51,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-67 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+79 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -65,8 +65,12 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
 - `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it.
-- `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_done_means_the_effect_ran`: When every death comes once the effect has begun (the deaths of `kStep`), a request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
 - `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
+- `keeper_a_late_death_is_a_death`: `kStep` is this with every death after the effect has begun.
+- `keeper_at_most_once_wherever_it_dies`: At most once, wherever the process dies: whatever is called, in whatever order, the effect of one request runs at most one time, and a request still allowed has not been run.
+- `keeper_started_does_not_say_whether_the_effect_ran`: "Started" does not say whether the effect ran: a request can be left started with its effect run once, and with its effect never begun.
+- `keeper_done_or_failed_unresolved_ran_once`: What the log does say: a request that is done or failed, on which no person was asked for a word, had its effect run exactly once.
 - `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
 - `keeper_one_try_is_act`: Asking for one try is `act` as it was: the same state and the same count.
 - `keeper_first_success_ends_the_tries`: The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.
@@ -92,6 +96,10 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
+- `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
+- `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
@@ -112,7 +120,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-40 rows in `BUGS.md`: 19 failed the spec as it stood, 11 were choices where the spec was silent, 8 were missing parts, 2 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694.
+53 rows in `BUGS.md`: 25 failed the spec as it stood, 13 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767.
 
 ## Limits and open points
 
@@ -129,7 +137,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   Go: `RequestSigned`).
 - **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
   several files" below; in Python, TypeScript and Go, and also for a log a toolbox or a kept machine uses).
-  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:
 
@@ -143,10 +151,11 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   It grows in a straight line with the log, about 30 µs (Python) or 15 µs (TypeScript, Go) per
   record per write. A tool call is three records (request, start, done), so an agent making one
   call a second reaches 50,000 records in under five hours, and a write then takes most of a
-  second, during which every other writer waits. Start a new log well before that: at a few
-  thousand records for a busy agent.
+  second, during which every other writer waits. Set a limit well before that: at a few thousand
+  records for a busy agent.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
-  together. Keep a copy of the head elsewhere (a git history that is pushed does this).
+  together. Keep a copy of the head elsewhere (a git history that is pushed does this). How, and
+  the check of a log against stamps kept earlier: `verify/README.md`, "A stamp kept earlier".
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
   keeper. Read a command someone else proposed before running it.
 - **At most once, not exactly once**, as in the gate.

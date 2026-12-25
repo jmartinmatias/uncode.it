@@ -26,7 +26,7 @@ type kase struct {
 	Events   [][4]any `json:"events"`
 }
 
-const instant = 125 * time.Millisecond
+const instant = 126 * time.Millisecond // even: the function of a case may take half of one
 
 type thrown struct{ by int } // what the function of a case panics with
 
@@ -78,7 +78,7 @@ func one(c kase) string {
 			lost[a] = true
 			panic(thrown{a})
 		}
-	}, c.D*int(instant/time.Millisecond), throttle.Options{Leading: &c.Leading, Trailing: c.Trailing})
+	}, int((float64(c.D)-c.Takes)*float64(instant/time.Millisecond)), throttle.Options{Leading: &c.Leading, Trailing: c.Trailing})
 	// threw does step, and says whether a panic of the function came out of it.
 	threw := func(step func()) (did bool) {
 		defer func() {

@@ -33,7 +33,10 @@ DIFFS = {"auth": "auth-system", "gateway": "api-gateway", "event_bus": "event-bu
 DIFFS_TWO = {"machine": ["state-machine", "kept-machine"]}
 PY_NAMES = {"select": "select-pattern"}
 # Sections of the Lean library whose title is not the brick's name.
-SECTION_NAMES = {"memoize": "memo", "Signatures": "signature"}
+SECTION_NAMES = {"memoize": "memo"}
+# Sections whose title names a subject, not a brick: the brick their theorems are about.
+SECTION_OF = {"The gate on the chain": "gate", "Signatures and records": "gate", "Signed requests": "gate",
+              "A request names its rule": "gate", "A whole log": "gate", "compareBy and reverseCompare": "compare"}
 
 # The catalog is built on the library it describes (7 Dec 2026). The register of numbers is a
 # level 1 chain, so a number given to a brick cannot change or be reused without the chain
@@ -182,18 +185,24 @@ def imports(level, name, known):
 def comparisons():
     """{brick name: [(script, cases)]} from the lean group of scripts/test_all.sh."""
     out = {}
-    for script, cases, keys in re.findall(r"scripts/(\w+)_diff\.py (\d+)( --keys)?", read("scripts/test_all.sh")):
+    runs = " ".join(re.search(r'^COMPARISONS="([^"]+)"', read("scripts/test_all.sh"), re.M).group(1).split())
+    for script, cases, keys in re.findall(r"(\w+)_diff (\d+)( --keys)?", runs):
         for name in DIFFS_TWO.get(script, [DIFFS.get(script, script.replace("_", "-"))]):
             entry = (f"scripts/{script}_diff.py{keys}", int(cases))
             if entry not in out.setdefault(name, []):
                 out[name].append(entry)
     # One driver for the bricks of levels 0 to 2 that are plain functions (7 Dec 2026): its table
     # names the bricks.
-    pure = re.search(r"scripts/pure_diff\.py (\d+)", read("scripts/test_all.sh"))
+    pure = re.search(r"\bpure_diff (\d+)", runs)
     if pure:
         for name in re.findall(r'^brick\("([a-z0-9-]+)", \d', read("scripts/pure_diff.py"), re.M):
             out.setdefault(name, []).append(("scripts/pure_diff.py", int(pure.group(1))))
     return out
+
+
+def runs_lean(script):
+    """Whether a comparison script runs a Lean definition; three only compare the languages with each other."""
+    return re.search(r'lean_rows|"lake"', read(script.split()[0])) is not None
 
 
 def proved(library):
@@ -203,13 +212,17 @@ def proved(library):
     for sec in library["bricks"]:
         if sec["id"].startswith("L-"):
             continue
-        names = [n.strip() for n in re.split(r",| and ", sec["title"]) if n.strip()]
+        names = [SECTION_OF[sec["title"]]] if sec["title"] in SECTION_OF else [n.strip() for n in re.split(r",| and ", sec["title"]) if n.strip()]
         rules = [(d["name"], d["says"]) for d in sec["decls"] if d["kind"] == "theorem" and d["says"]]
         count = sum(1 for d in sec["decls"] if d["kind"] == "theorem")
         for n in names:
             had = out.setdefault(SECTION_NAMES.get(n, n), {"rules": [], "count": 0, "file": sec["file"]})
             had["rules"] += rules
             had["count"] += count
+    known = {name for _, name in bricks()}
+    lost = sorted(set(out) - known)
+    if lost:  # until 24 Dec 2026 such theorems were credited to nobody, in silence
+        sys.exit(f"build_catalog: these sections of the Lean library name no brick; add them to SECTION_OF: {lost}")
     # a brick with no section of its own may have its rules inside another's: they carry its name
     every = [(d["name"], d["says"], sec["file"]) for sec in library["bricks"] for d in sec["decls"] if d["kind"] == "theorem"]
     for _, name in bricks():
@@ -300,19 +313,23 @@ def build():
         spec = read(f"specs/level-{level}/{name}/SPEC.md")
         secs = sections(spec)
         purpose = first_paragraph(secs.get("Purpose", "")) or "(the spec gives no purpose)"
-        interface = next((secs[h] for h in secs if h.startswith("Interface")), "")
+        # (24 Dec 2026: only "Interface" was looked for, so the 15 older level 2 specs, which call it Core
+        # Operations or Semantics, and the governor gave sheets with no interface, and nothing said so.)
+        interface = next((secs[h] for name_of in ("Interface", "Core Operations", "Semantics", "The common part") for h in secs if h.startswith(name_of)), "")
+        if not interface:
+            sys.exit(f"specs/level-{level}/{name}/SPEC.md has no section that gives the interface: the sheet would have none")
         limits = [(h, secs[h]) for h in secs if h.startswith(("Limits", "What it does not do", "Asked for by the earlier file"))]
         mine = rules.get(name, {"rules": [], "count": 0, "file": ""})
         where = places(level, name)
         checks = compared.get(name, [])
+        with_lean = [c for c in checks if runs_lean(c[0])]
         rows = found.get(name, [])
         by_class = {c: sum(1 for _, k in rows if k == c) for c in "ABCL"}
         opens = [line for line in open_lines if re.search(r"(?i)(?<![\w-])" + re.escape(name) + r"(?![\w-])", line.split(":")[0] + ":")]
         out = [f"# {number[b]:03d} · {name}", "",
                f"Level {level} ({LEVEL_NAMES[level]}) · family: {family_of[name]} · introduced {introduced[f'level-{level}/{name}']}", "",
                "## What it is", "", purpose, ""]
-        if interface:
-            out += ["## Interface", "", interface, ""]
+        out += ["## Interface", "", interface, ""]
         out += ["## Built from", ""]
         out += [("Imports, in the TypeScript code: " + ", ".join(f"{link(o)} (level {o[0]})" for o in builds[b]) + ".") if builds[b]
                 else "Imports no other brick."]
@@ -334,7 +351,8 @@ def build():
         out += ["| Language | Where |", "|---|---|"] + [f"| {lang} | `{path}` |" for lang, path in where]
         out += [""]
         if checks:
-            out += ["Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): "
+            out += [("Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): " if with_lean
+                     else "Compared between Python, TypeScript, Go, Rust and lunna on random cases, not with a Lean definition: ")
                     + "; ".join(f"`{s}`, {n} cases" for s, n in checks) + ".", ""]
         else:
             out += ["No comparison with the Lean definitions runs for this brick; it is held by its tests alone.", ""]
@@ -353,7 +371,7 @@ def build():
                 out += [""]
         out += ["## Spec", "", f"`specs/level-{level}/{name}/SPEC.md`" + (f", `specs/level-{level}/{name}/SCENARIOS.md`" if exists(f"specs/level-{level}/{name}/SCENARIOS.md") else ""), ""]
         files[f"bricks/{number[b]:03d}-{name}.md"] = "\n".join(out).rstrip() + "\n"
-        table.append((b, purpose, mine["count"], len(where), bool(checks), len(rows)))
+        table.append((b, purpose, mine["count"], len(where), bool(with_lean), len(rows)))
 
     # the index of every sheet
     idx = ["# Every brick", "",
@@ -407,7 +425,7 @@ def build():
     gaps += [f"## No section of proved rules under its own name ({len(no_proof)})", "",
              ", ".join(link(b, "top") for b in no_proof) or "None.", "",
              f"## No comparison with the Lean definitions ({len(no_cmp)})", "",
-             "These are held by tests written by hand, not by random cases against the Lean definition.", "",
+             "These are held by tests written by hand, not by random cases against the Lean definition. Hash, record and signature are also compared between the five languages on random cases.", "",
              ", ".join(f"{link(b, 'top')} (L{b[0]})" for b in no_cmp) or "None.", "",
              f"## Not in all six forms ({len(few_lang)})", "",
              ", ".join(f"{link(t[0], 'top')} ({t[3]} of 6)" for t in few_lang) or "None.", "",

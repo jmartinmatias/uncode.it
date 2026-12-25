@@ -39,6 +39,7 @@ func main() {
 	if err := json.NewDecoder(os.Stdin).Decode(&cases); err != nil {
 		panic(err)
 	}
+	words := map[byte]string{'a': "approve", 'd': "deny", 'c': "check", 's': "start", 'o': "done", 'f': "fail"}
 	kinds := map[byte]string{'a': "approval", 'd': "denial", 'c': "check", 's': "start", 'o': "done", 'f': "failure"}
 	answers := make([][]string, len(cases))
 	for n, c := range cases {
@@ -65,7 +66,7 @@ func main() {
 				detail["sig"] = *c.Sigs[i]
 			}
 			actor := strings.TrimRight(e[1:], "+-")
-			r, err := record.Make("p"+actor, e[:1], "r", when(i+1), detail)
+			r, err := record.Make("p"+actor, words[e[0]], "r", when(i+1), detail)
 			var next []chain.Link
 			if err == nil {
 				next, err = record.Add(log, r)

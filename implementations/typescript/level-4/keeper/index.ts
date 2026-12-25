@@ -13,6 +13,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
+import { repaired, validValue } from '../../level-0/valid-text/index';
 import { Chain, append, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
 import { make } from '../../level-2/record/index';
@@ -52,6 +53,7 @@ const NOT_FINITE = 'a number that is NaN or infinite cannot be kept in a log';
 const TOO_BIG = 'a whole number beyond 9007199254740991 (2^53 - 1) cannot be kept in a log: write it as text';
 const TOO_DEEP = 'data nested more than 100 levels deep cannot be kept in a log';
 const TOO_LARGE = 'a slip larger than 1 MB is not taken';
+const NOT_TEXT = 'text that is not valid Unicode cannot be kept in a log';
 const LINK_DEPTH = MAX_DEPTH + 10; // a stored record wraps the caller's data in a few levels of its own
 
 /** Why value cannot be kept in a log, or null when it can. Only numbers and nesting are judged
@@ -77,9 +79,29 @@ const keep = (value: unknown): void => {
   if (reason) throw new KeeperError('keeper: ' + reason);
 };
 
+/** Whether value is or holds `undefined`. JSON does not write it: a field that holds it is left
+ *  out and a list item becomes null, so what is read back has another seal. */
+const holdsUndefined = (value: unknown): boolean =>
+  value === undefined || (value !== null && typeof value === 'object' && (Array.isArray(value) ? value : Object.values(value)).some(holdsUndefined));
+const NOT_READ_BACK = 'undefined cannot be kept in a log: leave the field out, or give null';
+
+/** Plain data as a reader of the file will find it: what JSON writes of it. A field that holds
+ *  `undefined` is left out, and `undefined` in a list is null. A value no log may hold, or that is
+ *  not plain data, is refused. Everything that is sealed goes through here first.
+ *  (24 Dec 2026: the seal was made over the value as handed in and the file held what JSON wrote.
+ *  A tool that gave back { ok: true, error: undefined } was answered as done, and the log never
+ *  checked out again: every later call on it was refused.) */
+export const plain = (value: unknown): unknown => {
+  keep(value);
+  return wrap(() => {
+    hash(value); // a function, a class instance: refused here, where JSON would drop or change it
+    return JSON.parse(JSON.stringify(value));
+  });
+};
+
 const keepLinks = (links: readonly unknown[]): void => {
   for (const link of links) {
-    const reason = unkept(link, LINK_DEPTH);
+    const reason = unkept(link, LINK_DEPTH) ?? (holdsUndefined(link) ? NOT_READ_BACK : null);
     if (reason) throw new KeeperError('keeper: ' + reason);
   }
 };
@@ -299,7 +321,7 @@ function create(path: string, limit?: number | null): boolean {
 /** Create an empty log. Refused when the file exists: a log is never started over.
  *  With a limit, the log goes on in a new file once a file holds that many records. */
 export function init(path: string, limit?: number | null): void {
-  if (!create(path, limit)) throw new KeeperError(`keeper: ${path} exists; a log is never started over`);
+  if (!create(path, limit)) throw new KeeperError(`keeper: ${path} exists; a log is never started over (openLog goes on with it)`);
 }
 
 /** Make sure there is a log at path: create an empty one if nothing is there, otherwise check that
@@ -421,7 +443,8 @@ const carriedBy = (log: Chain): Carry | null => gate.carried(log) as Carry | nul
 function readFile(path: string): { log: Chain; limit: number | null } {
   let log: Chain, stored: string, rolled: boolean, limit: number | null;
   try {
-    const got: unknown = parse(readFileSync(path, 'utf8'));
+    // (24 Dec 2026) bytes that are not text are refused, not read as U+FFFD: the other keepers refuse them
+    const got: unknown = parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)));
     if (!isObject(got)) throw new Error('shape');
     rolled = Object.prototype.hasOwnProperty.call(got, 'rolled');
     if (rolled === Object.prototype.hasOwnProperty.call(got, 'log')) throw new Error('shape');
@@ -623,6 +646,32 @@ export function parts(path: string): Chain[] {
   return out.reverse();
 }
 
+/** The older file with this number. When the stamp it must end at is known (the file after it
+ *  names it), it is checked. While a roll-over is under way (inside the keeper's update, or after
+ *  a kill half way through one) the file before the new one still stands at the name of the log,
+ *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
+ *  the log is the one. For the toolbox and the kept machine. */
+export function olderFile(real: string, number: number, stamp: string | null): Chain {
+  const name = `${real}.${number}`;
+  for (const file of stamp !== null ? [name, real] : [name]) {
+    if (!there(file)) continue;
+    let part: Chain;
+    try {
+      part = load(file, true);
+    } catch (e) {
+      if (e instanceof KeeperError && file === name && stamp !== null) continue;
+      throw e;
+    }
+    if (stamp === null || head(part) === stamp) {
+      const earlier = carriedBy(part);
+      if ((earlier ? earlier.file : 0) !== number - 1) throw new KeeperError(`keeper: ${file} is not file ${number} of the log`);
+      return part;
+    }
+  }
+  if (!there(name)) throw new KeeperError(`keeper: ${name} is missing: the log goes on from it`);
+  throw new KeeperError(`keeper: ${name} does not end at the stamp the file after it names: it was changed, cut or replaced`);
+}
+
 /** Text order as Python has it, by character and not by half of a pair: only so that the checkers
  *  name the same request first when a carry record is wrong in several. */
 function byText(a: string, b: string): number {
@@ -738,8 +787,22 @@ function zombie(pid: number, ask: boolean): boolean {
 }
 
 export interface LockOwner { pid: number; host: string; at: string | null; alive: boolean | null }
-/** What an owner file says, beyond what lockOwner shows: the pid namespace and the holder's token. */
-interface Seen { pid: number; host: string; at: string | null; ns: string; token: string | null }
+/** What an owner file says, beyond what lockOwner shows: the pid namespace, when the holder was started, and its token. */
+interface Seen { pid: number; host: string; at: string | null; ns: string; start: string; token: string | null }
+
+/** When the process with this pid was started, in the system's own count (field 22 of
+ *  /proc/<pid>/stat, clock ticks since the machine started: no change of the clock moves it), or ''
+ *  where the system does not say it. Two processes that had one pid, one after the other, differ in
+ *  it. /proc is asked only when it shows this process under its own pid: a /proc of another pid
+ *  namespace shows somebody else at that number. */
+function startedAt(pid: number): string {
+  try {
+    if (readlinkSync('/proc/self') !== String(process.pid)) return '';
+    return readFileSync(`/proc/${pid}/stat`, 'latin1').split(')').pop()!.trim().split(/\s+/)[19] ?? '';
+  } catch {
+    return '';
+  }
+}
 
 /** Who holds the lock of the log at path, or null when there is no lock or it does not say.
  *  alive is true or false for a process on this machine, null for a lock taken on another machine,
@@ -759,31 +822,37 @@ function pidAlive(pid: number, ask = true): boolean {
 }
 
 function seenOf(file: string): Seen | null {
-  let o: { pid?: unknown; host?: unknown; at?: unknown; ns?: unknown; token?: unknown };
+  let o: { pid?: unknown; host?: unknown; at?: unknown; ns?: unknown; start?: unknown; token?: unknown };
   try {
     o = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }
   if (!o || typeof o.pid !== 'number' || !Number.isInteger(o.pid) || o.pid <= 0 || typeof o.host !== 'string') return null;
-  return { pid: o.pid, host: o.host, at: typeof o.at === 'string' ? o.at : null, ns: typeof o.ns === 'string' ? o.ns : '', token: typeof o.token === 'string' ? o.token : null };
+  return { pid: o.pid, host: o.host, at: typeof o.at === 'string' ? o.at : null, ns: typeof o.ns === 'string' ? o.ns : '', start: typeof o.start === 'string' ? o.start : '', token: typeof o.token === 'string' ? o.token : null };
 }
 
 /** seenOf, and whether that process is alive: true or false when it is on this host and in this pid
  *  namespace, null when it is somewhere this process cannot look. An owner record with no namespace
  *  (written by a keeper older than 6 Dec 2026, or on a system that has none) is judged by host name
- *  and pid, as before. ask: see zombie. */
+ *  and pid, as before. ask: see zombie.
+ *  (24 Dec 2026) A pid is used again: a container that is started again has the same host name, the
+ *  same process 1 and mostly the same namespace number, and after a reboot any program can have the
+ *  pid. The dead holder then counted as alive for as long as the other one ran. So the process must
+ *  also have been started when the record says, where both can be read. */
 function ownerOf(file: string, ask = true): (Seen & { alive: boolean | null }) | null {
   const seen = seenOf(file);
   if (!seen) return null;
   const mine = ns();
   const here = seen.host === hostname() && (!seen.ns || !mine || seen.ns === mine);
-  return { ...seen, alive: here ? pidAlive(seen.pid, ask) : null };
+  let alive = here ? pidAlive(seen.pid, ask) : null;
+  if (alive && seen.start && !['', seen.start].includes(startedAt(seen.pid))) alive = false;
+  return { ...seen, alive };
 }
 
 const tokenOf = (file: string): string | null => seenOf(file)?.token ?? null;
 
-/** Create file holding who takes it ({pid, host, at, ns, token}), only if it is not there; the token
+/** Create file holding who takes it ({pid, host, at, ns, start, token}), only if it is not there; the token
  *  when this call made it, else null. The owner is written to a file of this writer's own and linked
  *  into place, so the file appears with its owner in it or not at all (the same words the Python and
  *  Go keepers write and read). Until 29 Nov 2026 the lock was made empty and the owner written
@@ -792,13 +861,14 @@ const tokenOf = (file: string): string | null => seenOf(file)?.token ?? null;
  *  (6 Dec 2026: the owner was {pid, host, at}. Two containers that share a folder, with the same
  *  host name, each took the other's live lock for a dead one, because the pid was not running where
  *  they looked; and nothing told a writer that the lock at the name was no longer its own. Now the
- *  record also holds the pid namespace, ns, and a random token of this holder.) */
+ *  record also holds the pid namespace, ns, and a random token of this holder.
+ *  24 Dec 2026: and start, when this process was started: see startedAt.) */
 function take(file: string): string | null {
   const mine = own(file + '.'), token = randomBytes(16).toString('hex');
   try {
     const fd = openSync(mine, 'wx', 0o600);
     try {
-      writeAll(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString().slice(0, 19) + 'Z', ns: ns(), token }));
+      writeAll(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString().slice(0, 19) + 'Z', ns: ns(), start: startedAt(process.pid), token }));
     } finally {
       closeSync(fd);
     }
@@ -1136,7 +1206,7 @@ export function signRequest(log: Chain, who: string, what: string, rule: string,
 /** Record a request and return its id. With a secret key the request is signed by its asker,
  *  which a rule that lists askers demands. */
 export const request = (path: string, rules: Rules, who: string, what: string, rule: string, data: unknown = null, at?: string, secret?: string | null): string => {
-  keep(data);
+  data = plain(data ?? null);
   return head(update(path, (log) => {
     const when = now(log, at);
     return gate.request(rules, log, who, what, rule, when, data, signRequest(log, who, what, rule, when, data, secret, rules));
@@ -1164,23 +1234,37 @@ export function answer(path: string, rules: Rules, kind: 'approve' | 'deny', pre
  *  With a secret key the record is signed. The check runs outside the lock. */
 export function check(path: string, rules: Rules, prefix: string, who: string, run: (q: RequestInfo) => [boolean, unknown], secret?: string, at?: string): RequestInfo {
   const q = find(path, rules, prefix);
-  const [seen, evidence] = run(q);
+  const [seen, shown] = run(q);
   const passed = seen === true;
-  keep(evidence);
+  const evidence = plain(shown ?? null);
   const log = update(path, (log) => {
     const when = now(log, at);
     let sig: string | undefined;
     if (secret !== undefined) {
       try {
-        sig = sign(gate.checkMessage(q.id, who, when, passed, evidence ?? null), secret);
+        sig = sign(gate.checkMessage(q.id, who, when, passed, evidence), secret);
       } catch {
         throw new KeeperError('keeper: that is not a signing key');
       }
     }
-    return gate.checked(rules, log, who, q.id, when, passed, evidence ?? null, sig);
+    return gate.checked(rules, log, who, q.id, when, passed, evidence, sig);
   }, undefined, rules);
   return found(rules, log, prefix);
 }
+
+/** What an effect that failed said, as text a record can hold: a lone surrogate is read as U+FFFD,
+ *  and a thrown value that cannot be read as text is 'failed'. (24 Dec 2026: such a failure could not
+ *  be recorded, so its request stayed started, as if the process had died.) */
+const whyFailed = (e: unknown): string => {
+  try {
+    return repaired(String((e as Error)?.message ?? e) || 'failed');
+  } catch {
+    return 'failed';
+  }
+};
+/** The first `most` units of a text, and never half of a character: a cut in the middle of an emoji
+ *  left a lone surrogate, which no record takes. */
+const cut = (text: string, most: number): string => text.slice(0, most).replace(/[\ud800-\udbff]$/, '');
 
 export type Outcome = { ok: true; result: unknown; attempts?: number } | { ok: false; reason: string; attempts?: number };
 /** Tries for `act`: up to `attempts` in all (1 when left out), `waitMs` between them. Ask for more
@@ -1234,19 +1318,21 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   let made = 0;
   // What to write for an effect that failed, or that ran: the record, and what act hands back.
   const failure = (e: unknown): [(log: Chain) => Chain, Outcome] => {
-    let reason = (String((e as Error)?.message ?? e) || 'failed').slice(0, 300);
-    if (made > 1) reason = `${reason.slice(0, 270)} (after ${made} attempts)`;
+    let reason = cut(whyFailed(e), 300);
+    if (made > 1) reason = `${cut(reason, 270)} (after ${made} attempts)`;
     return [(log) => gate.fail(rules, log, q.id, now(log, at), reason), limit === 1 ? { ok: false, reason } : { ok: false, reason, attempts: made }];
   };
   const success = (result: unknown): [(log: Chain) => Chain, Outcome] => {
     // The effect ran. If what it gave cannot be written to the log, the log still says done, with
     // a note in place of the result: "started" is kept for a process that died.
-    // (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see unkept.)
+    // (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see unkept.
+    // 24 Dec 2026: and for text that is not valid Unicode, an emoji cut in half, say.)
     let recorded: unknown = result ?? null;
     try {
-      const reason = unkept(recorded);
+      let reason = unkept(recorded);
       hash([recorded]);
-      if (reason) recorded = { result_not_recorded: reason };
+      if (!reason && !validValue(recorded)) reason = NOT_TEXT;
+      recorded = reason ? { result_not_recorded: reason } : plain(recorded);
     } catch {
       recorded = { result_not_recorded: `a ${typeof result} is not plain data` };
     }
@@ -1333,15 +1419,18 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   }
 }
 
-/** A person records how a started request ended, after checking the outside world. */
+/** A person records how a started request ended, after checking the outside world: exactly one of
+ *  done (what was found) and failed (why). A null or an undefined counts as not given. */
 export function resolve(path: string, rules: Rules, prefix: string, who: string, how: { done: unknown } | { failed: string }, at?: string): RequestInfo {
-  if ('done' in how) keep(how.done);
+  const { done, failed } = how as { done?: unknown; failed?: string };
+  if ((done ?? null) === null === ((failed ?? null) === null)) throw new KeeperError('keeper: say how it ended: done (what you found) or failed (why)');
+  const found_ = plain(done ?? null);
   const log = update(path, (log) => {
     const q = findIn(rules, log, prefix);
     if (q.status !== 'started') throw new KeeperError(`keeper: that request is ${q.status}; only a started one with no outcome is resolved`);
     if (q.who === who) throw new KeeperError('keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world');
-    return 'done' in how ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: how.done }])
-      : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${how.failed}`);
+    return (failed ?? null) === null ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: found_ }])
+      : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${failed}`);
   }, undefined, rules);
   return found(rules, log, prefix);
 }
@@ -1363,6 +1452,7 @@ export function submit(inbox: string, who: string, what: string, rule: string, d
   keep(slip.data);
   let id: string, text: string;
   try {
+    slip.data = plain(slip.data); // the name is the hash of what the file will hold
     id = hash(slip);
     text = JSON.stringify(slip, null, 1) + '\n';
   } catch {

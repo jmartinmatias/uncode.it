@@ -378,6 +378,27 @@ func TestAnApprovalPendingAcrossARollOverStillWorks(t *testing.T) {
 	}
 }
 
+// BUGS row 521, for the rows a carry record holds: agent:b files a request whose data names the
+// slip of agent:far, and it is still waiting when the log goes on in a new file.
+func TestAnOpenRequestThatNamesASlipDoesNotStandForItInTheNextFile(t *testing.T) {
+	log := rollLog(t, 4)
+	inbox := filepath.Join(filepath.Dir(log), "inbox")
+	slip := must(Submit(inbox, "agent:far", "wire from afar", "wires", map[string]any{"n": 2}, when(0)))(t)
+	named := map[string]any{"slip": slip, "asked_at": when(0), "payload": map[string]any{"n": 2}}
+	must(Request(log, rollRules, "agent:b", "wire from afar", "wires", named, when(1)))(t)
+	for n := 2; n < 4; n++ {
+		note(t, log, n)
+	}
+	rows := carryOf(t, log)["open"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["data"].(map[string]any)["slip"] != slip {
+		t.Fatal(rows)
+	}
+	report := must(Ingest(log, rollRules, inbox, nil, when(5)))(t)
+	if len(report.Taken) != 1 || report.Taken[0].Slip != slip || report.Known != 0 {
+		t.Fatalf("%+v", report)
+	}
+}
+
 func TestASlipTakenInAnOldFileIsNotTakenTwice(t *testing.T) {
 	log := rollLog(t, 4)
 	dir := filepath.Dir(log)
@@ -632,6 +653,35 @@ func TestTheLimitIsKeptInTheFileAndOnlyAGoodOneIsTaken(t *testing.T) {
 		if _, err := Requests(log, rollRules); err != nil {
 			t.Fatal(fine, err)
 		}
+	}
+}
+
+func TestSetLimitIsOneWriterAmongTheOthers(t *testing.T) {
+	log := rollLog(t)
+	ask(t, log, "first", "notes", nil, 0)
+	wait, tick := Wait, clock
+	defer func() { Wait, clock = wait, tick }()
+	// while another writer holds the lock it is refused, and what that writer adds is there after
+	Wait = 0
+	_, err := UpdateWith(log, rollRules, func(links []chain.Link) ([]chain.Link, error) {
+		refused(t, SetLimit(log, 9), "is locked by another writer")
+		return gate.Request(rollRules, links, "agent:a", "second", "notes", when(1), nil)
+	})
+	Wait = wait
+	if _, named := storedOf(t, log)["limit"]; err != nil || named || whatsOf(t, log) != "first=allowed second=allowed" {
+		t.Fatal(err, named, whatsOf(t, log))
+	}
+	// another writer that saves just before SetLimit has the lock loses nothing
+	clock = func() time.Time {
+		clock = tick
+		ask(t, log, "third", "notes", nil, 2)
+		return tick()
+	}
+	if err := SetLimit(log, 9); err != nil {
+		t.Fatal(err)
+	}
+	if whatsOf(t, log) != "first=allowed second=allowed third=allowed" || storedOf(t, log)["limit"] != 9.0 {
+		t.Fatal(whatsOf(t, log), storedOf(t, log)["limit"])
 	}
 }
 
@@ -943,6 +993,36 @@ func TestAFileInTheWayOfTheOldFileIsReplacedOnlyWhenItIsThisLog(t *testing.T) {
 	goodAudit(t, log, rollRules)
 	if !bytes.Equal(bytesOf(t, log+".1"), full) || len(must(Parts(log))(t)) != 2 {
 		t.Fatal(sizes(t, log))
+	}
+}
+
+// A whole log stands at the name, no longer than this one, and it is not an earlier length of it.
+func TestAnotherLogInTheWayOfTheOldFileIsNotReplaced(t *testing.T) {
+	log := rollLog(t, 3)
+	note(t, log, 0)
+	if err := Init(log + ".1"); err != nil {
+		t.Fatal(err)
+	}
+	ask(t, log+".1", "somebody's note", "notes", nil, 0)
+	full, theirs := bytesOf(t, log), bytesOf(t, log+".1")
+	_, err := Request(log, rollRules, "agent:a", "stopped", "notes", nil, when(1))
+	refused(t, err, "is in the way")
+	if !bytes.Equal(bytesOf(t, log), full) || !bytes.Equal(bytesOf(t, log+".1"), theirs) || namesIn(t, filepath.Dir(log)) != "log.json log.json.1" {
+		t.Fatal("something was written:", namesIn(t, filepath.Dir(log)))
+	}
+}
+
+// The last guard, for a change made by hand, holds at the save that rolls the log over too.
+func TestAChangeThatAddsWhatNoLogMayHoldRollsNothing(t *testing.T) {
+	log := rollLog(t, 3)
+	note(t, log, 0)
+	full := bytesOf(t, log)
+	_, err := UpdateWith(log, rollRules, func(links []chain.Link) ([]chain.Link, error) {
+		return chain.Append(links, map[string]any{"who": "x", "n": float64(1 << 53)})
+	})
+	refused(t, err, "whole number beyond")
+	if !bytes.Equal(bytesOf(t, log), full) || namesIn(t, filepath.Dir(log)) != "log.json" {
+		t.Fatal("something was written:", namesIn(t, filepath.Dir(log)))
 	}
 }
 

@@ -46,7 +46,7 @@ import shutil
 import sys
 
 from diff_clock import TICK_MS, HandClock, run
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 LONG = 20_000_000  # ticks: 29 days, more than one JavaScript timer holds
 TS_CAP = 50  # the most attempts TypeScript makes
@@ -276,7 +276,7 @@ def run_python_async(module, cases):
 
 def run_lunna(cases):
     fn, out = lunna_model(1, "retry"), []
-    builtin = sys.modules["uncode_diff_lunna"].Builtin
+    builtin = fn.lunna.Builtin
     for c in cases:
         limit, base, backoff = filled(c)
         should, uses = c["should"] or {"refused": [], "from": 0, "shown": False}, []
@@ -311,7 +311,7 @@ def main():
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261225)
     cases = [some_case(rng) for _ in range(n)]
     lines = [line(c) for c in cases]
-    module = fresh_python(1, "retry")
+    module = python_brick(1, "retry")
     langs = {"python": run_python(module, cases, plain), "python helpers": run_python(module, cases, helper),
              "python async": run_python_async(module, cases)}
     if shutil.which("node"):
@@ -330,7 +330,7 @@ def main():
         capped = lean_rows("RetryDiff", [line({**cases[i], "limit": TS_CAP}) for i in high]) if high else []
         for i, row in zip(high, capped):  # the same as Lean's capped answer: shown as agreeing with the full one
             langs["typescript"][i] = want[i] if langs["typescript"][i] == row else "capped at %d: %s" % (TS_CAP, langs["typescript"][i])
-    report(want, langs, lines, 0, uses)
+    sys.exit(1 if report(langs, want, lines.__getitem__, lambda lang: uses.get(lang, ""), skipped=True) else 0)
 
 
 if __name__ == "__main__":

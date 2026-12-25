@@ -128,6 +128,23 @@ print("\n5 independent calls: at most %d ran at once; flaky tool: %d attempts, 1
       % (live["peak"], tries["flaky.txt"], keeper.requests(log, rules)[-1]["status"]))
 assert h.m.context()["fails"] == 0                              # the two failed attempts were not failed calls
 
+# ---- a payment whose answer does not come back is tried once: it may have gone out
+work, log, rules, key = setup("no-answer")
+sent = []
+
+
+def pay_without_answer(to, amount):
+    sent.append((to, amount))                                   # the money leaves
+    raise TimeoutError("no answer from the bank")
+
+
+h = Harness(work, "agent:a", scripted([[("send_money", {"to": "bob", "amount": 10})]]),
+            dict(harness.make_tools(os.path.join(work, "box")), send_money=pay_without_answer))
+h.run(approver=lambda waiting: [keeper.answer(log, rules, "approve", c["id"], ANA, key) for c in waiting])
+assert sent == [("bob", 10)], "one approval, %d payments" % len(sent)
+assert [c["status"] for c in harness.history(log, rules)] == ["failed"]
+print("\npayment with no answer from the bank: sent %d time, then failed for a person to look at" % len(sent))
+
 # ---- point 5: killed in the middle of a call, then restarted
 work, log, rules, key = setup("crash")
 with open(os.path.join(work, "plan-a.json"), "w") as f:

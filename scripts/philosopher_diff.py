@@ -17,15 +17,10 @@ that the code is right: a check that they agree.
 
     python3 scripts/philosopher_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
-import importlib.util
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
 
 def some_system(rng):
@@ -94,17 +89,8 @@ def lean_line(c):
     return " ; ".join(parts)
 
 
-def load_python():
-    path = os.path.join(ROOT, "implementations", "python", "level-9", "philosopher", "__init__.py")
-    spec = importlib.util.spec_from_file_location("philosopher_diff_mod", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["philosopher_diff_mod"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def run_python(cases, pm=None):
-    pm = pm or load_python()
+def run_python(cases):
+    pm = python_brick(9, "philosopher")
     impacts = [i.value for i in pm.ImpactLevel]
     kinds = {"foundation": "f", "necessity": "n", "redundancy": "d", "missing": "m", "coherence": "c"}
     num = lambda s: s[1:] if s else "0"  # noqa: E731
@@ -163,17 +149,8 @@ def run_models(cases):
     driver keeps them."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level9", "philosopher_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    spec = importlib.util.spec_from_file_location("lunna_philosopher", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    sys.setrecursionlimit(100000)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-9", "philosopher.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(9, "philosopher", [lean_line(c) for c in cases])
+    fn = lunna_model(9, "philosopher")
     dots = lambda xs: ".".join(map(str, xs)) or "-"  # noqa: E731
     rows = []
     for c in cases:
@@ -184,22 +161,22 @@ def run_models(cases):
         def change(ch):
             """One change: its answer and its impact, or None when the philosopher refuses it."""
             if ch[0] == "r" and ch[1] in names:
-                ls = fn("layers", prims, d, (ch[1],), (ch[1],))
-                a = fn("cascade", prims, d, ch[1])
-                i = fn("impact", len(a), n)
-                return "%s|%d|%d|%d" % (dots(a), fn("depth", prims, d, ch[1]), len(ls[0]) if ls else 0, i), i
+                ls = fn("layers")(prims, d, (ch[1],), (ch[1],))
+                a = fn("cascade")(prims, d, ch[1])
+                i = fn("impact")(len(a), n)
+                return "%s|%d|%d|%d" % (dots(a), fn("depth")(prims, d, ch[1]), len(ls[0]) if ls else 0, i), i
             if ch[0] == "m" and ch[1] in names and ch[2] in names and ch[1] != ch[2]:
-                af = fn("merge_affected", prims, ch[1], ch[2])
-                i = fn("impact", len(af), n)
-                return "%s|%s|%d|%d" % (dots(af), dots(fn("merge_deps", prims, ch[1], ch[2])), fn("merge_eliminated", prims, ch[1], ch[2]), i), i
+                af = fn("merge_affected")(prims, ch[1], ch[2])
+                i = fn("impact")(len(af), n)
+                return "%s|%s|%d|%d" % (dots(af), dots(fn("merge_deps")(prims, ch[1], ch[2])), fn("merge_eliminated")(prims, ch[1], ch[2]), i), i
             if ch[0] == "x" and ch[1] in names:
-                i = fn("move_impact", prims, ch[1], ch[2])
-                return "%s|%s|%d" % (dots(fn("violations", prims, ch[1], ch[2])), dots(r["name"] for r in rules if ch[1] in r["applies"]), i), i
+                i = fn("move_impact")(prims, ch[1], ch[2])
+                return "%s|%s|%d" % (dots(fn("violations")(prims, ch[1], ch[2])), dots(r["name"] for r in rules if ch[1] in r["applies"]), i), i
             return None
         sims, props, said = 0, 0, []
         for op in c["ops"]:
             if op[0] == "q":
-                qs = fn("rank", c["budget"], fn("candidates", prims, rules, d))
+                qs = fn("rank")(c["budget"], fn("candidates")(prims, rules, d))
                 said.append(",".join("%s:%d:%d:%d" % ({"redundancy": "d"}.get(q["kind"], q["kind"][0]), q["target"], q["other"], q["weight"]) for q in qs) or "-")
             elif op[0] == "n":
                 said.append("%d/%d" % (sims, props))
@@ -208,9 +185,9 @@ def run_models(cases):
                 if not done or any(x is None for x in done):
                     said.append("refused")
                     continue
-                w = fn("worst", tuple(x[1] for x in done))
+                w = fn("worst")(tuple(x[1] for x in done))
                 sims, props = sims + len(done), props + 1
-                said.append("%d:%s" % (w, fn("recommend", w)))
+                said.append("%d:%s" % (w, fn("recommend")(w)))
             else:
                 got = change(op)
                 sims += got is not None
@@ -221,30 +198,14 @@ def run_models(cases):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261208)
+    n, rng = arguments(800, 20261208)
     cases = [some_case(rng) for _ in range(n)]
     lean = lean_rows("PhilosopherDiff", [lean_line(c) for c in cases])
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "philosopher_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "philosopher_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    langs = {"python": run_python(cases), **other_languages("philosopher", cases), **run_models(cases)}
     ops = sum(len(c["ops"]) for c in cases)
     refused = sum(row.count("refused") for row in lean)
     asked = sum(part.count(":") // 3 for row in lean for part in row.split(" ; ") if part[:2] in ("f:", "n:", "d:", "m:", "c:"))
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d operations, %d refused, %d questions asked)"
-              % (lang, n - len(diffs), n, ops, refused, asked))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), "%d operations, %d refused, %d questions asked" % (ops, refused, asked)) else 0)
 
 
 if __name__ == "__main__":

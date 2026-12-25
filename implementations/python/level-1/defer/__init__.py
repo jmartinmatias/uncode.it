@@ -33,7 +33,7 @@ class _Promise:
     running loop there is nothing to start it on, so it starts at the first ``await``.
     """
 
-    __slots__ = ("_fn", "_delay_s", "_future", "_handle", "_cancelled", "_begun")
+    __slots__ = ("_fn", "_delay_s", "_future", "_handle", "_cancelled", "_started")
 
     def __init__(self, fn: Callable[[], Any], delay_s: Optional[float]) -> None:
         self._fn = fn
@@ -41,7 +41,7 @@ class _Promise:
         self._future: Optional[asyncio.Future[Any]] = None
         self._handle: Optional[asyncio.TimerHandle] = None
         self._cancelled = False
-        self._begun = False  # fn has been called: from here on a cancel changes nothing
+        self._started = False  # fn has been called: from here on a cancel changes nothing
         try:
             self._start(asyncio.get_running_loop())
         except RuntimeError:
@@ -56,9 +56,13 @@ class _Promise:
         future = self._future
         if future is None or future.done():
             return
-        self._begun = True
+        self._started = True
         try:
             result = self._fn()
+        except asyncio.CancelledError:
+            # Not an Exception: it went past the line below, and the promise was never settled.
+            future.cancel()
+            return
         except (KeyboardInterrupt, SystemExit):
             raise  # these end the program
         except BaseException as error:  # the function's own error, unchanged
@@ -87,8 +91,8 @@ class _Promise:
             future.set_result(task.result())
 
     def cancel(self) -> None:
-        if self._begun:
-            return
+        if self._started:
+            return  # "cancelled" is said only when fn did not run, also while its async work goes on
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
@@ -111,8 +115,9 @@ class _Promise:
                 raise DeferCancelledError("Deferred execution was cancelled")
             self._start(asyncio.get_running_loop())
         assert self._future is not None
-        # A waiter that is itself cancelled (`asyncio.wait_for` running out does that) stops waiting.
-        # Without the shield it would cancel the work too, and everyone else who waits for it.
+        # Whoever stops waiting (asyncio.wait_for, a cancelled task) gives up its own wait only.
+        # Without the shield it cancelled the future itself: fn then never ran, and everyone else
+        # who awaited the promise was told it had been cancelled.
         return asyncio.shield(self._future).__await__()
 
 

@@ -52,7 +52,7 @@ Defer is a lazy evaluation primitive: it delays execution of a computation until
 In async systems, defer is the mechanism behind "run this after the current work completes" or "run this at the next opportunity." The trigger can be: a point in time, an event, the completion of another operation, or explicit cancellation prevention (the task runs unless cancelled by deadline).
 
 ## Rules Proved (24 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`defer_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`defer_*`) on a model; implementations are tested against them.
 - **Deferred work happens once, and not before its time.** Never early, never twice.
 - **"Later" is never "now".** Even with no delay, whoever asked keeps the chance to call it off first.
 - **Called off in time means it does not happen at all**, and whoever was waiting is told at once, not when the time would have come.

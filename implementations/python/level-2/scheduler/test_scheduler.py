@@ -626,10 +626,65 @@ def test_cancel_all_cancels_all_also_when_a_task_ends_meanwhile():
     def the_running_one_ends_here():
         stop()
         go_on.set()
-        _wait_for(lambda: "running" not in s._tasks)
+        _wait_for(lambda: "running" not in s._tasks, 0.05)  # where cancel_all holds the table it cannot leave yet
 
     timer.cancel = the_running_one_ends_here
     s.cancel_all()
     time.sleep(0.3)
     assert ran == [] and s.get_active_tasks() == []
     s.shutdown()
+
+
+# ─── The two classes, held to the same rules (25 Dec 2026) ───
+
+
+def test_an_id_in_use_goes_to_the_new_task_and_the_old_one_is_cancelled():
+    s, ran = Scheduler(), []
+    s.schedule(lambda: ran.append("old"), 30, "x")
+    s.schedule(lambda: ran.append("new"), 80, "x")
+    _wait_for(lambda: ran)
+    time.sleep(0.05)
+    assert ran == ["new"] and s.get_active_tasks() == []
+    s.schedule(lambda: ran.append("mine"), 1000, "1")
+    assert s.schedule(lambda: None, 1000) != "1"  # an ID it makes up is a free one
+    s.shutdown()
+
+
+def test_a_cron_job_that_fails_waits_for_its_next_turn():
+    cron, runs = CronScheduler(), []
+
+    def bad():
+        runs.append(1)
+        raise ValueError("down")
+
+    async def later():
+        runs.append("async")
+
+    cron.add_job(bad, 3600)
+    cron.add_job(later, 3600)
+    cron.start()
+    time.sleep(0.45)
+    cron.stop()
+    assert runs == [1, "async"]
+
+
+def test_a_cron_job_keeps_its_place_when_another_was_removed():
+    cron = CronScheduler()
+    first, second = cron.add_job(lambda: None, 1), cron.add_job(lambda: None, 1)
+    assert cron.remove_job(first)
+    third = cron.add_job(lambda: None, 1)
+    assert third != second and cron.remove_job(second) and cron.remove_job(third)
+
+
+def test_a_stopped_cron_loop_stays_stopped_after_a_new_start():
+    cron, go = CronScheduler(), threading.Event()
+    cron.add_job(lambda: go.wait(5), 3600)
+    cron.start()
+    old = cron._thread
+    cron.stop()  # gives up after 1 s: the job still runs
+    cron.start()
+    go.set()
+    old.join(1.0)
+    still_there = old.is_alive()
+    cron.stop()
+    assert not still_there

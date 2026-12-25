@@ -73,7 +73,9 @@ def build():
     pkg = {"name": NAME, "version": VERSION,
            "description": "uncode.it levels 0 and 1: small, specified, tested building blocks. One entry per brick.",
            "license": "Apache-2.0", "repository": {"type": "git", "url": "git+https://github.com/jmartinmatias/uncode.it.git"},
-           "sideEffects": False, "engines": {"node": ">=18"}, "files": ["dist", "README.md"], "exports": exports}
+           "sideEffects": False, "engines": {"node": ">=18"}, "files": ["dist", "README.md", "LICENSE", "NOTICE"], "exports": exports}
+    for text in ("LICENSE", "NOTICE"):  # the licence asks that both go with every copy
+        shutil.copy(os.path.join(ROOT, text), OUT)
     with open(os.path.join(OUT, "package.json"), "w") as fh:
         json.dump(pkg, fh, indent=2)
         fh.write("\n")

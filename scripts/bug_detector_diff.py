@@ -21,15 +21,11 @@ that waits for the driver; the models are asked through `ask` and `land`.
     python3 scripts/bug_detector_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 SEV = {"i": "info", "w": "warn", "c": "critical"}
 
 
@@ -80,13 +76,8 @@ def mode_of(r):
     return {}
 
 
-def run_python(cases, bm=None):
-    if bm is None:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("bd_for_diff", os.path.join(ROOT, "implementations", "python", "level-4", "bug-detector", "__init__.py"))
-        bm = importlib.util.module_from_spec(spec)
-        sys.modules["bd_for_diff"] = bm
-        spec.loader.exec_module(bm)
+def run_python(cases):
+    bm = python_brick(4, "bug-detector")
 
     async def one(c):
         clock, cur, events = [0], [None], {"a": [], "r": []}
@@ -144,29 +135,12 @@ def run_python(cases, bm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
-def lunna_model(level, name):
-    """The lunna interpreter and a way to call the functions of one lunna model by name."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    sys.setrecursionlimit(100000)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
-
-    def fn(f):
-        def go(*args):
-            lunna.STEPS[0] = 0
-            return lunna.call(lunna.lookup(env, f, 0), list(args))
-        return go
-    return fn
-
-
 def run_models(cases):
     """The Rust and lunna bug detectors are the model of the rules: each reading and its time passed in."""
     out = {}
     if shutil.which("cargo"):
-        out["rust (model)"] = rust_example("uncode-level4", "bug_detector_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
-    fn = lunna_model("level-4", "bug_detector")
+        out["rust (model)"] = rust_rows(4, "bug_detector", [lean_line(c) for c in cases])
+    fn = lunna_model(4, "bug_detector")
     start, step, ask, land = fn("start"), fn("step"), fn("ask"), fn("land")
 
     def rule(r):
@@ -204,31 +178,13 @@ def run_models(cases):
     return out
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
     lean, refused, late = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "bug_detector_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "bug_detector_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    langs = {"python": run_python(cases), **other_languages("bug_detector", cases), **run_models(cases)}
     alerts = sum(len(s.split("/")[0].split(",")) for r in lean for s in r.split() if "/" in s and s.split("/")[0])
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d alerts)" % (lang, n - len(diffs), n, alerts))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
+    bad = report(langs, lean, lambda i: lean_line(cases[i]), "%d alerts" % alerts)
     overlapping = sum(1 for c in cases if any(p.endswith(":?") for p in c["probes"]))
     print("%d of the cases hold checks that overlap: %d checks refused because the trial was out, %d results landed late on an open circuit"
           % (overlapping, refused, late))

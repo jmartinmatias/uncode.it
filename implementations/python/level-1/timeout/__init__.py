@@ -17,8 +17,8 @@ import asyncio
 import inspect
 import threading
 from dataclasses import dataclass
-from functools import partial, wraps
-from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
+from functools import wraps
+from typing import Any, Awaitable, Callable, Optional, Tuple, TypeVar, Union
 
 __all__ = [
     "timeout",
@@ -72,43 +72,60 @@ def _fire_cleanup(options: Optional[TimeoutOptions]) -> None:
         options.on_timeout()
 
 
-def _on_thread(work: Callable[[], T]) -> "asyncio.Future[tuple[bool, Any]]":
-    """Run *work* on a daemon thread of its own; a future of (True, its result) or (False, its error).
+async def _wait_for(work: Awaitable[Any]) -> Any:
+    return await work
 
-    Not the event loop's own pool: `asyncio.run` waits for that pool on the way out, so abandoned work
-    held the caller past the limit, and the pool has few threads, so abandoned work filled it and new
-    work timed out without having been started (until 25 Dec 2026).
+
+def _on_own_thread(operation: Callable[[], Any]) -> "asyncio.Future[Tuple[bool, Any]]":
+    """Run a plain function on a daemon thread of its own; the future says how it ended.
+
+    Not on the event loop's shared pool: work that never ends keeps its place there, so after a
+    few of them a quick call only stood in line until its limit had passed, and the program
+    could not end before they did.
     """
     loop = asyncio.get_running_loop()
-    future = loop.create_future()
+    future: asyncio.Future[Tuple[bool, Any]] = loop.create_future()
 
-    def _settle(outcome: tuple) -> None:
-        if not future.done():  # the limit passed and nobody waits: the late outcome is dropped
+    def _deliver(outcome: Tuple[bool, Any]) -> None:
+        if not future.done():  # else the limit came first
             future.set_result(outcome)
 
     def _work() -> None:
         try:
-            outcome = (True, work())
+            outcome = (True, operation())
         except BaseException as err:  # noqa: BLE001 - handed to the caller, unchanged
             outcome = (False, err)
         try:
-            loop.call_soon_threadsafe(_settle, outcome)
-        except RuntimeError:  # the loop is closed: nobody waits any more
-            pass
+            loop.call_soon_threadsafe(_deliver, outcome)
+        except RuntimeError:
+            pass  # the loop is closed: nobody is waiting any more
 
     threading.Thread(target=_work, daemon=True).start()
     return future
 
 
-async def _answer(operation: Union[Callable[[], T], Callable[[], Awaitable[T]]]) -> T:
-    """The answer of a coroutine function, of a plain function, or of a plain function that gives back
-    something to await, such as `lambda: fetch(url)`."""
-    if asyncio.iscoroutinefunction(operation):
-        return await operation()
-    ok, value = await _on_thread(operation)
-    if not ok:
-        raise value
-    return await value if inspect.isawaitable(value) else value
+async def _to_the_end(operation: Callable[[], Any]) -> Tuple[bool, Any]:
+    """Run *operation* to its end: whatever it hands back is waited for when it can be.
+
+    Asking only "is it a coroutine function?" misses a plain function that hands back a coroutine
+    (``lambda: fetch(x)``): its coroutine came out un-run, as the result, with no limit on it.
+
+    A plain function's own error is handed over, not raised: a SystemExit raised here, inside a
+    task, would end the event loop before the caller could catch it.
+    """
+    if inspect.iscoroutinefunction(operation):
+        return True, await operation()
+    ok, value = await _on_own_thread(operation)
+    if ok and inspect.isawaitable(value):
+        value = await value
+    return ok, value
+
+
+def _open(outcome: Tuple[bool, Any]) -> Any:
+    ok, value = outcome
+    if ok:
+        return value
+    raise value
 
 
 # -- sync timeout ------------------------------------------------------------
@@ -135,7 +152,7 @@ def timeout(
     Raises:
         UncodeTimeoutError: If the operation exceeds *ms*.
     """
-    if ms <= 0:
+    if not ms > 0:  # also a limit that is not a number
         _fire_cleanup(options)
         raise TimeoutError(
             options.message if options and options.message else "Immediate timeout (ms <= 0)"
@@ -155,15 +172,18 @@ def timeout(
     def _work() -> None:
         try:
             value = operation()
-            # `lambda: fetch(url)` gives back a coroutine: the work is not done before that is
-            box.append((True, asyncio.run(value) if inspect.iscoroutine(value) else value))
+            if inspect.isawaitable(value):
+                # A plain function that hands back async work: the limit is on that work too.
+                value = asyncio.run(_wait_for(value))
+            box.append((True, value))
         except BaseException as err:  # noqa: BLE001 - handed to the caller below, unchanged
             box.append((False, err))
         finally:
             finished.set()
 
     threading.Thread(target=_work, daemon=True).start()
-    if not finished.wait(min(ms / 1000.0, threading.TIMEOUT_MAX)):  # above it (292 years) wait() raises
+    # Beyond what a wait can hold (infinity too) wait() raises; such a limit is as good as none.
+    if not finished.wait(min(ms / 1000.0, threading.TIMEOUT_MAX)):
         _fire_cleanup(options)
         raise TimeoutError(_error_msg(ms, options))
     ok, value = box[0]
@@ -195,7 +215,7 @@ async def timeout_async(
     Raises:
         UncodeTimeoutError: If the operation exceeds *ms*.
     """
-    if ms <= 0:
+    if not ms > 0:  # also a limit that is not a number
         _fire_cleanup(options)
         raise TimeoutError(
             options.message if options and options.message else "Immediate timeout (ms <= 0)"
@@ -203,13 +223,13 @@ async def timeout_async(
 
     # Whether the limit passed is read from the wait, never from the kind of error:
     # asyncio.TimeoutError is the builtin TimeoutError, which the work itself may raise.
-    task = asyncio.ensure_future(_answer(operation))
+    task = asyncio.ensure_future(_to_the_end(operation))
     done, _ = await asyncio.wait({task}, timeout=ms / 1000.0)
     if not done:
         task.cancel()
         _fire_cleanup(options)
         raise TimeoutError(_error_msg(ms, options))
-    return task.result()
+    return _open(task.result())
 
 
 # -- decorator ---------------------------------------------------------------
@@ -218,7 +238,8 @@ def with_timeout(
     ms: int,
     message: Optional[str] = None,
 ) -> Callable[[Callable[..., T]], Callable[..., T]]:
-    """Decorator that adds a timeout to any function. A coroutine function stays one.
+    """Decorator that adds a timeout to any function. An async function stays async, and so does
+    a plain one that hands back async work to a caller in an event loop.
 
     Args:
         ms: Timeout in milliseconds.
@@ -230,16 +251,27 @@ def with_timeout(
     opts = TimeoutOptions(message=message) if message else None
 
     def _decorator(func: Callable[..., T]) -> Callable[..., T]:
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             @wraps(func)
-            async def _async_wrapper(*args: Any, **kwargs: Any) -> T:
-                return await timeout_async(partial(func, *args, **kwargs), ms, opts)
+            async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                async def _call() -> Any:
+                    return await func(*args, **kwargs)
 
-            return _async_wrapper
+                return await timeout_async(_call, ms, opts)
+
+            return _async_wrapper  # type: ignore[return-value]
 
         @wraps(func)
         def _wrapper(*args: Any, **kwargs: Any) -> T:
-            return timeout(lambda: func(*args, **kwargs), ms, opts)
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return timeout(lambda: func(*args, **kwargs), ms, opts)
+            # Called from async code. Async work that a plain function hands back (another
+            # decorator may have wrapped the async one) belongs to the caller's own loop and is
+            # awaited there, like that of an async function: hand it back with the limit on it.
+            (value,) = timeout(lambda: (func(*args, **kwargs),), ms, opts)
+            return timeout_async(lambda: value, ms, opts) if inspect.isawaitable(value) else value  # type: ignore[return-value]
 
         return _wrapper
 
@@ -287,7 +319,7 @@ def race_with_timeout(
         UncodeTimeoutError: If no operation completes in time.
     """
 
-    if ms <= 0:
+    if not ms > 0:  # also a limit that is not a number
         raise TimeoutError("Immediate timeout (ms <= 0)")
 
     async def _race() -> T:
@@ -300,7 +332,7 @@ def race_with_timeout(
             if not task.cancelled():
                 task.exception()  # read, so that asyncio does not report a loser's error as never retrieved
 
-        tasks = [asyncio.ensure_future(_answer(op)) for op in operations]
+        tasks = [asyncio.ensure_future(_to_the_end(op)) for op in operations]
         for task in tasks:
             task.add_done_callback(_ended)
         # Whether the limit passed is read from the wait, never from the kind of error, as above.
@@ -308,7 +340,7 @@ def race_with_timeout(
         for task in pending:
             task.cancel()
         if ended:
-            return ended[0].result()
+            return _open(ended[0].result())
         raise TimeoutError(f"All operations timed out after {ms}ms")
 
     return asyncio.run(_race())

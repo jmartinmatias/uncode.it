@@ -51,7 +51,7 @@ import random
 import shutil
 import sys
 
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 
 def some_function(rng):
@@ -247,7 +247,7 @@ def python_case(m, c):
 
 
 def run_python(cases):
-    m = fresh_python(2, "stream")
+    m = python_brick(2, "stream")
     return [python_case(m, c) for c in cases]
 
 
@@ -335,7 +335,7 @@ def lunna_case(fn, lunna, c):
 
 def run_lunna(cases):
     fn = lunna_model(2, "stream")
-    return [lunna_case(fn, sys.modules["uncode_diff_lunna"], c) for c in cases]
+    return [lunna_case(fn, fn.lunna, c) for c in cases]
 
 
 def main():
@@ -354,7 +354,8 @@ def main():
         langs["rust"] = unasked(rust_example("uncode-level2", "stream_diff", "".join(x + "\n" for x in lines)).splitlines())
     langs["lunna (model)"] = run_lunna(cases)
     plain = "no read-once source"
-    report(lean, langs, lines, sum(len(c["reads"]) for c in cases), {"go": plain, "rust": plain})
+    events, notes = sum(len(c["reads"]) for c in cases), {"go": plain, "rust": plain}
+    sys.exit(1 if report(langs, lean, lines.__getitem__, lambda lang: "; ".join(filter(None, ["%d events" % events, notes.get(lang, "")])), skipped=True) else 0)
 
 
 if __name__ == "__main__":

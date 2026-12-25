@@ -11,9 +11,10 @@ import (
 //
 // Primitives (numbers, strings, bools) and functions are returned as-is.
 // Slices, maps, structs, and pointers are recursively copied.
+// Private struct fields are copied in the same way.
 // Circular references are detected and preserved without infinite recursion.
-// Unexported struct fields are copied via unsafe.Pointer when possible;
-// if that fails the field retains its zero value.
+// A reflect.Type and a *time.Location are returned as-is: they never change and are told apart by address.
+// A pointer into a struct or slice that is copied too gets a copy of its own of what it points to.
 func Clone(val any) any {
 	if val == nil {
 		return nil
@@ -39,7 +40,7 @@ func Clone(val any) any {
 		return cloneMap(v)
 	}
 
-	seen := make(map[uintptr]reflect.Value)
+	seen := make(map[place]reflect.Value)
 	out := deepClone(reflect.ValueOf(val), seen)
 	if !out.IsValid() {
 		return nil
@@ -74,8 +75,23 @@ func cloneMap[K comparable, V any](m map[K]V) map[K]V {
 
 var timeType = reflect.TypeOf(time.Time{})
 var timePtrType = reflect.TypeOf(&time.Time{})
+var locationPtrType = reflect.TypeOf(time.UTC)
+var typeType = reflect.TypeOf((*reflect.Type)(nil)).Elem()
 
-func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
+// place says which pointer, map or slice was copied already. The address alone is not enough: a
+// struct has the address of its first field, and a slice that of its first element.
+type place struct {
+	at       uintptr
+	typ      reflect.Type
+	len, cap int
+}
+
+// open gives a struct field that can be read and set, private ones too. The struct must have an address.
+func open(field reflect.Value) reflect.Value {
+	return reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem()
+}
+
+func deepClone(v reflect.Value, seen map[place]reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Invalid:
 		return reflect.Value{}
@@ -88,14 +104,14 @@ func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 		reflect.String:
 		return v
 
-	case reflect.Func, reflect.Chan:
+	case reflect.Func, reflect.Chan, reflect.UnsafePointer:
 		return v
 
 	case reflect.Ptr:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+		if v.IsNil() || v.Type() == locationPtrType || v.Type().Implements(typeType) {
+			return v
 		}
-		ptr := v.Pointer()
+		ptr := place{at: v.Pointer(), typ: v.Type()}
 		if existing, ok := seen[ptr]; ok {
 			return existing
 		}
@@ -120,28 +136,16 @@ func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 			t := v.Interface().(time.Time)
 			return reflect.ValueOf(cloneTime(t))
 		}
+		if !v.CanAddr() {
+			held := reflect.New(v.Type()).Elem()
+			held.Set(v)
+			v = held
+		}
 		ns := reflect.New(v.Type()).Elem()
 		for i := range v.NumField() {
-			src := v.Field(i)
-			dst := ns.Field(i)
-			if dst.CanSet() {
-				c := deepClone(src, seen)
-				if c.IsValid() {
-					dst.Set(c)
-				}
-				continue
+			if c := deepClone(open(v.Field(i)), seen); c.IsValid() {
+				open(ns.Field(i)).Set(c)
 			}
-			// Unexported field: copy raw bytes via unsafe.
-			func() {
-				defer func() { recover() }()
-				srcPtr := unsafe.Pointer(src.UnsafeAddr())
-				dstPtr := unsafe.Pointer(dst.UnsafeAddr())
-				sz := src.Type().Size()
-				copy(
-					unsafe.Slice((*byte)(dstPtr), sz),
-					unsafe.Slice((*byte)(srcPtr), sz),
-				)
-			}()
 		}
 		return ns
 
@@ -149,7 +153,12 @@ func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 		if v.IsNil() {
 			return reflect.Zero(v.Type())
 		}
+		at := place{v.Pointer(), v.Type(), v.Len(), v.Cap()}
+		if existing, ok := seen[at]; ok {
+			return existing
+		}
 		ns := reflect.MakeSlice(v.Type(), v.Len(), v.Cap())
+		seen[at] = ns
 		for i := range v.Len() {
 			c := deepClone(v.Index(i), seen)
 			if c.IsValid() {
@@ -172,7 +181,7 @@ func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 		if v.IsNil() {
 			return reflect.Zero(v.Type())
 		}
-		ptr := v.Pointer()
+		ptr := place{at: v.Pointer(), typ: v.Type()}
 		if existing, ok := seen[ptr]; ok {
 			return existing
 		}

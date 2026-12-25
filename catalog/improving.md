@@ -26,15 +26,16 @@ useful work before it is a release script that refuses to run on a failing suite
 This is the gap that matters most to the project's own claim, so it gets the most steps.
 
 **Today.** Each proof is about a small model written by hand from the spec. No proof reads the
-TypeScript, Python, Go or Rust code. For all 98 bricks the Lean definition is run beside the code
-on random cases. What a model leaves out is held by tests written by hand.
+TypeScript, Python, Go or Rust code. For 95 bricks the Lean definition is run beside the code on
+random cases; hash, record and signature are compared between the languages
+([gaps.md](gaps.md)). What a model leaves out is held by tests written by hand.
 [what-proved-means.md](what-proved-means.md) is exact about it.
 
 **Done when,** in steps:
 1. Every brick has a comparison with its Lean definition. One driver, `scripts/pure_diff.py`,
-   closed 42 bricks of levels 0 to 2 on 7 Dec 2026. Done on 25 Dec 2026 with the last 13, most of
-   which wait or hold state: they run on a clock the test moves (`scripts/diff_clock.py`; Go on the
-   real one).
+   closed 42 bricks of levels 0 to 2 on 7 Dec 2026, and the 13 that wait or hold state followed on
+   25 Dec 2026: they run on a clock the test moves (`scripts/diff_clock.py`; Go mostly on the real
+   one). Left: hash, record and signature, compared between the languages only.
 2. Each comparison has its planted-fault check recorded: which faults were planted and that each
    was caught. For the last 13 a second agent planted them on 25 Dec 2026, and what got through at
    first led to stronger cases; the scripts say what they still leave out.
@@ -135,7 +136,7 @@ bricks", with the imports to show it, or "stands alone".
 Small, and a good first change if you want one:
 
 - `council-scores/scores.json` has no entry for converge, hash, valid-text, chain, signature,
-  record, gate, keeper, or for any Rust or lunna version.
+  record, gate, keeper, toolbox, kept-machine, or for any Rust or lunna version.
 
 ## What is not on this list
 

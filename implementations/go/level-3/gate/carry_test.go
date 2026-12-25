@@ -99,7 +99,8 @@ func TestEveryCallIsAnsweredAfterACarryRecordAsWithTheWholeHistory(t *testing.T)
 	whole, fresh, ids := carriedLogs(t)
 	const late = "2026-12-07T12:00:00Z"
 	raw := func(log []chain.Link, who, kind, ref string) string { // a record written past the gate's own functions
-		r, _ := record.Make(who, kind, "refunds-under-50", late, map[string]any{"kind": kind, "ref": ref})
+		_, q, _ := find(rules, log, ref)
+		r, _ := record.Make(who, words[kind], q.rule, late, map[string]any{"kind": kind, "ref": ref})
 		next, _ := record.Add(log, r)
 		c := Audit(rules, next)
 		return c.Reason

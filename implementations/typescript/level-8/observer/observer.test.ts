@@ -409,6 +409,15 @@ assert(obsSpec.patterns().length === snapSpec.patterns.length && obsSpec.insight
 assert(obsSpec.unobserve('eco-spec') === true && obsSpec.unobserve('eco-spec') === false, 'unobserve removes it, once')
 obsSpec.destroy()
 
+const obsLong = observer()
+const realInterval = globalThis.setInterval
+let askedFor = 0
+globalThis.setInterval = ((_: () => void, ms: number) => { askedFor = ms; return realInterval(() => {}, 1000) }) as unknown as typeof setInterval
+obsLong.start(30 * 86400000)
+globalThis.setInterval = realInterval
+obsLong.destroy()
+assert(askedFor === 2147483647, 'an interval longer than one timer can hold counts as the longest one, not as 1 ms')
+
 console.log(`observer tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

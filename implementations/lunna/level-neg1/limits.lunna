@@ -12,3 +12,10 @@ test "ordinary sizes are untouched" = len(range(1000) + range(1000)) == 2000 && 
 test "len of a number is a lunna error" = err(() => len(1.5)) == "len cannot take number"
 test "map over a boolean is a lunna error" = err(() => map(true, 1)) == "map cannot take boolean, number"
 test "keys of nothing is a lunna error" = err(() => keys(nothing)) == "keys cannot take nothing"
+# 25 Dec 2026: these ended the whole run in a Python error (the first two), were refused (the third), or
+# answered with Python's equality, where 1 is true (the last).
+fn ten_to(n) = fold(range(n), 1, (a, _) => a * 10)
+test "a whole number too large for a decimal result is a lunna error" = err(() => ten_to(400) / 3) == "/: a whole number too large for a decimal result"
+test "the same with a decimal beside it" = err(() => ten_to(400) + 0.5) == "+: a whole number too large for a decimal result"
+test "a number of 5000 digits can be shown and hashed" = len(codepoints(show(ten_to(4999)))) == 5000 && len(hash(ten_to(4999))) == 64
+test "has looks in a list with the one ==" = !has([1], true) && !has([false], 0) && has([1], 1.0) && has([nan], nan) && has([[1, 2]], [1, 2])

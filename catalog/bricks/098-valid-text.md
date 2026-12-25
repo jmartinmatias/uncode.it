@@ -24,9 +24,9 @@ Imports no other brick.
 
 ## Used by
 
-[record](093-record.md) (level 2).
+[record](093-record.md) (level 2), [keeper](095-keeper.md) (level 4).
 
-A change here reaches 5 bricks in all. Beyond the ones above, through them: [gate](094-gate.md) (level 3), [keeper](095-keeper.md) (level 4), [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
+A change here reaches 5 bricks in all. Beyond the ones above, through them: [gate](094-gate.md) (level 3), [kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
 
 ## Rules proved
 

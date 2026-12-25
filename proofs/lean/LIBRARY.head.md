@@ -60,8 +60,8 @@ On every push, `scripts/test_all.sh lean` runs these checks and fails if any doe
 ## Layout
 
 - `Uncode.lean`: imports everything.
-- `Uncode/LevelNeg3.lean`, `Level0.lean` … `Level5.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
-- Namespaces: `Uncode.LNeg3`, `Uncode.L0`, `Uncode.L1`, `Uncode.L2`, `Uncode.L3`, `Uncode.L4`, `Uncode.L5`. A level imports the ones below it, and from level 3 up the rules are often taken from theorems of lower levels.
+- `Uncode/LevelNeg3.lean`, `LevelNeg2.lean`, `Level0.lean` … `Level10.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
+- Namespaces: `Uncode.LNeg3`, `Uncode.LNeg2`, and `Uncode.L0` to `Uncode.L10`. A level imports the ones below it, and from level 3 up the rules are often taken from theorems of lower levels.
 - Theorem names start with the brick's name: `retry_…`, `timeout_…`, `chain_…`, `result_…`, `option_…`, `validator_…`, `breaker_…`, `fetcher_…`, `gate_…`, `machine_…`, `queue_…`, `worker_…`, `keeper_…`, `toolbox_…`, `kept_…`. Older level 0 names are shorter.
 - A theorem with no sentence above it is a helper step towards a named rule, or an early one stated without a sentence.
 

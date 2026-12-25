@@ -85,3 +85,12 @@ asked only before the first try (102), timeouts not counted by the breaker (46),
 - Added 29 Nov 2026, not counted as a fault: Python's `transport` option, as TypeScript's `fetch` and Go's `http.Client`.
 - Not changed: option names differ (`retries` here; TypeScript `retryOptions.maxAttempts`, Python `max_attempts`, which count every try, Go `WithRetries`), and so do defaults (TypeScript 1 try, Python 3, Go 1).
 
+### Redirects (25 Dec 2026)
+- **A redirect to another place does not take the caller's headers along.** Another place is another scheme, host or port; the same host from http to https on the usual ports is the same place. Only `Accept`, `Accept-Language`, `Content-Type` and `User-Agent` go on: any other header may carry a credential.
+- Until this date Python sent every header on, the `Authorization` token among them, to whatever host the answer named; TypeScript and Go sent on an API key in a header of its own (their libraries take off only `Authorization` and `Cookie`).
+- In a browser, where a page is not told where a redirect goes, a request with such a header is not followed and fails.
+- **Only http and https URLs are fetched,** in Python too, where a `file:` URL read a file of the machine.
+
+### The time limit covers the whole answer (25 Dec 2026)
+- **`timeout` is over one whole try: connecting, the headers and the body.** Until this date it ended with the headers in TypeScript, and in Python it was the socket's own, which starts again with every byte; a service that sent its body slowly held the call for as long as it liked. Go kept the rule already.
+- A try that runs out of time counts as a timeout: tried again, and seen by the breaker. In TypeScript the request is ended (`signal`); in Python its thread ends at the next byte or the socket's limit.

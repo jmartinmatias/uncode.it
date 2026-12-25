@@ -3,6 +3,7 @@
 package debounce
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -43,7 +44,7 @@ func Debounce(fn func(args ...any), delayMs int, opts ...Options) *Debounced {
 	}
 	d := &Debounced{
 		fn:    fn,
-		delay: time.Duration(delayMs) * time.Millisecond,
+		delay: millis(delayMs),
 	}
 	if len(opts) > 0 {
 		d.leading = opts[0].Leading
@@ -133,4 +134,13 @@ func copyArgs(args []any) []any {
 	cp := make([]any, len(args))
 	copy(cp, args)
 	return cp
+}
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the call fired at once. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
 }

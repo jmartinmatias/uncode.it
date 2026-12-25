@@ -43,7 +43,7 @@ Responding to customer feedback. Case 1: If the message contains a safety issue,
 - **if-then**: If-then is the degenerate two-case version of select
 
 ## Rules Proved (23 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`select_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`select_*`) on a model; implementations are tested against them.
 - **The first case that fits decides.** Order the cases with that in mind: put the specific before the general.
 - **Once a case fits, stop.** Later cases are not weighed and the fallback is not consulted.
 - **If nothing fits, the fallback decides; with no fallback there is no answer.** With a fallback there is always an answer.

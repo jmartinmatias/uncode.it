@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level8
 
 /-!
@@ -29,9 +30,6 @@ then what was announced. The line ends with every rule (`id:version:state`), eve
 -/
 
 open Uncode.L8
-
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
-def nums (s : String) : List Nat := if s = "-" then [] else (words s ".").filterMap String.toNat?
 
 def lexLe (a b : Nat × Nat) : Bool := a.2 < b.2 || (a.2 == b.2 && compare (toString a.1) (toString b.1) != .gt)
 
@@ -113,11 +111,4 @@ def runCase (line : String) : String :=
   | head :: rest => if head.replace " " "" = "L" then runLife rest else runCascade line
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

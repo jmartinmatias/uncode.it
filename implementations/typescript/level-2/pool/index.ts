@@ -5,11 +5,14 @@
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** The longest wait one JavaScript timer can hold. A longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 /** Configuration for a resource pool. */
 export interface PoolOptions<T> {
   /** Maximum pool size. Default: 10. */
   readonly size?: number
-  /** Acquisition timeout in milliseconds. Default: 30000. */
+  /** Acquisition timeout in milliseconds. Default: 30000. Infinity: no limit. */
   readonly timeout?: number
   /** Optional health check -- return false to discard and recreate. */
   readonly healthCheck?: (resource: T) => boolean | Promise<boolean>
@@ -141,11 +144,20 @@ export function pool<T>(
           },
         }
 
-        const timer = setTimeout(() => {
-          const idx = waiters.indexOf(entry)
-          if (idx >= 0) waiters.splice(idx, 1)
-          reject(new PoolTimeoutError())
-        }, timeoutMs)
+        // A limit longer than one timer can hold is waited in slices, and Infinity is no limit.
+        // Before, both ran out after 1 ms.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const arm = (remaining: number): void => {
+          if (remaining === Infinity) return
+          const slice = Math.min(remaining, MAX_TIMER_MS)
+          timer = setTimeout(() => {
+            if (remaining > slice) { arm(remaining - slice); return }
+            const idx = waiters.indexOf(entry)
+            if (idx >= 0) waiters.splice(idx, 1)
+            reject(new PoolTimeoutError())
+          }, slice)
+        }
+        arm(timeoutMs)
 
         waiters.push(entry)
       })

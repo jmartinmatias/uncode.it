@@ -9,20 +9,20 @@ the clock and the key, and carries the pattern for acting on the outside world a
 ```
 init(path, limit?)                                     creates an empty log; refused when the file exists
 open_log(path, limit?)             → created?          makes sure a log is there: creates an empty one if missing, never replaces one
-set_limit(path, limit)                                 after how many records the log goes on in a new file (Python; see "A log in several files")
-parts(path)                        → list of logs      every file of the log, oldest first (Python)
+set_limit(path, limit)                                 after how many records the log goes on in a new file (see "A log in several files")
+parts(path)                        → list of logs      every file of the log, oldest first
 lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
 clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
-update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
+update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
-resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name
+resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name; both, or neither, is refused
 
 submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
 slips(inbox)                                            → the slips waiting
@@ -50,8 +50,8 @@ Where:
 - `update` takes a lock file beside the log (`<path>.lock`). A second writer waits, by default up
   to 5 seconds, then gives up with a message that names the lock. A lock left by a dead process is
   reported, never broken automatically. The lock file says who took it (`{"pid", "host", "at", "ns",
-  "token"}`, the same in the three languages; `ns` and `token` since 6 Dec 2026, see the section of
-  that day). A lock whose owner was a process on this machine that is no
+  "start", "token"}`, the same in the three languages; `ns` and `token` since 6 Dec 2026, see the
+  section of that day; `start` since 24 Dec 2026). A lock whose owner was a process on this machine that is no
   longer running is reported at once, without the wait, and `clear_dead_lock(path)` removes exactly
   such a lock and no other: the program, or a person, decides to call it. The log is safe either
   way: a writer that died before its save changed nothing.
@@ -77,9 +77,12 @@ Where:
   Only the keeper of the log calls `ingest`: each slip becomes one request whose data is
   {slip, asked_at, payload}, dated when it was taken in, and its file is removed. A slip already
   in the log is not taken twice: it is dropped before `accept` is asked, so a slip that comes
-  round again after a merge is not reported as a refusal. A slip is refused, renamed `<name>.refused.json` with the reason
-  inside, when it is not a slip, when its name no longer matches its content (it was edited),
-  when the gate refuses it (unknown rule), or when `accept` returns a reason. `ingest` stops
+  round again after a merge is not reported as a refusal. A slip is refused when it is not a slip,
+  when its name no longer matches its content (it was edited), when the gate refuses it (unknown
+  rule), or when `accept` returns a reason. A refused slip is removed, and a note
+  `<name>.refused.json` with the reason stands in its place. When the gate or `accept` refused it,
+  the note also holds the slip. When it is not a slip, was edited, is larger than 1 MB or holds a
+  value no log may hold, the note says `"slip": null`: what the file said is not kept. `ingest` stops
   without touching the inbox when the log itself cannot be read or was cut, and (6 Dec 2026) when
   the lock cannot be taken or the log cannot be saved: a slip is refused only for what is wrong
   with the slip.
@@ -139,12 +142,18 @@ keeper.ingest(path, rules, inbox, accept=None, at=None) -> {"taken": [{"slip", "
 #   slips taken earlier in the same ingest. A slip taken becomes a request with data {"slip", "asked_at", "payload"}.
 keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 ```
+
+The command `pending` is what an approver reads. It shows the whole text of each request and, on a
+line of its own, its data: for a call of the toolbox that is the tool's arguments. Control characters
+and format characters nobody can see (all but the two joiners that some scripts and emoji need) come
+out as `\u` escapes. `requests` still cuts a text at 70 characters, and says so. (25 Dec 2026)
+
 `rules` is a plain dict, the gate's: read a rules file with `json.load`. `prefix` is a request id or the start of one.
 
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
+| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `resolve`, `audit`, `keygen`. From a checkout: `python3 implementations/python/level-4/keeper/__init__.py`; with the package installed: `python -m uncode.keeper`. `start`, `done` and `fail` are written under the asker's name and refuse another name after `--as`; a person who says how a request left started ended uses `resolve` |
 | TypeScript, Go | the brick (`openLog`, `lockOwner`, `clearDeadLock`; `OpenLog`, `LockOwner`, `ClearDeadLock`) |
 | Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The five models its rules are proved on are (`level-4/src/keeper.rs`) |
 | lunna | the keeper is not written: lunna cannot read or write files, by design. The five models are (`level-4/keeper.lunna`) |
@@ -163,7 +172,7 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   Go: `RequestSigned`).
 - **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
   several files" below; in Python, TypeScript and Go, and also for a log a toolbox or a kept machine uses).
-  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:
 
@@ -177,10 +186,11 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   It grows in a straight line with the log, about 30 µs (Python) or 15 µs (TypeScript, Go) per
   record per write. A tool call is three records (request, start, done), so an agent making one
   call a second reaches 50,000 records in under five hours, and a write then takes most of a
-  second, during which every other writer waits. Start a new log well before that: at a few
-  thousand records for a busy agent.
+  second, during which every other writer waits. Set a limit well before that: at a few thousand
+  records for a busy agent.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
-  together. Keep a copy of the head elsewhere (a git history that is pushed does this).
+  together. Keep a copy of the head elsewhere (a git history that is pushed does this). How, and
+  the check of a log against stamps kept earlier: `verify/README.md`, "A stamp kept earlier".
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
   keeper. Read a command someone else proposed before running it.
 - **At most once, not exactly once**, as in the gate.
@@ -188,14 +198,14 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
 
-## A log in several files (7 Dec 2026, phase 1: Python and its checker)
+## A log in several files (7 Dec 2026)
 
 Every call loads, checks and rewrites the whole file, so a call costs time that grows with the
 log (`reports/measurements/2026-12-07.md`: 0.38 s for one request at 10 000 records in Python).
 The owner decided on 7 Dec 2026 that a keeper goes on in a new file once its log is long. This
 section is that design. It is in the keepers, gates and checkers of Python, TypeScript and Go
-(all three since 7 Dec 2026; this paragraph first said Python alone). Rust and lunna have the
-gate and a model of the keeper that touches no file.
+(all three since 7 Dec 2026). Rust and lunna have the gate and a model of the keeper that touches
+no file.
 
 ### The limit, and where it is kept
 A log rolls over when its file names a limit and holds that many records. The limit is a third
@@ -212,8 +222,8 @@ name in the file of the log, beside `log` and `head`: `{"log": [...], "head": ".
   log would then start with a record no older keeper knows.
 - The limit is outside the stamps. It says when a writer rolls over and nothing else: a checker
   does not read it, and files of any length check out. Whoever can change it can change the log.
-- A TypeScript or Go keeper that saves the log writes `log` and `head` and drops the limit. The log
-  then stops rolling over until the limit is set again; nothing else follows.
+- A keeper from before 7 Dec 2026 that saves the log writes `log` and `head` and drops the limit.
+  The log then stops rolling over until the limit is set again; nothing else follows.
 
 **The default is not switched on.** The owner's default is 1 000 records. A log whose file names
 no limit never rolls over (`DEFAULT_LIMIT = None` in the Python keeper, 0 in TypeScript and Go).
@@ -244,7 +254,7 @@ not run backwards across files. Its detail:
   "file": 2,                      the number of the file before this one: <log>.2
   "from": "<64 hex>",             the last stamp of that file: the link
   "records": 2000,                how many records the files before this one hold, carry records included
-  "open": [ { id, who, what, rule, when, data, status, approvals, checked }, ... ],
+  "open": [ { id, who, what, rule, when, data, status, approvals, checked, stamp? }, ... ],
   "finished": { "<rule>": { "done": [ids], "failed": [ids], "denied": [ids] } },
   "slips": [ids],
   "keys": { "<who>": { "<key>": [ ["<id>", 1], ["<id>", 2] ] } },
@@ -470,9 +480,10 @@ The same history in one file with no limit (10 002 records; the log of the last 
 with a new key costs about a fifth less than it did and still more than before the fields.**
 The reason, with a profile of the call with a new key: the three reads from disk, the three writes and everything else are an eighth of its time; seven eighths (1.87 s of 2.13 s under the profiler) are the gate checking the newest file, 9 times where it was 12: once for the requests of the file as found, once as `request` adds the record, once for where the new request stands, once to find it under the lock, twice in `start`, twice in `done`, once for the story. Each check hashes the whole carry record (0.49 MB as hashed; 0.22 MB before the fields, which is why 12 checks then cost less than 9 now).
 What would bring it under the time before the fields, and was not done because it is not in
-the keeper, the toolbox or the kept machine: (1) the gate's `start`, `done` and `fail` check
-the log they are handed twice, once to find who asked and once to add the record; once would
-leave 7 checks. (2) The gate checks every stamp of a log it has itself just checked, or just
+the keeper, the toolbox or the kept machine: (1) the gate's `start`, `done` and `fail` checked
+the log they are handed twice when this was measured, once to find who asked and once to add the
+record; since later the same day they check it once, which leaves 7 checks (`BUGS.md`, row 681;
+not measured again). (2) The gate checks every stamp of a log it has itself just checked, or just
 extended by one record; a gate that is handed the state of the log it checked, or keeps it for
 the very list in memory, would check each file once for each read from disk: 3 checks for
 this call. (3) A carry record that does not hold every finished request, which is another
@@ -522,8 +533,10 @@ first stamp of each file seals the carry record, the carry record holds the last
 file before it, and so on down to the first file. `verify.sh <log> <rules> --head <stamp>` takes
 the newest file, finds the older ones beside it, and compares the stamp with the last stamp of
 the newest, as before. A stamp kept earlier, of a record that is no longer the last, is refused
-as before ("records are missing or added"): a kept stamp says "the log ended here", in one file
-or in several.
+by `--head` as before ("records are missing or added"): `--head` says "the log ended here", in one
+file or in several. Since 25 Dec 2026 `--kept <file>` takes stamps kept earlier: the log is refused
+when one of them is not in it, in whichever of its files ("the log does not hold the stamp ... kept
+earlier"). The keeper itself reads neither: it is the one being checked.
 
 ### Reading
 - `pending` reads the newest file alone: every open request is in it.
@@ -540,17 +553,17 @@ or in several.
 - `save(path, log, limit?)` writes one file, and names a limit only when one is given.
 
 ### A keeper from before this change
-A file that goes on from another has no `log`. The keeper of 0.1 and the TypeScript and Go
-keepers ask the file for `log` and `head`, find no `log`, and refuse the file whole: "cannot read
-a log from ...". They write nothing and take no slip. This is why the name is `rolled`: with the
+A file that goes on from another has no `log`. The keeper of 0.1 asks the file for `log` and
+`head`, finds no `log`, and refuses the file whole: "cannot read a log from ...". It writes
+nothing and takes no slip. This is why the name is `rolled`: with the
 links under `log`, an older keeper would have read the file, taken the carry record for a record
 that is not the gate's, and its `ingest` would have refused every good slip for it, with a note.
 The older files, and a log that names a limit and has not rolled over yet, are read by every
-keeper as before. Tested from Python by handing a rolled log to the TypeScript and Go keepers as
-they are.
+keeper as before. (The refusal was tested on 7 Dec 2026 with the TypeScript and Go keepers of that
+morning; both read such a log since, so no test holds it now.)
 
 ### Checking
-`audit`, and the Python checker in `verify/`, which calls it, for a log in several files:
+`audit`, and the checkers in `verify/`, which call it, for a log in several files:
 
 - read every file, oldest first, and check each as a log of its own: every stamp, every record,
   every rule, every signature;
@@ -560,11 +573,23 @@ they are.
   in the file is not that one, saying which: it claims a finished request the file before does
   not show, leaves one out, drops an open request, alters one, holds one nobody asked, names
   slips that were not taken, or counts the records wrongly;
-- then compare `keys` and `machines` with the ones computed, and say which is wrong, in these
-  words, the same in Python, Go and TypeScript, each followed by " (in <file>)":
+- while the files are read, a fault is told as "keeper: " and these words, which name the file:
 
 | What is wrong | The words |
 |---|---|
+| an older file is missing | `<log>.<n> is missing: the log goes on from it` |
+| an older file cannot be read | `cannot read a log from <log>.<n>` |
+| a file does not end at the stamp the carry record after it names | `<log>.<n> does not end at the stamp the file after it names: it was changed, cut or replaced` |
+| the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
+
+- then compare the carry record, and its `keys` and `machines`, with the ones computed, and say
+  which is wrong, in these words, the same in Python, Go and TypeScript, each followed by
+  " (in <file>)":
+
+| What is wrong | The words |
+|---|---|
+| a carry record that is not first in its file | `not a gate record` |
+| the count of the records before is wrong | `the carry record does not count the records before it rightly` |
 | a request named under a key that the files before do not show as finished with a key | `the carry record names under a key a request the files before it do not show (<id, 12 characters>)` |
 | a finished request asked with a key is not named | `the carry record leaves out a request asked with a key (<id>)` |
 | a request named with another file than the one it ended in | `the carry record names another file than the one a request ended in (<id>: <named> for <right>)` |
@@ -618,8 +643,7 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
 
 ### TypeScript (phase 2, 7 Dec 2026)
 The TypeScript keeper, the TypeScript gate and the TypeScript checker (`verify/verify.ts`) have
-this section since phase 2. Where a sentence above says "Python only" or "TypeScript ... refuse",
-this paragraph is the newer one for TypeScript. Go has it too (`rolled.go`).
+this section since phase 2. Go has it too (`rolled.go`).
 
 - The names: `init(path, limit?)`, `openLog(path, limit?)`, `setLimit(path, limit)` (`null` takes
   it away), `parts(path)`, `load(path, rolled = false)`, `save(path, log, limit?)`,
@@ -629,7 +653,7 @@ this paragraph is the newer one for TypeScript. Go has it too (`rolled.go`).
   and each keeper goes on from a log the other rolled. Tested by letting the two take turns on one
   log, three calls each, and comparing every file with the files one keeper alone writes
   (`implementations/typescript/level-4/keeper/rollover.cases.ts`).
-- The TypeScript checker follows the links, computes every carry record again, and refuses what
+- The TypeScript checker, like the Python and the Go one, follows the links, computes every carry record again, and refuses what
   the Python checker refuses, in the same words; `verify/selftest.py` holds both to that.
 - **The second form of the carry record** (the same day, after Python and Go): the TypeScript
   keeper writes `keys` and `machines` as "The keys and the machines" says, refuses a carry
@@ -683,6 +707,17 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   tell one true history: each carry record what the whole history up to there gives, and the
   whole history accepted from nothing (`keeper_roll_files_check_iff_the_history_is_true`,
   `keeper_roll_checked_files_are_one_accepted_history`).
+- **The last stamp of the newest file stands for every file** (25 Dec 2026). Two logs in several
+  files that both check out and end at the same stamp are the same log, file for file: no other
+  older file, no file fewer and no file more (`keeper_roll_the_newest_stamp_pins_every_file`).
+  Assumed: among the files at hand, two different ones have different last stamps, so another
+  older file takes a collision.
+- **Nothing in a history ran unapproved** (25 Dec 2026). Whatever records a history of many
+  requests holds, one it shows as allowed, started, done or failed was approved in it by as many
+  different people as its rule asks for, none of them the asker
+  (`keeper_nothing_in_a_history_runs_unapproved`). So a log in several files, shown for a stamp
+  that was kept, is the log that was kept, and what ran in it was approved in it, in whichever
+  file (`keeper_roll_a_log_shown_for_a_kept_stamp`).
 - **Rolling changes no answer.** Whatever the limit, a keeper that rolls answers every call of a
   run as a keeper with the whole history in one file: written, or refused with the same reason
   (`keeper_roll_changes_no_answer`).
@@ -817,11 +852,13 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **Slips can arrive in pieces:** two inboxes one after the other is both together.
 
 **Acting** (one request and a count of how often its effect ran)
-- **The effect runs at most once,** whatever is called, in whatever order, however often the process dies.
+- **The effect runs at most once,** whatever is called, in whatever order, however often and wherever the process dies: before "start" is on disk, between "start" and the effect, or once the effect has begun.
 - **A request already started is not run again.** If the process dies while the effect runs, the request stays started and only a person's `resolve` moves it.
-- **A request that is started, done or failed had its effect run exactly once;** one still allowed has not been run.
+- **A request that is done or failed, on which no person was asked for a word, had its effect run exactly once;** one still allowed has not been run.
+- **"Started" does not say whether the effect ran.** A process that dies between "start" and the effect leaves the same record as one that dies after the effect. Nor does the record a `resolve` leaves: it holds what the person said. So a person who resolves a started request looks at the outside world first. (Until 25 Dec 2026 this list said that a started request had its effect run exactly once. The model had only the later death; the two rules above are proved on one that has all three, `keeper_started_does_not_say_whether_the_effect_ran` and `keeper_done_or_failed_unresolved_ran_once`.)
 - **Only a death leaves a request started.** An `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed. So "started" always means the process died in the middle. (The fault this covers: a result that could not be written down left the request started.)
-  In the code there is one other way, since 6 Dec 2026 a loud one: the effect ran and its outcome could not be saved, because another writer held the lock for the whole minute `act` keeps trying, or the log could not be written. `act` then does not come back with an outcome: it raises (Go: returns) an error that says "the effect ran and its outcome is not recorded", removes its running marker, and the request stays started for a person to resolve. The model has no lock and no disk, so the theorem stands as it is.
+  In the code there are two other ways, both loud. One (since 6 Dec 2026): the effect ran and its outcome could not be saved, because another writer held the lock for the whole minute `act` keeps trying, or the log could not be written. `act` then does not come back with an outcome: it raises (Go: returns) an error that says "the effect ran and its outcome is not recorded", removes its running marker, and the request stays started for a person to resolve. The other (since 8 Dec 2026, "The save against the storage contract"): "start" is in the log and its folder could not be synced. `act` then raises an error that says "The effect was not run and the request stays started". The model has no lock and no disk, so the theorem stands as it is.
+  (24 Dec 2026) Text that is not valid Unicode was one more way: no record takes it, so the outcome was not saved and the request stayed started. The keeper made such text itself when it cut a long reason in the middle of a character. Now a reason is never cut inside a character, and what is not valid in it is read as U+FFFD. A result that holds such text is recorded as done with `{result_not_recorded: "text that is not valid Unicode cannot be kept in a log"}`. An error that cannot be read as text is told by its type (Python), as `failed` (TypeScript), or as Go prints it.
 
 **Several tries** (the level 1 retry inside one start)
 - **The effect is attempted at most `L` times in all,** whatever is called and however often the process dies, when no call asks for more than `L`. With `L` = 1 this is "at most once".
@@ -947,7 +984,29 @@ for the others. `load` of a log that already holds such a value says so
 languages called it cut, or Python stopped with a RecursionError. A stored record may be up to
 110 levels deep, because it wraps the caller's 100 in a few levels of its own.
 
-**Who holds a lock.** The owner record is now `{"pid", "host", "at", "ns", "token"}`. `ns` is the
+**What is sealed is what the file will hold** (24 Dec 2026). The file is JSON, and JSON writes a few
+values of TypeScript and Go as another value. In TypeScript a field that is `undefined` is left out,
+and `undefined` in a list is `null`. In Go a nil slice and a nil map are `null`, and a float32 is the
+number JSON writes for it (0.1 is then another number, 0.5 is not). The data of `request` and
+`submit`, the evidence of `check`, what `resolve` found and the result of an effect are first read as
+the file will hold them, and then sealed. A change handed to `update` that adds such a value itself
+is refused. Until then the seal was made over the value as it was handed in: the call was answered
+as done, and from the next call on the log did not check out. Go: `keeper.Plain`, TypeScript:
+`keeper.plain`. In Python a whole number that has a name (a member of `class Level(int, Enum)`) did
+the same: the seal was made over the name and the file held the number. The hash brick now writes
+the number, so Python needs no such step.
+
+**What is not a log file (24 Dec 2026).** The three keepers refuse, with "cannot read a log from
+<path>", a file with bytes that are not UTF-8, one with NaN or Infinity anywhere in it, and one whose
+`log` is not a list. A record with half of a surrogate pair written as an escape (`\ud800`) is refused
+by all three: Go says "cannot read a log from <path>" when it reads the file, and in Python and
+TypeScript `load` gives the log, `audit` says "not a record" and every call that writes refuses. Beside
+the records such text is a remark and changes nothing. Until then Go read half a pair, and Go and
+TypeScript read bytes that are not UTF-8, with U+FFFD in the place of what they could not read; Python
+read `"log": {}` as a log of no records and passed over a NaN beside the log; and Go passed over
+`"seal": null` after a `seal`.
+
+**Who holds a lock.** The owner record is now `{"pid", "host", "at", "ns", "start", "token"}`. `ns` is the
 pid namespace of the holder, where the system names it (Linux: the link `/proc/self/ns/pid`), else
 empty. `token` is a random word of this holder for this one taking. Three rules follow.
 - An owner in another pid namespace is treated like an owner on another host: `alive` is unknown
@@ -960,6 +1019,20 @@ empty. `token` is a random word of this holder for this one taking. Three rules 
   not its own (the lock was cleared or deleted while the writer was alive) it saves nothing and
   `update` fails with "the lock ... was taken from this writer before it saved". A release, of a
   lock, a clearer's file or a running marker, removes the file only when the token is its own.
+
+**A pid that is used again** (24 Dec 2026). `start` says when the holder was started: field 22 of
+`/proc/<pid>/stat` as text, or empty where the system does not say it (a Mac, for one). A holder counts
+as alive only when its pid runs and, where both can be read, that process was started then. Before, a
+container that was killed and started again looked at its own lock and saw a live holder: the same
+host name, process 1 again, and mostly the same namespace number. The lock could not be cleared, and
+`running` said that the call the dead program had left was being carried out, so `stuck()` did not
+show it. An owner record with no `start` is judged as before. After a restart of the machine the count
+begins again, so a process with the same pid that was started at the same hundredth of a second
+still looks like the old one. The other way round, a live holder can be taken for a dead one where the
+count it shows is not the one it wrote: when it is looked at from another Linux time namespace
+(seen), and perhaps after it was restored from a checkpoint (not tried). A writer whose lock was
+cleared then does not save: see the third rule above. The files a killed writer left of its own are
+still judged by pid and tag.
 
 **Clearing.** `clear_dead_lock` removes a dead clearer's file, and the dead lock itself, by renaming
 it to a name of its own and looking at it again there: only the very file that was judged dead is

@@ -8,9 +8,6 @@
 /** The most attempts one call makes, whatever `maxAttempts` says. SPEC.md names this cap. */
 const MAX_ATTEMPTS_CAP = 50
 
-/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one ends after 1 ms. */
-const MAX_TIMER_MS = 2147483647
-
 /** Configuration for retry behavior. */
 export interface RetryOptions {
   /** Maximum number of attempts (default: 3, at least 1, capped at 50). */
@@ -33,12 +30,20 @@ const backoffStrategies: Record<string, (base: number, attempt: number) => numbe
   linear: (base, attempt) => base * attempt,
 }
 
-/** Wait `ms` in full, in slices one timer can hold. */
-const sleep = async (ms: number): Promise<void> => {
-  for (let left = ms; left > 0; left -= MAX_TIMER_MS) {
-    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(left, MAX_TIMER_MS)))
-  }
-}
+/** The longest wait one JavaScript timer can hold. A longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
+/** Waits in full, in slices one timer can hold; an endless delay never comes back. Before, a delay
+ * above about 24.8 days was no delay: the next attempt came after 1 ms. */
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const arm = (remaining: number): void => {
+      if (remaining === Infinity) return
+      const slice = Math.min(remaining, MAX_TIMER_MS)
+      setTimeout(() => (remaining > slice ? arm(remaining - slice) : resolve()), slice)
+    }
+    arm(ms)
+  })
 
 /**
  * Execute `operation`, retrying on failure according to `options`.

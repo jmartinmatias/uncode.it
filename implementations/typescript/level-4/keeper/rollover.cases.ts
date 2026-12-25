@@ -19,40 +19,16 @@ import { join } from 'node:path';
 import { Chain, GENESIS, append, build, head } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
 import { KeeperError, RequestInfo, Rules, act, answer, audit, clearDeadLock, count, find, ingest, init, load, openLog, parts, pending, request, requests, resolve, save, setLimit, submit, update } from './index';
+import { dieAt, when } from './rollover.kit';
 
 // The child of the kill tests: this file started again, with what to do in KEEPER_ROLL_CHILD. It
 // files requests named save-<n>, says TRY <n> before each and ACK <n> after. While it files number
-// `die`, which is the one that rolls the log over, it kills itself at `moment`:
-//   0 before the old file gets its second name      4 after the new file's temporary file is synced
-//   1 after that name is made, under a name of its own   5 after the new file is renamed over the log
-//   2 after it is renamed to <log>.<n>               6 after the folder is synced the second time
-//   3 after the folder is synced
+// `die`, which is the one that rolls the log over, it kills itself at `moment` (see dieAt).
 if (process.env.KEEPER_ROLL_CHILD) {
   const [log, first, many, die, moment] = JSON.parse(process.env.KEEPER_ROLL_CHILD) as [string, number, number, number, number];
-  const fs = require('node:fs'), link = fs.linkSync, rename = fs.renameSync, fsync = fs.fsyncSync;
-  let n = first, syncs = 0;
-  const stop = (at: number): void => {
-    if (n !== die || moment !== at) return;
-    process.kill(process.pid, 'SIGKILL');
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); // nothing more is done while the signal is on its way
-  };
-  fs.linkSync = (src: string, dst: string): void => {
-    if (src === log) stop(0);
-    link(src, dst);
-    if (src === log) stop(1);
-  };
-  fs.renameSync = (src: string, dst: string): void => {
-    rename(src, dst);
-    if (dst.startsWith(log + '.') && /^[0-9]+$/.test(dst.slice(log.length + 1))) stop(2);
-    if (dst === log) stop(5);
-  };
-  fs.fsyncSync = (fd: number): void => {
-    fsync(fd);
-    if (n === die) {
-      syncs++;
-      stop(({ 1: 3, 2: 4, 3: 6 } as Record<number, number>)[syncs] ?? -1);
-    }
-  };
+  const fs = require('node:fs');
+  let n = first;
+  dieAt(log, moment, () => n === die);
   for (; n < first + many; n++) {
     fs.writeSync(1, `TRY ${n}\n`);
     request(log, { notes: { approval: false } }, 'agent:a', `save-${n}`, 'notes', null);
@@ -71,8 +47,6 @@ const RULES: Rules = { notes: { approval: false },
 const NOTES: Rules = { notes: { approval: false } };
 const OK = '{"ok":true,"at":-1,"reason":""}';
 
-const two = (n: number): string => String(n).padStart(2, '0');
-const when = (n: number): string => `2026-12-07T${two(10 + Math.floor(n / 3600))}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}Z`;
 const dir = (): string => mkdtempSync(join(tmpdir(), 'keeper-roll-'));
 const bytes = (file: string): string => readFileSync(file).toString('latin1');
 const stored = (file: string): { log?: Chain; rolled?: Chain; head: string; limit?: number } => JSON.parse(readFileSync(file, 'utf8'));
@@ -381,6 +355,19 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && audit(log, RULES).ok;
   });
 
+  test('roll: an open request that names a slip does not stand for it in the next file', () => {
+    // BUGS row 521, for the rows a carry record holds: agent:b files a request whose data names the
+    // slip of agent:far, and it is still waiting when the log goes on in a new file
+    const folder = dir(), log = join(folder, 'log.json'), inbox = join(folder, 'inbox');
+    init(log, 4);
+    const slip = submit(inbox, 'agent:far', 'wire from afar', 'wires', { n: 2 }, when(0));
+    request(log, RULES, 'agent:b', 'wire from afar', 'wires', { slip, asked_at: when(0), payload: { n: 2 } }, when(1));
+    for (let n = 2; n < 4; n++) note(log, n);
+    const carried = carryOf(log).open.map((row) => (row.data as { slip: string }).slip).join() === slip;
+    const told = ingest(log, RULES, inbox, undefined, when(5));
+    return carried && told.taken.map((t) => t.slip).join() === slip && told.known === 0 && pending(log, RULES).map((q) => q.who).join() === 'agent:b,agent:far';
+  });
+
   test('roll: a keeper that rolls answers every call as a keeper with one file', () => {
     // keeper_roll_changes_no_answer, on real files: the same calls at the same times on a log that
     // rolls every 3 records and on one that never rolls. Every answer, every refusal and every
@@ -468,6 +455,30 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       if (!why(() => requests(log, RULES)).includes('cannot read a log')) return false;
     }
     return made && kept && never && taken;
+  });
+
+  test('roll: setLimit is one writer among the others', () => {
+    const log = join(dir(), 'log.json');
+    init(log);
+    request(log, RULES, 'agent:a', 'first', 'notes', null, when(0));
+    // while another writer holds the lock it is refused, and what that writer adds is there after
+    let held = '';
+    update(log, (links) => {
+      held = why(() => setLimit(log, 9, 0));
+      return gate.request(RULES, links, 'agent:a', 'second', 'notes', when(1), null);
+    }, undefined, RULES);
+    const waited = held.includes('is locked by another writer') && whats(log, RULES) === 'first,second' && stored(log).limit === undefined;
+    // another writer that saves just before setLimit has the lock loses nothing
+    const fs = require('node:fs'), link = fs.linkSync;
+    fs.linkSync = (from: string, to: string): void => {
+      if (to.endsWith('.lock')) {
+        fs.linkSync = link;
+        request(log, RULES, 'agent:b', 'third', 'notes', null, when(2));
+      }
+      link(from, to);
+    };
+    try { setLimit(log, 9); } finally { fs.linkSync = link; }
+    return waited && whats(log, RULES) === 'first,second,third' && stored(log).limit === 9;
   });
 
   test('roll: a log with no limit is written as it always was', () => {
@@ -593,6 +604,28 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     save(log + '.1', load(log).slice(0, 2));
     request(log, RULES, 'agent:a', 'goes on', 'notes', null, when(1));
     return stopped && bytes(log + '.1') === full && audit(log, RULES).ok && parts(log).length === 2;
+  });
+
+  test('roll: another log in the way of the old file is not replaced', () => {
+    // a whole log stands at the name, no longer than this one, and it is not an earlier length of it
+    const folder = dir(), log = join(folder, 'log.json');
+    init(log, 3);
+    note(log, 0);
+    init(log + '.1');
+    request(log + '.1', RULES, 'agent:b', "somebody's note", 'notes', null, when(0));
+    const full = bytes(log), theirs = bytes(log + '.1');
+    return why(() => request(log, RULES, 'agent:a', 'stopped', 'notes', null, when(1))).includes('is in the way')
+      && bytes(log) === full && bytes(log + '.1') === theirs && names(folder) === 'log.json,log.json.1';
+  });
+
+  test('roll: a change that adds what no log may hold rolls nothing', () => {
+    // the last guard, for a change made by hand, holds at the save that rolls the log over too
+    const folder = dir(), log = join(folder, 'log.json');
+    init(log, 3);
+    note(log, 0);
+    const full = bytes(log);
+    return why(() => update(log, (links) => append(links, { who: 'x', n: 2 ** 53 }), undefined, RULES)).includes('whole number beyond')
+      && bytes(log) === full && names(folder) === 'log.json';
   });
 
   // ---- the checker: no carry record is believed ----

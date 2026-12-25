@@ -18,7 +18,7 @@ pipeline()
 Stage options:
   validate?: (input) → Result     (validate before stage runs)
   retry?: number                   (retry on failure)
-  timeout?: number                 (per-stage timeout)
+  timeout?: number                 (per-stage timeout, in ms; in Python it is seconds)
   rollback?: (input, error) → void (undo on failure)
 
 pipeline.run(input)    → Promise<Result<output, PipelineError>>
@@ -63,7 +63,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-8 rows in `BUGS.md`: 6 failed the spec as it stood, 2 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 213 to 218, 414, 492.
+9 rows in `BUGS.md`: 6 failed the spec as it stood, 2 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 213 to 218, 414, 492, 744.
 
 ## Spec
 

@@ -38,6 +38,9 @@ type Rule struct {
 	Stamped bool
 }
 
+// maxCount is the largest whole number every language reads back as it was written.
+const maxCount = int64(1)<<53 - 1
+
 // RuleStamp is the stamp of a rule: the level 0 hash of what the gate reads of it, each part in
 // one form (a list as it is written, a table by its names, Needs as the count it means).
 func RuleStamp(rule Rule) string {
@@ -89,6 +92,18 @@ func (r Rule) ownKey(who, asker string) bool {
 	return listed && asks && mine == theirs
 }
 
+// keyUsed says whether the key listed for who is the key of someone who has approved already: two
+// names with one key are one party, and count once (25 Dec 2026).
+func (r Rule) keyUsed(who string, approved []string) bool {
+	mine, listed := r.Keys[who]
+	for _, a := range approved {
+		if theirs, has := r.Keys[a]; listed && has && mine == theirs {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckMessage is what a checker signs: the request, who they are, when, whether it passed, and what they saw.
 func CheckMessage(id, who, when string, passed bool, evidence any) []any {
 	return []any{"uncode-gate", "check", id, who, when, passed, evidence}
@@ -121,6 +136,9 @@ const (
 	Unknown = "unknown"
 )
 
+// words holds what a record that answers a request says it is, by the kind in its detail.
+var words = map[string]string{"approval": "approve", "denial": "deny", "check": "check", "start": "start", "done": "done", "failure": "fail"}
+
 type req struct {
 	who, rule, status string
 	approved          []string
@@ -139,6 +157,11 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 		rule, known := rules[r.Rule]
 		if !known {
 			return "unknown rule"
+		}
+		// (24 Dec 2026) A count above the largest whole number every language reads back as
+		// written is refused: the stamp of such a rule differed between the languages.
+		if int64(rule.Needs) > maxCount {
+			return "rule is not well formed"
 		}
 		status := Allowed
 		if rule.Check {
@@ -183,6 +206,11 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 	q, found := state[ref]
 	if !isText || !found {
 		return "no such request"
+	}
+	// (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+	// sealed again as a record that reads "deny" under another rule, and the audit passed it.
+	if r.What != words[kind] || r.Rule != q.rule {
+		return "not a gate record"
 	}
 	if kind == "start" || kind == "done" || kind == "failure" {
 		ready := (kind == "start" && q.status == Allowed) || (kind == "done" && (q.status == Allowed || q.status == Started)) ||
@@ -279,6 +307,9 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 			return "already approved by this person"
 		}
 	}
+	if rule.keyUsed(r.Who, q.approved) {
+		return "already approved with this key"
+	}
 	q.approved = append(q.approved, r.Who)
 	if len(q.approved) >= rule.count() {
 		q.status = Allowed
@@ -335,7 +366,7 @@ func Carried(log []chain.Link) map[string]any {
 // every request that is waiting, allowed or started, in full, oldest first. `finished` holds, by
 // rule and by how it ended, the ids of the others in text order: of a finished request the gate
 // reads only its rule and that it is finished.
-func seed(state map[string]*req, r record.Record) string {
+func seed(state map[string]*req, r record.Record, rules Rules) string {
 	d, _ := r.Detail.(map[string]any)
 	rows, isList := d["open"].([]any)
 	finished, isMap := d["finished"].(map[string]any)
@@ -344,7 +375,8 @@ func seed(state map[string]*req, r record.Record) string {
 	}
 	for _, item := range rows {
 		row, isRow := item.(map[string]any)
-		if !isRow || len(row) != len(rowKeys) {
+		stamp, stamped := row["stamp"]
+		if !isRow || len(row) != len(rowKeys) && !(stamped && len(row) == len(rowKeys)+1) {
 			return badCarry
 		}
 		for _, key := range rowKeys {
@@ -387,6 +419,19 @@ func seed(state map[string]*req, r record.Record) string {
 			q.checked = &passed
 		default:
 			return badCarry
+		}
+		// An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+		// held to it as on the day it was asked: the carried request is judged by the same rule.
+		judged, known := rules[rule]
+		if stamped {
+			if stamp == nil {
+				return badCarry
+			}
+			if text, isText := stamp.(string); !known || !isText || text != RuleStamp(judged) {
+				return "rule does not match its stamp"
+			}
+		} else if known && judged.Stamped {
+			return "no rule stamp"
 		}
 		state[id] = q
 	}
@@ -472,7 +517,7 @@ func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 	for at, link := range log {
 		r, _ := record.FromValue(link.Entry)
 		if at == 0 && starts {
-			if reason := seed(state, r); reason != "" {
+			if reason := seed(state, r, rules); reason != "" {
 				return state, 0, reason
 			}
 			continue
@@ -484,32 +529,46 @@ func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 	return state, len(log), ""
 }
 
-// Audit replays the whole log against the rules and reports the first entry that should not be there.
-func Audit(rules Rules, log []chain.Link) record.Check {
+// judge checks the log and replays it against the rules, once: the state, and the first entry that should not be there.
+func judge(rules Rules, log []chain.Link) (map[string]*req, record.Check) {
 	if c := record.Verify(log); !c.Ok {
-		return c
+		return nil, c
 	}
-	if _, at, reason := replay(rules, log); reason != "" {
-		return record.Check{Ok: false, At: at, Reason: reason}
+	state, at, reason := replay(rules, log)
+	if reason != "" {
+		return nil, record.Check{Ok: false, At: at, Reason: reason}
 	}
-	return record.Check{Ok: true, At: -1}
+	return state, record.Check{Ok: true, At: -1}
 }
 
-var errBadLog = errors.New("gate: the log does not check out")
+// Audit replays the whole log against the rules and reports the first entry that should not be there.
+func Audit(rules Rules, log []chain.Link) record.Check {
+	_, verdict := judge(rules, log)
+	return verdict
+}
 
 func stateOf(rules Rules, log []chain.Link) (map[string]*req, error) {
-	if !Audit(rules, log).Ok {
-		return nil, errBadLog
+	state, verdict := judge(rules, log)
+	if !verdict.Ok {
+		return nil, errors.New("gate: the log does not check out")
 	}
-	state, _, _ := replay(rules, log)
 	return state, nil
 }
 
-func put(rules Rules, log []chain.Link, r record.Record, err error) ([]chain.Link, error) {
-	if err != nil {
-		return nil, err
-	}
+// find gives the state of the log and the request with this id.
+func find(rules Rules, log []chain.Link, id string) (map[string]*req, *req, error) {
 	state, err := stateOf(rules, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	if q, found := state[id]; found {
+		return state, q, nil
+	}
+	return nil, nil, errors.New("gate: no such request")
+}
+
+// put adds one record, if the rules let it. state is that of this same log.
+func put(rules Rules, log []chain.Link, state map[string]*req, r record.Record, err error) ([]chain.Link, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -534,64 +593,46 @@ func Request(rules Rules, log []chain.Link, who, what, rule, when string, data a
 		detail["sig"] = sig[0]
 	}
 	r, err := record.Make(who, what, rule, when, detail)
-	return put(rules, log, r, err)
-}
-
-func answer(rules Rules, log []chain.Link, who, id, when, kind, what string, sig []string) ([]chain.Link, error) {
-	state, err := stateOf(rules, log)
 	if err != nil {
 		return nil, err
 	}
-	q, found := state[id]
-	if !found {
-		return nil, errors.New("gate: no such request")
+	state, err := stateOf(rules, log)
+	return put(rules, log, state, r, err)
+}
+
+func answer(rules Rules, log []chain.Link, who, id, when, what string, detail map[string]any, sig []string) ([]chain.Link, error) {
+	state, q, err := find(rules, log, id)
+	if err != nil {
+		return nil, err
 	}
-	detail := map[string]any{"kind": kind, "ref": id}
 	if len(sig) > 0 {
 		detail["sig"] = sig[0]
 	}
 	r, err := record.Make(who, what, q.rule, when, detail)
-	return put(rules, log, r, err)
+	return put(rules, log, state, r, err)
 }
 
 // Checked records that who ran the request's check and whether it passed, with what they saw.
 // When the rule lists keys, pass the checker's signature of CheckMessage(...) as sig.
 func Checked(rules Rules, log []chain.Link, who, id, when string, passed bool, evidence any, sig ...string) ([]chain.Link, error) {
-	state, err := stateOf(rules, log)
-	if err != nil {
-		return nil, err
-	}
-	q, found := state[id]
-	if !found {
-		return nil, errors.New("gate: no such request")
-	}
-	detail := map[string]any{"kind": "check", "ref": id, "passed": passed, "evidence": evidence}
-	if len(sig) > 0 {
-		detail["sig"] = sig[0]
-	}
-	r, err := record.Make(who, "check", q.rule, when, detail)
-	return put(rules, log, r, err)
+	return answer(rules, log, who, id, when, "check", map[string]any{"kind": "check", "ref": id, "passed": passed, "evidence": evidence}, sig)
 }
 
 // Approve records an approval of the request by who. When the rule lists keys, pass the
 // approver's signature of ApprovalMessage("approval", id, who, when) as sig.
 func Approve(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
-	return answer(rules, log, who, id, when, "approval", "approve", sig)
+	return answer(rules, log, who, id, when, "approve", map[string]any{"kind": "approval", "ref": id}, sig)
 }
 
 // Deny records a denial of the request by who. A denial is final.
 func Deny(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
-	return answer(rules, log, who, id, when, "denial", "deny", sig)
+	return answer(rules, log, who, id, when, "deny", map[string]any{"kind": "denial", "ref": id}, sig)
 }
 
 func own(rules Rules, log []chain.Link, id, when, what string, detail map[string]any) ([]chain.Link, error) {
-	state, err := stateOf(rules, log)
+	state, q, err := find(rules, log, id)
 	if err != nil {
 		return nil, err
-	}
-	q, found := state[id]
-	if !found {
-		return nil, errors.New("gate: no such request")
 	}
 	if q.ended {
 		// A request that finished in an older file: the carry record holds its rule and how it
@@ -602,7 +643,7 @@ func own(rules Rules, log []chain.Link, id, when, what string, detail map[string
 		return nil, errors.New("gate: not allowed")
 	}
 	r, err := record.Make(q.who, what, q.rule, when, detail)
-	return put(rules, log, r, err)
+	return put(rules, log, state, r, err)
 }
 
 // Start records that the requester is about to act on the outside world. Refused unless the
@@ -658,6 +699,8 @@ type RequestInfo struct {
 	Approvals                 []string
 	// Checked is nil when no check was recorded, else whether the last one passed.
 	Checked *bool
+	// Stamp is the stamp of the rule the request was asked under, "" when it carries none.
+	Stamp string
 }
 
 // Value is the request as plain data.
@@ -670,8 +713,12 @@ func (q RequestInfo) Value() map[string]any {
 	if q.Checked != nil {
 		checked = *q.Checked
 	}
-	return map[string]any{"id": q.ID, "who": q.Who, "what": q.What, "rule": q.Rule, "when": q.When, "data": q.Data,
+	out := map[string]any{"id": q.ID, "who": q.Who, "what": q.What, "rule": q.Rule, "when": q.When, "data": q.Data,
 		"status": q.Status, "approvals": approvals, "checked": checked}
+	if q.Stamp != "" {
+		out["stamp"] = q.Stamp
+	}
+	return out
 }
 
 // Requests lists every request in the log, oldest first. A log that starts with a carry record
@@ -693,8 +740,9 @@ func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 			rule, _ := row["rule"].(string)
 			when, _ := row["when"].(string)
 			q := state[id]
+			stamp, _ := row["stamp"].(string)
 			out = append(out, RequestInfo{ID: id, Who: who, What: what, Rule: rule, When: when, Data: row["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp})
 		}
 	}
 	for _, link := range log {
@@ -702,8 +750,9 @@ func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 		d, _ := r.Detail.(map[string]any)
 		if kind, _ := d["kind"].(string); kind == "request" {
 			q := state[link.Seal]
+			stamp, _ := d["stamp"].(string)
 			out = append(out, RequestInfo{ID: link.Seal, Who: r.Who, What: r.What, Rule: r.Rule, When: r.When, Data: d["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp})
 		}
 	}
 	return out, nil

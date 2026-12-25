@@ -6,6 +6,7 @@ import pytest
 import asyncio
 import time
 import sys
+import threading
 import os
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import (
@@ -484,3 +485,46 @@ class TestProvedRules:
             with pytest.raises(ValueError, match="boom"):
                 run(fails, RetryOptions(max_attempts=max_attempts, delay_ms=0))
             assert len(calls) == 3
+
+
+class TestWaitsBeyondAClock:
+    """No delay may replace the operation's error with one of its own (SPEC, on negative delays)."""
+
+    @pytest.mark.parametrize("backoff", list(BackoffStrategy))
+    @pytest.mark.parametrize("base", [float("inf"), 1e300, 2 ** 80, 0.5, 0.0, float("nan"), -5])
+    def test_the_wait_is_always_one_that_sleep_takes(self, base, backoff, monkeypatch):
+        longest = retry.__globals__["_LONGEST_WAIT_S"]  # not by module name: every brick is "__init__" here
+        waits = []
+
+        def sleep(seconds):
+            assert 0 <= seconds <= longest
+            waits.append(seconds)
+
+        monkeypatch.setattr(time, "sleep", sleep)
+
+        def boom():
+            raise KeyError("mine")
+
+        with pytest.raises(KeyError):
+            retry(boom, RetryOptions(max_attempts=1100, delay_ms=base, backoff=backoff))
+        assert len(waits) == 1099
+        assert waits == sorted(waits)
+
+    @pytest.mark.parametrize("base", [float("inf"), 1e300, 2 ** 80])
+    def test_an_endless_delay_waits_on_the_real_clock(self, base):
+        calls, ended = [], []
+
+        def boom():
+            calls.append(1)
+            raise KeyError("mine")
+
+        def run():
+            try:
+                retry(boom, RetryOptions(max_attempts=2, delay_ms=base))
+            except BaseException as err:  # noqa: BLE001 - whatever ended the wait is the fault
+                ended.append(err)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(0.2)
+        assert thread.is_alive() and calls == [1] and not ended

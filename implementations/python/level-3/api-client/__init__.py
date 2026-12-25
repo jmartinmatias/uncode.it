@@ -23,12 +23,14 @@ import json
 import os
 import socket
 import sys
+import time
 import importlib.util
+from http.client import IncompleteRead
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, Union, runtime_checkable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 # ── Module loader ────────────────────────────────────────────────────────
 
@@ -67,6 +69,14 @@ CircuitBreaker = _cb_mod.CircuitBreaker
 CircuitBreakerOptions = _cb_mod.CircuitBreakerOptions
 CircuitBreakerOpenError = _cb_mod.CircuitBreakerOpenError
 CircuitBreakerState = _cb_mod.CircuitBreakerState
+
+# ── Load L2 fetcher ──────────────────────────────────────────────────────
+
+_fetcher = _load_module(
+    'fetcher_l2',
+    os.path.join(_ROOT, 'implementations', 'python', 'level-2', 'fetcher', '__init__.py'),
+)
+open_url = _fetcher.open_url
 
 # ── ApiError ─────────────────────────────────────────────────────────────
 
@@ -211,6 +221,20 @@ class _NetworkError(Exception):
 class _TimeoutError(Exception):
     pass
 
+def _read_by(resp: Any, deadline: float) -> bytes:
+    """The whole body, or a timeout. The socket's own limit starts again with every byte that comes."""
+    parts = []
+    while True:
+        part = resp.read1(65536)
+        if not part:
+            left = getattr(resp, 'length', None)
+            if left:  # read1 ends quietly when the connection closes early; read does not
+                raise IncompleteRead(b''.join(parts), left)
+            return b''.join(parts)
+        parts.append(part)
+        if time.monotonic() > deadline:
+            raise _TimeoutError()
+
 # ── Sync HTTP call ───────────────────────────────────────────────────────
 
 def _sync_http(
@@ -224,9 +248,12 @@ def _sync_http(
     req = Request(url, data=data, headers=headers)
     req.method = method.upper()
 
+    deadline = time.monotonic() + timeout_s
     try:
-        with urlopen(req, timeout=timeout_s) as resp:
-            raw = resp.read()
+        # Only http and https, and a redirect to another place does not take the credentials along
+        # (25 Dec 2026).
+        with open_url(req, timeout_s) as resp:
+            raw = _read_by(resp, deadline)
             status = resp.status
             resp_headers = dict(resp.headers)
             ct = resp_headers.get('Content-Type', resp_headers.get('content-type', ''))
@@ -236,7 +263,7 @@ def _sync_http(
                 parsed = raw
             return status, resp_headers, parsed
     except HTTPError as exc:
-        raw_err = exc.read() if exc.fp else b''
+        raw_err = _read_by(exc, deadline) if exc.fp else b''
         ct_err = exc.headers.get('Content-Type', '')
         try:
             body_err = json.loads(raw_err.decode()) if raw_err and 'json' in ct_err else raw_err.decode(errors='replace')
@@ -375,8 +402,12 @@ class ApiClient:
                 # The default transport blocks, so it runs in a thread (until 29 Nov 2026 it ran on
                 # the event loop and held up every other task while it waited).
                 if transport is _sync_http:
-                    status, resp_headers, resp_body = await asyncio.to_thread(
-                        transport, req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s)
+                    # The limit is over the whole try, its body included. Until 25 Dec 2026 it was only
+                    # the socket's, which starts again with every byte: a body that came slowly held
+                    # the call for as long as the service liked. The thread ends at its next byte, and
+                    # its late answer goes nowhere, also when the caller itself gives up first.
+                    status, resp_headers, resp_body = await asyncio.wait_for(asyncio.to_thread(
+                        transport, req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s), timeout_s)
                 else:
                     answer = transport(req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s)
                     status, resp_headers, resp_body = (await answer) if asyncio.iscoroutine(answer) else answer

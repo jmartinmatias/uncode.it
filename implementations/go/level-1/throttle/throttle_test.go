@@ -202,6 +202,44 @@ func TestProvedRules(t *testing.T) {
 		}
 	})
 
+	t.Run("spec S11: the interval is counted from the moment the function came back", func(t *testing.T) {
+		// Counted from the decision to fire, two firings seen from inside the function could be a
+		// hair closer than the interval (BUGS.md, rows 148 and 702). A run that took as long as the
+		// interval, on a busy machine, says nothing: the next may start while it still runs.
+		for _, opts := range []Options{{}, {Trailing: true}, {Leading: boolPtr(false), Trailing: true}} {
+			var mu sync.Mutex
+			var began, ended []time.Time
+			th := Throttle(func(args ...any) {
+				start := time.Now()
+				time.Sleep(20 * time.Millisecond)
+				mu.Lock()
+				began, ended = append(began, start), append(ended, time.Now())
+				mu.Unlock()
+			}, 60, opts)
+			var wg sync.WaitGroup
+			for i := 0; i < 90; i++ {
+				wg.Add(1)
+				go func() { defer wg.Done(); th.Call() }()
+				time.Sleep(4 * time.Millisecond)
+			}
+			wg.Wait()
+			time.Sleep(150 * time.Millisecond)
+			mu.Lock()
+			if len(began) < 3 {
+				t.Errorf("%+v: fired %d times", opts, len(began))
+			}
+			for i := 1; i < len(began); i++ {
+				if ended[i-1].Sub(began[i-1]) >= 50*time.Millisecond {
+					continue
+				}
+				if gap := began[i].Sub(ended[i-1]); gap < 60*time.Millisecond {
+					t.Errorf("%+v: fired %v after the last one came back", opts, gap)
+				}
+			}
+			mu.Unlock()
+		}
+	})
+
 	t.Run("spec S12: the trailing firing starts the next interval", func(t *testing.T) {
 		fn, got := collect()
 		th := Throttle(fn, 40, Options{Trailing: true})
@@ -308,4 +346,56 @@ func TestProvedRules(t *testing.T) {
 			t.Errorf("got %v, want [0 1]", got())
 		}
 	})
+}
+
+// Found 25 Dec 2026 by scripts/throttle_diff.py. "The next run cannot start sooner than one interval
+// after the last one ended" (SPEC.md). A function slower than the interval ran twice at once: the
+// interval was over before the function came back.
+func TestNoRunStartsWhileTheLastOneStillRuns(t *testing.T) {
+	type span struct {
+		x          int
+		start, end time.Time
+	}
+	for _, trailing := range []bool{false, true} {
+		var mu sync.Mutex
+		var runs []span
+		got := func() []span { mu.Lock(); defer mu.Unlock(); return append([]span(nil), runs...) }
+		began, mayEnd, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		th := Throttle(func(args ...any) {
+			r := span{x: args[0].(int), start: time.Now()}
+			if r.x == 1 {
+				close(began)
+				<-mayEnd
+			}
+			r.end = time.Now()
+			mu.Lock()
+			runs = append(runs, r)
+			mu.Unlock()
+		}, 10, Options{Trailing: trailing})
+		go func() { th.Call(1); close(ended) }()
+		<-began
+		time.Sleep(40 * time.Millisecond) // longer than the interval, and call 1 still runs
+		th.Call(2)
+		time.Sleep(40 * time.Millisecond)
+		if g := got(); len(g) != 0 {
+			t.Fatalf("trailing %v: %d runs ended while the first still ran", trailing, len(g))
+		}
+		close(mayEnd)
+		<-ended
+		want := 1
+		if trailing {
+			want = 2
+		}
+		for i := 0; i < 200 && len(got()) < want; i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(30 * time.Millisecond)
+		g := got()
+		if len(g) != want {
+			t.Fatalf("trailing %v: %d runs, want %d", trailing, len(g), want)
+		}
+		if trailing && (g[1].x != 2 || g[1].start.Sub(g[0].end) < 10*time.Millisecond) {
+			t.Errorf("run %d began %v after the first ended", g[1].x, g[1].start.Sub(g[0].end))
+		}
+	}
 }

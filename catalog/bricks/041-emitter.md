@@ -6,6 +6,32 @@ Level 2 (Compounds) · family: Observation · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `emitter() → emitter`
+Create event emitter.
+```
+const evt = emitter()
+```
+
+#### `on(emitter, event, handler) → unsubscribe`
+Listen for events.
+```
+on(evt, 'user:login', user => console.log(user)) → () => unsubscribe()
+```
+
+#### `emit(emitter, event, data) → void`
+Emit event to all listeners.
+```
+emit(evt, 'user:login', userData)
+```
+
+#### `once(emitter, event, handler) → void`
+Listen once, then auto-unsubscribe.
+```
+once(evt, 'ready', () => start())
+```
+
 ## Built from
 
 Imports no other brick.
@@ -49,11 +75,11 @@ A change here reaches 22 bricks in all. Beyond the ones above, through them: [ag
 | lunna | `implementations/lunna/level-2/emitter.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/emitter` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/emitter_diff.py`, 300 cases.
 
 ## Faults found
 
-9 rows in `BUGS.md`: 3 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 120 to 127, 470.
+15 rows in `BUGS.md`: 7 failed the spec as it stood, 8 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 120 to 127, 470, 769 to 774.
 
 ## Spec
 

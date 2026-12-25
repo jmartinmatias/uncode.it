@@ -100,3 +100,20 @@ Run against TypeScript: authenticate, authorize, revoke and expiry behave as S1-
   refresh token and `refresh` says so.
 - `session(token)` gives the session or null in TypeScript, where this file says an Option.
 Not changed.
+
+### The middleware plugs into the gateway (25 Dec 2026)
+- **A request with no token, or with one that is not good, is refused with a 401** in Python, TypeScript and Go; the session of a good one is attached (`request.session`; in Go `SessionFromContext`). In Python `get_middleware(required=False)` lets a request with no token go on with no session.
+- Until this date Python's middleware looked only at a dict, while the api-gateway hands over its own Request object. Plugged into the gateway it let every request through, whatever its token. Go had no middleware.
+- Tested in Python through the gateway and in Go with `net/http`; one existing Python test changed (`test_middleware_no_token`, which asserted that a request with no token passes).
+
+### One reading of a token (25 Dec 2026)
+- **TypeScript's middleware reads a token as `authenticate` does.** The rule of 6 Dec for a token issued elsewhere (one session however often it is shown, ends when the token does, must say when it expires, stays revoked) held only for `authenticate`: at the middleware each showing after a `revoke` opened a new session, and a token with no expiry was taken and never ended.
+
+### Credentials that are not text (25 Dec 2026)
+- **TypeScript refuses a username, password, token or API key that is not a string** before anything is counted or checked. A JSON body can hold a list: `["alice"]` was a new name to the lockout on every request, while a lookup such as `users[username]` still found alice, so guesses had no limit. Python and Go could not be walked around this way.
+- Left to the host: when its own lookup takes `Alice` and `alice` for one user, it must give the auth system one spelling, since the lockout counts names as they are written.
+
+### A login holds nobody else up (25 Dec 2026)
+- **Go hashes a password without holding the lock.** Until this date it held the read lock for the whole hash, so the next login waited for the write lock and every `Authorize`, `Session` and `Refresh` waited behind it: with two clients sending wrong passwords, a call that takes a microsecond took up to 0.1 s.
+- **Python hashes a password in a thread.** Until this date the hash ran on the event loop, so while anyone logged in, or guessed, every other request of the program waited. As a login now waits for its hash, Python also counts the tries under way against the lockout, as Go and TypeScript do.
+- **Go drops revoked ids on a refresh too.** A session refreshed again and again left one id for each refresh, for good.

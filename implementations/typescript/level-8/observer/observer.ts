@@ -11,6 +11,10 @@
  *   - Level-2 emitter pattern     (event emission)
  */
 
+/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one counts as this one:
+ *  given to the timer as it is, it would fire after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 // ---- Types ----------------------------------------------------------------
 
 /** A primitive entry as seen by the observer -- language-agnostic. */
@@ -444,7 +448,7 @@ export function observer(config: ObserverConfig = {}): Observer {
       emit('observer:started', { ecosystems: ecosystems.size })
       // Run once immediately, then on interval
       instance.analyze()
-      intervalHandle = setInterval(() => instance.analyze(), intervalMs)
+      intervalHandle = setInterval(() => instance.analyze(), Math.min(intervalMs, MAX_TIMER_MS))
     },
 
     stop(): void {

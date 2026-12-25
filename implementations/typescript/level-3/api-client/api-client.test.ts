@@ -3,6 +3,8 @@
  * Uses a simple mock fetch so no real network calls are made.
  */
 
+import { createServer, type IncomingHttpHeaders } from 'http'
+import type { AddressInfo } from 'net'
 import { apiClient, createApiClient, ok, err, ApiClient } from './api-client'
 
 // ─── Test harness ─────────────────────────────────────────────────────────────
@@ -370,10 +372,49 @@ async function run() {
     return seen[0] === 'http://svc/x?q=a%20b%21%27%28%29%2A'
   })
 
+  await test('a redirect to another host does not take the API key along (25 Dec 2026)', async () => {
+    const got: Record<string, IncomingHttpHeaders> = {}
+    const server = createServer((req, res) => {
+      const { port } = server.address() as AddressInfo
+      const to = ({ '/away': `http://localhost:${port}/collect`, '/moved': '/here' } as Record<string, string>)[req.url!]
+      if (to) { res.writeHead(302, { location: to }); res.end(); return }
+      got[req.url!] = req.headers
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}')
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const { port } = server.address() as AddressInfo
+      const client = apiClient(`http://127.0.0.1:${port}`, { auth: { type: 'api-key', header: 'X-API-Key', key: 'my-key' } })
+      const away = await client.get('/away')
+      const moved = await client.get('/moved')
+      return away.kind === 'ok' && moved.kind === 'ok' &&
+        got['/collect']['x-api-key'] === undefined && got['/here']['x-api-key'] === 'my-key'
+    } finally { server.closeAllConnections(); server.close() }
+  })
+
+  await test('the time limit covers the body too, with and without a breaker (25 Dec 2026)', async () => {
+    let ended = 0
+    const fetch = async (_u: string, init?: RequestInit): Promise<Response> => {
+      init?.signal?.addEventListener('abort', () => { ended++ })
+      return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"a":')) } }), // and then nothing
+        { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const late = new Promise<'still waiting'>((done) => setTimeout(() => done('still waiting'), 500))
+    const plain = await Promise.race([apiClient('http://svc', { fetch, timeoutMs: 20 }).get('/x'), late])
+    const guarded = apiClient('http://svc', { fetch, timeoutMs: 20, circuitBreaker: { failureThreshold: 1, resetTimeMs: 1e9 } })
+    const first = await Promise.race([guarded.get('/x'), late])
+    if (plain === 'still waiting' || first === 'still waiting') return false
+    const second = await guarded.get('/x')
+    return plain.kind === 'err' && plain.error.code === 'TIMEOUT' && first.kind === 'err' && first.error.code === 'TIMEOUT' &&
+      second.kind === 'err' && second.error.code === 'CIRCUIT_OPEN' && ended === 2
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`api-client: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }
 }
 
-run()
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 })

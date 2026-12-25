@@ -13,18 +13,12 @@ Not a proof that the code is right: a check that they agree.
 
     python3 scripts/router_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 """
-import json
-import os
-import random
 import re
 import shutil
-import subprocess
 import sys
 
-from diff_common import rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 WORDS = ["a", "b", "users", "api"]
 VALUES = ["a", "b", "users", "api", "7", "42", "me", ""]
 
@@ -67,15 +61,6 @@ def lean_line(c):
     return "%s|%s|%s" % (c["input"], c["fallback"], ";".join(c["routes"]))
 
 
-def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/RouterDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    rows = [l.rstrip() for l in out.stdout.splitlines() if not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return rows
-
-
 def to_pattern(path):
     """`/a/@x/#y` to the routers' `/a/:x/:y`, and the names that must be digits."""
     segs, digits = [], []
@@ -106,12 +91,8 @@ def said(h, params):
     return ("h%d %s" % (h, ",".join("%s=%s" % kv for kv in sorted(params.items())))).rstrip()
 
 
-def run_python(cases, rm=None):
-    if rm is None:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("router_for_diff", os.path.join(ROOT, "implementations", "python", "level-3", "router", "__init__.py"))
-        rm = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(rm)
+def run_python(cases):
+    rm = python_brick(3, "router")
     digits = lambda v: re.fullmatch(r"[0-9]+", v) is not None
 
     def handler(h):
@@ -148,14 +129,8 @@ def run_models(cases):
     """The router models in Rust and lunna: a handler is its number, no function is called."""
     out = {}
     if shutil.which("cargo"):
-        printed = rust_example("uncode-level3", "router_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = [l.rstrip() for l in printed.split("\n")[:len(cases)]]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_rod", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "router.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+        out["rust (model)"] = [l.rstrip() for l in rust_rows(3, "router", [lean_line(c) for c in cases])]
+    fn = lunna_model(3, "router")
     segs = lambda path: tuple(path[1:].split("/"))
     number = lambda w: None if w == "-" else int(w)
 
@@ -172,44 +147,23 @@ def run_models(cases):
             else:
                 subs = [x.split("=") for x in (w[3].split(",") if len(w) > 3 and w[3] else [])]
                 routes.append(fn("mount")(segs(w[1]), tuple(fn("path")(pattern(q), int(h)) for h, q in subs), number(w[2])))
-        lunna.STEPS[0] = 0
         m = fn("r_match")(tuple(routes), number(c["fallback"]), segs(c["input"]))
         rows.append("none" if m is None else said(m["h"], {q.a: q.b for q in m["params"]}))
     out["lunna (model)"] = rows
     return out
 
 
-def run_other(cmd, cwd, cases):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps([parse_routes(c) for c in cases]), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return [r.rstrip() for r in json.loads(out.stdout)]
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(1000, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "router_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "router_diff_go"), cases)
+    lean = [r.rstrip() for r in lean_rows("RouterDiff", [lean_line(c) for c in cases])]
+    langs = {"python": run_python(cases), **other_languages("router", [parse_routes(c) for c in cases])}
     models = run_models(cases)
     langs.update(models)
-    bad = 0
     hits = sum(1 for r in lean if r != "none")
-    for lang, got in langs.items():
-        got = [g.rstrip() for g in got]
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d answered by a route or a fallback%s)" % (lang, n - len(diffs), n, hits, "; a handler is its number" if lang in models else ""))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    langs = {lang: [g.rstrip() for g in got] for lang, got in langs.items()}
+    note = lambda lang: "%d answered by a route or a fallback%s" % (hits, "; a handler is its number" if lang in models else "")
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), note) else 0)
 
 
 if __name__ == "__main__":

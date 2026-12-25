@@ -6,13 +6,51 @@ Level 2 (Compounds) · family: Outside world · introduced 2026-03-03
 
 HTTP/data fetching with built-in retry, timeout, error handling: no try/catch needed.
 
+## Interface
+
+#### `fetcher(url, options?) → promise<result<response, error>>`
+Fetch with resilience built-in.
+```
+fetcher('/api/users/1') → promise<result<data, fetchError>>
+```
+
+#### Options
+- `retry: { attempts: 3, backoff: 'exponential' }`
+- `timeout: 5000` (ms). **In Python this is seconds:** `timeout=5.0`; `total_timeout`, `base_delay` and `max_delay` too
+- `headers: { ... }`
+- `body: data`
+
+#### `retry(fn, options) → promise<result>`
+Auto-retry on failure.
+```
+retry(fetchUser, { attempts: 3, backoff: 'exponential' })
+```
+
+#### `timeout(promise, ms) → promise<result>`
+Add timeout to async operation.
+```
+timeout(fetch(...), 5000)
+```
+
+#### `mapResponse(result, fn) → result`
+Transform response if success.
+```
+mapResponse(fetcher(url), validateSchema) → result<validated, error>
+```
+
+#### `fallback(result1, result2) → promise<result>`
+Try first, fallback to second if error.
+```
+fallback(fetchAPI1, fetchAPI2)
+```
+
 ## Built from
 
 Imports, in the TypeScript code: [retry](032-retry.md) (level 1), [timeout](037-timeout.md) (level 1).
 
 ## Used by
 
-No other brick imports it.
+[api-client](054-api-client.md) (level 3).
 
 ## Rules proved
 
@@ -42,11 +80,11 @@ No other brick imports it.
 | lunna | `implementations/lunna/level-2/fetcher.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/fetcher` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/fetcher_diff.py`, 300 cases.
 
 ## Faults found
 
-7 rows in `BUGS.md`: 3 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 10, 89 to 93, 406.
+15 rows in `BUGS.md`: 9 failed the spec as it stood, 4 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 10, 89 to 93, 406, 715 to 716, 722, 744, 797 to 800.
 
 ## Spec
 

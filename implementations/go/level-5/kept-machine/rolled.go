@@ -13,8 +13,6 @@ package keptmachine
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -59,20 +57,6 @@ type fileSteps struct {
 	count map[name]int    // how many steps of each machine were done here
 	keys  map[keyOf]sent  // the first step done here under each key
 	done  map[string]step // every step done here, by request id
-}
-
-func realPath(path string) string {
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		if r, err := filepath.EvalSymlinks(path); err == nil {
-			return r
-		}
-	}
-	return path
-}
-
-func exists(file string) bool {
-	_, err := os.Lstat(file)
-	return err == nil
 }
 
 func number(x any) int {
@@ -169,45 +153,6 @@ func stepsOf(links []chain.Link) (fileSteps, error) {
 	return out, nil
 }
 
-// olderFile is the older file with this number. When the stamp it must end at is known (the file
-// after it names it), it is checked. While a roll-over is under way (inside the keeper's update,
-// or after a kill half way through one) the file before the new one still stands at the name of
-// the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at the
-// name of the log is the one.
-func olderFile(real string, n int, stamp any) ([]chain.Link, error) {
-	file := fmt.Sprintf("%s.%d", real, n)
-	candidates := []string{file}
-	if stamp != nil {
-		candidates = append(candidates, real)
-	}
-	for _, f := range candidates {
-		if !exists(f) {
-			continue
-		}
-		part, err := loadFile(f)
-		if err != nil {
-			if f == file && stamp != nil {
-				continue
-			}
-			return nil, err
-		}
-		if stamp == nil || chain.Head(part) == stamp {
-			earlier := 0
-			if before := gate.Carried(part); before != nil {
-				earlier = number(before["file"])
-			}
-			if earlier != n-1 {
-				return nil, fmt.Errorf("keeper: %s is not file %d of the log", f, n)
-			}
-			return part, nil
-		}
-	}
-	if !exists(file) {
-		return nil, fmt.Errorf("keeper: %s is missing: the log goes on from it", file)
-	}
-	return nil, fmt.Errorf("keeper: %s does not end at the stamp the file after it names: it was changed, cut or replaced", file)
-}
-
 // seen is the step a finished request is, or nil when it is no step of a machine: read from the
 // older file the carry record of log says it ended in. What it gives is the caller's own copy.
 func seen(path string, log []chain.Link, id string, n int) (*step, error) {
@@ -220,7 +165,7 @@ func seen(path string, log []chain.Link, id string, n int) (*step, error) {
 		if before != nil && number(before["file"]) == n {
 			stamp = before["from"]
 		}
-		part, err := olderFile(realPath(path), n, stamp)
+		part, err := keeper.OlderFile(path, n, stamp, loadFile)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +228,7 @@ func (m *Machine) last(log []chain.Link, steps fileSteps) (*Event, error) {
 		return nil, err
 	}
 	if s == nil || s.of != me {
-		return nil, fmt.Errorf("keeper: %s.%d does not hold the step %s the carry record names as the last of a machine", realPath(m.path), file, short(id))
+		return nil, fmt.Errorf("keeper: %s.%d does not hold the step %s the carry record names as the last of a machine", keeper.RealPath(m.path), file, short(id))
 	}
 	return &s.ev, nil
 }

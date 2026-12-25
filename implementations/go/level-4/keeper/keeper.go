@@ -27,8 +27,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-2/record"
@@ -48,6 +50,7 @@ const (
 	tooBig       = "a whole number beyond 9007199254740991 (2^53 - 1) cannot be kept in a log: write it as text"
 	tooDeep      = "data nested more than 100 levels deep cannot be kept in a log"
 	tooLarge     = "a slip larger than 1 MB is not taken"
+	notText      = "text that is not valid Unicode cannot be kept in a log"
 	linkDepth    = maxDepth + 10 // a stored record wraps the caller's data in a few levels of its own
 )
 
@@ -111,10 +114,70 @@ func keep(v any) error {
 	return nil
 }
 
+// Plain gives plain data as a reader of the file will find it: what JSON writes of it, read
+// again. A nil []any or a nil map[string]any is null, and a float32 is the number JSON writes for
+// it. A value no log may hold, or that is not plain data, is refused. Everything that is sealed
+// goes through here first. Text that is not valid UTF-8 is left as it is, for the record brick to
+// refuse: JSON would change it without a word.
+// (24 Dec 2026: the seal was made over the value as handed in and the file held what JSON wrote. A
+// tool that gave back a nil slice was answered as done, and the log never checked out again: every
+// later call on it was refused.)
+func Plain(v any) (any, error) {
+	if err := keep(v); err != nil {
+		return nil, err
+	}
+	if _, err := hash.Hash(v); err != nil {
+		return nil, err
+	}
+	if !validtext.ValidValue(v) {
+		return v, nil
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var back any
+	return back, json.Unmarshal(data, &back)
+}
+
+const notReadBack = "a nil list, a nil map or a float32 such as 0.1 cannot be kept in a log as it is: hand it through keeper.Plain first"
+
+// readsBack says whether a value is, to its seal, what the file will give back.
+func readsBack(v any) bool {
+	switch x := v.(type) {
+	case float32: // 0.5 comes back as it was, 0.1 as another number
+		data, err := json.Marshal(x)
+		back, bad := strconv.ParseFloat(string(data), 64)
+		return err == nil && bad == nil && back == float64(x)
+	case []any:
+		if x == nil {
+			return false
+		}
+		for _, item := range x {
+			if !readsBack(item) {
+				return false
+			}
+		}
+	case map[string]any:
+		if x == nil {
+			return false
+		}
+		for _, item := range x {
+			if !readsBack(item) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func keepLinks(links []chain.Link) error {
 	for _, l := range links {
 		if reason := unkept(l.Entry, linkDepth-1); reason != "" {
 			return errors.New("keeper: " + reason)
+		}
+		if !readsBack(l.Entry) {
+			return errors.New("keeper: " + notReadBack)
 		}
 	}
 	return nil
@@ -152,10 +215,10 @@ var (
 	sleep      = time.Sleep
 )
 
-// realPath is the file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
+// RealPath is the file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
 // replaced by a regular file at the first save, and the file it pointed to was left behind with
 // the old log. Now the link is followed once, here, and the real file is the one locked and written.)
-func realPath(path string) string {
+func RealPath(path string) string {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		if r, err := filepath.EvalSymlinks(path); err == nil {
 			return r
@@ -355,7 +418,7 @@ func create(path string, limit []int) (bool, error) {
 func Init(path string, limit ...int) error {
 	made, err := create(path, limit)
 	if err == nil && !made {
-		err = fmt.Errorf("keeper: %s exists; a log is never started over", path)
+		err = fmt.Errorf("keeper: %s exists; a log is never started over (OpenLog goes on with it)", path)
 	}
 	return err
 }
@@ -392,6 +455,30 @@ func Load(path string) ([]chain.Link, error) {
 	return log, err
 }
 
+// halfPair says whether a JSON text holds one half of a surrogate pair (\ud800) without the other.
+func halfPair(data []byte) bool {
+	half := func(at int, low uint64) bool {
+		if at+6 > len(data) || data[at] != '\\' || data[at+1] != 'u' {
+			return false
+		}
+		n, err := strconv.ParseUint(string(data[at+2:at+6]), 16, 16)
+		return err == nil && n&0xFC00 == low
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		if half(i, 0xDC00) || half(i, 0xD800) && !half(i+6, 0xDC00) {
+			return true
+		}
+		if half(i, 0xD800) {
+			i += 6
+		}
+		i++ // the letter after the backslash, which may be a backslash
+	}
+	return false
+}
+
 // readFile reads one file of a log and checks it against its recorded head: the links, and the
 // limit it names or nil. The first file of a log is {"log": [...], "head"}; a file that goes on
 // from an older one is {"rolled": [...], "head"} and starts with a carry record. Either may name a
@@ -400,9 +487,13 @@ func readFile(path string) ([]chain.Link, *int, error) {
 	fail := func(err error) ([]chain.Link, *int, error) { return nil, nil, err }
 	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
 	data, err := os.ReadFile(path)
-	if err != nil {
+	// (24 Dec 2026) Bytes that are not text are not JSON text. Go's reader puts U+FFFD in their place, as
+	// it does for half of a pair of \u escapes, so a file the other keepers refuse was read as a whole
+	// log. Half of a pair counts in a record only: beside the records it is a remark, here as there.
+	if err != nil || !utf8.Valid(data) {
 		return fail(bad)
 	}
+	torn := halfPair(data)
 	// The file is read name by name, so that only the exact names count; what the names hold is
 	// decoded as before.
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -453,19 +544,24 @@ func readFile(path string) ([]chain.Link, *int, error) {
 						l.Entry = nil
 						into = &l.Entry
 					case "prev":
+						l.Prev = "" // a name said twice counts as it stands last, also when that is null
 						into = &l.Prev
 					case "seal":
+						l.Seal = ""
 						into = &l.Seal
 					}
-					if key == "entry" && len(log) == 0 {
-						first = nil
-						into = &first
+					asWritten := key == "entry" && (len(log) == 0 || torn)
+					if asWritten {
+						into = &skipped
 					}
 					if dec.Decode(into) != nil {
 						return fail(bad)
 					}
-					if key == "entry" && len(log) == 0 && json.Unmarshal(first, &l.Entry) != nil {
+					if asWritten && (halfPair(skipped) || json.Unmarshal(skipped, &l.Entry) != nil) {
 						return fail(bad)
+					}
+					if asWritten && len(log) == 0 {
+						first = skipped
 					}
 				}
 				if !opens('}') {
@@ -535,7 +631,7 @@ func Save(path string, log []chain.Link, limit ...int) error {
 	if err != nil {
 		return err
 	}
-	return write(realPath(path), log, "", "", named)
+	return write(RealPath(path), log, "", "", named)
 }
 
 // Wait is how long Update waits for another writer before giving up.
@@ -553,9 +649,29 @@ type Owner struct {
 	Host  string
 	At    string
 	Alive *bool
-	// ns is the pid namespace the lock was taken in, and token is the holder's own word for this
-	// one taking of it (6 Dec 2026, see take).
-	ns, token string
+	// ns is the pid namespace the lock was taken in, token is the holder's own word for this one
+	// taking of it (6 Dec 2026, see take), and start says when the holder was started (startedAt).
+	ns, start, token string
+}
+
+// startedAt says when the process with this pid was started, in the system's own count (field 22 of
+// /proc/<pid>/stat, clock ticks since the machine started: no change of the clock moves it), or ""
+// where the system does not say it. Two processes that had one pid, one after the other, differ in
+// it. /proc is asked only when it shows this process under its own pid: a /proc of another pid
+// namespace shows somebody else at that number.
+func startedAt(pid int) string {
+	if self, err := os.Readlink("/proc/self"); err != nil || self != strconv.Itoa(os.Getpid()) {
+		return ""
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(fields) < 20 {
+		return ""
+	}
+	return fields[19]
 }
 
 func stateOf(file string) string {
@@ -616,9 +732,9 @@ func zombie(pid int, ask bool) bool {
 }
 
 // LockOwner says who holds the lock of the log at path, or nil when there is no lock or it does not say.
-func LockOwner(path string) *Owner { return ownerOf(realPath(path) + ".lock") }
+func LockOwner(path string) *Owner { return ownerOf(RealPath(path) + ".lock") }
 
-// take creates file holding who takes it ({pid, host, at, ns, token}), only if it is not there;
+// take creates file holding who takes it ({pid, host, at, ns, start, token}), only if it is not there;
 // the token when this call made it, else "". The owner is written to a file of this writer's own
 // and linked into place, so the file appears with its owner in it or not at all (the same words
 // the Python and TypeScript keepers write and read). Until 29 Nov 2026 the lock was made empty
@@ -628,11 +744,12 @@ func LockOwner(path string) *Owner { return ownerOf(realPath(path) + ".lock") }
 // (6 Dec 2026: the owner was {pid, host, at}. Two containers that share a folder, with the same
 // host name, each took the other's live lock for a dead one, because the pid was not running
 // where they looked; and nothing told a writer that the lock at the name was no longer its own.
-// Now the record also holds the pid namespace, ns, and a random token of this holder.)
+// Now the record also holds the pid namespace, ns, and a random token of this holder.
+// 24 Dec 2026: and start, when this process was started: see startedAt.)
 func take(file string) (string, error) {
 	mine, token := own(file+"."), randomHex(16)
 	host, _ := os.Hostname()
-	owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z"), "ns": namespace(), "token": token})
+	owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z"), "ns": namespace(), "start": startedAt(os.Getpid()), "token": token})
 	f, err := os.OpenFile(mine, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
@@ -692,7 +809,7 @@ func runningFile(path, id string) string {
 // live program was running looked exactly like one left by a dead program.
 func Running(path, id string) *bool {
 	no := false
-	marker := runningFile(realPath(path), id)
+	marker := runningFile(RealPath(path), id)
 	owner := ownerOf(marker)
 	if owner == nil {
 		return &no
@@ -754,6 +871,7 @@ func seenOf(file string) *Owner {
 		Host  *string `json:"host"`
 		At    any     `json:"at"`
 		Ns    any     `json:"ns"`
+		Start any     `json:"start"`
 		Token any     `json:"token"`
 	}
 	if err != nil || json.Unmarshal(data, &o) != nil || o.Pid == nil || *o.Pid <= 0 || o.Host == nil {
@@ -762,6 +880,7 @@ func seenOf(file string) *Owner {
 	owner := &Owner{Pid: *o.Pid, Host: *o.Host}
 	owner.At, _ = o.At.(string)
 	owner.ns, _ = o.Ns.(string)
+	owner.start, _ = o.Start.(string)
 	owner.token, _ = o.Token.(string)
 	return owner
 }
@@ -770,6 +889,10 @@ func seenOf(file string) *Owner {
 // in this pid namespace, nil when it is somewhere this process cannot look. An owner record with
 // no namespace (written by a keeper older than 6 Dec 2026, or on a system that has none) is judged
 // by host name and pid, as before.
+// (24 Dec 2026) A pid is used again: a container that is started again has the same host name, the
+// same process 1 and mostly the same namespace number, and after a reboot any program can have the
+// pid. The dead holder then counted as alive for as long as the other one ran. So the process must
+// also have been started when the record says, where both can be read.
 func ownerOf(file string) *Owner { return ownerAsking(file, true) }
 
 // ownerAsking is ownerOf; ask: see zombie.
@@ -781,6 +904,10 @@ func ownerAsking(file string, ask bool) *Owner {
 	host, _ := os.Hostname()
 	if mine := namespace(); host == owner.Host && (owner.ns == "" || mine == "" || owner.ns == mine) {
 		alive := pidAlive(owner.Pid, ask)
+		if alive && owner.start != "" {
+			now := startedAt(owner.Pid)
+			alive = now == "" || now == owner.start
+		}
 		owner.Alive = &alive
 	}
 	return owner
@@ -812,7 +939,7 @@ func steal(file string, judged *Owner) bool {
 // alone: one that does not say who took it, one taken on another machine or in another pid
 // namespace, one whose process is running.
 func ClearDeadLock(path string) bool {
-	path = realPath(path)
+	path = RealPath(path)
 	lock, clearing := path+".lock", path+".lock.clearing"
 	sweep(path)
 	token, err := take(clearing) // one clearer at a time
@@ -877,7 +1004,7 @@ func lockOf(path string, wait time.Duration) (string, string, error) {
 }
 
 func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), wait time.Duration, rules gate.Rules, several bool) ([]chain.Link, error) {
-	path = realPath(path)
+	path = RealPath(path)
 	lock, token, err := lockOf(path, wait)
 	if err != nil {
 		return nil, err
@@ -1056,7 +1183,7 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	path = realPath(path)
+	path = RealPath(path)
 	q, older, err := findWhere(rules, log, prefix)
 	if err != nil || !older {
 		return q, err
@@ -1103,7 +1230,7 @@ func Audit(path string, rules gate.Rules) Verdict {
 		c := gate.Audit(rules, files[0])
 		return Verdict{c.Ok, c.At, c.Reason}
 	}
-	real := realPath(path)
+	real := RealPath(path)
 	for i, log := range files {
 		c := gate.Audit(rules, log)
 		if c.Ok && i > 0 {
@@ -1153,7 +1280,8 @@ func SignRequest(log []chain.Link, who, what, rule, when string, data any, secre
 // a rule that lists askers demands. The signature is made inside the lock, over the head of the
 // log at that moment. An empty secret means no key, as in Answer.
 func RequestSigned(path string, rules gate.Rules, who, what, rule string, data any, secret string, at ...string) (string, error) {
-	if err := keep(data); err != nil {
+	data, err := Plain(data)
+	if err != nil {
 		return chain.Head(nil), err
 	}
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
@@ -1208,7 +1336,7 @@ func Check(path string, rules gate.Rules, prefix, who string, run func(gate.Requ
 		return gate.RequestInfo{}, err
 	}
 	passed, evidence := run(q)
-	if err := keep(evidence); err != nil {
+	if evidence, err = Plain(evidence); err != nil {
 		return gate.RequestInfo{}, err
 	}
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
@@ -1282,6 +1410,19 @@ func recordOutcome(path string, rules gate.Rules, change func([]chain.Link) ([]c
 	}
 }
 
+// cut gives the first bytes of a text, at most this many, and never part of a character. (24 Dec 2026:
+// the reason of a failure was cut at byte 300. In the middle of an accented letter that left text
+// no record takes, so the effect had failed and its request stayed started, as if the process had died.)
+func cut(text string, most int) string {
+	if len(text) <= most {
+		return text
+	}
+	for most > 0 && !utf8.RuneStart(text[most]) {
+		most--
+	}
+	return text[:most]
+}
+
 // ActWith is Act with several tries: when the effect fails it is tried again, up to
 // tries.Attempts times, inside the one "start". A process that dies during the tries leaves the
 // request started, and it is not tried again.
@@ -1289,7 +1430,7 @@ func recordOutcome(path string, rules gate.Rules, change func([]chain.Link) ([]c
 // OutcomeWait. If it still cannot be saved, it returns an error that says the effect ran and its
 // outcome is not recorded, and the request stays started: resolve it.
 func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.RequestInfo) (any, error), tries Tries, at ...string) (Outcome, error) {
-	path = realPath(path)
+	path = RealPath(path)
 	var q gate.RequestInfo
 	// The marker says, while the effect runs, which process is carrying it out (see Running). It is
 	// made inside the update, before "start" is saved, so nobody can see the request started with no
@@ -1354,15 +1495,11 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 		reported = made
 	}
 	if failure != nil {
-		reason := failure.Error()
-		if len(reason) > 300 {
-			reason = reason[:300]
-		}
+		// fmt.Sprint and not Error(): of an error that is a nil pointer it gives "<nil>", where
+		// Error() panics here, outside the effect.
+		reason := cut(validtext.Repaired(fmt.Sprint(failure)), 300)
 		if made > 1 {
-			if len(reason) > 270 {
-				reason = reason[:270]
-			}
-			reason = fmt.Sprintf("%s (after %d attempts)", reason, made)
+			reason = fmt.Sprintf("%s (after %d attempts)", cut(reason, 270), made)
 		}
 		err = recordOutcome(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 			return gate.Fail(rules, log, q.ID, Now(log, at...), reason)
@@ -1371,12 +1508,17 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	}
 	// The effect ran. If what it gave cannot be written to the log, the log still says done, with
 	// a note in place of the result: "started" is kept for a process that died.
-	// (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see unkept.)
+	// (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see unkept.
+	// 24 Dec 2026: and for text that is not valid UTF-8, what a program printed in Latin-1, say.)
 	recorded := result
 	if _, bad := hash.Hash(result); bad != nil {
 		recorded = map[string]any{"result_not_recorded": fmt.Sprintf("a %T is not plain data", result)}
 	} else if reason := unkept(result, maxDepth); reason != "" {
 		recorded = map[string]any{"result_not_recorded": reason}
+	} else if !validtext.ValidValue(result) {
+		recorded = map[string]any{"result_not_recorded": notText}
+	} else if asRead, bad := Plain(result); bad == nil {
+		recorded = asRead
 	}
 	err = recordOutcome(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		return gate.Finish(rules, log, q.ID, Now(log, at...), recorded)
@@ -1385,10 +1527,14 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 }
 
 // Resolve lets a person record how a started request ended, after checking the outside world.
-// Pass found for "done", or a non-empty failed for "failed".
+// Pass found for "done", or a non-empty failed for "failed": exactly one of the two.
 func Resolve(path string, rules gate.Rules, prefix, who string, found any, failed string, at ...string) (gate.RequestInfo, error) {
+	if (found == nil) == (failed == "") {
+		return gate.RequestInfo{}, errors.New("keeper: say how it ended: done (what you found) or failed (why)")
+	}
 	if failed == "" {
-		if err := keep(found); err != nil {
+		var err error
+		if found, err = Plain(found); err != nil {
 			return gate.RequestInfo{}, err
 		}
 	}
@@ -1451,6 +1597,11 @@ func Submit(inbox, who, what, rule string, data any, at ...string) (string, erro
 	if err := keep(data); err != nil {
 		return "", err
 	}
+	asRead, err := Plain(data) // the name is the hash of what the file will hold
+	if err != nil {
+		return "", errors.New("keeper: the data of a slip must be plain data")
+	}
+	slip.Data = asRead
 	id, err := hash.Hash(slip.value())
 	if err != nil {
 		return "", errors.New("keeper: the data of a slip must be plain data")
@@ -1636,7 +1787,7 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 				// removed it, and nothing had ever synced the folder: a power cut could take the
 				// request with its slip already gone. Now the folder of the log is synced after
 				// the log was read and before the slip goes; when that fails the slip stays.)
-				if err := syncDir(filepath.Dir(realPath(path))); err != nil {
+				if err := syncDir(filepath.Dir(RealPath(path))); err != nil {
 					report.Skipped = append(report.Skipped, Refusal{item.File, fmt.Sprintf("the slip is in the log, but the folder of the log could not be synced (%v): its request is not known to survive a power cut, so the slip was left in place", err)})
 					continue
 				}
@@ -1711,56 +1862,125 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 	return report, nil
 }
 
+// ruleNames are the names a rule is read by.
+var ruleNames = []string{"approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped"}
+
 // ReadRules reads gate rules from a JSON file:
 // {rule: {approval, approvers, needs, keys, check, checkers, askers, stamped}}.
-// A rule whose askers is not a table of texts is refused, as the gates whose rules are not typed
-// refuse it ("rule is not well formed"): a list is not a table, even an empty one. No askers,
-// null and an empty table all mean no table.
+// What the gates whose rules are not typed refuse at the request ("rule is not well formed") is
+// refused here, when the rules are read: a rule that is not a table, null included; an approval,
+// check or stamped that is there and is not true or false, null included; approvers or checkers
+// that are not lists of texts, and keys or askers that are not tables of texts (a list is not a
+// table, even an empty one; null means none); a rule that names approvers or how many are needed
+// and not whether an approval is wanted, or checkers and not whether a check is; and a name that is
+// one of the eight in other letters.
+// (25 Dec 2026: Go's reader took null for false, so {"approval": null} and a rule that was null
+// asked for no approval; and it takes a name in any letters, so an "Approval": false behind
+// "approval": true opened the rule. A count of 2.0 is 2, as in the other languages.)
 func ReadRules(path string) (gate.Rules, error) {
-	var raw map[string]struct {
-		Approval  bool              `json:"approval"`
-		Approvers []string          `json:"approvers"`
-		Needs     int               `json:"needs"`
-		Keys      map[string]string `json:"keys"`
-		Check     bool              `json:"check"`
-		Checkers  []string          `json:"checkers"`
-		Askers    json.RawMessage   `json:"askers"`
-		Stamped   bool              `json:"stamped"`
-	}
+	var raw map[string]json.RawMessage
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &raw) != nil {
 		return nil, fmt.Errorf("keeper: cannot read rules from %s", path)
 	}
 	rules := gate.Rules{}
-	for name, r := range raw {
-		askers, ok := askersOf(r.Askers)
+	for name, text := range raw {
+		rule, ok := ruleOf(text)
 		if !ok {
 			return nil, fmt.Errorf("keeper: cannot read rules from %s: rule %q is not well formed", path, name)
 		}
-		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers, Askers: askers, Stamped: r.Stamped}
+		rules[name] = rule
 	}
 	return rules, nil
 }
 
-// askersOf reads a rule's askers: a table from a name to a text, or nothing (absent or null).
-// Anything else is not a table of texts: a list, even an empty one, or a value that is not a text.
-func askersOf(text json.RawMessage) (map[string]string, bool) {
-	var table map[string]any
-	if text = bytes.TrimSpace(text); len(text) == 0 || string(text) == "null" {
-		return nil, true
+func ruleOf(text json.RawMessage) (rule gate.Rule, ok bool) {
+	var r map[string]json.RawMessage
+	if json.Unmarshal(text, &r) != nil || r == nil {
+		return rule, false
 	}
-	if text[0] != '{' || json.Unmarshal(text, &table) != nil {
+	for field := range r {
+		for _, known := range ruleNames {
+			if field != known && strings.EqualFold(field, known) {
+				return rule, false
+			}
+		}
+	}
+	given := func(field string) bool { return len(r[field]) > 0 && string(r[field]) != "null" }
+	flag := func(field string) (value, ok bool) {
+		text, there := r[field]
+		return string(text) == "true", !there || string(text) == "true" || string(text) == "false"
+	}
+	_, saysApproval := r["approval"]
+	_, saysCheck := r["check"]
+	if !saysApproval && (given("approvers") || given("needs")) || !saysCheck && given("checkers") {
+		return rule, false
+	}
+	var is [8]bool
+	rule.Approval, is[0] = flag("approval")
+	rule.Check, is[1] = flag("check")
+	rule.Stamped, is[2] = flag("stamped")
+	rule.Approvers, is[3] = textsOf(r["approvers"])
+	rule.Checkers, is[4] = textsOf(r["checkers"])
+	rule.Keys, is[5] = tableOf(r["keys"])
+	rule.Askers, is[6] = tableOf(r["askers"])
+	rule.Needs, is[7] = needsOf(r["needs"])
+	return rule, is == [8]bool{true, true, true, true, true, true, true, true}
+}
+
+// needsOf reads how many must approve: a whole number, however it is written (2, 2.0), up to the
+// largest one every language reads back alike. A number that is not a whole one above 1 means one;
+// what is no number is refused, as Go always did (the other languages read it as one).
+func needsOf(text json.RawMessage) (int, bool) {
+	var n any
+	if len(text) > 0 && json.Unmarshal(text, &n) != nil {
+		return 1, false
+	}
+	count, isNumber := n.(float64)
+	if !isNumber {
+		return 1, n == nil
+	}
+	if count != math.Trunc(count) || count <= 1 {
+		return 1, true
+	}
+	return int(count), count <= maxWhole
+}
+
+// textsOf reads a list of texts, or nothing (absent or null). A null in it is no text: Go's reader
+// made it "".
+func textsOf(text json.RawMessage) ([]string, bool) {
+	var list []*string
+	if len(text) > 0 && json.Unmarshal(text, &list) != nil {
 		return nil, false
 	}
-	askers := map[string]string{}
-	for who, key := range table {
-		public, isText := key.(string)
-		if !isText {
+	var texts []string
+	for _, x := range list {
+		if x == nil {
 			return nil, false
 		}
-		askers[who] = public
+		texts = append(texts, *x)
 	}
-	return askers, true
+	return texts, true
+}
+
+// tableOf reads a table from a name to a text, or nothing (absent or null). Anything else is not a
+// table of texts: a list, even an empty one, or a value that is not a text.
+func tableOf(text json.RawMessage) (map[string]string, bool) {
+	var read map[string]*string
+	if len(text) > 0 && json.Unmarshal(text, &read) != nil {
+		return nil, false
+	}
+	if read == nil {
+		return nil, true
+	}
+	table := make(map[string]string, len(read))
+	for who, key := range read {
+		if key == nil {
+			return nil, false
+		}
+		table[who] = *key
+	}
+	return table, true
 }
 
 // writeNew writes data to target without following what stands at its name: to a new file of its

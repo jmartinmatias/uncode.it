@@ -57,7 +57,7 @@ import shutil
 import sys
 
 from diff_clock import TICK_MS, run
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 
 def some_case(rng):
@@ -152,7 +152,7 @@ def python_case(module, c, how="alone"):
 
 
 def run_python(cases):
-    module, rows = fresh_python(1, "race"), []
+    module, rows = python_brick(1, "race"), []
     gc.collect()
     gc.freeze()
     for c in cases:
@@ -233,7 +233,7 @@ def main():
         langs[lang], other = ties(langs[lang], allowed)
         notes[lang] = "%d ties" % tied + (", %d of them won by another of the tied" % other if other else "")
     langs["lunna (model)"] = run_lunna(cases)  # a model: its ties must go as the definition's do
-    report(want, langs, lines, 0, notes)
+    sys.exit(1 if report(langs, want, lines.__getitem__, lambda lang: notes.get(lang, ""), skipped=True) else 0)
 
 
 if __name__ == "__main__":

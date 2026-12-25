@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -389,6 +390,7 @@ func (a *AuthSystem) Refresh(ctx context.Context, session *Session) (*Session, e
 	a.sessionCache.Set(newSession.Token, *newSession)
 	a.sessionCache.Delete(stored.Token)
 	delete(a.sessions, stored.ID)
+	a.sweepSessions() // a refresh opens a session too: until 25 Dec 2026 each left a revoked id for good
 
 	return newSession, nil
 }
@@ -666,10 +668,11 @@ func (a *AuthSystem) validateAPIKey(key string) (string, []string, error) {
 	return info.UserID, info.Roles, nil
 }
 
+// validateBasic checks a password. It holds no lock while it hashes: the table of users is filled in
+// New and never changed after. Until 25 Dec 2026 it held the read lock for the whole hash (tens of
+// milliseconds), so the next login waited for the write lock, and every Authorize, Session and
+// Refresh of every user waited behind that login.
 func (a *AuthSystem) validateBasic(userID, secret string) (string, []string, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
 	user, ok := a.hashed[userID]
 	pw := user.pw
 	if !ok {
@@ -700,6 +703,27 @@ func (a *AuthSystem) createSession(userID string, roles []string) *Session {
 	a.sweepSessions()
 
 	return session
+}
+
+// Middleware refuses a request without a good `Authorization: Bearer` token with a 401, and puts the
+// session of a good one in the request's context (SessionFromContext). It plugs into the api-gateway's
+// Use. Added 25 Dec 2026: the spec and the text at the top of this file promised it, and there was none.
+func (a *AuthSystem) Middleware() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+			if !strings.EqualFold(scheme, "Bearer") {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			session, err := a.Session(strings.TrimSpace(token))
+			if err != nil {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(ContextWithSession(r.Context(), session)))
+		})
+	}
 }
 
 // SessionFromContext retrieves the session from a context (set by middleware).

@@ -10,13 +10,13 @@
  * this process keeps of the older files; the kill cases use real processes.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-import { build, head, type Chain } from '../../level-1/chain/index';
+import { join } from 'node:path';
 import * as gate from '../../level-3/gate/index';
 import type { Context, MachineConfig } from '../../level-3/state-machine/state-machine';
 import * as keeper from '../../level-4/keeper/index';
+import { countReads, dieAt, forge, namesRead, when, words } from '../../level-4/keeper/rollover.kit';
 import { keptMachine, forget, KeptMachineError, type KeptMachine, type Rules } from './index';
 
 const FREE: Rules = { free: { approval: false } } as unknown as Rules;
@@ -30,31 +30,10 @@ const counter = (log: string): KeptMachine<N> => keptMachine<N>(log, FREE, 'agen
 // moments are those of specs/level-neg2/STORAGE.md, "A log that goes on in a new file".
 if (process.env.KEPT_ROLL_CHILD) {
   const [log, first, count, die, moment] = JSON.parse(process.env.KEPT_ROLL_CHILD) as [string, number, number, number, number];
-  const fs = require('node:fs'), link = fs.linkSync, rename = fs.renameSync, fsync = fs.fsyncSync;
-  let now = first, syncs = 0;
-  const stop = (at: number): void => {
-    if (now !== die || moment !== at) return;
-    process.kill(process.pid, 'SIGKILL');
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); // nothing more is done while the signal is on its way
-  };
+  const fs = require('node:fs');
+  let now = first;
   const m = counter(log);
-  fs.linkSync = (src: string, dst: string): void => {
-    if (src === log) stop(0);
-    link(src, dst);
-    if (src === log) stop(1);
-  };
-  fs.renameSync = (src: string, dst: string): void => {
-    rename(src, dst);
-    if (dst.startsWith(log + '.') && /^[0-9]+$/.test(dst.slice(log.length + 1))) stop(2);
-    if (dst === log) stop(5);
-  };
-  fs.fsyncSync = (fd: number): void => {
-    fsync(fd);
-    if (now === die) {
-      syncs++;
-      stop(({ 1: 3, 2: 4, 3: 6 } as Record<number, number>)[syncs] ?? -1);
-    }
-  };
+  dieAt(log, moment, () => now === die);
   for (let n = first; n < first + count; n++) {
     now = n;
     fs.writeSync(1, `TRY ${n}\n`);
@@ -80,8 +59,6 @@ const CONFIG: MachineConfig<C> = {
   },
 };
 const OK = '{"ok":true,"at":-1,"reason":""}';
-const two = (n: number): string => String(n).padStart(2, '0');
-const when = (n: number): string => `2026-12-07T${two(10 + Math.floor(n / 3600))}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}Z`;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const why = (fn: () => unknown): string => {
   try { fn(); return 'accepted'; } catch (e) { return e instanceof KeptMachineError ? e.message : 'not a KeptMachineError: ' + (e as Error).message; }
@@ -108,49 +85,22 @@ const plain = (events: object[]): object[] => events.map((e) => Object.fromEntri
 type Carry = { file: number; keys: Record<string, Record<string, [string, number][]>>; machines: Record<string, Record<string, { last: string; file: number; steps: number }>> };
 const carryOf = (path: string): Carry => gate.carried(keeper.load(path, true)) as unknown as Carry;
 
-/** Every read of a file of the log while `use` runs: [the name of the file, how many records it holds]. */
+/** Every read of a file of the log while `use` runs. */
 function counting<T>(path: string, use: () => T): { got: T; read: [string, number][] } {
-  const fs = require('node:fs'), real = fs.readFileSync, name = basename(path), read: [string, number][] = [];
-  fs.readFileSync = (file: unknown, ...rest: unknown[]): unknown => {
-    const text = real(file, ...rest);
-    if (typeof file === 'string' && (basename(file) === name || (basename(file).startsWith(name + '.') && /^[0-9]+$/.test(basename(file).slice(name.length + 1))))) {
-      const stored = JSON.parse(String(text)) as { log?: unknown[]; rolled?: unknown[] };
-      read.push([basename(file), (stored.log ?? stored.rolled ?? []).length]);
-    }
-    return text;
-  };
-  try {
-    return { got: use(), read };
-  } finally {
-    fs.readFileSync = real;
-  }
-}
-const namesRead = (read: [string, number][]): string => [...new Set(read.map(([name]) => name))].sort().join();
-
-/** Rewrite the carry record of the newest file and seal the file again. */
-function forge(path: string, change: (d: Record<string, unknown>) => void): void {
-  const stored = JSON.parse(readFileSync(path, 'utf8')) as { rolled: Chain; limit: number };
-  const entries = stored.rolled.map((link) => JSON.parse(JSON.stringify(link.entry)) as { detail: Record<string, unknown> });
-  change(entries[0].detail);
-  const now = new Map<string, string>(); // a request of this file has a new id once the carry record has changed
-  let links: Chain = [];
-  entries.forEach((entry, at) => {
-    if (typeof entry.detail?.ref === 'string' && now.has(entry.detail.ref)) entry.detail.ref = now.get(entry.detail.ref);
-    links = build([...links.map((link) => link.entry), entry]);
-    now.set(stored.rolled[at].seal, head(links));
-  });
-  writeFileSync(path, JSON.stringify({ rolled: links, head: head(links), limit: stored.limit }));
+  const { read, stop } = countReads(path);
+  try { return { got: use(), read }; } finally { stop(); }
 }
 
-function child(log: string, first: number, count: number, die = -1, moment = -1, killAfter = -1): Promise<{ out: string; signal: string | null }> {
+// The kill comes killAfter ms after the child has begun its call number `tries`: on a crowded machine
+// a kill by the clock alone came before the child had done anything (25 Dec 2026).
+function child(log: string, first: number, count: number, die = -1, moment = -1, killAfter = -1, tries = 1): Promise<{ out: string; signal: string | null }> {
   return new Promise((done) => {
     const c = spawn(process.execPath, [...process.execArgv, __filename], { env: { ...process.env, KEPT_ROLL_CHILD: JSON.stringify([log, first, count, die, moment]) }, stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '', armed = false;
-    c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (killAfter >= 0 && !armed) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
+    c.stdout!.on('data', (d: Buffer) => { out += d.toString(); if (killAfter >= 0 && !armed && out.split('TRY ').length > tries) { armed = true; setTimeout(() => c.kill('SIGKILL'), killAfter); } });
     c.on('close', (_code, signal) => done({ out, signal }));
   });
 }
-const words = (text: string): string => text.split(/\s+/).filter(Boolean).join(' ');
 
 function aLife(path: string): unknown {
   const m = machine(path), seen: unknown[] = [];
@@ -410,7 +360,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     let seed = 20261207, at = 0;
     const random = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     for (let round = 0; round < 8; round++) {
-      const killed = await child(log, at, 400, -1, -1, Math.floor(random() * 80));
+      const killed = await child(log, at, 400, -1, -1, Math.floor(random() * 80), round % 2 ? 4 : 1);
       must(killed.signal === 'SIGKILL', `the child ended with ${killed.signal}`);
       const tried = killed.out.split('\n').filter((line) => line.startsWith('TRY ')).map((line) => Number(line.split(' ')[1]));
       keeper.clearDeadLock(log);

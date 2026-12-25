@@ -59,7 +59,7 @@ import threading
 import warnings
 
 from diff_clock import HAIR, TICK_MS, HandClock
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 LONG = 17179870    # ticks: just above the 2^31 - 1 ms that one JavaScript timer holds
 YEARS = 2 ** 32    # ticks: 17 years
@@ -382,7 +382,7 @@ def one_row(rows):
 
 def run_python(cases):
     warnings.filterwarnings("ignore", "coroutine .* was never awaited", RuntimeWarning)  # the same: a race won before
-    module = fresh_python(1, "timeout")
+    module = python_brick(1, "timeout")
     return [one_row({"race, turn %d" % n: play_race(module, c, n) for n in range(4)} if c["race"] else
                     {name: play_calls(module, c, name) for name in itertools.chain(SYNC, ASYNC)}) for c in cases]
 
@@ -434,7 +434,7 @@ def main():
         langs["rust"] = only(real_clock_can, lambda some: rust_example(
             "uncode-level1", "timeout_diff", "".join("%d %s\n" % (cases[i]["together"], lines[i]) for i in some)).splitlines())
     langs["lunna (model)"] = run_lunna(cases)
-    report(lean_rows("TimeoutDiff", lines), langs, lines, sum(1 if c["race"] else len(c["calls"]) for c in cases))
+    sys.exit(1 if report(langs, lean_rows("TimeoutDiff", lines), lines.__getitem__, "%d events" % (sum(1 if c["race"] else len(c["calls"]) for c in cases)), skipped=True) else 0)
 
 
 if __name__ == "__main__":

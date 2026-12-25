@@ -207,6 +207,33 @@ func TestWhoeverHoldsTheAskersKeyCannotCheckUnderAnotherName(t *testing.T) {
 	}
 }
 
+// 25 Dec 2026, gate_keyed_approvers_hold_different_keys in Level3.lean: ana and cy are listed with
+// one key under a rule that wants two people.
+func TestTwoNamesWithOneKeyCountAsOneApprover(t *testing.T) {
+	const cy = "person:cy"
+	publicC, _ := signature.PublicKey(secretC)
+	rules := Rules{"money": {Approval: true, Needs: 2, Approvers: []string{ana, cy, bo},
+		Keys: map[string]string{ana: publicB, cy: publicB, bo: publicC}, Askers: map[string]string{asker: publicA}}}
+	log := must(t)(ask(t, nil, asker, secretA, "money", a0, one))
+	id := chain.Head(log)
+	once := must(t)(Approve(rules, log, ana, id, a1, signed(t, ApprovalMessage("approval", id, ana, a1), secretB)))
+	again := signed(t, ApprovalMessage("approval", id, cy, a2), secretB)
+	if got := why(Approve(rules, once, cy, id, a2, again)); got != "gate: already approved with this key" {
+		t.Errorf("one key under a second name: %s", got)
+	}
+	if s, _ := Status(rules, once, id); s != Waiting {
+		t.Errorf("status %s", s)
+	}
+	forged := slip(t, once, cy, "approve", "money", a2, map[string]any{"kind": "approval", "ref": id, "sig": again})
+	if c := Audit(rules, forged); c != (record.Check{Ok: false, At: 2, Reason: "already approved with this key"}) {
+		t.Errorf("forged: %+v", c)
+	}
+	twice := must(t)(Approve(rules, once, bo, id, a2, signed(t, ApprovalMessage("approval", id, bo, a2), secretC))) // a second key is a second person
+	if s, _ := Status(rules, twice, id); s != Allowed || Audit(rules, twice) != clean {
+		t.Errorf("two keys: %s, %+v", s, Audit(rules, twice))
+	}
+}
+
 func TestAForgedLogWithASelfApprovalByKeyFailsTheAudit(t *testing.T) {
 	log := must(t)(ask(t, nil, asker, secretA, "money", a0, one))
 	id := chain.Head(log)
@@ -308,5 +335,32 @@ func TestTheAskersKeyDecidesNothingAfterACarryRecord(t *testing.T) {
 	more := must(t)(ask(t, next, asker, secretA, "money", a2, one))
 	if c := Audit(askRules, more); c != clean {
 		t.Errorf("audit %+v", c)
+	}
+}
+
+// 25 Dec 2026: a signed approval sealed again as "deny" under another rule passed the audit.
+func TestARecordWhoseWordsSaySomethingElseThanItsDetailIsRefused(t *testing.T) {
+	log, err := ask(t, nil, asker, secretA, "money", a0, one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chain.Head(log)
+	yes := map[string]any{"kind": "approval", "ref": id, "sig": signed(t, ApprovalMessage("approval", id, ana, a1), secretB)}
+	for words, want := range map[[2]string]record.Check{
+		{"approve", "money"}: clean,
+		{"deny", "money"}:    {At: 1, Reason: "not a gate record"},
+		{"approve", "free"}:  {At: 1, Reason: "not a gate record"},
+	} {
+		r, err := record.Make(ana, words[0], words[1], a1, yes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slipped, err := record.Add(log, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Audit(askRules, slipped); got != want {
+			t.Errorf("%v: want %+v, got %+v", words, want, got)
+		}
 	}
 }

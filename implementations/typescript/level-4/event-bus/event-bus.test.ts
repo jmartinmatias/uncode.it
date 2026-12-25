@@ -349,8 +349,16 @@ async function run() {
     return took < 300 && got.sort().join() === [`2:${long}`, `${long}.x`, `2:${long}.x`, '2:a.z', 'az:a.b.c.z', '2:a.b.c.z'].sort().join()
   })
 
+  await test('a request limit longer than one timer can hold is not over after 1 ms', async () => {
+    const bus = eventBus()
+    bus.subscribe('ask', (e: { payload: number; replyTopic: string }) => { setTimeout(() => bus.publish(e.replyTopic, e.payload + 1), 20) })
+    return await bus.request<number, number>('ask', 1, Infinity) === 2
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }
 
-run().catch(e => { console.error(e); process.exit(1) })
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 }).catch(e => { console.error(e); process.exit(1) })

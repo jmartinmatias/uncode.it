@@ -4,7 +4,7 @@ Level 5 (Organisms) · family: Programs · introduced 2026-03-03
 
 ## What it is
 
-An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
+An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results.
 
 ## Interface
 
@@ -62,7 +62,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-13 rows in `BUGS.md`: 5 failed the spec as it stood, 7 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 308 to 315, 417, 420, 434, 465, 531.
+14 rows in `BUGS.md`: 5 failed the spec as it stood, 7 were choices where the spec was silent, 1 were missing parts, 1 were wrong statements in the spec. Rows 308 to 315, 417, 420, 434, 465, 531, 699.
 
 ## Spec
 

@@ -85,6 +85,13 @@ def _own_key(rules: Rules, rule: str, who: str, asker: Optional[str]) -> bool:
     return mine is not None and mine == theirs
 
 
+def _key_used(rules: Rules, rule: str, who: str, approved: list) -> bool:
+    """Whether the key listed for `who` is the key of someone who has approved already: two names
+    with one key are one party, and count once (25 Dec 2026)."""
+    keys = rules[rule].get("keys") or {}
+    return keys.get(who) is not None and any(keys.get(a) == keys[who] for a in approved)
+
+
 def _needs(rules: Rules, rule: str) -> bool:
     return rules.get(rule, {}).get("approval", False) is True
 
@@ -98,6 +105,11 @@ def check_message(request_id: str, who: str, when: str, passed: bool, evidence: 
     return ["uncode-gate", "check", request_id, who, when, passed, evidence]
 
 
+# What a record that answers a request says it is, by the kind in its detail.
+_WORDS = {"approval": "approve", "denial": "deny", "check": "check", "start": "start", "done": "done", "failure": "fail"}
+MAX_COUNT = 2 ** 53 - 1  # the largest whole number every language reads back as it was written
+
+
 def _whole(n: Any) -> bool:
     return not isinstance(n, bool) and isinstance(n, (int, float)) and n == n and n not in (float("inf"), float("-inf")) and n == int(n)
 
@@ -107,6 +119,9 @@ def _count(rules: Rules, rule: str) -> int:
     return int(n) if _whole(n) and n > 1 else 1
 
 
+_RULE_NAMES = ("approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped")
+
+
 def _well_formed(rule: Any) -> bool:
     """A rule whose `approval` and `check`, when given, are true or false. Until 6 Dec 2026 anything
     else was read as "no": `approval: 1`, `"true"` or `"yes"` meant no approval was needed. Such a
@@ -114,18 +129,36 @@ def _well_formed(rule: Any) -> bool:
     number above one means one; 2.0, which a JSON reader may give for 2, is 2, as in TypeScript.)"""
     if not isinstance(rule, dict):
         return False
+    # (25 Dec 2026) A rule that says who approves, or how many, and leaves out whether an approval is
+    # wanted was read as "no approval": one forgotten or misspelled word and the action ran at once.
+    # The same for who checks. Such a rule contradicts itself and is refused.
+    for flag, names in (("approval", ("approvers", "needs")), ("check", ("checkers",))):
+        if flag not in rule and any(rule.get(name) is not None for name in names):
+            return False
     askers = rule.get("askers")
     if askers is not None and not (isinstance(askers, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in askers.items())):
         return False
-    if rule.get("stamped") is True:
-        # a stamped rule is read strictly: its lists and tables are lists and tables of texts
-        texts = lambda xs: all(isinstance(x, str) for x in xs)
-        for name in ("approvers", "checkers"):
-            if rule.get(name) is not None and not (isinstance(rule[name], (list, tuple)) and texts(rule[name])):
-                return False
-        keys = rule.get("keys")
-        if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
+    # (25 Dec 2026) Every rule is read as strictly as a stamped one: its lists are lists of texts and
+    # its keys a table of texts. Until then `approvers: "person:ana"`, one text where a list belongs,
+    # let anyone approve whose name is a part of it ("person", "ana"), and `keys: []` asked for no
+    # signature. Go's rules are typed and refused both. A name that is one of the gate's in other
+    # letters ("Approval") is refused too: it was a remark here and a field to Go.
+    # A set of names, which JSON cannot hold, is a list to a rule without a stamp, as before.
+    texts = lambda xs: all(isinstance(x, str) for x in xs)
+    lists = (list, tuple) if rule.get("stamped") is True else (list, tuple, set, frozenset)
+    for name in ("approvers", "checkers"):
+        if rule.get(name) is not None and not (isinstance(rule[name], lists) and texts(rule[name])):
             return False
+    keys = rule.get("keys")
+    if keys is not None and not (isinstance(keys, dict) and texts(keys) and texts(keys.values())):
+        return False
+    if any(isinstance(name, str) and name not in _RULE_NAMES and name.lower() in _RULE_NAMES for name in rule):
+        return False
+    # (24 Dec 2026) A count above the largest whole number every language reads back as written
+    # is refused: Python kept 2**53 + 1 as it was and TypeScript read 2**53, so the two gave
+    # different stamps for the same rule.
+    if _whole(rule.get("needs")) and rule["needs"] > MAX_COUNT:
+        return False
     return all(isinstance(rule[flag], bool) for flag in ("approval", "check", "stamped") if flag in rule)
 
 
@@ -161,6 +194,10 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
     q = state.get(d.get("ref")) if isinstance(d.get("ref"), str) else None
     if q is None:
         return "no such request"
+    # (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
+    # sealed again as a record that reads "deny" under another rule, and the audit passed it.
+    if (r["what"], r["rule"]) != (_WORDS[kind], q[1]):
+        return "not a gate record"
     if kind in ("start", "done", "failure"):
         ready = {"start": ("allowed",), "done": ("allowed", "started"), "failure": ("started",)}[kind]
         if q[2] not in ready:
@@ -213,6 +250,8 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
         return "not checked"
     if r["who"] in q[3]:
         return "already approved by this person"
+    if _key_used(rules, q[1], r["who"], q[3]):
+        return "already approved with this key"
     q[3].append(r["who"])
     if len(q[3]) >= _count(rules, q[1]):
         q[2] = "allowed"
@@ -244,7 +283,7 @@ def carried(log) -> Optional[dict]:
     return detail if isinstance(detail, dict) and detail.get("kind") == "carry" else None
 
 
-def _seed(state: dict, r: dict) -> str:
+def _seed(state: dict, r: dict, rules: Rules) -> str:
     """Take the state from a carry record. Returns the reason it is refused, or "".
     `open` holds every request that is waiting, allowed or started, in full, oldest first.
     `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
@@ -254,7 +293,7 @@ def _seed(state: dict, r: dict) -> str:
     if (r["who"], r["what"], r["rule"]) != ("keeper", "carry", "carry") or not isinstance(rows, list) or not isinstance(ended, dict):
         return _BAD_CARRY
     for row in rows:
-        if not isinstance(row, dict) or tuple(sorted(row)) != _ROW or not _is_id(row["id"]) or row["id"] in state:
+        if not isinstance(row, dict) or tuple(sorted(k for k in row if k != "stamp")) != _ROW or not _is_id(row["id"]) or row["id"] in state:
             return _BAD_CARRY
         if not all(isinstance(row[key], str) and row[key] for key in ("who", "what", "rule")) or not _record.is_when(row["when"]):
             return _BAD_CARRY
@@ -262,6 +301,20 @@ def _seed(state: dict, r: dict) -> str:
         if row["status"] not in _OPEN or not isinstance(names, list) or not all(isinstance(a, str) and a for a in names) \
                 or len(set(names)) != len(names) or not (row["checked"] is None or isinstance(row["checked"], bool)):
             return _BAD_CARRY
+        # An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
+        # held to it as on the day it was asked: the carried request is judged by the same rule.
+        rule = rules.get(row["rule"])
+        if "stamp" in row:
+            if row["stamp"] is None:
+                return _BAD_CARRY
+            if not _well_formed(rule) or row["stamp"] != rule_stamp(rule):
+                return "rule does not match its stamp"
+        # (25 Dec 2026) Its rule is asked the same as on that day, too: in a single file the request
+        # itself is refused under a rule that cannot be read, and here only its approval came by.
+        elif row["rule"] in rules and not _well_formed(rule):
+            return "rule is not well formed"
+        elif rule is not None and rule.get("stamped") is True:
+            return "no rule stamp"
         state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"]]
     for rule, by in ended.items():
         if not rule or not isinstance(by, dict) or not by:
@@ -297,7 +350,7 @@ def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
     state: dict = {}
     for at, link in enumerate(log):
         if at == 0 and carried(log) is not None:
-            reason = _seed(state, link["entry"])
+            reason = _seed(state, link["entry"], rules)
             if reason:
                 return state, 0, reason
             continue
@@ -307,25 +360,30 @@ def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
     return state, len(log), ""
 
 
-def audit(rules: Rules, log) -> dict:
-    """Replay the whole log against the rules: {ok, at, reason} for the first entry that should not be there."""
+def _judge(rules: Rules, log) -> Tuple[dict, dict]:
+    """The log checked and replayed, once: the state, and what audit says."""
     c = _record.check(log)
     if not c["ok"]:
-        return c
-    _, at, reason = _replay(rules, log)
-    return {"ok": False, "at": at, "reason": reason} if reason else {"ok": True, "at": -1, "reason": ""}
+        return {}, c
+    state, at, reason = _replay(rules, log)
+    return state, {"ok": False, "at": at, "reason": reason} if reason else {"ok": True, "at": -1, "reason": ""}
+
+
+def audit(rules: Rules, log) -> dict:
+    """Replay the whole log against the rules: {ok, at, reason} for the first entry that should not be there."""
+    return _judge(rules, log)[1]
 
 
 def _state(rules: Rules, log) -> dict:
-    if not audit(rules, log)["ok"]:
+    state, verdict = _judge(rules, log)
+    if not verdict["ok"]:
         raise ValueError("gate: the log does not check out")
-    return _replay(rules, log)[0]
+    return state
 
 
-def _put(rules: Rules, log, r: dict, state: Optional[dict] = None):
-    # `state` is the state of this same log, checked a moment ago by the caller in this same call:
-    # the log is then not checked a second time (7 Dec 2026, a check hashes every record).
-    reason = _step(rules, _state(rules, log) if state is None else state, r, "", _chain.head(log))
+def _put(rules: Rules, log, state: dict, r: dict):
+    """Add one record, if the rules let it. state: that of this same log."""
+    reason = _step(rules, state, r, "", _chain.head(log))
     if reason:
         raise ValueError("gate: " + reason)
     return _record.add(log, r)
@@ -342,55 +400,50 @@ def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: 
         detail["stamp"] = stamp
     if sig is not None:
         detail["sig"] = sig
-    return _put(rules, log, _record.make(who, what, rule, when, detail))
+    r = _record.make(who, what, rule, when, detail)
+    return _put(rules, log, _state(rules, log), r)
 
 
-def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str, sig: Optional[str]):
+def _find(rules: Rules, log, request_id: str) -> Tuple[dict, list]:
+    """The state of the log, and the request with this id in it."""
     state = _state(rules, log)
-    q = state.get(request_id)
-    if q is None:
+    if state.get(request_id) is None:
         raise ValueError("gate: no such request")
-    what = "approve" if kind == "approval" else "deny"
-    detail = {"kind": kind, "ref": request_id}
+    return state, state[request_id]
+
+
+def _answer(rules: Rules, log, who: str, request_id: str, when: str, what: str, detail: dict, sig: Optional[str]):
+    state, q = _find(rules, log, request_id)
     if sig is not None:
         detail["sig"] = sig
-    return _put(rules, log, _record.make(who, what, q[1], when, detail), state)
+    return _put(rules, log, state, _record.make(who, what, q[1], when, detail))
 
 
 def checked(rules: Rules, log, who: str, request_id: str, when: str, passed: bool, evidence: Any = None, sig: Optional[str] = None):
     """Record that who ran the request's check and whether it passed, with what they saw.
     sig: the checker's signature of check_message(...), when the rule lists keys."""
-    q = _state(rules, log).get(request_id)
-    if q is None:
-        raise ValueError("gate: no such request")
-    detail = {"kind": "check", "ref": request_id, "passed": passed, "evidence": evidence}
-    if sig is not None:
-        detail["sig"] = sig
-    return _put(rules, log, _record.make(who, "check", q[1], when, detail))
+    return _answer(rules, log, who, request_id, when, "check", {"kind": "check", "ref": request_id, "passed": passed, "evidence": evidence}, sig)
 
 
 def approve(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
     """sig: the approver's signature of approval_message("approval", request_id, who, when), when the rule lists keys."""
-    return _answer(rules, log, who, request_id, when, "approval", sig)
+    return _answer(rules, log, who, request_id, when, "approve", {"kind": "approval", "ref": request_id}, sig)
 
 
 def deny(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
-    return _answer(rules, log, who, request_id, when, "denial", sig)
+    return _answer(rules, log, who, request_id, when, "deny", {"kind": "denial", "ref": request_id}, sig)
 
 
 _NO_RESULT = object()
 
 
 def _own(rules: Rules, log, request_id: str, when: str, what: str, detail: dict):
-    state = _state(rules, log)
-    q = state.get(request_id)
-    if q is None:
-        raise ValueError("gate: no such request")
+    state, q = _find(rules, log, request_id)
     if q[0] is None:
         # A request that finished in an older file: the carry record holds its rule and how it
         # ended, not who asked. It is refused as it would be with the whole history in one file.
         raise ValueError("gate: " + ("not started" if detail["kind"] == "failure" else "not allowed"))
-    return _put(rules, log, _record.make(q[0], what, q[1], when, detail), state)
+    return _put(rules, log, state, _record.make(q[0], what, q[1], when, detail))
 
 
 def start(rules: Rules, log, request_id: str, when: str):
@@ -428,7 +481,8 @@ def approvals(rules: Rules, log, request_id: str) -> list:
 def requests(rules: Rules, log) -> list:
     """Every request in the log, oldest first, with where it stands and who has approved it.
     A log that starts with a carry record gives the open requests it carries first; the requests
-    that finished in older files are not in it (the keeper's `requests` reads those files)."""
+    that finished in older files are not in it (the keeper's `requests` reads those files).
+    A request that carries the stamp of its rule has it here too, as `stamp`."""
     state = _state(rules, log)
     out = []
     before = carried(log)
@@ -436,10 +490,14 @@ def requests(rules: Rules, log) -> list:
         q = state[row["id"]]
         out.append({"id": row["id"], "who": row["who"], "what": row["what"], "rule": row["rule"], "when": row["when"],
                     "data": row["data"], "status": q[2], "approvals": list(q[3]), "checked": q[4]})
+        if "stamp" in row:
+            out[-1]["stamp"] = row["stamp"]
     for link in log:
         e = link["entry"]
         if isinstance(e["detail"], dict) and e["detail"].get("kind") == "request":
             q = state[link["seal"]]
             out.append({"id": link["seal"], "who": e["who"], "what": e["what"], "rule": e["rule"], "when": e["when"],
                         "data": e["detail"].get("data"), "status": q[2], "approvals": list(q[3]), "checked": q[4]})
+            if e["detail"].get("stamp") is not None:
+                out[-1]["stamp"] = e["detail"]["stamp"]
     return out

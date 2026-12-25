@@ -13,6 +13,10 @@ import sys
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_kit_spec = importlib.util.spec_from_file_location("rolled_kit", os.path.join(HERE, "..", "..", "level-4", "keeper", "test_rolled_kit.py"))
+kit = importlib.util.module_from_spec(_kit_spec)
+_kit_spec.loader.exec_module(kit)
+when = kit.when
 
 
 def fresh(name="kept_machine_roll_module"):
@@ -35,10 +39,6 @@ STATES = {
     }},
     "done": {},
 }
-
-
-def when(n):
-    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
 
 
 def machine(path, who="agent:a", name="run", mod=None):
@@ -171,18 +171,6 @@ def test_only_in_reads_a_rolled_log(tmp_path):
 
 
 # ---- what a call reads ----
-def _counting(monkeypatch, mod):
-    read, real = [], mod.keeper._read_file
-
-    def counting(path):
-        links, limit = real(path)
-        read.append((os.path.basename(path), len(links)))
-        return links, limit
-
-    monkeypatch.setattr(mod.keeper, "_read_file", counting)
-    return read
-
-
 def test_a_step_reads_the_newest_file_and_no_more_however_long_the_history(tmp_path, monkeypatch):
     """Counted, not timed: once this process has read the older files, a step with a key and a
     look at the state read the newest file once each and no older file."""
@@ -193,7 +181,7 @@ def test_a_step_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
         m.send("PROPOSE", key="first", at=when(0))
         notes(path, count, start=1)
         m.state()
-        read = _counting(monkeypatch, km)
+        read, _ = kit.counted(monkeypatch, km.keeper, sizes=True)
         m.state()
         m.send("FAIL", key="new", at=when(300))
         m.send("PROPOSE", key="first", at=when(301))  # an old key
@@ -231,7 +219,7 @@ def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_old
 
     def cold(tag, use, name="run"):
         mod = fresh("kept_machine_roll_cold_" + tag)
-        read = _counting(monkeypatch, mod)
+        read, _ = kit.counted(monkeypatch, mod.keeper, sizes=True)
         got = use(machine(path, name=name, mod=mod))
         monkeypatch.undo()
         assert len(read) <= 4 and all(size <= 8 for _, size in read)  # so at most 32 records read, of more than 110
@@ -270,23 +258,6 @@ def test_a_key_of_a_tool_call_and_of_another_machine_is_not_this_machines(tmp_pa
     assert [e["n"] for e in m.events()] == [0] and machine(path, name="other").state() == "acting"
 
 
-def _forge(path, change):
-    """Rewrite the carry record of the newest file and seal the file again."""
-    import json
-    with open(path, encoding="utf-8") as fh:
-        stored = json.load(fh)
-    change(stored["rolled"][0]["entry"]["detail"])
-    links, now = (), {}
-    for link in stored["rolled"]:  # a request of this file has a new id once the carry record has changed
-        detail = link["entry"]["detail"]
-        if isinstance(detail, dict) and detail.get("ref") in now:
-            detail["ref"] = now[detail["ref"]]
-        links = km._chain.append(links, link["entry"])
-        now[link["seal"]] = links[-1]["seal"]
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"rolled": list(links), "head": km._chain.head(links), "limit": stored["limit"]}, fh)
-
-
 def test_a_carry_record_that_names_a_wrong_last_step_stops_the_machine(tmp_path):
     """The kept machine believes the carry record, as every writer does; `audit` does not."""
     path = new_log(tmp_path, limit=6)
@@ -295,7 +266,7 @@ def test_a_carry_record_that_names_a_wrong_last_step_stops_the_machine(tmp_path)
     notes(path, 6, start=1)
     note = k.requests(path, RULES)[1]["id"]
     assert files(path) >= 3
-    _forge(path, lambda d: d["machines"]["agent:a"]["run"].update(last=note))
+    kit.forge(km._chain, path, lambda d: d["machines"]["agent:a"]["run"].update(last=note))
     cold = fresh("kept_machine_roll_forged")
     with pytest.raises(cold.KeptMachineError, match="does not hold the step .* the carry record names as the last of a machine"):
         machine(path, mod=cold).state()
@@ -308,7 +279,7 @@ def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_
     m = machine(path)
     assert m.send("PROPOSE", at=when(0))
     notes(path, 4, start=1)
-    _forge(path, lambda d: (d.pop("keys"), d.pop("machines")))
+    kit.forge(km._chain, path, lambda d: (d.pop("keys"), d.pop("machines")))
     for use in (m.state, lambda: m.send("FAIL", at=when(60)), m.events):
         with pytest.raises(km.KeptMachineError, match="carry record of the first form"):
             use()
@@ -318,41 +289,13 @@ def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_
 # The child sends TICK under the keys tick-<n>. While it sends number `die`, which rolls the log
 # over (a limit of 3: every step is three records), it kills itself at `moment` of the roll-over.
 # The moments are those of specs/level-neg2/STORAGE.md, "A log that goes on in a new file".
-KILLED = r"""
-import importlib.util, os, signal, sys
-spec = importlib.util.spec_from_file_location("kmod", sys.argv[1]); kmod = importlib.util.module_from_spec(spec); spec.loader.exec_module(kmod)
-k = kmod.keeper
+KILLED = kit.DIE_AT + r"""
+kmod, k = brick, brick.keeper
 log, first, count, die, moment = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
-now, syncs = [first], [0]
-link, replace, fsync = os.link, os.replace, os.fsync
-
-def stop(at):
-    if now[0] == die and moment == at:
-        os.kill(os.getpid(), signal.SIGKILL)
-
-def my_link(src, dst, **kw):
-    if src == log:
-        stop(0)
-    link(src, dst, **kw)
-    if src == log:
-        stop(1)
-
-def my_replace(src, dst):
-    replace(src, dst)
-    if dst.startswith(log + ".") and dst[len(log) + 1:].isdigit():
-        stop(2)
-    if dst == log:
-        stop(5)
-
-def my_fsync(fd):
-    fsync(fd)
-    if now[0] == die:
-        syncs[0] += 1
-        stop({1: 3, 2: 4, 3: 6}.get(syncs[0], -1))
-
+now = [first]
 counter = {"count": {"on": {"TICK": {"target": "count", "action": lambda c, p: c.update(n=c["n"] + 1)}}}}
 m = kmod.kept_machine(log, {"free": {"approval": False}}, "agent:a", "counter", "count", counter, context={"n": 0}, rule="free")
-k.os.link, k.os.replace, k.os.fsync = my_link, my_replace, my_fsync
+die_at(k, log, moment, lambda roll: now[0] == die)
 for n in range(first, first + count):
     now[0] = n
     print("TRY", n, flush=True)

@@ -45,9 +45,8 @@ changed). To Go, a close (it has none) and a pool not filled beforehand (it make
 Rust, a close, and a making that fails (its maker cannot).
 Left out, as the machines or the spec say nothing:
 - which idle resource is taken next (Python and Go the oldest, TypeScript and Rust the newest);
-- what becomes of the line when the pool closes. Each language is held to what SPEC.md says of it: in
-  TypeScript everyone in line is told at once that the pool closed, in Python each is told that its limit
-  ran out, when it does;
+- what becomes of the line when the pool closes. TypeScript and Python are held to what SPEC.md says:
+  everyone in line is told at once that the pool closed;
 - a making that takes time, health checks that say no, limits too long for a timer;
 - in Go, which error a cancelled context gives on a pool with a limit, and a context cancelled before
   the asking;
@@ -63,7 +62,7 @@ import threading
 import types
 
 from diff_clock import TICK_MS, HandClock, run
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 NEVER = 10 ** 6  # ticks: no limit
 
@@ -178,10 +177,9 @@ class Book:
         if self.stubborn:
             raise OSError("it does not go quietly")
 
-    def begin(self, due, steps, at_once):
+    def begin(self, steps):
         """An instant begins. Gives the steps, each with what it gives back and whether that is out."""
-        self.new, self.said, self.ran_out = [], {}, set()
-        self.due = {int(s[1:]) for s in due + at_once}
+        self.new, self.said = [], {}
         out = [r for r in self.made if not any(r is x for _, x in self.held)]
         spare = out[0] if out else object()
         self.late = {s for i, s in enumerate(steps) if self.closed or "c" in steps[:i]}  # they come after the closing
@@ -206,9 +204,7 @@ class Book:
 
     def not_served(self, n, how):
         came_late = self.asked.pop(n)
-        if self.closed and how == "-" and not came_late:
-            self.ran_out.add(n)  # was in line at the closing: the machines say nothing of it
-        else:
+        if how != "x" or came_late:  # else it was in line at the closing: the machines say nothing of it
             self.said[n] = how
 
     def gave(self, resource, is_out):
@@ -230,16 +226,16 @@ class Book:
             odd += "?shared"
         if [sorted(map(id, told)) for told in self.heard.values()] != [sorted(map(id, rs)) for rs in (self.made, self.taken, self.back)]:
             odd += "?hooks"
-        if self.closed and (self.ran_out - self.due or self.due & set(self.asked)):
-            odd += "?in line at the closing, and not told when the limit ran out"
+        if self.closed and self.asked:
+            odd += "?in line at the closing, and not told of it at once"
         return "%s/%s/%d,%d,%d,%d%s" % (said, in_line, idle, out, made, gone, odd)
 
 
 class Turns:
     """Real threads that run one at a time. `ask(f)` runs f in a new thread until it ends or waits; one
     that is notified, or whose wait runs out, goes on when `settle` lets it. With `door` the thread stops
-    before it first takes the pool's lock, until `let_in`. `Condition` and `RLock` are what the pool gets
-    in place of those of `threading`; the waits of a Condition run on the clock."""
+    before it first takes the pool's lock, until `let_in`. `RLock` and `Future` are what the pool gets in
+    place of those of `threading` and `concurrent.futures`; the waits run on the clock."""
 
     def __init__(self, clock):
         self.clock, self.back, self.ready, self.doors, self.at_the_door = clock, threading.Semaphore(0), [], {}, []
@@ -296,7 +292,30 @@ class Turns:
             def notify_all(self):
                 self.notify(len(self.line))
 
-        self.Condition, self.RLock = Condition, RLock
+        class Future:
+            """A turn in the pool's line."""
+
+            def __init__(self):
+                self.turn, self.given = Condition(), []
+
+            def done(self):
+                return bool(self.given)
+
+            def set_result(self, what):
+                with self.turn:
+                    assert not self.given, "told twice"
+                    self.given.append(what)
+                    self.turn.notify()
+
+            def result(self, timeout=None):
+                with self.turn:
+                    if not self.given:
+                        self.turn.wait(timeout)
+                    if not self.given:
+                        raise TimeoutError
+                    return self.given[0]
+
+        self.RLock, self.Future = RLock, Future
 
     def ask(self, f, door=False):
         def body():
@@ -337,7 +356,7 @@ def python_one(module, c):
     clock, book = HandClock(), Book(c, threading.current_thread)
     turns = Turns(clock)
     clock.install(module)
-    module.threading.Condition, module.threading.RLock = turns.Condition, turns.RLock
+    module.threading.RLock, module.ThreadFuture = turns.RLock, turns.Future
     module.logger.disabled = True  # it logs every destroying that fails
     options = book.options(size=c["size"], min_size=c["pre"], timeout=seconds(c["limit"]), max_idle_time=seconds(1.5 if c["old"] else 4 * NEVER))
     if c["slow"]:
@@ -372,7 +391,7 @@ def python_one(module, c):
 
     row = []
     for t, due, steps, at_once in c["groups"]:
-        todo = book.begin(due, steps, at_once)
+        todo = book.begin(steps)
         clock.run_to(t)
         turns.settle()
         closing = steps.index("c") + 1 if c["slow"] and "c" in steps else len(steps)
@@ -462,31 +481,28 @@ async def python_async_one(loop, module, c):
 
     row = []
     for t, due, steps, at_once in c["groups"]:
-        todo = book.begin(due, steps, at_once)
+        todo = book.begin(steps)
         await loop.at(t)
         await give_up(due)
         closing = steps.index("c") if c["slow"] and "c" in steps else len(steps)
         tasks = [asyncio.ensure_future(do_all(part)) for part in one_breath(todo[:closing])]
         await loop.settle(40)
-        if todo[closing:]:  # they saw an open pool, and get its lock after the closing
-            await pool._lock.acquire()
+        if todo[closing:]:  # the closing, and who comes in the same breath
             tasks += [asyncio.ensure_future(do_all([step])) for step in todo[closing:]]
-            await loop.settle(5)
-            pool._lock.release()
             await loop.settle(40)
         await give_up(at_once)
-        row.append(book.token(pool._available.qsize(), len(pool._in_use), pool._total_created, len(book.gone), (pool._total_created, pool._total_destroyed)))
+        row.append(book.token(len(pool._available), len(pool._in_use), pool._total_created, len(book.gone), (pool._total_created, pool._total_destroyed)))
     await loop.at(3 * NEVER)  # by then every limit has run out
     return " ".join(row) + ("?never told" if book.asked else "")
 
 
 def run_python(cases):
-    module = fresh_python(2, "pool")
+    module = python_brick(2, "pool")
     return [python_one(module, c) for c in cases]
 
 
 def run_python_async(cases):
-    module = fresh_python(2, "pool")
+    module = python_brick(2, "pool")
     return [run(lambda loop: python_async_one(loop, module, c)) for c in cases]
 
 
@@ -595,7 +611,7 @@ def main():
     if shutil.which("cargo"):
         langs["rust (model)"] = some(cases, for_rust, run_rust)
     langs["lunna (model)"] = run_lunna(cases)
-    report(lean_rows("PoolDiff", lines), langs, lines, sum(len(g[2]) for c in cases for g in c["groups"]))
+    sys.exit(1 if report(langs, lean_rows("PoolDiff", lines), lines.__getitem__, "%d events" % (sum(len(g[2]) for c in cases for g in c["groups"])), skipped=True) else 0)
 
 
 if __name__ == "__main__":

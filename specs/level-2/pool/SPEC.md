@@ -22,7 +22,7 @@ release(pool, conn)
 
 #### Options
 - `size: n` — pool size
-- `timeout: ms` — acquisition timeout
+- `timeout: ms` — acquisition timeout. **In Python this is seconds:** `timeout=30.0`; `max_idle_time` too
 
 ## Holdout Scenarios
 1. Available resource
@@ -51,31 +51,31 @@ This file describes a pool of resources: `acquire`, `release`, a size, a timeout
 
 ### Fixed
 - **TypeScript made more resources than the size** when several callers asked at once: a pool of size 2 asked five times made five. Room was checked before the wait for the new resource and counted after it.
+- **Python (both pools): the first in line could wait for ever.** A resource given back was put down and the first in line was woken to look for it. A caller that gave its resource back and asked again at once took it every time, and the one waiting ran into its limit. Now it is handed over directly, as in TypeScript and Go.
+- **Python: a closed pool could make a resource, and those waiting were not told of the close.** They are now told at once. `acquire(timeout=0)` does not wait; it used to wait the pool's own limit.
 
-Found on 25 Dec 2026, while running the two Lean machines beside the code (`scripts/pool_diff.py`):
-- **Python (both pools): a resource given back went to whoever asked first, not to the first in line.** Whoever gave back and asked again at once got it back, and those in line waited until their limit ran out. Now it is handed to the first in line, as in TypeScript and Go.
+Also fixed on 25 Dec 2026; the two Lean machines are run beside the code since then (`scripts/pool_diff.py`):
 - **Python (both pools): a closed pool made a resource and handed it out** to someone who was in line at the closing.
 - **Python: whoever had come to the pool's lock before the closing was served after it.** Both pools made a resource for an asker; the thread pool also kept one given back, and never destroyed it.
-- **Python (threads): `acquire(timeout=0)` waited the pool's own limit** (30 s by default). It now gives up at once, as in the async pool.
 - **Python (threads): when making a resource failed, the next in line was not told that there was room**: neither when the first in line had to make it, nor when a release made one in place of one too old.
-- **Python (async) and TypeScript: at the closing, the first resource that failed to go kept the others from being destroyed.** Now every idle one is destroyed, and the first error comes at the end.
+- **TypeScript, and Python's async pool: at the closing, the first resource that failed to go kept the others from being destroyed.** Now every idle one is destroyed. TypeScript gives the first error at the end; Python writes each to its log.
 
 ### Choices made where this spec was silent
 - **Go: a resource given back twice is ignored the second time.** Before, it went into the pool twice: two holders then got the same resource and another one was lost. A resource the pool never handed out is ignored too.
 - **Python (async): no fixed delay before making a resource.** Before, every acquire that had to make one first waited 0.1 s for an idle one, and the limit ran 0.1 s long.
 - **Python: a resource given back after close is destroyed** (`on_destroy` is called). Before, it was dropped.
+- **Python: a resource is made outside the lock**, so the others can take, give back and run out of time meanwhile. The function that makes resources can therefore run in two threads at once. When making one fails, the next in line may try.
 - **Python (async): a plain function that hands back something to wait for is waited for** when making a resource.
+- **TypeScript: an infinite `timeout` is no limit**, and one longer than one timer can hold is kept. Before, it ran out after 1 ms.
 
 ### Still different between languages, not changed
 - **Go makes every resource when the pool is created**; TypeScript and Python make them as they are asked for.
 - **Go tells resources apart only if their type can be compared** (pointers, numbers, text). For other types it limits by count.
 - **TypeScript and Python refuse a release of something not handed out with an error; Go ignores it.** After close Python ignores it too.
-- **When a pool closes, TypeScript tells those in line at once; Python leaves them waiting until their limit runs out.** Neither serves them.
 - **Go and Rust take a size below 1 as 1**; in TypeScript and Python a pool of size 0 serves nobody.
 - **When making a resource fails in TypeScript, callers already waiting are not told**; they wait until a release or their timeout.
-- **Python makes a resource with the pool's lock held.** While one is being made, nobody else is served or gives back, and the limit of whoever asks does not run out. TypeScript goes on meanwhile; one that was being made at the closing is still handed over.
-- **A limit too long for a timer.** TypeScript gives up after 1 ms when the timeout is above 2^31 - 1 ms (24.8 days) or infinite. Python (threads) raises OverflowError when the limit is infinite and the pool is full.
-- **When a resource given back after close fails to go**, the async pool's `release` raises the error and the thread pool logs it. TypeScript's `release` returns, and the unhandled rejection ends a Node program.
+- **When a resource given back after close fails to go**, Python writes it to its log. TypeScript's `release` returns, and the unhandled rejection ends a Node program.
+- **TypeScript: a resource that was being made at the closing is still handed over.** Python destroys it.
 - **`min_size` and `max_idle_time` are options of Python's thread pool only.** The async pool takes them and does nothing with them.
 - **Go says of a cancelled context that the limit ran out** (`ErrAcquireTimeout`) when the pool has a limit of its own. Whoever asks with a context already cancelled while a resource lies idle is served or refused by chance.
 - **No pool can tell who holds a resource.** One given back a second time, after it went to someone else, is taken back, and two may then share it.

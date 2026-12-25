@@ -6,8 +6,8 @@ import Uncode.Level2
 
 An action runs only when its rule allows it. A rule may demand an approval from someone other
 than the requester. The code keeps every request in a level 2 record log and replays it; one
-request's life is independent of the others, so the model here is one request and the events
-that name it.
+request's life is independent of the others (`gate_a_request_in_a_log_goes_its_own_way`, below),
+so the model here is one request and the events that name it.
 -/
 
 namespace Uncode.L3
@@ -714,7 +714,9 @@ typed into the record, and the rule that nobody approves their own request compa
 Two things are added. A request is signed by its asker **for one place in the log** (the seal of
 the record before it), so a signature made for one place says nothing at another. And the gate
 compares keys as well as names: an approval, a denial or a check from whoever holds the asker's
-key is refused, under whatever name it is given.
+key is refused, under whatever name it is given. Since 25 Dec 2026 the approvers are compared with
+each other in the same way: two names with one key are one party, and only the first approval
+made with that key is taken.
 
 As for approvals, what a signature scheme gives is assumed, not proved: a signature that checks
 out under a person's key was made by that person (`hsound`).
@@ -733,11 +735,20 @@ def Ev.decider : Ev A → Option A
   | .done _ => none
   | .fail _ => none
 
+/-- Whether an event is an approval made with a key that has approved already. -/
+def Ev.keyUsed (keyOf : A → K) (r : Req A) : Ev A → Prop
+  | .approve a => keyOf a ∈ r.approvedBy.map keyOf
+  | _ => False
+
+instance (keyOf : A → K) (r : Req A) (e : Ev A) : Decidable (e.keyUsed keyOf r) := by
+  cases e <;> unfold Ev.keyUsed <;> infer_instance
+
 /-- The gate's step where people hold keys: a decision made with the asker's own key is refused,
-whatever name it comes under. Everything else is the gate's step. -/
+whatever name it comes under, and so is an approval made with a key that has approved already.
+Everything else is the gate's step. -/
 def stepKeyed (keyOf : A → K) (r : Req A) (e : Ev A) : Option (Req A) :=
   match e.decider with
-  | some a => if keyOf a = keyOf r.who then none else step r e
+  | some a => if keyOf a = keyOf r.who ∨ e.keyUsed keyOf r then none else step r e
   | none => step r e
 
 /-- A whole history under keys: every event must be accepted. -/
@@ -778,6 +789,13 @@ asker's key is refused. -/
 theorem gate_no_self_approval_by_key (keyOf : A → K) (r : Req A) (a : A)
     (h : keyOf a = keyOf r.who) : stepKeyed keyOf r (.approve a) = none := by
   simp [stepKeyed, Ev.decider, h]
+
+/-- Nobody approves twice under a second name: an approval made with a key that has approved
+already is refused. -/
+theorem gate_no_second_approval_by_key (keyOf : A → K) (r : Req A) (a b : A) (hb : b ∈ r.approvedBy)
+    (h : keyOf a = keyOf b) : stepKeyed keyOf r (.approve a) = none := by
+  have : keyOf a ∈ r.approvedBy.map keyOf := by rw [h]; exact List.mem_map_of_mem hb
+  simp only [stepKeyed, Ev.decider, Ev.keyUsed, this, or_true, if_true]
 
 /-- Nor do they deny or check it under a second name. -/
 theorem gate_no_self_decision_by_key (keyOf : A → K) (r : Req A) (a : A) (passed : Bool)
@@ -852,6 +870,49 @@ theorem gate_keyed_approvers_hold_another_key (keyOf : A → K) (es : List (Ev A
       simp only [hs] at h
       exact ih r1 r' (gate_keyed_step_keeps_other_keys keyOf r r1 e hk hs) h
 
+/-- One keyed step keeps this true: the keys of the approvers are all different. -/
+theorem gate_keyed_step_keeps_keys_different (keyOf : A → K) (r r' : Req A) (e : Ev A)
+    (hk : (r.approvedBy.map keyOf).Nodup) (h : stepKeyed keyOf r e = some r') :
+    (r'.approvedBy.map keyOf).Nodup := by
+  have hstep := gate_keyed_step_is_a_step keyOf r r' e h
+  cases e with
+  | approve b =>
+    simp only [stepKeyed, Ev.decider] at h
+    split at h
+    · cases h
+    · rename_i hn
+      have hnew : keyOf b ∉ r.approvedBy.map keyOf := fun hm => hn (Or.inr hm)
+      simp only [step] at hstep
+      split at hstep
+      · cases Option.some.inj hstep
+        exact List.nodup_cons.mpr ⟨hnew, hk⟩
+      · cases hstep
+  | _ =>
+    simp only [step] at hstep
+    split at hstep
+    · cases Option.some.inj hstep; exact hk
+    · cases hstep
+
+/-- Whatever events arrive, in whatever order: the approvers of a request the keyed gate has
+handled hold keys that are all different. So `need` approvals took `need` keys. -/
+theorem gate_keyed_approvers_hold_different_keys (keyOf : A → K) (es : List (Ev A)) :
+    ∀ (r r' : Req A), (r.approvedBy.map keyOf).Nodup →
+      runKeyed keyOf r es = some r' → (r'.approvedBy.map keyOf).Nodup := by
+  induction es with
+  | nil =>
+    intro r r' hk h
+    simp only [runKeyed, Option.some.injEq] at h
+    subst h
+    exact hk
+  | cons e es ih =>
+    intro r r' hk h
+    simp only [runKeyed] at h
+    cases hs : stepKeyed keyOf r e with
+    | none => simp [hs] at h
+    | some r1 =>
+      simp only [hs] at h
+      exact ih r1 r' (gate_keyed_step_keeps_keys_different keyOf r r1 e hk hs) h
+
 variable {S P C : Type}
 
 omit [DecidableEq A] [DecidableEq K] in
@@ -869,7 +930,8 @@ theorem gate_request_was_signed_by_its_asker (keyOf : A → K) (verifyAsk : K �
 omit [DecidableEq A] [DecidableEq K] in
 /-- A signature made for one place opens no other. If the asker never signed this request for
 `place`, no signature at all makes the gate take it there: a signed request copied to a second
-place in the log, or into another log, is refused. -/
+place, in the same log or in another, is refused. A place is the seal of the record before it, so two
+logs that begin with the same records have the same places. -/
 theorem gate_a_request_is_signed_for_one_place (keyOf : A → K) (verifyAsk : K → P × C → S → Bool)
     (SignedAsk : A → P × C → Prop)
     (hsound : ∀ a m s, verifyAsk (keyOf a) m s = true → SignedAsk a m)
@@ -883,8 +945,9 @@ theorem gate_a_request_is_signed_for_one_place (keyOf : A → K) (verifyAsk : K 
 /-- The trust column with keys on both sides. A request that the gate took at `place`, on a
 signed log that the keyed gate replays to "done" under a rule asking for `need` approvals: the
 asker signed the request for that place; at least `need` different people approved, each
-permitted, each signing their own approval; and each of them holds a key that is not the
-asker's, so none of them is the asker under another name. -/
+permitted, each signing their own approval; each of them holds a key that is not the asker's, so
+none of them is the asker under another name; and their keys are all different, so no two of
+them are one party under two names. -/
 theorem gate_done_was_asked_and_approved_under_different_keys
     (keyOf : A → K) (verifyAsk : K → P × C → S → Bool) (verify : K → Ev A → S → Bool)
     (SignedAsk : A → P × C → Prop) (Signed : A → Ev A → Prop)
@@ -896,16 +959,17 @@ theorem gate_done_was_asked_and_approved_under_different_keys
     (hw : WellSigned keyOf verify log)
     (hrun : runKeyed keyOf (openReq who true need may) (log.map Prod.fst) = some r)
     (hd : r.status = .done) :
-    SignedAsk who (place, what) ∧ r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length
+    SignedAsk who (place, what) ∧ (r.approvedBy.map keyOf).Nodup ∧ need ≤ r.approvedBy.length
       ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ keyOf a ≠ keyOf who ∧ may a = true ∧ Signed a (.approve a) := by
   have hrun' := gate_keyed_run_is_a_run keyOf _ _ r hrun
-  obtain ⟨hnd, hlen, hmem⟩ :=
+  obtain ⟨_, hlen, hmem⟩ :=
     gate_done_was_approved_and_signed keyOf verify Signed hsound who need may log r hw hrun' hd
   have hwho : r.who = who :=
     (gate_run_keeps_backed _ r _ (gate_open_backed who true need may) hrun').2.1
   have hkeys := gate_keyed_approvers_hold_another_key keyOf _ _ r
     (by intro a ha; simp [openReq] at ha) hrun
-  refine ⟨hask who (place, what) sig hreq, hnd, hlen, fun a ha => ?_⟩
+  have hdiff := gate_keyed_approvers_hold_different_keys keyOf _ _ r (by simp [openReq]) hrun
+  refine ⟨hask who (place, what) sig hreq, hdiff, hlen, fun a ha => ?_⟩
   obtain ⟨h1, h2, h3⟩ := hmem a ha
   exact ⟨h1, by simpa [hwho] using hkeys a ha, h2, h3⟩
 
@@ -1013,6 +1077,266 @@ theorem gate_stamped_log_is_refused_under_another_rule (stampOf : R → T) (open
     exact hne (hinj ρ ρ' (h1.trans h2.symm))
 
 end stampedRules
+
+/-! ## A whole log: many requests, each under its own rule (25 Dec 2026)
+
+The theorems above are about one request and the events that name it. A log holds many requests,
+their records mixed, and each request is itself a record: its id is the seal of that record. This
+part is about such a log. Read from the first record on, each request goes the way it would go
+alone, so what the gate promises of one request it promises of every request in a log. And a rule
+may ask for a check and for approvals at once; the theorems above take one or the other.
+-/
+
+section wholeLog
+
+/-- A rule, as the gate reads it. -/
+structure Rule (A : Type u) where
+  approval : Bool
+  needs : Nat
+  may : A → Bool
+  check : Bool
+  mayCheck : A → Bool
+
+/-- A fresh request under a rule: it waits when the rule wants an approval or a check. -/
+def Rule.opens (ρ : Rule A) (who : A) : Req A :=
+  ⟨who, ρ.approval, ρ.needs, ρ.may, if ρ.approval || ρ.check then .waiting else .allowed, [], ρ.check, ρ.mayCheck, none⟩
+
+variable {H : Type} [DecidableEq H]
+
+/-- A record of the gate's log: someone asks under a rule, or an event names a request by its id. -/
+inductive GRec (A : Type u) (H : Type) where
+  | ask (who : A) (ρ : Rule A)
+  | on (id : H) (e : Ev A)
+
+/-- What the gate has read: each request by its id. -/
+abbrev GState (A : Type u) (H : Type) := H → Option (Req A)
+
+def gPut (s : GState A H) (id : H) (r : Req A) : GState A H := fun j => if j = id then some r else s j
+
+/-- One record on the state. `sealed` is the seal of the record: the id of the request, when it is one. -/
+def gStep (s : GState A H) (sealed : H) : GRec A H → Option (GState A H)
+  | .ask who ρ => some (gPut s sealed (ρ.opens who))
+  | .on id e => match s id with
+    | none => none
+    | some r => match step r e with
+      | none => none
+      | some r' => some (gPut s id r')
+
+/-- A whole log from the seal `p` on: every record must be accepted. -/
+def gReplay (sealOf : H → GRec A H → H) : H → GState A H → List (GRec A H) → Option (GState A H)
+  | _, s, [] => some s
+  | p, s, x :: xs => match gStep s (sealOf p x) x with
+    | none => none
+    | some t => gReplay sealOf (sealOf p x) t xs
+
+/-- The events of a list of records that name the request `id`. -/
+def gEvents (id : H) : List (GRec A H) → List (Ev A)
+  | [] => []
+  | .on j e :: xs => if j = id then e :: gEvents id xs else gEvents id xs
+  | .ask _ _ :: xs => gEvents id xs
+
+omit [DecidableEq A] in
+theorem gEvents_mem (id : H) (e : Ev A) : ∀ xs : List (GRec A H), e ∈ gEvents id xs → GRec.on id e ∈ xs := by
+  intro xs
+  induction xs with
+  | nil => intro h; cases h
+  | cons x xs ih =>
+    intro h
+    cases x with
+    | ask who ρ => exact List.mem_cons_of_mem _ (ih h)
+    | on j f =>
+      simp only [gEvents] at h
+      split at h
+      · next hj =>
+        subst hj
+        rcases List.mem_cons.mp h with rfl | h
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (ih h)
+      · exact List.mem_cons_of_mem _ (ih h)
+
+open Uncode.L1 (chainHead chainBuild chainValid Link)
+
+/-- Each request in a log goes its own way: where a request stands after a whole log is where it
+stands after its own events alone, from the record that asked for it, whatever stands between
+them. Nothing is assumed of the seal. -/
+theorem gate_a_request_in_a_log_goes_its_own_way (sealOf : H → GRec A H → H) (xs : List (GRec A H)) :
+    ∀ (p : H) (s t : GState A H) (id : H) (r : Req A), gReplay sealOf p s xs = some t → t id = some r →
+      (∃ r0, s id = some r0 ∧ run r0 (gEvents id xs) = some r) ∨
+      (∃ before who ρ after, xs = before ++ .ask who ρ :: after ∧
+        id = chainHead sealOf p (before ++ [.ask who ρ]) ∧ run (ρ.opens who) (gEvents id after) = some r) := by
+  induction xs with
+  | nil =>
+    intro p s t id r h ht
+    simp only [gReplay, Option.some.injEq] at h
+    subst h
+    exact Or.inl ⟨r, ht, rfl⟩
+  | cons x xs ih =>
+    intro p s t id r h ht
+    simp only [gReplay] at h
+    cases hs : gStep s (sealOf p x) x with
+    | none => simp [hs] at h
+    | some s1 =>
+      simp only [hs] at h
+      rcases ih _ s1 t id r h ht with ⟨r0, h0, hrun⟩ | ⟨before, who, ρ, after, hx, hid, hrun⟩
+      · cases x with
+        | ask who ρ =>
+          simp only [gStep, Option.some.injEq] at hs
+          subst hs
+          simp only [gPut] at h0
+          split at h0
+          · next hj =>
+            cases Option.some.inj h0
+            exact Or.inr ⟨[], who, ρ, xs, rfl, by simpa [chainHead] using hj, hrun⟩
+          · exact Or.inl ⟨r0, h0, hrun⟩
+        | on j e =>
+          left
+          simp only [gStep] at hs
+          cases hj : s j with
+          | none => simp [hj] at hs
+          | some q =>
+            cases hq : step q e with
+            | none => simp [hj, hq] at hs
+            | some q' =>
+              simp only [hj, hq, Option.some.injEq] at hs
+              subst hs
+              simp only [gPut] at h0
+              by_cases hji : id = j
+              · subst hji
+                simp only [if_true, Option.some.injEq] at h0
+                subst h0
+                exact ⟨q, hj, by simp [gEvents, run, hq, hrun]⟩
+              · simp only [hji, if_false] at h0
+                exact ⟨r0, h0, by simp [gEvents, Ne.symm hji, hrun]⟩
+      · refine Or.inr ⟨x :: before, who, ρ, after, by rw [hx]; rfl, ?_, hrun⟩
+        simpa [chainHead] using hid
+
+/-- What a log must hold for a request that got past waiting without being denied: the approvals
+its rule asks for, by different people, none the asker, each permitted; and a passing check when
+its rule asks for one, by someone else who may check. Each of them is a record of this log. -/
+def Earned (xs : List (GRec A H)) (id : H) (who : A) (ρ : Rule A) : Prop :=
+  (ρ.approval = true → ∃ people : List A, people.Nodup ∧ ρ.needs ≤ people.length ∧
+    ∀ a ∈ people, a ≠ who ∧ ρ.may a = true ∧ GRec.on id (.approve a) ∈ xs) ∧
+  (ρ.check = true → ∃ c, c ≠ who ∧ ρ.mayCheck c = true ∧ GRec.on id (.check c true) ∈ xs)
+
+/-- The last passing check of a request that had none is in its events. -/
+theorem gate_the_checker_is_in_the_events (es : List (Ev A)) :
+    ∀ (r r' : Req A), run r es = some r' →
+      ∀ c, r'.checkedBy = some c → r.checkedBy = some c ∨ Ev.check c true ∈ es := by
+  induction es with
+  | nil =>
+    intro r r' h c hc
+    simp only [run, Option.some.injEq] at h
+    subst h
+    exact Or.inl hc
+  | cons e es ih =>
+    intro r r' h c hc
+    simp only [run] at h
+    cases hs : step r e with
+    | none => simp [hs] at h
+    | some r1 =>
+      simp only [hs] at h
+      rcases ih r1 r' h c hc with h1 | h1
+      · cases e with
+        | check b passed =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs
+            subst hs
+            cases passed
+            · simp at h1
+            · simp only [if_true, Option.some.injEq] at h1
+              subst h1
+              exact Or.inr List.mem_cons_self
+          · cases hs
+        | _ =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs; subst hs; exact Or.inl h1
+          · cases hs
+      · exact Or.inr (List.mem_cons_of_mem _ h1)
+
+/-- The gate's promise for a whole log. A log of any number of requests, their records mixed, is
+accepted from nothing, and a request stands in it as allowed, started, done or failed. Then the
+log holds the record that asked for it, under a rule `ρ`, and after it everything `ρ` asks for:
+the approvals, the check, or both. -/
+theorem gate_in_a_whole_log_nothing_runs_unearned (sealOf : H → GRec A H → H) (g : H) (xs : List (GRec A H))
+    (t : GState A H) (id : H) (r : Req A) (h : gReplay sealOf g (fun _ => none) xs = some t)
+    (ht : t id = some r) (hs : r.status = .allowed ∨ Past r.status) :
+    ∃ before ρ after, xs = before ++ .ask r.who ρ :: after ∧
+      id = chainHead sealOf g (before ++ [.ask r.who ρ]) ∧ Earned after id r.who ρ := by
+  rcases gate_a_request_in_a_log_goes_its_own_way sealOf xs g _ t id r h ht with ⟨r0, h0, _⟩ | ⟨before, who, ρ, after, hx, hid, hrun⟩
+  · cases h0
+  have hb0 : Backed (ρ.opens who) := by
+    refine ⟨List.nodup_nil, fun a ha => absurd ha List.not_mem_nil, ?_⟩
+    intro hn hst
+    have hn' : ρ.approval = true := hn
+    simp [Rule.opens, hn', Past] at hst
+  have hc0 : Checked (ρ.opens who) := by
+    refine ⟨fun a ha => by simp [Rule.opens] at ha, ?_⟩
+    intro hn hst
+    have hn' : ρ.check = true := hn
+    simp [Rule.opens, hn', Past] at hst
+  obtain ⟨⟨hnd, hmem, hcount⟩, hw, hn, hk, hm⟩ := gate_run_keeps_backed _ r _ hb0 hrun
+  obtain ⟨⟨hby, hneed⟩, _, hnc, hmc⟩ := gate_run_keeps_checked _ r _ hc0 hrun
+  have hw' : r.who = who := hw
+  subst hw'
+  refine ⟨before, ρ, after, hx, hid, ?_, ?_⟩
+  · intro hρ
+    refine ⟨r.approvedBy, hnd, ?_, ?_⟩
+    · have := hcount (hn.trans hρ) hs
+      rw [hk] at this
+      exact this
+    · intro a ha
+      have h1 := hmem a ha
+      rw [hm] at h1
+      refine ⟨h1.1, h1.2, gEvents_mem id _ after ?_⟩
+      rcases gate_approvers_are_in_the_events _ _ r hrun a ha with h2 | h2
+      · simp [Rule.opens] at h2
+      · exact h2
+  · intro hρ
+    obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp (hneed (hnc.trans hρ) hs)
+    have h1 := hby c hc
+    rw [hmc] at h1
+    refine ⟨c, h1.1, h1.2, gEvents_mem id _ after ?_⟩
+    rcases gate_the_checker_is_in_the_events _ _ r hrun c hc with h2 | h2
+    · simp [Rule.opens] at h2
+    · exact h2
+
+/-- The same for whoever holds the head. Someone presents a log of links that verifies and ends in
+the head that was kept, and it shows a request as allowed, started, done or failed. Then the log is the true one,
+link for link, and that request earned it by the records of the true log. Here a record that asks holds its
+whole rule, so the seal covers the rule; in the code that is so only for a stamped rule. -/
+theorem gate_a_whole_pinned_log_shows_only_what_was_earned (sealOf : H → GRec A H → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (true_ : List (GRec A H)) (c : List (Link H (GRec A H))) (hv : chainValid sealOf g c)
+    (hhead : chainHead sealOf g (c.map Link.entry) = chainHead sealOf g true_)
+    (t : GState A H) (id : H) (r : Req A) (h : gReplay sealOf g (fun _ => none) (c.map Link.entry) = some t)
+    (ht : t id = some r) (hs : r.status = .allowed ∨ Past r.status) :
+    c = chainBuild sealOf g true_ ∧
+      ∃ before ρ after, true_ = before ++ .ask r.who ρ :: after ∧ Earned after id r.who ρ := by
+  have hsame := Uncode.L1.chain_head_injective sealOf hinj g hg _ true_ hhead
+  refine ⟨by rw [Uncode.L1.chain_valid_is_build sealOf g c hv, hsame], ?_⟩
+  rw [hsame] at h
+  obtain ⟨before, ρ, after, hx, _, he⟩ := gate_in_a_whole_log_nothing_runs_unearned sealOf g true_ t id r h ht hs
+  exact ⟨before, ρ, after, hx, he⟩
+
+omit [DecidableEq A] [DecidableEq H] in
+/-- An id names one request: two records of a log that ask have the same seal only when they stand
+at the same place. So no request takes the place of another. -/
+theorem gate_an_id_names_one_request (sealOf : H → GRec A H → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (xs before before' after after' : List (GRec A H)) (x x' : GRec A H)
+    (h : xs = before ++ x :: after) (h' : xs = before' ++ x' :: after')
+    (hid : chainHead sealOf g (before ++ [x]) = chainHead sealOf g (before' ++ [x'])) :
+    before = before' ∧ x = x' ∧ after = after' := by
+  have e := Uncode.L1.chain_head_injective sealOf hinj g hg _ _ hid
+  obtain ⟨e1, e2⟩ := List.append_inj' e rfl
+  cases e2
+  subst e1
+  rw [h] at h'
+  exact ⟨rfl, rfl, by simpa using h'⟩
+
+end wholeLog
 
 /-! ## state-machine: only the allowed moves happen
 

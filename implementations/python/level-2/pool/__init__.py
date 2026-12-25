@@ -19,6 +19,8 @@ import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import Future as ThreadFuture
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Generic, Optional, TypeVar, Union
 
@@ -86,19 +88,113 @@ class PooledResource(Generic[T]):
         self.use_count += 1
 
 
-class _Place(Generic[T]):
-    """A place in line, and what was handed to whoever stands in it, if anything yet."""
+# ── What both pools share ────────────────────────────────────────────────
 
-    __slots__ = ('turn', 'pooled')
+# What a turn in the line can bring instead of a resource.
+_ROOM: Any = object()  # there is room to make one
+_CLOSED: Any = object()  # the pool was closed
 
-    def __init__(self, lock: threading.RLock) -> None:
-        self.turn = threading.Condition(lock)
-        self.pooled: Optional[PooledResource[T]] = None
+
+class _Books(Generic[T]):
+    """Who holds what, and the line of those waiting.
+
+    Every method is one step: ``Pool`` calls them with its lock held, ``AsyncPool`` between two
+    awaits. A turn in the line is a future; it is given its resource directly. Until 25 Dec 2026
+    a resource given back was put down and the first in line was woken to look for it. Whoever
+    asked in between took it, so a caller that gave its resource back and asked again at once
+    could keep everyone else waiting until their time was up.
+    """
+
+    options: PoolOptions
+
+    def _open_books(self) -> None:
+        self._available: deque[PooledResource[T]] = deque()
+        self._in_use: set[PooledResource[T]] = set()
+        self._line: deque[Any] = deque()
+        self._making = 0  # resources being made: room taken, nothing to hand over yet
+        self._closed = False
+        self._total_created = 0
+        self._total_destroyed = 0
+
+    def _ask(self) -> Any:
+        """An idle resource, ``_ROOM`` to make one, or None: the asker has to wait."""
+        if self._closed:
+            raise PoolError("Pool is closed")
+        if self._available:
+            return self._take(self._available.popleft())
+        if len(self._in_use) + self._making < self.options.size:
+            self._making += 1
+            return _ROOM
+        return None
+
+    def _take(self, pooled: PooledResource[T]) -> PooledResource[T]:
+        pooled.in_use = True
+        pooled.mark_used()
+        self._in_use.add(pooled)
+        return pooled
+
+    def _hand_on(self, pooled: PooledResource[T]) -> None:
+        """To the first in line, or down where the next asker finds it."""
+        if self._line:
+            self._line.popleft().set_result(self._take(pooled))
+        else:
+            self._available.append(pooled)
+
+    def _room_again(self) -> None:
+        """There is room for one more: the first in line may make it."""
+        if self._line:
+            self._making += 1
+            self._line.popleft().set_result(_ROOM)
+
+    def _made(self, pooled: PooledResource[T]) -> bool:
+        """A new resource is there. False if the pool was closed meanwhile."""
+        self._making -= 1
+        self._total_created += 1
+        if self._closed:
+            self._destroy_resource(pooled)
+            return False
+        self._take(pooled)
+        return True
+
+    def _give_up(self, turn: Any) -> None:
+        """Leave the line. What this turn was given all the same goes on to the next."""
+        if not turn.done():
+            self._line.remove(turn)
+            return
+        got = turn.result()
+        if got is _ROOM:
+            self._making -= 1
+            self._room_again()
+        elif got is not _CLOSED:
+            self._in_use.discard(got)
+            got.in_use = False
+            if self._closed:
+                self._destroy_resource(got)
+            else:
+                self._hand_on(got)
+
+    def _held(self, resource: T) -> Optional[PooledResource[T]]:
+        return next((pr for pr in self._in_use if pr.resource is resource), None)
+
+    def _close_books(self) -> None:
+        self._closed = True
+        while self._line:
+            self._line.popleft().set_result(_CLOSED)
+        while self._available:
+            self._destroy_resource(self._available.popleft())
+
+    def _destroy_resource(self, pooled: PooledResource[T]) -> None:
+        try:
+            if self.options.on_destroy is not None:
+                self.options.on_destroy(pooled.resource)
+            self._total_destroyed += 1
+        except Exception as exc:
+            logger.warning("Error destroying resource: %s", exc)
 
 
 # ── Pool ─────────────────────────────────────────────────────────────────
 
-class Pool(Generic[T]):
+class Pool(_Books[T]):
     """Thread-safe resource pool.
 
     Example::
@@ -112,15 +208,8 @@ class Pool(Generic[T]):
         self.create_fn = create_fn
         self.options = options or PoolOptions()
 
-        self._available: deque[PooledResource[T]] = deque()
-        self._in_use: set[PooledResource[T]] = set()
-
+        self._open_books()
         self._lock = threading.RLock()
-        self._line: deque[_Place[T]] = deque()  # those waiting, first in line first
-
-        self._closed = False
-        self._total_created = 0
-        self._total_destroyed = 0
 
         self._ensure_min_resources()
 
@@ -132,25 +221,17 @@ class Pool(Generic[T]):
             for _ in range(max(0, self.options.min_size - current)):
                 if self._total_created < self.options.size:
                     self._available.append(self._create_resource())
+                    self._total_created += 1
 
     def _create_resource(self) -> PooledResource[T]:
         try:
             raw = self.create_fn()
             pooled = PooledResource(raw)
-            self._total_created += 1
             if self.options.on_create is not None:
                 self.options.on_create(raw)
             return pooled
         except Exception as exc:
             raise PoolError(f"Failed to create resource: {exc}") from exc
-
-    def _destroy_resource(self, pooled: PooledResource[T]) -> None:
-        try:
-            if self.options.on_destroy is not None:
-                self.options.on_destroy(pooled.resource)
-            self._total_destroyed += 1
-        except Exception as exc:
-            logger.warning("Error destroying resource: %s", exc)
 
     def _should_destroy(self, pooled: PooledResource[T]) -> bool:
         idle = time.monotonic() - pooled.last_used
@@ -158,131 +239,113 @@ class Pool(Generic[T]):
             return True
         return False
 
-    def _something_free(self) -> bool:
-        """Is a resource idle, or is there room to make one? Never so once closed."""
-        return not self._closed and (len(self._available) > 0 or len(self._in_use) < self.options.size)
-
-    def _call_next(self) -> None:
-        if self._line and self._something_free():
-            self._line[0].turn.notify()
-
-    def _hand_out(self, pooled: PooledResource[T]) -> None:
-        pooled.in_use = True
-        pooled.mark_used()
-        self._in_use.add(pooled)
-
-    def _take_back(self, pooled: PooledResource[T]) -> None:
-        """Straight to the first in line; with nobody there it lies idle; after close it is destroyed."""
-        self._in_use.discard(pooled)
-        pooled.in_use = False
-        if self._closed:
-            self._destroy_resource(pooled)
-        elif self._line:
-            place = self._line.popleft()
-            self._hand_out(pooled)
-            place.pooled = pooled
-            place.turn.notify()
-            self._call_next()  # something else may be free, and only this one had been told
-        else:
-            self._available.append(pooled)
-
-    def _stand_in_line(self, deadline: float) -> Optional[PooledResource[T]]:
-        """Wait until handed a resource, or until first in line with something free: then None."""
-        place: _Place[T] = _Place(self._lock)
-        self._line.append(place)
-        try:
-            while place.pooled is None and not (self._line[0] is place and self._something_free()):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise PoolTimeoutError("Timeout waiting for resource")
-                place.turn.wait(timeout=remaining)
-        except BaseException:
-            if place.pooled is not None:  # interrupted with one just handed over
-                self._take_back(place.pooled)
-            raise
-        finally:
-            if place.pooled is None:
-                self._line.remove(place)
-        return place.pooled
-
     # ── Public API ───────────────────────────────────────────────────────
 
     def acquire(self, timeout: Optional[float] = None) -> T:
-        """Acquire a resource from the pool, waiting in line at most *timeout* seconds (0: not at all;
-        not given: the pool's own limit).
+        """Acquire a resource from the pool.
 
         Raises:
             PoolTimeoutError: If the timeout is reached.
-            PoolError: If the pool is closed, or making a resource fails.
+            PoolError: If the pool is closed.
         """
-        if self._closed:
-            raise PoolError("Pool is closed")
-
-        deadline = time.monotonic() + (self.options.timeout if timeout is None else timeout)
-
+        limit = self.options.timeout if timeout is None else timeout  # 0 is a limit: do not wait
+        turn: Optional[ThreadFuture] = None
         with self._lock:
-            if self._closed:
-                raise PoolError("Pool is closed")
-            # Until 25 Dec 2026 one given back was left for whoever took the lock first, so whoever
-            # gave back and asked again at once overtook everyone in line; and those in line, woken
-            # after the closing, had the closed pool make a new one.
-            pooled = None
-            if self._line or not self._something_free():
-                pooled = self._stand_in_line(deadline)
-            if pooled is None:
-                try:
-                    pooled = self._available.popleft() if self._available else self._create_resource()
-                    self._hand_out(pooled)
-                finally:
-                    self._call_next()
-            if self.options.on_acquire is not None:
-                self.options.on_acquire(pooled.resource)
-            return pooled.resource
+            got = self._ask()
+            if got is None:
+                turn = ThreadFuture()
+                self._line.append(turn)
+        if turn is not None:
+            got = self._wait_in_line(turn, limit)
+        if got is _CLOSED:
+            raise PoolError("Pool is closed")
+        if got is _ROOM:
+            got = self._make()
+        if self.options.on_acquire is not None:
+            self.options.on_acquire(got.resource)
+        return got.resource
+
+    def _wait_in_line(self, turn: ThreadFuture, limit: float) -> Any:
+        try:
+            return turn.result(min(max(limit, 0.0), threading.TIMEOUT_MAX))
+        except FutureTimeoutError:
+            with self._lock:
+                if turn.done():
+                    return turn.result()  # served at the last moment
+                self._give_up(turn)
+            raise PoolTimeoutError("Timeout waiting for resource") from None
+        except BaseException:  # an interrupt while waiting
+            with self._lock:
+                self._give_up(turn)
+            raise
+
+    def _make(self) -> PooledResource[T]:
+        """Make a resource in the room that was taken for it. Not under the lock: making one can
+        take long, and meanwhile the others can still take, give back and run out of time."""
+        try:
+            pooled = self._create_resource()
+        except BaseException:
+            with self._lock:
+                self._making -= 1
+                self._room_again()
+            raise
+        with self._lock:
+            if self._made(pooled):
+                return pooled
+        raise PoolError("Pool is closed")
 
     def release(self, resource: T) -> None:
         """Return a resource to the pool. After close it is destroyed instead of kept."""
         with self._lock:
-            pooled: Optional[PooledResource[T]] = None
-            for pr in self._in_use:
-                if pr.resource is resource:
-                    pooled = pr
-                    break
+            pooled = self._held(resource)
+            if pooled is None:
+                if self._closed:
+                    return
+                raise PoolError("Resource not found in pool")
 
+            self._in_use.discard(pooled)
+            pooled.in_use = False
             if self._closed:
                 # Until 24 Nov 2026 a resource given back after close was dropped without
                 # on_destroy ever being called for it.
-                if pooled is not None:
-                    self._take_back(pooled)
+                self._destroy_resource(pooled)
                 return
 
-            if pooled is None:
-                raise PoolError("Resource not found in pool")
+            if not self._line and not self._should_destroy(pooled):
+                # Down before on_release is told, which may itself ask for one or close the pool.
+                self._available.append(pooled)
+                if self.options.on_release is not None:
+                    self.options.on_release(resource)
+                return
 
-            if self._should_destroy(pooled):
-                self._in_use.discard(pooled)
-                pooled.in_use = False
-                self._destroy_resource(pooled)
-                try:
-                    if len(self._available) + len(self._in_use) < self.options.min_size:
+            # Somebody waits for it, or it goes. on_release is told first, while nobody else can
+            # use it, and until then its room is taken.
+            self._making += 1
+            try:
+                if self.options.on_release is not None:
+                    self.options.on_release(resource)
+            finally:
+                self._making -= 1
+                if self._closed:
+                    self._destroy_resource(pooled)
+                elif not self._should_destroy(pooled):
+                    self._hand_on(pooled)
+                else:
+                    self._destroy_resource(pooled)
+                    if self._line:
+                        self._room_again()
+                    elif len(self._available) + len(self._in_use) < self.options.min_size:
                         self._available.append(self._create_resource())
-                finally:
-                    self._call_next()
-            else:
-                self._take_back(pooled)
-
-            if self.options.on_release is not None:
-                self.options.on_release(resource)
+                        self._total_created += 1
 
     def acquire_context(self, timeout: Optional[float] = None) -> _PoolContextManager[T]:
         """Get a resource as a context manager for automatic release."""
         return _PoolContextManager(self, timeout)
 
     def close(self) -> None:
-        """Close the pool and destroy all available resources."""
+        """Close the pool, tell those waiting, and destroy all available resources."""
         with self._lock:
-            self._closed = True
-            while self._available:
-                self._destroy_resource(self._available.popleft())
+            self._close_books()
 
     def get_stats(self) -> dict:
         """Return pool statistics."""
@@ -325,11 +388,8 @@ class _PoolContextManager(Generic[T]):
 
 # ── Async pool ───────────────────────────────────────────────────────────
 
-class AsyncPool(Generic[T]):
-    """Async version of the resource pool using ``asyncio``.
-
-    Resources are made as they are asked for: ``min_size`` and ``max_idle_time`` have no effect here.
-    """
+class AsyncPool(_Books[T]):
+    """Async version of the resource pool using ``asyncio``."""
 
     def __init__(
         self,
@@ -339,15 +399,7 @@ class AsyncPool(Generic[T]):
         self.create_fn = create_fn
         self.options = options or PoolOptions()
 
-        self._available: asyncio.Queue[PooledResource[T]] = asyncio.Queue()
-        self._in_use: set[PooledResource[T]] = set()
-        self._lock = asyncio.Lock()
-        # Those waiting, first in line first. Each is told which resource it was handed, or None
-        # when its time has run out.
-        self._line: deque[asyncio.Future[Optional[PooledResource[T]]]] = deque()
-        self._closed = False
-        self._total_created = 0
-        self._total_destroyed = 0
+        self._open_books()
 
     async def _create_resource(self) -> PooledResource[T]:
         raw = self.create_fn()
@@ -355,7 +407,6 @@ class AsyncPool(Generic[T]):
             # Also a plain function that hands back something to wait for.
             raw = await raw
         pooled = PooledResource(raw)
-        self._total_created += 1
         if self.options.on_create is not None:
             self.options.on_create(raw)
         return pooled
@@ -368,116 +419,62 @@ class AsyncPool(Generic[T]):
         Until 24 Nov 2026 every acquire that had to make a resource first waited 0.1 s for
         an idle one, and the limit was 0.1 s longer than asked.
         """
-        if self._closed:
-            raise PoolError("Pool is closed")
-
-        effective_timeout = self.options.timeout if timeout is None else timeout
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + effective_timeout
-
-        async with self._lock:
-            if self._closed:
-                raise PoolError("Pool is closed")
-            pooled: Optional[PooledResource[T]] = None
-            place: Optional[asyncio.Future[Optional[PooledResource[T]]]] = None
-            if not self._available.empty():
-                pooled = self._available.get_nowait()
-            elif len(self._in_use) < self.options.size:
-                pooled = await self._create_resource()
-            elif deadline - loop.time() > 0:
-                place = loop.create_future()
-                self._line.append(place)
-            else:
+        limit = self.options.timeout if timeout is None else timeout
+        got = self._ask()
+        if got is None:
+            turn = asyncio.get_running_loop().create_future()
+            self._line.append(turn)
+            try:
+                await asyncio.wait({turn}, timeout=max(limit, 0.0))
+            except BaseException:  # cancelled while waiting
+                self._give_up(turn)
+                raise
+            if not turn.done():
+                self._give_up(turn)
                 raise PoolTimeoutError("Timeout waiting for resource")
-            if pooled is not None:
-                self._hand_out(pooled)
-
-        if place is not None:
-            pooled = await self._wait_for_turn(place, deadline - loop.time())
+            got = turn.result()
+        if got is _CLOSED:
+            raise PoolError("Pool is closed")
+        if got is _ROOM:
+            got = await self._make()
         if self.options.on_acquire is not None:
-            self.options.on_acquire(pooled.resource)
-        return pooled.resource
+            self.options.on_acquire(got.resource)
+        return got.resource
 
-    async def _wait_for_turn(self, place: asyncio.Future[Optional[PooledResource[T]]], limit: float) -> PooledResource[T]:
-        # Not asyncio.wait_for: before Python 3.12 it can swallow a cancellation.
-        timer = asyncio.get_running_loop().call_later(limit, lambda: place.done() or place.set_result(None))
+    async def _make(self) -> PooledResource[T]:
+        """Make a resource in the room that was taken for it; meanwhile the others can go on."""
         try:
-            pooled = await place
-        except asyncio.CancelledError:
-            if not place.cancelled() and place.result() is not None:  # it had just been handed one
-                self._take_back(place.result())
-            elif place in self._line:
-                self._line.remove(place)
+            pooled = await self._create_resource()
+        except BaseException:
+            self._making -= 1
+            self._room_again()
             raise
-        finally:
-            timer.cancel()
-        if pooled is None:
-            if place in self._line:  # else a release has just passed it over
-                self._line.remove(place)
-            raise PoolTimeoutError("Timeout waiting for resource")
+        if not self._made(pooled):
+            raise PoolError("Pool is closed")
         return pooled
-
-    def _hand_out(self, pooled: PooledResource[T]) -> None:
-        pooled.in_use = True
-        pooled.mark_used()
-        self._in_use.add(pooled)
-
-    def _take_back(self, pooled: PooledResource[T]) -> None:
-        """Straight to the first in line; with nobody there it lies idle; after close it is destroyed.
-
-        Until 25 Dec 2026 it was left for whoever asked first, so a task that gave back and asked
-        again at once overtook everyone in line.
-        """
-        self._in_use.discard(pooled)
-        pooled.in_use = False
-        if self._closed:
-            if self.options.on_destroy is not None:
-                self.options.on_destroy(pooled.resource)
-            self._total_destroyed += 1
-            return
-        while self._line:
-            place = self._line.popleft()
-            if not place.done():  # else it has just given up
-                self._hand_out(pooled)
-                place.set_result(pooled)
-                return
-        self._available.put_nowait(pooled)
 
     async def release(self, resource: T) -> None:
         """Release a resource back to the pool. After close it is destroyed instead of kept."""
-        async with self._lock:
-            pooled = None
-            for pr in self._in_use:
-                if pr.resource is resource:
-                    pooled = pr
-                    break
-            if pooled is None:
-                if self._closed:
-                    return
-                raise PoolError("Resource not found in pool")
+        pooled = self._held(resource)
+        if pooled is None:
+            if self._closed:
+                return
+            raise PoolError("Resource not found in pool")
 
-            self._take_back(pooled)
-            if not self._closed and self.options.on_release is not None:
+        self._in_use.discard(pooled)
+        pooled.in_use = False
+        if self._closed:
+            self._destroy_resource(pooled)
+            return
+        try:
+            if self.options.on_release is not None:
                 self.options.on_release(resource)
+        finally:
+            self._hand_on(pooled)
 
     async def close(self) -> None:
-        """Close the async pool and destroy every idle resource; if one fails to go, that is raised at the end."""
-        async with self._lock:
-            self._closed = True
-            failed: Optional[Exception] = None
-            while not self._available.empty():
-                try:
-                    pooled = self._available.get_nowait()
-                    if self.options.on_destroy is not None:
-                        self.options.on_destroy(pooled.resource)
-                    self._total_destroyed += 1
-                except asyncio.QueueEmpty:
-                    break
-                except Exception as exc:
-                    # Until 25 Dec 2026 this ended the closing, and the others were never destroyed.
-                    failed = failed or exc
-            if failed is not None:
-                raise failed
+        """Close the async pool, tell those waiting, and destroy all idle resources."""
+        self._close_books()
 
 
 # ── Convenience functions ────────────────────────────────────────────────

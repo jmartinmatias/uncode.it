@@ -11,6 +11,10 @@ import importlib.util
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_kit_spec = importlib.util.spec_from_file_location("rolled_kit", os.path.join(HERE, "..", "..", "level-4", "keeper", "test_rolled_kit.py"))
+kit = importlib.util.module_from_spec(_kit_spec)
+_kit_spec.loader.exec_module(kit)
+when = kit.when
 RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"]}}
 
 
@@ -24,10 +28,6 @@ def fresh(name):
 
 t = fresh("toolbox_reads_module")
 k = t.keeper
-
-
-def when(n):
-    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
 
 
 def box_with(path, ran, mod=None, fails=()):
@@ -47,25 +47,6 @@ def new_log(tmp_path, limit=6, name="log.json"):
     return p
 
 
-def counted(monkeypatch, mod):
-    """Every read of a file of a log from disk (by file name) and every check of a file by the gate."""
-    read, checks = [], []
-    real, audit = mod.keeper._read_file, mod.keeper.gate.audit
-
-    def reading(path):
-        out = real(path)
-        read.append(os.path.basename(path))
-        return out
-
-    def checking(rules, log):
-        checks.append(len(log))
-        return audit(rules, log)
-
-    monkeypatch.setattr(mod.keeper, "_read_file", reading)
-    monkeypatch.setattr(mod.keeper.gate, "audit", checking)
-    return read, checks
-
-
 def older(read):
     return [name for name in read if name != "log.json"]
 
@@ -77,7 +58,7 @@ def test_a_call_with_a_new_key_reads_the_newest_file_three_times_wherever_the_lo
     path, ran = new_log(tmp_path), []
     box = box_with(path, ran)
     for n in range(14):  # 14 calls of 3 records on files of 6: every position, several roll-overs
-        read, _ = counted(monkeypatch, t)
+        read, _ = kit.counted(monkeypatch, t.keeper)
         story = box.call("note", n, key="key-%d" % n, at=when(n))
         monkeypatch.undo()
         assert story["status"] == "done" and story["result"] == {"did": n}
@@ -100,7 +81,7 @@ def test_a_call_with_an_old_key_reads_the_newest_file_once_and_the_file_it_ended
     cold = fresh("toolbox_reads_cold")
     again = box_with(path, ran, mod=cold)
     for turn in range(2):  # the first call of a new process, and the same call once more
-        read, checks = counted(monkeypatch, cold)
+        read, checks = kit.counted(monkeypatch, cold.keeper)
         assert again.call("note", "first", key="first", at=when(50)) == first
         monkeypatch.undo()
         assert sorted(read) == ["log.json", "log.json.%d" % ended], (turn, read)  # five reads before
@@ -120,7 +101,7 @@ def test_a_new_process_that_calls_with_the_last_key_reads_no_file_twice_wherever
         full += len(k.load(path, rolled=True)) == 6
         for key in ("key-%d" % n, "key-%d" % max(n - 2, 0)):
             cold = fresh("toolbox_reads_cold_%d_%s" % (n, key))
-            read, _ = counted(monkeypatch, cold)
+            read, _ = kit.counted(monkeypatch, cold.keeper)
             story = box_with(path, ran, mod=cold).call("note", int(key[4:]), key=key, at=when(90))
             monkeypatch.undo()
             assert story["status"] == "done" and (key != "key-%d" % n or story == told)
@@ -133,7 +114,7 @@ def test_a_call_that_waits_reads_the_newest_file_once(tmp_path, monkeypatch):
     box = box_with(path, [])
     for n in range(5):
         box.call("note", n, key="key-%d" % n, at=when(n))
-    read, checks = counted(monkeypatch, t)
+    read, checks = kit.counted(monkeypatch, t.keeper)
     story = box.call("pay", 5, key="p", at=when(9))
     again = box.call("pay", 5, key="p", at=when(10))
     monkeypatch.undo()
@@ -152,7 +133,7 @@ def test_the_gate_checks_the_file_seven_times_for_a_call_that_asks_starts_and_en
     k.init(path)
     box = box_with(path, [])
     box.call("note", 0, key="a", at=when(0))
-    read, checks = counted(monkeypatch, t)
+    read, checks = kit.counted(monkeypatch, t.keeper)
     assert box.call("note", 1, key="b", at=when(1))["status"] == "done"
     new = (list(read), len(checks))
     del read[:], checks[:]
@@ -167,7 +148,7 @@ def test_story_stuck_and_run_allowed_read_no_file_twice_without_a_write_between(
     box = box_with(path, ran)
     ids = [box.call("pay", n, key="p%d" % n, at=when(n))["id"] for n in range(3)]
     box.call("note", 9, key="n", at=when(5))
-    read, _ = counted(monkeypatch, t)
+    read, _ = kit.counted(monkeypatch, t.keeper)
     assert box.story("p0")["status"] == "waiting" and box.story("n")["status"] == "done"
     assert read == ["log.json"] * 2  # one read for each
     del read[:]
@@ -187,7 +168,7 @@ def test_story_stuck_and_run_allowed_read_no_file_twice_without_a_write_between(
 def test_ask_run_and_retry_each_read_once_for_each_locked_operation(tmp_path, monkeypatch):
     path, ran = new_log(tmp_path, limit=50), []
     box = box_with(path, ran, fails=("bad",))
-    read, _ = counted(monkeypatch, t)
+    read, _ = kit.counted(monkeypatch, t.keeper)
     rid = box.ask("note", 1, key="a", at=when(0))
     assert read == ["log.json"]
     del read[:]

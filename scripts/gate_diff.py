@@ -16,40 +16,28 @@ With --keys the rule also lists a key for the asker (`askers`) and for every act
 three keys each, so some actors hold the asker's key. The request and every approval, denial and
 check carry the signature of their author, made here once and handed to every language. The Lean
 side is then `Uncode.L3.stepKeyed`, the definition the nine theorems of 13 Dec 2026 are about: a
-decision made with the asker's key is refused whatever name it comes under. What this does not
+decision made with the asker's key is refused whatever name it comes under, and since 25 Dec 2026
+so is an approval made with a key that has approved already. What this does not
 try: a wrong or missing signature (the model has no signatures to be wrong; the tests of each
 language and verify/selftest.py do that).
 """
-import json
 import os
-import random
 import shutil
-import subprocess
 import sys
 
-from diff_common import rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 ACTORS = [0, 1, 2, 3]
 LUNNA_CASES = int(os.environ.get("GATE_DIFF_LUNNA", "1000"))
 LUNNA_KEYED = int(os.environ.get("GATE_DIFF_LUNNA_KEYED", "8"))  # it checks each signature in its interpreter
 SECRETS = ["%02x" % n * 32 for n in (0x41, 0x42, 0x43)]  # test keys, used nowhere else
 KINDS = {"a": "approval", "d": "denial", "c": "check", "s": "start", "o": "done", "f": "failure"}
+WORDS = {"a": "approve", "d": "deny", "c": "check", "s": "start", "o": "done", "f": "fail"}  # what such a record says it is
 GENESIS = "0" * 64
 
 
 def when(i):
     return "2026-11-28T10:%02d:%02dZ" % (i // 60, i % 60)
-
-
-def python_brick(level, name):
-    import importlib.util
-    sys.path.insert(0, os.path.join(ROOT, "implementations", "python"))
-    spec = importlib.util.spec_from_file_location(name + "_for_gate_diff", os.path.join(ROOT, "implementations", "python", "level-%d" % level, name, "__init__.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def with_keys(c, rng, gate):
@@ -105,16 +93,6 @@ def rust_line(c):
     return lean_line(c) + " ; " + " ".join([c["sig"]] + [s or "-" for s in c["sigs"]])
 
 
-def run_lean(cases):
-    text = "".join(lean_line(c) + "\n" for c in cases)
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/GateDiff.lean"], cwd=LEAN, input=text,
-                         capture_output=True, text=True, timeout=1800)
-    lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
-    if out.returncode != 0 or len(lines) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [l.split(" ") for l in lines]
-
-
 def rules_of(c):
     rule = {"approval": c["needs"], "needs": c["need"], "check": c["check"]}
     if c["may"] != "*":
@@ -143,7 +121,7 @@ def run_python(cases, gate):
             if c.get("sigs") and c["sigs"][i - 1]:
                 detail["sig"] = c["sigs"][i - 1]
             try:
-                log = gate._put(rules, log, gate._record.make("p%d" % actor, e[0], "r", when(i), detail))
+                log = gate._put(rules, log, gate._state(rules, log), gate._record.make("p%d" % actor, WORDS[e[0]], "r", when(i), detail))
                 out.append("y:" + gate.status(rules, log, rid))
             except ValueError:
                 out.append("n")
@@ -152,24 +130,17 @@ def run_python(cases, gate):
 
 
 def run_rust(cases):
-    printed = rust_example("uncode-level3", "gate_diff", "".join(rust_line(c) + "\n" for c in cases), release=any("public" in c for c in cases))
-    return [l.split(" ") if l else [] for l in printed.split("\n")[:len(cases)]]
+    rows = rust_rows(3, "gate", [rust_line(c) for c in cases], release=any("public" in c for c in cases))
+    return [l.split(" ") if l else [] for l in rows]
 
 
 def run_lunna(cases):
     """The lunna gate, run by the lunna interpreter, the way the TypeScript driver runs its gate."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_gd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    sys.setrecursionlimit(100000)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "gate.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    fn = lunna_model(3, "gate")
     kinds = KINDS
     answers = []
     for c in cases:
         rules = {"r": {k: (tuple(v) if isinstance(v, list) else v) for k, v in rules_of(c)["r"].items()}}
-        lunna.STEPS[0] = 0
         if "sig" in c:
             log = fn("request_signed")(rules, (), "p0", "act", "r", when(0), None, c["sig"])
         else:
@@ -182,44 +153,29 @@ def run_lunna(cases):
                 detail["passed"], detail["evidence"] = e.endswith("+"), None
             if c.get("sigs") and c["sigs"][i - 1]:
                 detail["sig"] = c["sigs"][i - 1]
-            lunna.STEPS[0] = 0
             try:
-                nxt = fn("add")(log, fn("make")("p" + e[1:].rstrip("+-"), e[0], "r", when(i), detail))
+                nxt = fn("add")(log, fn("make")("p" + e[1:].rstrip("+-"), WORDS[e[0]], "r", when(i), detail))
                 if fn("audit")(rules, nxt)["ok"] is not True:
                     out.append("n")
                     continue
                 log = nxt
                 out.append("y:" + fn("status")(rules, log, rid))
-            except lunna.LunnaError:
+            except fn.lunna.LunnaError:
                 out.append("n")
         answers.append(out)
     return answers
 
 
-def run_other(cases, cmd, cwd):
-    data = json.dumps([{"rules": rules_of(c), "events": c["events"], "sig": c.get("sig"), "sigs": c.get("sigs")} for c in cases])
-    out = subprocess.run(cmd, cwd=cwd, input=data, capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
-
-
 def main():
     keyed = "--keys" in sys.argv
-    args = [a for a in sys.argv[1:] if a != "--keys"]
-    n = int(args[0]) if args else 3000
-    seed = int(args[1]) if len(args) > 1 else 20261128
-    rng = random.Random(seed)
+    n, rng = arguments(3000, 20261128)
     gate = python_brick(3, "gate")
     cases = [some_case(rng) for _ in range(n)]
     if keyed:
         cases = [with_keys(c, rng, gate) for c in cases]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases, gate)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "gate_diff_ts.ts")], ROOT)
-    if shutil.which("go"):
-        langs["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "gate_diff_go"))
+    lean = [r.split(" ") for r in lean_rows("GateDiff", [lean_line(c) for c in cases])]
+    payload = [{"rules": rules_of(c), "events": c["events"], "sig": c.get("sig"), "sigs": c.get("sigs")} for c in cases]
+    langs = {"python": run_python(cases, gate), **other_languages("gate", payload)}
     if shutil.which("cargo"):
         langs["rust"] = run_rust(cases)
     few = min(n, LUNNA_KEYED if keyed else LUNNA_CASES)  # the lunna interpreter is slow: the first cases only

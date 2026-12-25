@@ -2,6 +2,7 @@
  * auth-system --- Level 4 test suite
  */
 
+import { createHmac } from 'crypto'
 import { authSystem, type AuthSystem, type Session, type Credentials } from './auth-system'
 
 let passed = 0
@@ -593,11 +594,55 @@ async function run() {
     return new Set(ids).size === 2000 && ids.every((id) => /^[0-9a-f]{32,}$/.test(id))
   })
 
+  // 25 Dec 2026: the middleware read a token issued elsewhere by rules of its own.
+  const issuedElsewhere = (claims: Record<string, unknown>): string => {
+    const b64 = (x: unknown): string => Buffer.from(JSON.stringify(x)).toString('base64url')
+    const input = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}`
+    return `${input}.${createHmac('sha256', 'test-secret-key-12345').update(input).digest('base64url')}`
+  }
+  const through = async (auth: AuthSystem, token: string): Promise<{ status: number; session?: Session }> => {
+    const r = await auth.middleware()({ headers: { authorization: `Bearer ${token}` } },
+      async (req) => ({ status: 200, headers: {}, body: null, session: req?.session }))
+    return r
+  }
+
+  await test('revoking a session opened at the middleware by a token issued elsewhere stops that token', async () => {
+    const auth = makeAuth()
+    const token = issuedElsewhere({ sub: 'u-out', roles: ['admin'], exp: Date.now() + 60000 })
+    const first = await through(auth, token)
+    const second = await through(auth, token)
+    if (first.status !== 200 || first.session?.id !== second.session?.id) return false
+    auth.revoke(first.session!.id)
+    const byToken = await auth.authenticate({ provider: 'jwt', token })
+    return (await through(auth, token)).status === 401 && byToken.kind === 'err'
+  })
+
+  await test('the middleware refuses a token issued elsewhere that never expires', async () => {
+    const token = issuedElsewhere({ sub: 'u-out', roles: ['admin'] })
+    return (await through(makeAuth(), token)).status === 401
+  })
+
+  await test('a username that is not text cannot walk around the lockout (25 Dec 2026)', async () => {
+    let tried = 0
+    const auth = authSystem({
+      maxFailedAttempts: 3,
+      providers: { jwt: { type: 'jwt', secret: 'test-secret-key-12345', ttlMs: 60000,
+        validateCredentials: (u: string, p: string) => { tried++; return USERS[u]?.password === p ? { userId: u, roles: [] } : null } } },
+    })
+    for (let i = 0; i < 50; i++) {
+      await auth.authenticate({ provider: 'jwt', ...JSON.parse(`{"username":["alice"],"password":"guess-${i}"}`) })
+    }
+    const right = await auth.authenticate({ provider: 'jwt', ...JSON.parse('{"username":["alice"],"password":"pass123"}') })
+    return right.kind === 'err' && tried <= 3
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }
 
-run().catch((e) => {
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 }).catch((e) => {
   console.error('Fatal:', e)
   process.exit(1)
 })

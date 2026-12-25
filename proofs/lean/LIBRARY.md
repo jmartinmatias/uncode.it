@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 928 definitions and 1521 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 946 definitions and 1552 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -60,8 +60,8 @@ On every push, `scripts/test_all.sh lean` runs these checks and fails if any doe
 ## Layout
 
 - `Uncode.lean`: imports everything.
-- `Uncode/LevelNeg3.lean`, `Level0.lean` … `Level5.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
-- Namespaces: `Uncode.LNeg3`, `Uncode.L0`, `Uncode.L1`, `Uncode.L2`, `Uncode.L3`, `Uncode.L4`, `Uncode.L5`. A level imports the ones below it, and from level 3 up the rules are often taken from theorems of lower levels.
+- `Uncode/LevelNeg3.lean`, `LevelNeg2.lean`, `Level0.lean` … `Level10.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
+- Namespaces: `Uncode.LNeg3`, `Uncode.LNeg2`, and `Uncode.L0` to `Uncode.L10`. A level imports the ones below it, and from level 3 up the rules are often taken from theorems of lower levels.
 - Theorem names start with the brick's name: `retry_…`, `timeout_…`, `chain_…`, `result_…`, `option_…`, `validator_…`, `breaker_…`, `fetcher_…`, `gate_…`, `machine_…`, `queue_…`, `worker_…`, `keeper_…`, `toolbox_…`, `kept_…`. Older level 0 names are shorter.
 - A theorem with no sentence above it is a helper step towards a named rule, or an early one stated without a sentence.
 
@@ -114,7 +114,7 @@ Theorems:
 
 Theorems:
 
-- `alpha`: Alpha equivalence: the name of the variable does not matter.
+- `alpha`: Alpha equivalence: `identity` is the function `x => x` and it is also `y => y`: the name of the variable does not matter.
 - `beta`: Beta reduction: applying a function substitutes its argument.
 - `eta`: Eta conversion: wrapping a function in a lambda changes nothing.
 - `compose_then_apply`: The law the spec calls confluence, in the form it states it: compose then apply gives g(f(x)), here by definition.
@@ -546,7 +546,7 @@ Theorems:
 
 ## Level 1: 22 of 23 bricks
 
-`import Uncode.Level1`, namespace `Uncode.L1`. 76 definitions, 230 theorems.
+`import Uncode.Level1`, namespace `Uncode.L1`. 76 definitions, 234 theorems.
 
 
 ### tap: the side effect is recorded beside the value, the value passes through
@@ -597,7 +597,10 @@ Theorems:
 - `chain_tamper_needs_collision`: The honest statement, with no assumption about the hash: if a chain was valid, one entry was changed to a different value, and the chain still verifies, then the tamperer holds two different entries with the same seal: a hash collision.
 - `chain_tamper_breaks`: So when the seal never gives two entries the same value, a changed entry always breaks the chain.
 - `chain_head_injective`: The head pins down the whole history: two lists of entries with the same head are the same list, when the seal never repeats (`hinj`) and never lands back on genesis (`hg`).
-- Without a sentence (the name says it, or it is a helper step): `chain_build_valid`, `chain_entries_build`, `chainHead_snoc`
+- `chain_link_stands_after_its_prev`: A link of a chain says where it stands: its `prev` is the head of the entries before it.
+- `chain_only_the_tail_can_go`: (25 Dec 2026) Links taken out of a chain, moved or repeated break it: a chain that verifies and is made only of links of another that verifies is that other one with its tail cut, or whole.
+- `chain_kept_stamp_pins_the_log_before_it`: A stamp kept earlier pins the log up to it: a chain that verifies and holds, anywhere, the head that the log `es` once had starts with that log, link for link.
+- Without a sentence (the name says it, or it is a helper step): `chain_build_valid`, `chain_entries_build`, `chainHead_snoc`, `chain_build_append`
 
 ### timeout: give work a time limit
 
@@ -1508,7 +1511,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 119 definitions, 154 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 129 definitions, 163 theorems.
 
 
 ### gate
@@ -1586,7 +1589,8 @@ Theorems:
 Definitions:
 
 - `Ev.decider`: Who decides something about a request with this event: its approver, denier or checker.
-- `stepKeyed`: The gate's step where people hold keys: a decision made with the asker's own key is refused, whatever name it comes under.
+- `Ev.keyUsed`: Whether an event is an approval made with a key that has approved already.
+- `stepKeyed`: The gate's step where people hold keys: a decision made with the asker's own key is refused, whatever name it comes under, and so is an approval made with a key that has approved already.
 - `runKeyed`: A whole history under keys: every event must be accepted.
 
 Theorems:
@@ -1594,9 +1598,12 @@ Theorems:
 - `gate_keyed_step_is_a_step`: Comparing keys only ever refuses more: what the keyed gate accepts, the gate accepts, with the same result.
 - `gate_keyed_run_is_a_run`: The same for a whole history.
 - `gate_no_self_approval_by_key`: Nobody approves their own request under a second name: an approval from whoever holds the asker's key is refused.
+- `gate_no_second_approval_by_key`: Nobody approves twice under a second name: an approval made with a key that has approved already is refused.
 - `gate_no_self_decision_by_key`: Nor do they deny or check it under a second name.
 - `gate_keyed_step_keeps_other_keys`: One keyed step keeps this true: every approver holds a key that is not the asker's.
 - `gate_keyed_approvers_hold_another_key`: Whatever events arrive, in whatever order: every approver of a request the keyed gate has handled holds a key that is not the asker's.
+- `gate_keyed_step_keeps_keys_different`: One keyed step keeps this true: the keys of the approvers are all different.
+- `gate_keyed_approvers_hold_different_keys`: Whatever events arrive, in whatever order: the approvers of a request the keyed gate has handled hold keys that are all different.
 - `gate_request_was_signed_by_its_asker`: A request the gate took was signed by its asker, for the place it stands at.
 - `gate_a_request_is_signed_for_one_place`: A signature made for one place opens no other.
 - `gate_done_was_asked_and_approved_under_different_keys`: The trust column with keys on both sides.
@@ -1617,6 +1624,30 @@ Theorems:
 - `gate_one_stamp_one_rule`: One stamp, one rule: if two rules both take the same stamped request, they are the same rule.
 - `gate_stamped_log_has_one_verdict`: Two checkers that both accept a stamped log reach the same verdict, whatever rules each was handed: they were handed the same rule.
 - `gate_stamped_log_is_refused_under_another_rule`: A log accepted under one rule is refused under every other: handing the checker a changed rule does not go unseen.
+
+### A whole log: many requests, each under its own rule (25 Dec 2026)
+
+
+Definitions:
+
+- `Rule`: A rule, as the gate reads it.
+- `Rule.opens`: A fresh request under a rule: it waits when the rule wants an approval or a check.
+- `GRec`: A record of the gate's log: someone asks under a rule, or an event names a request by its id.
+- `GState`: What the gate has read: each request by its id.
+- `gPut`
+- `gStep`: One record on the state.
+- `gReplay`: A whole log from the seal `p` on: every record must be accepted.
+- `gEvents`: The events of a list of records that name the request `id`.
+- `Earned`: What a log must hold for a request that got past waiting without being denied: the approvals its rule asks for, by different people, none the asker, each permitted; and a passing check when its rule asks for one, by someone else who may check.
+
+Theorems:
+
+- `gate_a_request_in_a_log_goes_its_own_way`: Each request in a log goes its own way: where a request stands after a whole log is where it stands after its own events alone, from the record that asked for it, whatever stands between them.
+- `gate_the_checker_is_in_the_events`: The last passing check of a request that had none is in its events.
+- `gate_in_a_whole_log_nothing_runs_unearned`: The gate's promise for a whole log.
+- `gate_a_whole_pinned_log_shows_only_what_was_earned`: The same for whoever holds the head.
+- `gate_an_id_names_one_request`: An id names one request: two records of a log that ask have the same seal only when they stand at the same place.
+- Without a sentence (the name says it, or it is a helper step): `gEvents_mem`
 
 ### state-machine: only the allowed moves happen
 
@@ -1904,7 +1935,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 154 definitions, 147 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 159 definitions, 159 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1919,6 +1950,10 @@ Definitions:
 - `KEvent`: What can happen: someone calls `act` (the process may die while the effect runs, and the effect may fail), or a person resolves a request that was left started.
 - `kStep`: One event on a request and its count of effect runs.
 - `kRunEvents`: A run of events.
+- `KStop`: Where an `act` stops: before "start" is written, after it and before the effect begins, or once the effect has begun and before its outcome is written.
+- `KDie`: What can happen: `act`, which may stop at one of these places, or a person's word.
+- `kStepDie`: One event on a request and its count of effect runs.
+- `kRunDies`: A run of such events.
 - `KTry`: What can happen when tries are allowed: `act` with a limit, how each attempt would go, and whether the process dies on the way; or a person resolves a request left started.
 - `kTries`: The tries of one `act`: the outcome of the last attempt, and how many were made.
 - `kStepTry`: One event, counting attempts of the effect.
@@ -1963,6 +1998,7 @@ Definitions:
 - `rAsks`: The request a record asks for.
 - `rEnds`: The request a record ends, when the gate accepts it: denied, done or failed.
 - `rKeyStep`: What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.
+- `rEarned`: What a history holds for each request the gate read from it: the record that asked for it, and when its rule wants approvals and it got past waiting without being denied, that many of them, by different people, none the asker, each a record of this history.
 - `rAnswer`: What a call is told: nothing when its record was written, or the reason it was refused.
 - `rCall`: A keeper with one file: a call that is refused writes nothing.
 - `rCalls`: The answers a keeper with one file gives to a run of calls.
@@ -1985,8 +2021,12 @@ Theorems:
 - `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
 - `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it.
-- `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_done_means_the_effect_ran`: When every death comes once the effect has begun (the deaths of `kStep`), a request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
 - `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
+- `keeper_a_late_death_is_a_death`: `kStep` is this with every death after the effect has begun.
+- `keeper_at_most_once_wherever_it_dies`: At most once, wherever the process dies: whatever is called, in whatever order, the effect of one request runs at most one time, and a request still allowed has not been run.
+- `keeper_started_does_not_say_whether_the_effect_ran`: "Started" does not say whether the effect ran: a request can be left started with its effect run once, and with its effect never begun.
+- `keeper_done_or_failed_unresolved_ran_once`: What the log does say: a request that is done or failed, on which no person was asked for a word, had its effect run exactly once.
 - `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
 - `keeper_one_try_is_act`: Asking for one try is `act` as it was: the same state and the same count.
 - `keeper_first_success_ends_the_tries`: The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.
@@ -2012,11 +2052,15 @@ Theorems:
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
+- `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
+- `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
 - `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
-- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rFacts_append`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kRunDies_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rFacts_append`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rChecksFrom_snoc`, `rOn_earned`, `rStep_earned`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
 
 ### task-engine: a workflow of steps that depend on each other, run in waves
 
@@ -2249,7 +2293,7 @@ Theorems:
 
 ## Level 5: all 5 bricks
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 70 definitions, 79 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 73 definitions, 86 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -2277,6 +2321,9 @@ Definitions:
 - `tStep`
 - `tLifeOf`
 - `tOlderFailed`: Every request of a key but the newest is closed as failed.
+- `tLimit`: The tries a call asks for; the other events ask for none.
+- `tApprovals`: How many approvals a run of events holds.
+- `tOwed`: Attempts still open: a request that is allowed may take up to `L` more.
 - `xIds`: The requests asked under the key `k` in these records, oldest first.
 - `xStatus`: Where a request stands, as a state of the gate says it.
 - `xNewest`: The state the gate reads at the end of the newest file: each file is read from what the carry record holds of the state before it, never further back.
@@ -2309,6 +2356,11 @@ Theorems:
 - `toolbox_retry_only_after_a_failure`: Asking once more happens only after a real failure of a repeatable tool, adds exactly one request, allowed or waiting for an approval like any new one, and tries nothing.
 - `toolbox_call_refused_now_tries_nothing`: A call when the tool may not be used now attempts nothing.
 - `toolbox_call_waiting_tries_nothing`: A tool under an approval rule is never attempted while its newest request waits.
+- `tRun_spends`: Running the newest request makes at most the attempts it was owed, and leaves it owed none.
+- `tStep_gated`: One event on a tool under an approval rule: attempts made and attempts owed grow by at most `L`, and only when the event is an approval.
+- `toolbox_call_attempts_need_approvals`: A tool under a rule that needs an approval is attempted only on an approval.
+- `toolbox_call_without_an_approval_never_runs`: So with no approval it never runs, however often it is called.
+- `toolbox_call_never_runs_a_key_twice`: A tool that is not repeatable runs once for a key: whatever is called, approved, resolved or retried, in whatever order, and however often the process dies, the attempts under the key are at most `L` in all, when no call asks for more than `L`.
 - `toolbox_roll_reads_as_the_whole_history`: What a toolbox reads for a key from a log in several files is what it reads from the whole history in one file: the same requests in the same order, each standing where it stands.
 - `toolbox_roll_call_answers_as_on_the_whole_history`: A call, an approval, a denial, a resolve or a retry gives the same answer on a log in several files as on the whole history in one file.
 - `xStep_final`: A finished request stays as it ended, whatever is recorded after it.
@@ -2318,7 +2370,7 @@ Theorems:
 - `toolbox_roll_carry_finds_the_requests_of_a_key`: What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.
 - `toolbox_roll_carry_says_where_each_request_stands`: And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.
 - `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in, and that file holds the record that ended it.
-- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`, `xIds_files`, `xStatus_forget`, `xStatus_alike`, `xNewest_seen`, `xReplay_final`, `xIds_mem`
+- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`, `tApprovals_cons`, `tSetLast_last`, `xIds_files`, `xStatus_forget`, `xStatus_alike`, `xNewest_seen`, `xReplay_final`, `xIds_mem`
 
 ### kept-machine: a state machine that is where it was after a restart
 
@@ -2622,7 +2674,7 @@ Theorems:
 
 ## Level 8: all 3 bricks
 
-`import Uncode.Level8`, namespace `Uncode.L8`. 50 definitions, 69 theorems.
+`import Uncode.Level8`, namespace `Uncode.L8`. 50 definitions, 71 theorems.
 
 
 ### observer: a pattern is a pair that enough contexts compose from, most frequent first; merge
@@ -2738,17 +2790,18 @@ Theorems:
 - `governor_evolve_counts`: Evolving a rule makes one more rule and leaves the number of active rules as it was: one version takes the place of the other.
 - `governor_deprecate_counts`: Deprecating a rule leaves the number of rules as it was and makes one active rule fewer.
 - `governor_status_rules_add_up`: The counts of a status add up: every rule is active, deprecated or superseded, and only one of the three.
-- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts.
+- `gv_run_conflict_ids`: Whatever a governor is asked, the ids of its conflicts stay 1, 2, 3 and so on in the order they were registered: no two conflicts share an id.
+- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts, registering one makes one more conflict and none more resolved, and resolving an open one makes one more resolved and no more conflicts.
 - `governor_audits_counted`: The audits a status counts are the audits that were asked for: nothing else changes the count.
 - `governor_resolve_final`: Resolving a conflict is final: once it has been resolved, whatever is done afterwards, resolving it again is refused.
 - `governor_refused_changes_nothing`: An operation that is refused changes nothing.
 - `governor_refused_is_silent`: An operation that is refused announces nothing.
 - `governor_audit_announces`: An audit announces itself once, then each of its findings once.
-- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`, `gv_mark_keeps`, `gv_try_keeps`, `gv_split`, `gv_mark_ids`, `gv_mark_length`, `gv_range_snoc`, `gv_try_ids`, `gv_run_ids`, `gv_inj`, `gv_ids_nodup`, `gv_find_some`, `gv_mark_none`, `gv_mark_count`, `gv_resolve_fun`, `gv_try_done`, `gv_run_done`
+- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`, `gv_mark_keeps`, `gv_try_keeps`, `gv_split`, `gv_mark_ids`, `gv_mark_length`, `gv_range_snoc`, `gv_try_ids`, `gv_run_ids`, `gv_inj`, `gv_ids_nodup`, `gv_find_some`, `gv_mark_none`, `gv_mark_count`, `gv_resolve_count`, `gv_resolve_fun`, `gv_try_done`, `gv_run_done`
 
 ## Level 9: all 3 bricks
 
-`import Uncode.Level9`, namespace `Uncode.L9`. 85 definitions, 132 theorems.
+`import Uncode.Level9`, namespace `Uncode.L9`. 85 definitions, 131 theorems.
 
 
 ### philosopher: what rests on a primitive, what a merge or a move would touch, the heaviest
@@ -2892,7 +2945,7 @@ Theorems:
 - `synthesizer_add_overwrites`: After adding a domain it is there, and it is the only one of its id: an earlier one of the same id is gone.
 - `synthesizer_add_keeps_others`: Adding a domain leaves every domain of another id as it was.
 - `synthesizer_remove_exact`: Removing takes away exactly the domain of that id.
-- Without a sentence (the name says it, or it is a helper step): `sy_pick_spec`, `sy_map_mem`, `sy_find_a`, `sy_find_b`, `sy_sum_le`, `sy_insert_mem`, `sy_fold_mem`, `sy_insert_sorted`, `sy_fold_sorted`, `sy_add_new`
+- Without a sentence (the name says it, or it is a helper step): `sy_pick_spec`, `sy_find_a`, `sy_find_b`, `sy_sum_le`, `sy_insert_mem`, `sy_fold_mem`, `sy_insert_sorted`, `sy_fold_sorted`, `sy_add_new`
 
 ### transcender: every concept sits above all it builds on, in the lowest layer that allows it;
 
@@ -2950,7 +3003,7 @@ Theorems:
 
 ## Level 10: all 3 bricks
 
-`import Uncode.Level10`, namespace `Uncode.L10`. 97 definitions, 158 theorems.
+`import Uncode.Level10`, namespace `Uncode.L10`. 97 definitions, 156 theorems.
 
 
 ### mirror: the decisions traced, the biases and blind spots they show, and the journal
@@ -3104,7 +3157,7 @@ Theorems:
 - `empathy_one_profile_per_user`: No user has two profiles.
 - `empathy_profiles_ranked`: The profiles come the user seen last first.
 - `empathy_unseen_has_no_profile`: A user never observed has nothing kept and no profile, whatever the threshold.
-- Without a sentence (the name says it, or it is a helper step): `em_dedup_mem`, `em_dedup_nodup`, `em_dedup_length`, `em_best_spec`, `em_best_none`, `em_when_mem`, `em_insert_perm`, `em_fold_perm`, `em_sort_perm`, `em_insert_sorted`, `em_fold_sorted`, `em_sort_sorted`, `em_raw_mem`, `em_needs_mem`, `em_foldl_max_le`, `em_foldl_max_mem`, `em_foldl_min_le`
+- Without a sentence (the name says it, or it is a helper step): `em_dedup_mem`, `em_dedup_nodup`, `em_dedup_length`, `em_best_spec`, `em_best_none`, `em_when_mem`, `em_insert_perm`, `em_fold_perm`, `em_sort_perm`, `em_insert_sorted`, `em_fold_sorted`, `em_sort_sorted`, `em_raw_mem`, `em_needs_mem`, `em_foldl_min_le`
 
 ### narrative: the chapters of the events chronicled, cut where a shift comes; the arcs, each with
 

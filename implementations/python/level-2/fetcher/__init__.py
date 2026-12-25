@@ -36,7 +36,8 @@ from typing import (
     Optional, Tuple, TypeVar, Union,
 )
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 T = TypeVar('T')
 E = TypeVar('E')
@@ -229,16 +230,70 @@ def _is_retryable(err: FetchError) -> bool:
     return True
 
 
+# ── Redirects ────────────────────────────────────────────────────────────
+
+#: The headers that may follow a redirect to another place; every other may carry a credential.
+_GO_ANYWHERE = {'accept', 'accept-language', 'content-type', 'user-agent'}
+
+
+def is_web_url(url: str) -> bool:
+    """Whether a URL is http or https, the only ones fetched (as in TypeScript and Go)."""
+    return urlsplit(url).scheme.lower() in ('http', 'https')
+
+
+def _same_place(a: str, b: str) -> bool:
+    """The same scheme, host and port; or the same host, from http to https on their usual ports."""
+    def place(url: str) -> Tuple[str, Optional[str], Optional[int]]:
+        u = urlsplit(url)
+        return u.scheme.lower(), u.hostname, u.port or {'http': 80, 'https': 443}.get(u.scheme.lower())
+    try:
+        x, y = place(a), place(b)
+    except ValueError:  # a port that is no number: no place at all
+        return False
+    return x == y or (x[1] == y[1] and x[0::2] == ('http', 80) and y[0::2] == ('https', 443))
+
+
+class _CarefulRedirects(HTTPRedirectHandler):
+    """Follows a redirect, but the caller's headers do not go along to another place. Until
+    25 Dec 2026 urllib sent them all, the Authorization header and any API key among them, to
+    whatever host the answer named."""
+
+    def __init__(self, follow: bool) -> None:
+        self._follow = follow
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not self._follow:
+            fp.close()  # the 3xx is the answer; nobody reads its body
+            return None
+        if not is_web_url(newurl):  # urllib would follow one to ftp: too
+            fp.close()
+            raise URLError('only http and https URLs are fetched')
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not _same_place(req.full_url, newurl):
+            new.headers = {k: v for k, v in new.headers.items() if k.lower() in _GO_ANYWHERE}
+        return new
+
+
+def open_url(req: Request, timeout: Optional[float], follow_redirects: bool = True) -> Any:
+    """``urllib``'s urlopen, for http and https only, with careful redirects."""
+    if not is_web_url(req.full_url):
+        raise URLError('only http and https URLs are fetched')
+    return build_opener(_CarefulRedirects(follow_redirects)).open(req, timeout=timeout)
+
+
 # ── Core sync fetch ──────────────────────────────────────────────────────
 
 def _sync_fetch(url: str, options: FetchOptions) -> FetchResult:
     """Synchronous fetch using ``urllib`` — returns ``Ok`` or ``Err``."""
+    # Until 25 Dec 2026 a file: URL read a file of this machine.
+    if not is_web_url(url):
+        return Err(FetchError(type=FetchErrorType.VALIDATION, message='Only http and https URLs are fetched', url=url))
     try:
         data, headers = _prepare_request_data(options)
         req = Request(url, data=data, headers=headers)
         req.get_method = lambda: options.method
 
-        with urlopen(req, timeout=options.timeout) as resp:
+        with open_url(req, options.timeout, options.follow_redirects) as resp:
             raw = resp.read()
             resp_headers = dict(resp.headers)
             status = resp.getcode()

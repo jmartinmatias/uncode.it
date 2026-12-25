@@ -383,6 +383,212 @@ theorem toolbox_call_waiting_tries_nothing (t : TTool) (now : Bool) (limit : Nat
   simp only [hne, ↓reduceIte, hw]
   unfold tRun; simp [hw]
 
+/-! The promise the toolbox is for, on the whole call (25 Dec 2026): a tool under a rule that needs an approval
+is attempted only on an approval, and a tool that is not repeatable is attempted within its tries
+once and for all. `n` counts the attempts, as `scripts/toolbox_diff.py` counts them in the code. -/
+
+/-- The tries a call asks for; the other events ask for none. -/
+def tLimit : TEv → Nat
+  | .call _ limit _ _ => limit
+  | _ => 0
+
+/-- How many approvals a run of events holds. -/
+def tApprovals : List TEv → Nat
+  | [] => 0
+  | .approve :: evs => tApprovals evs + 1
+  | _ :: evs => tApprovals evs
+
+theorem tApprovals_cons (e : TEv) (evs : List TEv) : tApprovals (e :: evs) = tApprovals [e] + tApprovals evs := by
+  cases e <;> simp [tApprovals, Nat.add_comm]
+
+/-- Attempts still open: a request that is allowed may take up to `L` more. -/
+def tOwed (L : Nat) (rs : List TSt) : Nat := if rs.getLast? = some .allowed then L else 0
+
+theorem tSetLast_last (rs : List TSt) (s : TSt) : (tSetLast rs s).getLast? = some s := by simp [tSetLast]
+
+/-- Running the newest request makes at most the attempts it was owed, and leaves it owed none. -/
+theorem tRun_spends (L : Nat) (hL : 1 ≤ L) (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool)
+    (rs : List TSt) (n : Nat) (hl : limit ≤ L) :
+    (tRun now limit outs dies rs n).2 + tOwed L (tRun now limit outs dies rs n).1 ≤ n + tOwed L rs := by
+  unfold tRun
+  split
+  · next h =>
+    have b := (kTries_bounds limit outs L hL hl).2
+    have e : tOwed L rs = L := by simp [tOwed, h.1]
+    have z : ∀ s : TSt, s ≠ .allowed → tOwed L (tSetLast rs s) = 0 := fun s hs => by simp [tOwed, tSetLast_last, hs]
+    simp only [e]
+    rw [z]
+    · omega
+    · cases dies
+      · simp only [Bool.false_eq_true, if_false]; split <;> simp
+      · simp
+  · exact Nat.le_refl _
+
+/-- One event on a tool under an approval rule: attempts made and attempts owed grow by at most
+`L`, and only when the event is an approval. -/
+theorem tStep_gated (t : TTool) (hg : t.gated = true) (L : Nat) (hL : 1 ≤ L) (e : TEv) (he : tLimit e ≤ L)
+    (rs : List TSt) (n : Nat) :
+    (tStep t (rs, n) e).2 + tOwed L (tStep t (rs, n) e).1 ≤ n + tOwed L rs + L * tApprovals [e] := by
+  have fresh : ∀ xs : List TSt, tOwed L (xs ++ [tFresh t]) = 0 := fun xs => by simp [tOwed, tFresh, hg]
+  cases e with
+  | call now limit outs dies =>
+    show (tAfterAsk t now limit outs dies (tAskKey t rs) n).2 + tOwed L (tAfterAsk t now limit outs dies (tAskKey t rs) n).1 ≤ _
+    have h1 : tOwed L (tAskKey t rs) ≤ tOwed L rs := by
+      unfold tAskKey; split
+      · have := fresh []; simp only [List.nil_append] at this; omega
+      · exact Nat.le_refl _
+    generalize tAskKey t rs = rs1 at h1
+    simp only [tApprovals, Nat.mul_zero, Nat.add_zero]
+    unfold tAfterAsk
+    split
+    · split
+      · have h2 := tRun_spends L hL now limit outs dies (rs1.dropLast ++ [.failed, tFresh t]) n he
+        have h3 := fresh (rs1.dropLast ++ [TSt.failed])
+        simp only [List.append_assoc, List.cons_append, List.nil_append] at h3
+        omega
+      · simp only; omega
+    · have h2 := tRun_spends L hL now limit outs dies rs1 n he
+      omega
+  | approve =>
+    simp only [tStep, tApprovals]; split
+    · simp [tOwed, tSetLast_last]
+    · simp only; omega
+  | deny => simp only [tStep, tApprovals]; split <;> simp [tOwed, tSetLast_last]
+  | resolve ok => simp only [tStep, tApprovals]; split <;> cases ok <;> simp [tOwed, tSetLast_last]
+  | retry =>
+    simp only [tStep, tApprovals]; split
+    · simp [fresh]
+    · simp
+
+/-- A tool under a rule that needs an approval is attempted only on an approval. Whatever is
+called, approved, denied, resolved or retried under a key, in whatever order, and however often
+the process dies: the attempts are at most `L` for each approval, when no call asks for more
+than `L`. A repeatable tool asked again after a death needs a new approval like any other. -/
+theorem toolbox_call_attempts_need_approvals (t : TTool) (hg : t.gated = true) (L : Nat) (hL : 1 ≤ L)
+    (evs : List TEv) (h : ∀ e ∈ evs, tLimit e ≤ L) : (tLifeOf t ([], 0) evs).2 ≤ L * tApprovals evs := by
+  have key : ∀ (evs : List TEv) (s : List TSt × Nat), (∀ e ∈ evs, tLimit e ≤ L) →
+      (tLifeOf t s evs).2 + tOwed L (tLifeOf t s evs).1 ≤ s.2 + tOwed L s.1 + L * tApprovals evs := by
+    intro evs
+    induction evs with
+    | nil => intro s _; simp [tLifeOf, tApprovals]
+    | cons e rest ih =>
+      intro s hl
+      have h1 : (tStep t s e).2 + tOwed L (tStep t s e).1 ≤ s.2 + tOwed L s.1 + L * tApprovals [e] :=
+        tStep_gated t hg L hL e (hl e (by simp)) s.1 s.2
+      have h2 := ih (tStep t s e) (fun x hx => hl x (List.mem_cons_of_mem _ hx))
+      rw [tApprovals_cons, Nat.mul_add]
+      show (tLifeOf t (tStep t s e) rest).2 + tOwed L (tLifeOf t (tStep t s e) rest).1 ≤ _
+      omega
+  have := key evs ([], 0) h
+  simp [tOwed] at this
+  omega
+
+/-- So with no approval it never runs, however often it is called. -/
+theorem toolbox_call_without_an_approval_never_runs (t : TTool) (hg : t.gated = true) (evs : List TEv)
+    (h : TEv.approve ∉ evs) : (tLifeOf t ([], 0) evs).2 = 0 := by
+  have none : ∀ evs : List TEv, TEv.approve ∉ evs → tApprovals evs = 0 := by
+    intro evs
+    induction evs with
+    | nil => intro _; rfl
+    | cons e rest ih =>
+      intro hn
+      have hr := ih (fun hx => hn (List.mem_cons_of_mem _ hx))
+      cases e <;> first | exact hr | exact absurd List.mem_cons_self hn
+  have bound : ∀ evs : List TEv, ∀ e ∈ evs, tLimit e ≤ (evs.map tLimit).sum + 1 := by
+    intro evs
+    induction evs with
+    | nil => intro e he; cases he
+    | cons x rest ih =>
+      intro e he
+      simp only [List.map_cons, List.sum_cons]
+      rcases List.mem_cons.mp he with rfl | he
+      · omega
+      · have := ih e he; omega
+  have := toolbox_call_attempts_need_approvals t hg _ (Nat.le_add_left 1 _) evs (bound evs)
+  rw [none evs h, Nat.mul_zero] at this
+  exact Nat.le_zero.mp this
+
+/-- A tool that is not repeatable runs once for a key: whatever is called, approved, resolved or
+retried, in whatever order, and however often the process dies, the attempts under the key are at
+most `L` in all, when no call asks for more than `L`. With one try, that is at most once. -/
+theorem toolbox_call_never_runs_a_key_twice (t : TTool) (hr : t.rep = false) (L : Nat) (hL : 1 ≤ L)
+    (evs : List TEv) (h : ∀ e ∈ evs, tLimit e ≤ L) : (tLifeOf t ([], 0) evs).2 ≤ L := by
+  -- the key has one request; while it is waiting or allowed nothing was attempted
+  let Ok : List TSt × Nat → Prop := fun s =>
+    s.2 ≤ L ∧ (s.2 = 0 ∨ ∃ x, s.1 = [x] ∧ x ≠ .waiting ∧ x ≠ .allowed) ∧ s.1.length ≤ 1
+  have run : ∀ (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool) (rs : List TSt) (n : Nat),
+      limit ≤ L → Ok (rs, n) → Ok (tRun now limit outs dies rs n) := by
+    intro now limit outs dies rs n hl ⟨h1, h2, h3⟩
+    unfold tRun
+    split
+    · next hc =>
+      have b := (kTries_bounds limit outs L hL hl).2
+      have hn : n = 0 := by
+        rcases h2 with h2 | ⟨x, hx, _, hx2⟩
+        · exact h2
+        · simp only at hx; rw [hx] at hc; simp at hc; exact absurd hc.1 hx2
+      have hd : rs.dropLast = [] := by
+        apply List.eq_nil_of_length_eq_zero
+        simp only at h3
+        rw [List.length_dropLast]; omega
+      subst hn
+      refine ⟨by simp only; omega, Or.inr ⟨_, by simp only [tSetLast, hd, List.nil_append]; rfl, ?_, ?_⟩, by simp [tSetLast, hd]⟩ <;>
+        cases dies <;> simp <;> split <;> simp
+    · exact ⟨h1, h2, h3⟩
+  have set : ∀ (rs : List TSt) (n : Nat) (x y : TSt), Ok (rs, n) → rs.getLast? = some x →
+      (n = 0 ∨ (y ≠ .waiting ∧ y ≠ .allowed)) → Ok (tSetLast rs y, n) := by
+    intro rs n x y ⟨h1, _, h3⟩ hx hy
+    have hd : rs.dropLast = [] := by
+      apply List.eq_nil_of_length_eq_zero
+      simp only at h3
+      rw [List.length_dropLast]; omega
+    refine ⟨h1, ?_, by simp [tSetLast, hd]⟩
+    rcases hy with hy | ⟨ha, hb⟩
+    · exact Or.inl hy
+    · exact Or.inr ⟨y, by simp [tSetLast, hd], ha, hb⟩
+  have waits : ∀ (rs : List TSt) (n : Nat), Ok (rs, n) → rs.getLast? = some .waiting → n = 0 := by
+    intro rs n ⟨_, h2, _⟩ hw
+    rcases h2 with h2 | ⟨x, hx, hx1, _⟩
+    · exact h2
+    · simp only at hx; rw [hx] at hw; simp at hw; exact absurd hw hx1
+  have step : ∀ (e : TEv) (s : List TSt × Nat), tLimit e ≤ L → Ok s → Ok (tStep t s e) := by
+    intro e s hl hs
+    obtain ⟨rs, n⟩ := s
+    cases e with
+    | call now limit outs dies =>
+      show Ok (tAfterAsk t now limit outs dies (tAskKey t rs) n)
+      have h1 : Ok (tAskKey t rs, n) := by
+        unfold tAskKey; split
+        · next he =>
+          obtain ⟨_, h2, _⟩ := hs
+          have : n = 0 := by
+            rcases h2 with h2 | ⟨x, hx, _⟩
+            · exact h2
+            · simp only at hx; rw [he] at hx; cases hx
+          exact ⟨by simp only; omega, Or.inl this, by simp⟩
+        · exact hs
+      unfold tAfterAsk
+      simp only [hr, Bool.false_eq_true, false_and, ↓reduceIte]
+      exact run now limit outs dies _ n hl h1
+    | approve => simp only [tStep]; split
+                 · next hw => exact set rs n _ _ hs hw (Or.inl (waits rs n hs hw))
+                 · exact hs
+    | deny => simp only [tStep]; split
+              · next hw => exact set rs n _ _ hs hw (Or.inl (waits rs n hs hw))
+              · exact hs
+    | resolve ok => simp only [tStep]; split
+                    · next hw => exact set rs n _ _ hs hw (Or.inr (by cases ok <;> simp))
+                    · exact hs
+    | retry => simp only [tStep, hr]; simpa using hs
+  have key : ∀ (evs : List TEv) (s : List TSt × Nat), (∀ e ∈ evs, tLimit e ≤ L) → Ok s → Ok (tLifeOf t s evs) := by
+    intro evs
+    induction evs with
+    | nil => intro s _ hs; exact hs
+    | cons e rest ih =>
+      intro s hl hs
+      exact ih _ (fun x hx => hl x (List.mem_cons_of_mem _ hx)) (step e s (hl e (by simp)) hs)
+  exact (key evs ([], 0) h ⟨Nat.zero_le _, Or.inl rfl, by simp⟩).1
+
 /-! ### On a log in several files (7 Dec 2026)
 
 A keeper's log may go on in a new file (Level 4, `keeper_roll_*`). The new file starts from a

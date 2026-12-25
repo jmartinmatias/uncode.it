@@ -8,26 +8,14 @@ same answer; the reference is the plain RFC 8032 check with canonical encodings 
 
     python3 scripts/signature_diff.py [cases] [seed]        node, go and cargo when present
 """
-import importlib.util
-import os
-import random
 import shutil
 import struct
 import sys
 
-from diff_common import run_json, rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from diff_common import arguments, lunna_interpreter, other_languages, python_brick, rust_example
 
 
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-SIG = load("signature_sd", os.path.join(ROOT, "implementations", "python", "level-1", "signature", "__init__.py"))
+SIG = python_brick(1, "signature")
 P, L = SIG._P, SIG._L
 # A point of order 8 (y from the small-order list, x recovered). An R of large order cannot be
 # written a second way (only y below 19 has a second encoding, y + p), so the non-canonical R cases
@@ -105,10 +93,6 @@ def case(rng, n):
     return {"kind": kind, "value": value, "sig": sig.hex(), "pub": pub.hex()}
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def tokens(v):
     """A JSON value in the prefix tokens the Rust drivers read (see the level 0 hash driver)."""
     if v is None:
@@ -132,19 +116,15 @@ def run_rust(cases):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 600
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(600, 20261129)
     cases = [case(rng, i) for i in range(n)]
-    lunna = load("lunna_sd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = lunna_interpreter()
 
     def to_lunna(v):
         return tuple(to_lunna(x) for x in v) if isinstance(v, list) else {k: to_lunna(x) for k, x in v.items()} if isinstance(v, dict) else v
     langs = {"python": [SIG.verify(c["value"], c["sig"], c["pub"]) for c in cases],
              "lunna": [lunna.b_verify_signature(to_lunna(c["value"]), c["sig"], c["pub"]) for c in cases]}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "signature_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "signature_diff_go"), cases)
+    langs.update(other_languages("signature", cases))
     if shutil.which("cargo"):
         langs["rust"] = run_rust(cases)
     names = list(langs)

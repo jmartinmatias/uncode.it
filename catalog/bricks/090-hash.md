@@ -38,11 +38,11 @@ Imports no other brick.
 | lunna | `implementations/lunna/level-0/hash.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-0/hash` |
 
-Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/hash_diff.py`, 3000 cases.
+Compared between Python, TypeScript, Go, Rust and lunna on random cases, not with a Lean definition: `scripts/hash_diff.py`, 3000 cases.
 
 ## Faults found
 
-7 rows in `BUGS.md`: 3 failed the spec as it stood, 2 were choices where the spec was silent, 2 were missing parts, 0 were wrong statements in the spec. Rows 482 to 483, 490, 657 to 659, 667.
+9 rows in `BUGS.md`: 4 failed the spec as it stood, 2 were choices where the spec was silent, 2 were missing parts, 1 were wrong statements in the spec. Rows 482 to 483, 490, 657 to 659, 667, 699, 727.
 
 ## Spec
 

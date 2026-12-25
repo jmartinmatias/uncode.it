@@ -217,6 +217,13 @@ func (m *Machine) Events() ([]Event, error) {
 // is not sent again: accepted is true and the state is the one the machine is in. err is for what
 // is wrong with the call or the log, not for a refusal.
 func (m *Machine) Send(event string, payload any, key string, at ...string) (state string, accepted bool, refused error, err error) {
+	if _, err := hash.Hash(payload); err != nil {
+		return "", false, nil, errors.New("kept-machine: the payload and the context must be plain data")
+	}
+	payload, err = keeper.Plain(payload) // as the log will hold it
+	if err != nil {
+		return "", false, nil, err
+	}
 	fingerprint, err := hash.Hash(payload)
 	if err != nil {
 		return "", false, nil, errors.New("kept-machine: the payload and the context must be plain data")

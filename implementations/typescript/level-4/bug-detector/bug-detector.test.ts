@@ -732,9 +732,24 @@ async function run() {
     return degraded && d.state() === 'healthy'
   })
 
+  await test('an interval longer than one timer can hold: a slow probe is not cut off, and there is no polling every millisecond', async () => {
+    let probes = 0
+    const bd = bugDetector(
+      { type: 'function', fn: async () => { probes++; await new Promise((r) => setTimeout(r, 15)); return 'ok' } },
+      [], () => {}, { intervalMs: 30 * 86400000 },
+    )
+    const reading = await bd.check()
+    bd.start()
+    await new Promise((r) => setTimeout(r, 30))
+    bd.stop()
+    return reading.value === 'ok' && !reading.error && probes === 1
+  })
+
   // -- Summary --
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }
 
-run().catch(e => { console.error(e); process.exit(1) })
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 }).catch(e => { console.error(e); process.exit(1) })

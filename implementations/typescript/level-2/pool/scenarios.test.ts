@@ -312,10 +312,22 @@ async function run() {
     return said === 'bad' && destroyed.length === 3 && p.stats().available === 0
   })
 
+  await test('a waiting limit longer than one timer can hold is kept, and Infinity is no limit', async () => {
+    for (const timeout of [2147483648, Infinity]) {
+      const p = pool(() => ({}), { size: 1, timeout })
+      const a = await p.acquire()
+      setTimeout(() => p.release(a), 20)
+      if (await p.acquire() !== a) return false
+    }
+    return !process.getActiveResourcesInfo().includes('Timeout')
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`pool: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }
 }
 
-run()
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1
+run().then(() => { process.exitCode = 0 })

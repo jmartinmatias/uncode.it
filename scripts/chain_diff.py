@@ -50,9 +50,9 @@ import struct
 import sys
 from types import SimpleNamespace
 
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
-HASH = fresh_python(0, "hash").hash_value
+HASH = python_brick(0, "hash").hash_value
 GENESIS = "0" * 64
 
 
@@ -276,14 +276,14 @@ def run(cases, **brick):
 
 
 def run_python(cases):
-    c = fresh_python(1, "chain")
+    c = python_brick(1, "chain")
     return run(cases, append=c.append, build=lambda es: c.build(iter(es)), head=c.head, entries=c.entries, first_broken=c.first_broken,
                verify=c.verify, seal=c._seal, tamper=tamper, handed=list, hashed=HASH, refusal=TypeError)
 
 
 def run_lunna(cases):
     f = lunna_model(1, "chain")
-    lunna = sys.modules["uncode_diff_lunna"]
+    lunna = f.lunna
     return run(cases, append=f("append"), build=lambda es: f("build")(tuple(es)), head=f("head"), entries=f("entries"),
                first_broken=f("first_broken"), verify=f("verify"), seal=f("seal_of"), tamper=f("with_entry"), handed=tuple,
                hashed=lunna.b_hash, refusal=lunna.LunnaError)
@@ -312,7 +312,7 @@ def main():
     if shutil.which("cargo"):
         langs["rust"] = and_lean(want, rust_example("uncode-level1", "chain_diff", "".join(x + "\n" for x in lines)).splitlines())
     langs["lunna"] = run_lunna(cases)
-    report(want, langs, lines, sum(1 + len(c["edits"]) for c in cases))
+    sys.exit(1 if report(langs, want, lines.__getitem__, "%d events" % (sum(1 + len(c["edits"]) for c in cases)), skipped=True) else 0)
 
 
 if __name__ == "__main__":

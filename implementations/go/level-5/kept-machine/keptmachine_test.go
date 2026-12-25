@@ -285,3 +285,21 @@ func TestSendOutcomeSendsTheMatchingEventOnce(t *testing.T) {
 		t.Fatal("an outcome without an id was accepted")
 	}
 }
+
+// A nil slice in the payload of an event (24 Dec 2026): the step is recorded and the machine goes on.
+func TestANilSliceInThePayload(t *testing.T) {
+	p := fresh(t)
+	m := machine(t, p, "agent:a", "run")
+	payload := map[string]any{"rows": []any(nil)}
+	for i := 0; i < 2; i++ { // the second is the same event under the same key
+		if state, accepted, refused, err := m.Send("PROPOSE", payload, "k"); state != "acting" || !accepted || refused != nil || err != nil {
+			t.Fatal(state, accepted, refused, err)
+		}
+	}
+	if !send(t, m, "NEXT", "") {
+		t.Error("the machine does not go on")
+	}
+	if v := keeper.Audit(p, rules); !v.Ok || len(logOf(t, p)) != 6 {
+		t.Errorf("audit: %+v, %d records", v, len(logOf(t, p)))
+	}
+}

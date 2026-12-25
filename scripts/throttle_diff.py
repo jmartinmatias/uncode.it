@@ -37,17 +37,16 @@ which takes the place of the package `time` in a copy of the throttle where only
   almost 29 days or more, which one JavaScript timer cannot hold.
 - In two of three cases with leading and an interval above 0 the function takes time, in Python and Go:
   half an instant, or the interval less half an instant, so that calls and cancels come while it runs.
-  Python counts the interval from the function's end, so it is given only what the function leaves of
-  it; Go counts from the start (see SPEC.md). Without leading a call that does not run opens an interval
-  too, and Python's would then be too short. In TypeScript nothing else happens while a function runs;
-  what a slow one leaves behind is late timers.
+  Both count the interval from the function's end (see SPEC.md), so they are given only what the
+  function leaves of it; half of these functions are then slower than the interval. Without leading a
+  call that does not run opens an interval too, and that one would then be too short. In TypeScript
+  nothing else happens while a function runs; what a slow one leaves behind is late timers.
 - Every call has two arguments and both must arrive. In Go the caller writes over its slice at once.
 - The drivers count the timers of the throttle that are still to come: never two, none without trailing,
   none after a cancel. A timer left behind is a thread in Python and keeps a Node program from ending.
 
-Left out, because the model has no word for them: a function that takes longer than the interval in Go,
-where the next run may start before the last one is over; two threads at once; and an interval that is
-endless, below zero or no number, which the throttle's own tests cover where a language can have one.
+Left out, because the model has no word for them: two threads at once; and an interval that is endless,
+below zero or no number, which the throttle's own tests cover where a language can have one.
 """
 import faulthandler
 import json
@@ -58,7 +57,7 @@ import sys
 import tempfile
 
 from diff_clock import TICK_MS, HandClock
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 HALF = TICK_MS / 2000  # half an instant, in seconds
 GO = os.path.join(ROOT, "scripts", "throttle_diff_go")
@@ -130,7 +129,7 @@ class Thrown(Exception):
 
 def run_python(cases):
     faulthandler.dump_traceback_later(60, exit=True)  # a throttle that waits for its own lock would hang here
-    module, out = fresh_python(1, "throttle"), []
+    module, out = python_brick(1, "throttle"), []
     for c in cases:
         clock, fired, calls = StartedClock(int(c["trailing"]), c["early"]), [], []
         clock.install(module)
@@ -249,7 +248,7 @@ def main():
         told = "".join("%d %d %d ; %s\n" % (c["leading"], c["trailing"], c["d"], h) for c, h in zip(cases, histories))
         langs["rust (model)"] = models_agree([r.split(" ; ") for r in rust_example("uncode-level1", "throttle_diff", told).splitlines()], ends)
     langs["lunna (model)"] = models_agree(run_lunna(cases, histories), ends)
-    report(want, langs, lines, sum(len(h.split()) for h in histories))
+    sys.exit(1 if report(langs, want, lines.__getitem__, "%d events" % (sum(len(h.split()) for h in histories)), skipped=True) else 0)
 
 
 if __name__ == "__main__":

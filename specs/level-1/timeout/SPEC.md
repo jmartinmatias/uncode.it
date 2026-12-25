@@ -22,19 +22,21 @@ Where:
 - TimeoutError must be a distinct, identifiable error type
 - Must not leak the timer if operation completes first
 - Must not suppress the operation's own errors
-- ms <= 0: fails immediately with TimeoutError
+- ms <= 0: fails immediately with TimeoutError. So does a limit that is not a number
+- A limit longer than one timer can hold is kept (TypeScript: about 24.8 days; Python, Go: about 292 years, and such a limit counts as that). An infinite limit is no limit
 - Composable with retry: retry(() => timeout(op, 1000)) should work naturally
 
 ## Rules proved in Lean and checked in every language (23 Nov 2026)
 - **One outcome.** Every call ends in exactly one of: the operation's result, the operation's own error, or TimeoutError. Whichever comes first wins; anything that arrives later changes nothing.
 - **The limit is a limit.** The caller gets its TimeoutError at about `ms`, even when the operation is still running. The operation is not stopped: it keeps running in the background unless the caller cancels it (Go: TimeoutWithContext).
+- Go: a panic in the operation is the operation's error, before the limit and after it. Its goroutine is its own, so nobody else could recover the panic.
 - **The operation's own error is never renamed.** Whether the limit passed is decided by the clock, never by the kind of error. An operation that fails in time with its own timeout error (a socket timeout, say) fails with that error, and onTimeout is not called.
 - **ms <= 0 does not start the operation.**
+- **Whatever the operation hands back is waited for, under the same limit**: a plain function that returns a promise or coroutine is run to its end, not handed back.
 - **A failing onTimeout still ends the call.** The call then fails with onTimeout's error. (Go: a panic in onTimeout propagates, as panics do.)
 - A tie, the operation finishing at the very instant of the limit, may go either way.
 
 ## Outside the model, and fixed by each implementation (25 Dec 2026)
-- A limit longer than a timer can hold is waited in full (TypeScript, above about 24.8 days) or as long as the timer can (Go, Python: 292 years on Linux).
 - Python, Go, TypeScript: abandoned work never delays the limit of other work.
 - Python's `race_with_timeout` follows the rules above: the first work to end wins, its own error comes out as it is, and with ms <= 0 nothing is started.
 

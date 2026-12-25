@@ -69,6 +69,12 @@ test('approving what needs no approval is refused', () => why(() => approve(RULE
 test('audit: a done slipped in past the gate is found', () => is(audit(RULES, slip(A3, BOT, 'done', T2, { kind: 'done', ref: BIG })), 3, 'not allowed'));
 test('audit: a self approval slipped in is found', () => is(audit(RULES, slip(A3, BOT, 'approve', T2, { kind: 'approval', ref: BIG })), 3, 'self approval'));
 test('audit: someone else finishing the action is found', () => is(audit(RULES, slip(A4, 'person:eve', 'done', T, { kind: 'done', ref: BIG })), 4, 'wrong actor'));
+// 25 Dec 2026: a signed approval sealed again as "deny" under another rule passed the audit.
+test('audit: a record whose words say something else than its detail is not a gate record', () => {
+  const yes = { kind: 'approval', ref: BIG };
+  return audit(RULES, slip(A3, 'person:ana', 'approve', T2, yes)).ok && is(audit(RULES, slip(A3, 'person:ana', 'deny', T2, yes)), 3, 'not a gate record')
+    && is(audit(RULES, slip(A3, 'person:ana', 'approve', T2, yes, 'refunds-under-50')), 3, 'not a gate record');
+});
 test('audit: a plain record is not a gate record', () => is(audit(RULES, slip(A5, BOT, 'note', T, null, 'none')), 5, 'not a gate record'));
 test('audit: a reference that is not text finds no request', () => is(audit(RULES, slip(A5, BOT, 'done', T, { kind: 'done', ref: 7 })), 5, 'no such request'));
 test('audit: an edited approver is a broken link', () =>
@@ -196,6 +202,11 @@ test('two approvers: needs that is not a whole number above one means one', () =
 }));
 
 // 6 Dec 2026: approval given as 1 or "true" meant no approval was needed
+test('a rule that names approvers or checkers and not whether they are wanted is refused', () => {
+  const ask = (r: unknown) => { try { return request({ x: r } as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z').length === 1; } catch (e) { return String(e).includes('rule is not well formed') ? 'refused' : String(e); } };
+  return [{ approvers: ['person:ana'] }, { aproval: true, approvers: ['person:ana'] }, { needs: 2 }, { approval: false, checkers: ['ci'] }].every((bad) => ask(bad) === 'refused')
+    && [{}, { approval: false, approvers: ['person:ana'] }, { approvers: null }, { keys: { ci: 'ab' } }].every((fine) => ask(fine) === true);
+});
 test('a rule that cannot be read is refused, not guessed at', () => [1, 'true', 'yes', 0, null].every((odd) => {
   const refused = (r: unknown) => { try { request(r as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z'); return false; } catch (e) { return String(e).includes('rule is not well formed'); } };
   return refused({ x: { approval: odd, approvers: ['person:ana'] } }) && refused({ x: { approval: false, check: odd } });
@@ -228,6 +239,14 @@ test('a record on a request that finished before the carry record is refused as 
   && why(() => approve(RULES, K1, 'person:ana', BIG, T)) === why(() => approve(RULES, A6, 'person:ana', BIG, T))
   && why(() => approve(RULES, K1, 'person:ana', SMALL, T)) === 'gate: no approval needed'
   && is(audit(RULES, slip(K1, BOT, 'start', T, { kind: 'start', ref: BIG })), 1, 'not allowed'));
+// 25 Dec 2026: one text where a list belongs let 'person' and 'ana' approve for 'person:ana', and a
+// list where the keys belong asked for no signature.
+test('lists and keys that are not what they should be are refused under any rule', () => {
+  const ask = (extra: object) => why(() => request({ x: { approval: true, ...extra } } as unknown as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z'));
+  return [{ approvers: 'person:ana' }, { approvers: {} }, { approvers: '' }, { approvers: 0 }, { approvers: [1] }, { checkers: 'person:ana' }, { keys: [] }, { keys: '' },
+    { keys: [['person:ana', PK]] }, { keys: { 'person:ana': null } }, { Approval: false }, { KEYS: {} }].every((odd) => ask(odd) === 'gate: rule is not well formed') &&
+    [{ approvers: null }, { check: false, checkers: [] }, { keys: {} }, { keys: null }, { note: 'a remark' }].every((fine) => ask(fine) !== 'gate: rule is not well formed');
+});
 test('a carry record that is not first, or not well formed, is refused', () => {
   const odd = (change: (d: { open: Record<string, unknown>[]; finished: Record<string, Record<string, string[]>> }) => void, who = 'keeper'): boolean => {
     const r = JSON.parse(JSON.stringify(CARRY));
@@ -310,6 +329,19 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     const log = ask([], { rule: 'looked' }), id = head(log);
     const own = sign(checkMessage(id, BO, T1, true, null), SA), other = sign(checkMessage(id, ANA, T1, true, null), SB);
     return why(() => checked(R, log, BO, id, T1, true, null, own)) === 'gate: self check' && status(R, checked(R, log, ANA, id, T1, true, null, other), id) === 'allowed';
+  });
+  test('askers: two names with one key count as one approver', () => {
+    // 25 Dec 2026, gate_keyed_approvers_hold_different_keys in Level3.lean
+    const CY = 'person:cy', PZ = publicKey('33'.repeat(32));
+    const rules: Rules = { money: { approval: true, needs: 2, approvers: [ANA, CY, BO], keys: { [ANA]: PB, [CY]: PB, [BO]: PZ }, askers: { [AGENT]: PA } } };
+    const log = ask([]), id = head(log);
+    const say = (who: string, when: string, secret: string): string => sign(approvalMessage('approval', id, who, when), secret);
+    const once = approve(rules, log, ANA, id, T1, say(ANA, T1, SB));
+    const forged = add(once, make(CY, 'approve', 'money', T2, { kind: 'approval', ref: id, sig: say(CY, T2, SB) }));
+    const twice = approve(rules, once, BO, id, T2, say(BO, T2, '33'.repeat(32))); // a second key is a second person
+    return why(() => approve(rules, once, CY, id, T2, say(CY, T2, SB))) === 'gate: already approved with this key'
+      && status(rules, once, id) === 'waiting' && is(audit(rules, forged), 2, 'already approved with this key')
+      && status(rules, twice, id) === 'allowed' && is(audit(rules, twice), -1, '');
   });
   test('askers: a forged log with a self approval by key fails the audit', () => {
     const log = ask([]), id = head(log);
@@ -436,7 +468,48 @@ test('a carry record that is not first, or not well formed, is refused', () => {
     const forged = append([], entry);
     return is(audit(other, forged), -1, '') && head(forged) !== head(log);
   });
+  // 24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript: this
+  // reader takes 2**53 + 1 for 2**53, so the two languages stamped the same rule differently.
+  test('stamp: a count above the largest safe whole number is refused, stamped or not', () =>
+    [2 ** 53, 1e20, 1e30].every((needs) => [true, false].every((stamped) =>
+      why(() => request(loose({ approval: true, needs, stamped }), [], BOT, 'pay', 'r', T0)) === 'gate: rule is not well formed'))
+    && is(audit(loose({ approval: true, needs: 2 ** 53 - 1 }), request(loose({ approval: true, needs: 2 ** 53 - 1 }), [], BOT, 'pay', 'r', T0)), -1, '')
+    && ruleStamp({ needs: 2.5 } as never) === ruleStamp({} as never) && ruleStamp({ needs: 2.0 } as never) !== ruleStamp({} as never));
+  // across a roll-over an open request keeps its stamp, and the new file alone is refused under a changed rule
+  const carryOf = (state: unknown) => append([], make('keeper', 'carry', 'carry', T0, { kind: 'carry', ...(state as object) }));
+  const waiting = request(R, request(R, [], BOT, 'pay', 'money', T0, { n: 1 }), BOT, 'look', 'free', T0);
+  test('stamp: a carried request keeps the stamp of its rule, and one under a rule without the flag has none', () => {
+    const open = carryState(R, waiting).open as unknown as Array<Record<string, unknown>>;
+    const next = carryOf(carryState(R, waiting));
+    return open[0].stamp === ruleStamp(MONEY) && !('stamp' in open[1]) && is(audit(R, next), -1, '')
+      && JSON.stringify(carryState(R, next).open) === JSON.stringify(open) && requests(R, next)[0].stamp === ruleStamp(MONEY);
+  });
+  test('stamp: the new file alone is refused under a changed rule, and without the stamp', () => {
+    const state = copy(carryState(R, waiting)) as unknown as { open: Array<Record<string, unknown>> };
+    const other: Rules = { ...R, money: { ...MONEY, approvers: [ANA, 'person:eve'] } };
+    const bare = copy(state); delete bare.open[0].stamp;
+    const none = copy(state); none.open[0].stamp = null;
+    const extra = copy(state); extra.open[1].stamp = ruleStamp(MONEY);
+    return is(audit(other, carryOf(state)), 0, 'rule does not match its stamp') && is(audit(R, carryOf(bare)), 0, 'no rule stamp')
+      && is(audit(R, carryOf(none)), 0, 'carry record is not well formed') && is(audit(R, carryOf(extra)), 0, 'rule does not match its stamp');
+  });
 }
+
+// 25 Dec 2026: only the record of a request asked this, and in a new file an open request came without
+// one, so a rule for person:anabel, written as a text, let person:ana approve it
+test('a carried request is held to a rule that can be read', () => {
+  const good: Rules = { x: { approval: true, approvers: ['person:anabel'] }, y: { approval: false } };
+  const asked = request(good, request(good, [], BOT, 'w', 'x', T), BOT, 'w', 'y', T);
+  const carry = add([], make('keeper', 'carry', 'carry', T, { kind: 'carry', ...carryState(good, asked) }));
+  const refused = (f: () => unknown): boolean => { try { f(); return false; } catch (e) { return String(e).includes('gate: '); } };
+  const odd: unknown[] = [{ approval: true, approvers: 'person:anabel' }, { approval: true, keys: [] }, { Approval: true }, { approval: null }, { approvers: ['person:ana'] }, null];
+  const gone: Rules = { y: good.y };
+  return audit(good, carry).ok && odd.every((x) => {
+    const rules = { ...good, x } as unknown as Rules, found = audit(rules, carry);
+    return found.at === 0 && found.reason === 'rule is not well formed' && refused(() => approve(rules, carry, 'person:ana', asked[0].seal, T))
+      && refused(() => start(rules, carry, asked[1].seal, T));
+  }) && refused(() => approve(gone, carry, 'person:anabel', asked[0].seal, T)) && refused(() => start(gone, carry, asked[0].seal, T));
+});
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

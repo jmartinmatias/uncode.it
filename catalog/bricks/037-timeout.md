@@ -58,11 +58,11 @@ A change here reaches 6 bricks in all. Beyond the ones above, through them: [dat
 | lunna | `implementations/lunna/level-1/timeout.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-1/timeout` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/timeout_diff.py`, 300 cases.
 
 ## Faults found
 
-5 rows in `BUGS.md`: 5 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 6 to 8, 407, 410.
+14 rows in `BUGS.md`: 14 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 6 to 8, 407, 410, 711, 715 to 716, 785 to 790.
 
 ## Spec
 

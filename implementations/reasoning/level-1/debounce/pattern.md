@@ -50,7 +50,7 @@ Debounce manages a timer that resets with each incoming signal. In concurrent co
 - **Leading vs trailing edge**: Two variants exist. Trailing-edge (default): fire after the quiet period ends. Leading-edge: fire immediately on the first input, then suppress subsequent inputs for the quiet period. Leading-edge debounce gives immediate feedback on the first signal while still preventing floods.
 
 ## Rules Proved (24 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`debounce_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`debounce_*`) on a model; implementations are tested against them.
 - **Act once per burst, on the last input.** Earlier inputs of the same burst are replaced, not queued.
 - **Wait the full quiet period after the last input**, not after the first. Each new input restarts the wait.
 - **Never act more often than you were asked.** One input gives at most one action.

@@ -31,29 +31,14 @@ Go runs the entry step of the starting state when a machine is made; TypeScript 
 (SPEC: "still different between languages"). So Go is compared with the definition started after
 that step (n = 3, not 1); everything after it must agree all the same.
 """
-import json
 import os
-import random
 import shutil
-import subprocess
 import sys
 import tempfile
 
-from diff_common import rust_example
+from diff_common import arguments, lean_rows, load_file, lunna_model, other_languages, python_brick, rust_rows
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
 EVENTS = ["START", "PING", "STEP", "FINISH", "CANCEL", "NOPE"]
-
-
-def run_lean(cases, start):
-    text = "".join("%d ; %s\n" % (start, " ".join(c)) for c in cases)
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/MachineDiff.lean"], cwd=LEAN, input=text,
-                         capture_output=True, text=True, timeout=1800)
-    lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
-    if out.returncode != 0 or len(lines) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [l.split(" ") for l in lines]
 
 
 def python_states():
@@ -73,14 +58,7 @@ def python_states():
 
 
 def run_python(cases, work):
-    import importlib.util
-    def load(name, rel):
-        spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "implementations", "python", rel, "__init__.py"))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-    sm = load("sm_for_diff", "level-3/state-machine")
-    km = load("km_for_diff", "level-5/kept-machine")
+    sm, km = python_brick(3, "state-machine"), python_brick(5, "kept-machine")
     plain, kept = [], []
     for i, c in enumerate(cases):
         m = sm.state_machine("idle", python_states(), {"n": 1})
@@ -104,10 +82,7 @@ def carry_holds(km, path, rules, state, context, steps):
     """Whether the carry record of the newest file counts the steps of the machine m of agent:a
     rightly and names a last step that is done in the file it names; and whether a kept machine
     loaded afresh stands where this one stands."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("km_cold_for_roll_diff", km.__file__)
-    cold = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cold)
+    cold = load_file(km.__file__)
     again = cold.kept_machine(path, rules, "agent:a", "m", "idle", python_states(), {"n": 1})
     if (again.state(), again.context()) != (state, context):
         return False
@@ -127,10 +102,7 @@ def carry_holds(km, path, rules, state, context, steps):
 def run_python_roll(cases, limits, work):
     """The kept machine on a log that rolls over. Before every event another writer adds a finished
     request (three records), and the machine is made again from the files, as after a restart."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("km_for_roll_diff", os.path.join(ROOT, "implementations", "python", "level-5", "kept-machine", "__init__.py"))
-    km = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(km)
+    km = python_brick(5, "kept-machine")
     rules = {"free": {"approval": False}}
     kept = []
     for i, c in enumerate(cases):
@@ -152,20 +124,6 @@ def run_python_roll(cases, limits, work):
     return kept
 
 
-ROLLERS = {"python": run_python_roll}  # TypeScript and Go are added below when they are there
-
-
-def run_go_roll(cases, limits, work):
-    """The same cases for the Go kept machine (scripts/machine_diff_go, with "limits")."""
-    out = subprocess.run(["go", "run", "."], cwd=os.path.join(ROOT, "scripts", "machine_diff_go"),
-                         input=json.dumps({"work": work, "cases": cases, "limits": limits}), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("go run . (rolled) failed:\n%s" % (out.stdout + out.stderr)[-2000:])
-    return json.loads(out.stdout)
-
-
-if shutil.which("go"):
-    ROLLERS["go"] = run_go_roll
 ROLL_START = {"go": 3}  # Go runs the entry step of the starting state when a machine is made (see the top of this file)
 
 
@@ -180,26 +138,20 @@ LUNNA_TABLE = """{arrows: [
 
 
 def run_rust(cases):
-    printed = rust_example("uncode-level5", "machine_diff", "".join(" ".join(c) + "\n" for c in cases))
-    rows = [l.split(" | ") for l in printed.split("\n")[:len(cases)]]
+    rows = [l.split(" | ") for l in rust_rows(5, "machine", [" ".join(c) for c in cases])]
     return [r[0].split(" ") for r in rows], [r[1].split(" ") for r in rows]
 
 
 def run_lunna(cases):
     """The lunna state machine and kept-machine model on the same table, written in lunna."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_mad", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-5", "kept_machine.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
-    table = lunna.ev(lunna.Parser(lunna.tokenize(LUNNA_TABLE, "<table>"), "<table>").expr(), env)
+    fn = lunna_model(5, "kept_machine")
+    lunna = fn.lunna
+    table = lunna.ev(lunna.Parser(lunna.tokenize(LUNNA_TABLE, "<table>"), "<table>").expr(), fn.env)
     start = {"ctx": 1, "state": "idle"}
     plain, kept = [], []
     for c in cases:
         m, log, row, krow = start, (), [], []
         for e in c:
-            lunna.STEPS[0] = 0
             r = fn("send")(table, m, e)
             m = m if r is None else r
             row.append("%s:%s:%d" % ("n" if r is None else "y", m["state"], m["ctx"]))
@@ -213,42 +165,17 @@ def run_lunna(cases):
     return plain, kept
 
 
-def run_other(cases, cmd, cwd, work):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps({"work": work, "cases": cases}), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    got = json.loads(out.stdout)
-    return got["plain"], got["kept"]
-
-
-def run_typescript_roll(cases, limits, work):
-    """TypeScript on a log in several files (7 Dec 2026): scripts/machine_diff_ts.ts, given the limits,
-    runs the cases as run_python_roll does and ends each as it does."""
-    cmd = ["npx", "tsx", os.path.join(ROOT, "scripts", "machine_diff_ts.ts")]
-    out = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"work": work, "cases": cases, "limits": limits}), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)["kept"]
-
-
-if shutil.which("node"):
-    ROLLERS["typescript"] = run_typescript_roll
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 400
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129
-    rng = random.Random(seed)
+    n, rng = arguments(400, 20261129)
     cases = [[rng.choice(EVENTS) for _ in range(rng.randint(1, 12))] for _ in range(n)]
-    lean = {1: run_lean(cases, 1), 3: run_lean(cases, 3)}
+    by_lean = lambda start, cs: [r.split(" ") for r in lean_rows("MachineDiff", ["%d ; %s" % (start, " ".join(c)) for c in cs])]
+    lean = {1: by_lean(1, cases), 3: by_lean(3, cases)}
     work = tempfile.mkdtemp(prefix="machine-diff-")
     try:
         got = {}
         got["python"] = run_python(cases, work)
-        if shutil.which("node"):
-            got["typescript"] = run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "machine_diff_ts.ts")], ROOT, work)
-        if shutil.which("go"):
-            got["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "machine_diff_go"), work)
+        for lang, answer in other_languages("machine", {"work": work, "cases": cases}).items():
+            got[lang] = answer["plain"], answer["kept"]
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if shutil.which("cargo"):
@@ -275,12 +202,15 @@ def main():
     rolls = [[rng.choice(EVENTS) for _ in range(rng.randint(1, 12))] for _ in range(m)]
     limits = [rng.randint(2, 6) for _ in range(m)]
     wants = {}
-    for start in sorted({ROLL_START.get(lang, 1) for lang in ROLLERS}):
-        wants[start] = [[a + ":%d" % sum(x.startswith("y") for x in row[:j + 1]) for j, a in enumerate(row)] for row in run_lean(rolls, start)]
+    for start in sorted({ROLL_START.get(lang, 1) for lang in ("python", "go")}):
+        wants[start] = [[a + ":%d" % sum(x.startswith("y") for x in row[:j + 1]) for j, a in enumerate(row)] for row in by_lean(start, rolls)]
     work = tempfile.mkdtemp(prefix="machine-diff-roll-")
     try:
-        for lang, runner in ROLLERS.items():
-            got, want = runner(rolls, limits, work), wants[ROLL_START.get(lang, 1)]
+        rolled = other_languages("machine", {"work": work, "cases": rolls, "limits": limits})
+        if "typescript" in rolled:
+            rolled["typescript"] = rolled["typescript"]["kept"]
+        for lang, got in {"python": run_python_roll(rolls, limits, work), **rolled}.items():
+            want = wants[ROLL_START.get(lang, 1)]
             tails = [row[-1] for row in got]
             diffs = [i for i in range(m) if got[i][:-1] != want[i] or not tails[i].startswith("|ok/")]
             bad += len(diffs)

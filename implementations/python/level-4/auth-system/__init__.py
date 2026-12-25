@@ -10,6 +10,7 @@ Composes from L2: result, circuit-breaker, emitter
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import importlib.util
@@ -166,6 +167,7 @@ class AuthSystem:
 
         # Failed attempt tracking
         self._failed_attempts: Dict[str, int] = {}
+        self._in_flight: Dict[str, int] = {}  # passwords being checked right now, per user
         self._lockout_until: Dict[str, float] = {}
         self._last_failure: Dict[str, float] = {}  # when each name last gave a wrong password
         self._failures_seen = 0
@@ -206,20 +208,30 @@ class AuthSystem:
     async def _auth_jwt(self, credentials: Dict[str, Any]) -> Union[Ok, Err]:
         user_id = credentials.get('username', '')
 
-        # Check lockout
-        lockout = self._lockout_until.get(user_id, 0)
-        if self._now() < lockout:
+        # Check lockout. Tries under way count with the failures already seen, as in Go and TypeScript,
+        # so guesses sent at once are not all tried.
+        now = self._now()
+        count = self._failed_attempts.get(user_id, 0)
+        if now - self._last_failure.get(user_id, now) >= self._config.lockout_duration_s:
+            count = 0
+        if (now < self._lockout_until.get(user_id, 0)
+                or count + self._in_flight.get(user_id, 0) >= max(1, self._config.max_failed_attempts)):
             return err(AuthError('Account locked', 'LOCKED'))
 
         user = self._users.get(user_id)
         password = credentials.get('password', '').encode()
-        if user is None:
-            hashlib.pbkdf2_hmac('sha256', password, self._dummy_salt, self._config.password_iterations)
-            self._track_failure(user_id)
-            return err(AuthError('Invalid credentials', 'INVALID_CREDENTIALS'))
-
-        pw_hash = hashlib.pbkdf2_hmac('sha256', password, user['salt'], self._config.password_iterations)
-        if not hmac.compare_digest(pw_hash, user['password_hash']):
+        # In a thread: until 25 Dec 2026 the hash (tens of milliseconds) ran on the event loop, so
+        # while anyone logged in, or guessed, every other request of the program waited.
+        self._in_flight[user_id] = self._in_flight.get(user_id, 0) + 1
+        try:
+            pw_hash = await asyncio.to_thread(
+                hashlib.pbkdf2_hmac, 'sha256', password, user['salt'] if user else self._dummy_salt,
+                self._config.password_iterations)
+        finally:
+            self._in_flight[user_id] -= 1
+            if self._in_flight[user_id] == 0:
+                del self._in_flight[user_id]
+        if user is None or not hmac.compare_digest(pw_hash, user['password_hash']):
             self._track_failure(user_id)
             return err(AuthError('Invalid credentials', 'INVALID_CREDENTIALS'))
 
@@ -331,25 +343,36 @@ class AuthSystem:
 
         return None
 
-    def get_middleware(self) -> Callable:
-        """Return a middleware function that extracts token and attaches session."""
+    def get_middleware(self, required: bool = True) -> Callable:
+        """Return a middleware that reads the `Authorization: Bearer` token and attaches the session.
+
+        The request is a dict or any object with `headers`, such as the api-gateway's Request; the
+        session is put on it as `session`. A token that is not good is refused with a 401, and so
+        is a request with no token, unless `required=False`: then it goes on with no session.
+
+        Until 25 Dec 2026 only a dict was looked at. The gateway hands over its Request object, so
+        plugged into the gateway, as the spec says, this let every request through: no token, a
+        nonsense one, a revoked one. A request with no token was let through in both.
+        """
         auth_self = self
 
         async def auth_middleware(input_val: Any, next_fn: Callable) -> Any:
-            if not isinstance(input_val, dict):
-                return await next_fn(input_val)
-
-            headers = input_val.get('headers', {})
-            auth_header = headers.get('Authorization', headers.get('authorization', ''))
-
-            if auth_header.startswith('Bearer '):
-                token = auth_header[7:]
-                s = auth_self.session(token)
-                if s is not None:
-                    input_val['session'] = s
-                else:
-                    return {'status': 401, 'body': {'error': 'Invalid or expired token'}}
-
+            is_dict = isinstance(input_val, dict)
+            headers = input_val.get('headers') if is_dict else getattr(input_val, 'headers', None)
+            given = next((v for k, v in (headers or {}).items() if str(k).lower() == 'authorization'), None)
+            session = None
+            if given is not None or required:
+                scheme, _, token = str(given or '').partition(' ')
+                session = auth_self.session(token.strip()) if scheme.lower() == 'bearer' else None
+                if session is None:
+                    message = 'No authentication token provided' if given is None else 'Invalid or expired token'
+                    return {'status': 401, 'headers': {}, 'body': {'error': message}}
+            if is_dict:
+                input_val.pop('session', None)  # never one the request brought itself
+                if session is not None:
+                    input_val['session'] = session
+            else:
+                input_val.session = session
             return await next_fn(input_val)
 
         return auth_middleware

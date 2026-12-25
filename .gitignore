@@ -12,55 +12,11 @@ target/
 # local state that must not be committed (XenHub todo, 23 Nov 2026)
 .DS_Store
 scripts/*_cache.json
-scripts/gate_diff_go/gate_diff_go
-scripts/keeper_diff_go/keeper_diff_go
-scripts/machine_diff_go/machine_diff_go
-scripts/toolbox_diff_go/toolbox_diff_go
 scripts/mixed_writers/go/go
-scripts/slips_diff_go/slips_diff_go
-scripts/clock_diff_go/clock_diff_go
-scripts/queue_diff_go/queue_diff_go
-scripts/worker_diff_go/worker_diff_go
-scripts/cache_diff_go/cache_diff_go
-scripts/store_diff_go/store_diff_go
-scripts/middleware_diff_go/middleware_diff_go
-scripts/pipeline_diff_go/pipeline_diff_go
-scripts/router_diff_go/router_diff_go
-scripts/monitor_diff_go/monitor_diff_go
-scripts/api_client_diff_go/api_client_diff_go
-scripts/task_engine_diff_go/task_engine_diff_go
-scripts/event_bus_diff_go/event_bus_diff_go
-scripts/auth_diff_go/auth_diff_go
-scripts/gateway_diff_go/gateway_diff_go
-scripts/notification_diff_go/notification_diff_go
-scripts/data_pipeline_diff_go/data_pipeline_diff_go
-scripts/bug_detector_diff_go/bug_detector_diff_go
-scripts/agent_diff_go/agent_diff_go
-scripts/cli_diff_go/cli_diff_go
-scripts/web_service_diff_go/web_service_diff_go
-scripts/council_diff_go/council_diff_go
-scripts/factory_diff_go/factory_diff_go
-scripts/evolver_diff_go/evolver_diff_go
-scripts/registry_diff_go/registry_diff_go
-scripts/federation_diff_go/federation_diff_go
-scripts/genesis_diff_go/genesis_diff_go
-scripts/observer_diff_go/observer_diff_go
-scripts/governor_diff_go/governor_diff_go
-scripts/debounce_diff_go/debounce_diff_go
-scripts/throttle_diff_go/throttle_diff_go
-scripts/defer_diff_go/defer_diff_go
-scripts/retry_diff_go/retry_diff_go
-scripts/timeout_diff_go/timeout_diff_go
-scripts/race_diff_go/race_diff_go
-scripts/chain_diff_go/chain_diff_go
-scripts/emitter_diff_go/emitter_diff_go
-scripts/stream_diff_go/stream_diff_go
-scripts/circuit_breaker_diff_go/circuit_breaker_diff_go
-scripts/scheduler_diff_go/scheduler_diff_go
-scripts/pool_diff_go/pool_diff_go
-scripts/fetcher_diff_go/fetcher_diff_go
+scripts/*_diff_go/*_diff_go
 # nolo writes these while a test runs and removes them after
 *.lunna.build.lunna
+.*.build.lunna
 mutation_sweep.json
 mutation_sweep_ts.json
 mutation_sweep_go.json
@@ -68,3 +24,6 @@ mutation_sweep_go.json
 # coverage data, written by test runs
 .coverage
 .coverage.*
+
+# A downloaded Python package, never part of the repository (one was committed by mistake, 13 Dec 2026)
+*.whl

@@ -11,6 +11,7 @@ it and, unless the tool asks for more tries or is declared repeatable, once. On 
                           (also `history(path, rules, who?)`, for a reader who does not hold the tools)
   stuck()                 calls left started by a process that died: a person has to look
 
+    keeper.open_log("log.json")   # makes the log on the first run, goes on with it on every later one
     box = toolbox("log.json", rules, "agent:a", {
         "write_file": {"fn": write_file, "rule": "free"},
         "read_rate": {"fn": read_rate, "rule": "free", "attempts": 3, "wait_ms": 100},   # reading again harms nothing
@@ -120,51 +121,12 @@ def _keyed(links) -> Dict[tuple, list]:
     return out
 
 
-def _older_file(real: str, number: int, stamp: Optional[str], older: Optional[Dict[int, tuple]] = None) -> tuple:
-    """The older file with this number. When the stamp it must end at is known (the file after it
-    names it), it is checked. While a roll-over is under way (inside the keeper's update, or
-    after a kill half way through one) the file before the new one still stands at the name of
-    the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
-    the name of the log is the one. `older` holds the files one call has read already (see
-    _Seen): one of them is given again when it ends at the stamp, and what is read is put in."""
-    if older is not None and number in older and (stamp is None or _chain.head(older[number]) == stamp):
-        return older[number]
-    part = _read_older(real, number, stamp)
-    if older is not None:
-        older[number] = part
-    return part
-
-
-def _read_older(real: str, number: int, stamp: Optional[str]) -> tuple:
-    held = keeper._rolling(real, number)  # inside a roll-over: the full file the keeper has just read and checked
-    if held is not None and stamp is not None and _chain.head(held) == stamp:
-        return held
-    name = f"{real}.{number}"
-    for file in ((name, real) if stamp is not None else (name,)):
-        if not os.path.lexists(file):
-            continue
-        try:
-            part = keeper.load(file, rolled=True)
-        except keeper.KeeperError:
-            if file == name and stamp is not None:
-                continue
-            raise
-        if stamp is None or _chain.head(part) == stamp:
-            earlier = _gate.carried(part)
-            if (earlier["file"] if earlier else 0) != number - 1:
-                raise keeper.KeeperError(f"keeper: {file} is not file {number} of the log")
-            return part
-    if not os.path.lexists(name):
-        raise keeper.KeeperError(f"keeper: {name} is missing: the log goes on from it")
-    raise keeper.KeeperError(f"keeper: {name} does not end at the stamp the file after it names: it was changed, cut or replaced")
-
-
 def _file(path: str, log, number: int, older: Optional[Dict[int, tuple]] = None) -> tuple:
     """The older file with this number, of the log whose newest file is `log`. The file just
     before the newest must end at the stamp the carry record names; an older one is read as the
     keeper's `find` reads it, by its name and its own head."""
     before = _gate.carried(log)
-    return _older_file(keeper._real(path), number, before["from"] if before["file"] == number else None, older)
+    return keeper._older_file(keeper._real(path), number, before["from"] if before["file"] == number else None, older)
 
 
 def _held(part, rid: str) -> Optional[dict]:
@@ -300,7 +262,9 @@ class Toolbox:
                 rows = _gate.requests(self._rules, log)  # the file must check out before anything is read from it
                 checked[:] = [log, rows]
                 for rid, was, _ in _with_key(self._path, log, self._who, key, seen.older):
-                    if was.get("tool") != tool or was.get("args") != args:
+                    # compared as the seals see them, as the TypeScript and Go toolboxes do (24 Dec 2026: a
+                    # tuple comes back from the log as a list, so the same call made again was refused)
+                    if was.get("tool") != tool or not keeper._same(was.get("args"), args):
                         raise ToolboxError(f"toolbox: the key {key!r} was already used for a different call")
                     found[:] = [rid]  # the newest request with this key: a repeatable call may have been asked again
                 if found:
@@ -542,7 +506,7 @@ class Toolbox:
                     files, number = [_file(self._path, log, ended[0], seen.older)], ended[0]
             while number > 1 and not told(files[0]):
                 number -= 1
-                files.insert(0, _older_file(real, number, _gate.carried(files[0])["from"], seen.older))
+                files.insert(0, keeper._older_file(real, number, _gate.carried(files[0])["from"], seen.older))
             return files
 
         files = self._guard(read)

@@ -51,11 +51,11 @@ No other brick imports it.
 | lunna | `implementations/lunna/level-1/throttle.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-1/throttle` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/throttle_diff.py`, 300 cases.
 
 ## Faults found
 
-10 rows in `BUGS.md`: 5 failed the spec as it stood, 5 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 53 to 60, 148, 407.
+15 rows in `BUGS.md`: 8 failed the spec as it stood, 6 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 53 to 60, 148, 407, 702, 710, 715, 791 to 792.
 
 ## Spec
 

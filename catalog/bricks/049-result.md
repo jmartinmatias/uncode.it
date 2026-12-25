@@ -6,6 +6,136 @@ Level 2 (Compounds) · family: Values · introduced 2026-03-03
 
 Represent computation outcomes (success or failure) as first-class values, eliminating try/catch and enabling composable error handling.
 
+## Interface
+
+### Structure
+```
+result<T, E> = Ok(T) | Err(E)
+```
+
+A computation either succeeds with `Ok(value)` or fails with `Err(error)`.
+
+### Core Operations
+
+#### `ok(value) → result<value, never>`
+Wrap a success value.
+```
+ok(42) → Ok(42)
+ok(fetchedData) → Ok(fetchedData)
+```
+
+#### `err(error) → result<never, error>`
+Wrap an error value.
+```
+err("user not found") → Err("user not found")
+err(new Error(...)) → Err(Error(...))
+```
+
+#### `isOk(res) → boolean`
+Check if result is success.
+```
+isOk(Ok(42)) → true
+isOk(Err("failed")) → false
+```
+
+#### `isErr(res) → boolean`
+Check if result is error.
+```
+isErr(Ok(42)) → false
+isErr(Err("failed")) → true
+```
+
+#### `unwrap(res) → T`
+Extract success value or throw/error if Err.
+```
+unwrap(Ok(42)) → 42
+unwrap(Err("failed")) → ERROR: "failed"
+```
+
+#### `unwrapOr(res, defaultValue) → T`
+Extract success or return default.
+```
+unwrapOr(Ok(42), 0) → 42
+unwrapOr(Err("failed"), 0) → 0
+```
+
+#### `unwrapErr(res) → E`
+Extract error value, throw if Ok.
+```
+unwrapErr(Err("failed")) → "failed"
+unwrapErr(Ok(42)) → ERROR: "Called unwrapErr on Ok"
+```
+
+#### `map(res, fn) → result`
+Apply function to success value, pass through error.
+```
+map(Ok(5), x => x * 2) → Ok(10)
+map(Err("failed"), x => x * 2) → Err("failed")
+```
+**Law:** `map(res, identity) === res`
+
+#### `mapErr(res, fn) → result`
+Apply function to error value, pass through success.
+```
+mapErr(Ok(5), e => `Error: ${e}`) → Ok(5)
+mapErr(Err("failed"), e => `Error: ${e}`) → Err("Error: failed")
+```
+
+#### `flatMap(res, fn) → result`
+Apply function that returns result, flatten result.
+```
+flatMap(Ok(5), x => Ok(x * 2)) → Ok(10)
+flatMap(Ok(5), x => Err("too big")) → Err("too big")
+flatMap(Err("failed"), x => Ok(x)) → Err("failed")
+```
+**Law:** `flatMap(res, ok) === res`
+
+#### `flatMapErr(res, fn) → result`
+Apply function to error that returns result, flatten.
+```
+flatMapErr(Err("not found"), e => Ok(defaultValue)) → Ok(defaultValue)
+flatMapErr(Ok(5), e => Ok(0)) → Ok(5)
+```
+
+#### `andThen(res, fn) → result`
+Alias for flatMap (sequential composition).
+
+#### `orElse(res, fn) → result`
+If Err, apply function returning result, else pass through Ok.
+```
+orElse(Err("not found"), e => fetchFromCache()) → Ok(cached) or Err
+orElse(Ok(5), e => Ok(0)) → Ok(5)
+```
+
+#### `fold(res, whenErr, whenOk) → T`
+Case expression: extract value using handler for each case.
+```
+fold(Ok(5), e => "error", x => `success: ${x}`) → "success: 5"
+fold(Err("failed"), e => `error: ${e}`, x => `success: ${x}`) → "error: failed"
+```
+
+#### `tryCatch(fn) → result`
+Wrap imperative function that throws, return result.
+```
+tryCatch(() => JSON.parse(data)) → Ok(parsed) or Err(exception)
+```
+
+#### `all(results) → result<array, error>`
+Combine multiple results; succeed if all Ok, fail on first Err.
+```
+all([Ok(1), Ok(2), Ok(3)]) → Ok([1, 2, 3])
+all([Ok(1), Err("b"), Ok(3)]) → Err("b")
+```
+
+#### `equals(res1, res2, eqFn?) → boolean`
+Compare two results for equality.
+```
+equals(Ok(5), Ok(5)) → true
+equals(Ok(5), Ok(6)) → false
+equals(Err("a"), Err("a")) → true
+equals(Ok(5), Err("a")) → false
+```
+
 ## Built from
 
 Imports no other brick.

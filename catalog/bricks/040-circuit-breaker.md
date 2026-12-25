@@ -6,6 +6,21 @@ Level 2 (Compounds) · family: Failure handling · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `circuitBreaker(fn, options) → fn`
+Wrap function with circuit breaker.
+```
+circuitBreaker(fetchAPI, { failureThreshold: 5, timeout: 60000 })
+```
+
+#### States: closed → open → half-open → closed
+
+#### Options
+- `failureThreshold: n` — open after n failures
+- `successThreshold: n` — close after n successes in half-open
+- `timeout: ms` — when to retry (half-open). **In Python this is seconds:** `timeout=60.0`, not 60000, which would keep the breaker open for 16 hours; `failure_timeout` too
+
 ## Built from
 
 Imports no other brick.
@@ -41,11 +56,11 @@ Imports no other brick.
 | lunna | `implementations/lunna/level-2/circuit_breaker.lunna` |
 | Reasoning pattern | `implementations/reasoning/level-2/circuit-breaker` |
 
-No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/circuit_breaker_diff.py`, 300 cases.
 
 ## Faults found
 
-7 rows in `BUGS.md`: 4 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 82 to 88.
+11 rows in `BUGS.md`: 6 failed the spec as it stood, 4 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 82 to 88, 714 to 715, 744, 793.
 
 ## Spec
 

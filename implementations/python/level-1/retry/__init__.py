@@ -71,15 +71,27 @@ def _limit(max_attempts: int) -> int:
 
 # -- delay calculation -------------------------------------------------------
 
+# The longest wait this brick asks for, about 100 years. A wait beyond what the clock can hold
+# (infinity too) makes time.sleep raise, and that error hid the real one. The limit is a little
+# above 292 years, less the time the machine has been up, so threading.TIMEOUT_MAX is too long.
+_LONGEST_WAIT_S = 100 * 365 * 86400.0
+
+
 def _delay_seconds(base_ms: int, strategy: Union[BackoffStrategy, str], attempt: int) -> float:
     """Compute the delay in seconds for a given attempt (1-indexed)."""
-    if strategy in (BackoffStrategy.FIXED, "fixed"):  # by name too, as the spec writes it
-        ms = base_ms
-    elif strategy in (BackoffStrategy.LINEAR, "linear"):
-        ms = base_ms * attempt
-    else:  # EXPONENTIAL
-        ms = base_ms * (2 ** (attempt - 1))
-    return max(0.0, ms / 1000.0)  # a negative delay means no delay; time.sleep(-x) would raise and hide the real error
+    if not base_ms > 0:
+        return 0.0  # a negative delay means no delay; time.sleep(-x) would raise and hide the real error
+    try:
+        if strategy in (BackoffStrategy.FIXED, "fixed"):  # by name too, as the spec writes it
+            ms = base_ms
+        elif strategy in (BackoffStrategy.LINEAR, "linear"):
+            ms = base_ms * attempt
+        else:  # EXPONENTIAL
+            ms = base_ms * (2 ** (attempt - 1))
+        seconds = ms / 1000.0
+    except OverflowError:
+        seconds = _LONGEST_WAIT_S
+    return min(seconds, _LONGEST_WAIT_S)
 
 
 # -- sync retry --------------------------------------------------------------

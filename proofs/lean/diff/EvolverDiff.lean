@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level6
 
 /-!
@@ -14,8 +15,6 @@ gap / scale / 100), then `| <hypotheses by average improvement, best first> | <a
 -/
 
 open Uncode.L6
-
-def words (s : String) (sep : String := " ") : List String := (s.splitOn sep).filter (· ≠ "")
 
 def resOf (s : String) : Option EvRes :=
   match s.splitOn ":" with
@@ -52,11 +51,4 @@ def runCase (line : String) : String :=
     s!"{" ".intercalate rows} | {" ".intercalate (sorted.map toString)} | {" ".intercalate ((names.filter (evApply hist)).map toString)}"
   | _ => "bad case"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runCase (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runCase

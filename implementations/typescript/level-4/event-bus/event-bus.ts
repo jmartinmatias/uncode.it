@@ -17,6 +17,10 @@ import { queue, type Queue } from '../../level-3/queue/queue'
 import { store, type Store } from '../../level-3/store/store'
 import { emitter, type Emitter } from '../../level-2/emitter/index'
 
+/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one counts as this one:
+ *  given to the timer as it is, it would fire after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface BusEvent<T = unknown> {
@@ -279,7 +283,8 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
           }
         })
 
-        // Timeout
+        // Timeout. A limit longer than one timer can hold (Infinity too) counts as the longest
+        // one, about 24.8 days. Before, it ran out after 1 ms.
         const timer = setTimeout(() => {
           const pending = pendingRequests.get(replyTopic)
           if (pending) {
@@ -287,7 +292,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
             pending.unsubscribe()
             reject(new Error(`Request timeout on topic '${topic}' after ${timeoutMs}ms`))
           }
-        }, timeoutMs)
+        }, Math.min(timeoutMs, MAX_TIMER_MS))
 
         pendingRequests.set(replyTopic, { resolve: resolve as (v: unknown) => void, reject, timer, unsubscribe: unsub })
 

@@ -49,8 +49,8 @@ such a language. A wrong proof in Lean does not compile.
 
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
-- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1520 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
-- **What is compared:** for all 98 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (59 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). Agreement on random cases is a test, not a proof.
+- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1552 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is compared:** for 95 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (56 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other three (hash, record, signature) are compared between the languages. Agreement on random cases is a test, not a proof.
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
 the rules by tests, and by running it side by side with the proved definition and
@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 763 faults listed in `BUGS.md`: 369 failed the spec as it stood, 293 were choices where the spec was silent, 43 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 804 faults listed in `BUGS.md`: 385 failed the spec as it stood, 300 were choices where the spec was silent, 54 were wrong statements in the specs, 65 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -103,7 +103,7 @@ A release bot has built and tested a version and is killed before it publishes. 
 the only state is the log, so a new process finds the job at the step where the last one left it,
 and a step that already had an effect is not repeated by itself.
 Start from `examples/release-bot/`, whose test kills the bot at random moments and runs two bots on
-one log. Stops at: one writer at a time, one file on one machine or a shared folder, no server.
+one log. Stops at: one writer at a time, on one machine, no server.
 [Use case 2](catalog/use-cases.md#2-a-workflow-that-is-where-it-was-after-a-restart).
 
 **3. An auditor who does not trust your program.**
@@ -140,10 +140,18 @@ python3 -B examples/errand-runner/test_errands.py
 That runs a small program on the keeper from the checkout, with no install: requests dropped in a
 folder, an approval signed with a key, no request acted on a second time after a restart.
 
+```bash
+bash examples/first-payment/run.sh
+```
+
+That is the whole job of section 4 in the smallest form, in Python, TypeScript and Go, one command at
+a time: an agent asks to pay, a person approves with a key, it is paid once, and the log is checked.
+Its three agents are 30 to 50 lines each; copy the one in your language.
+
 To build and install the Python package (levels 0 to 5):
 
 ```bash
-python3 scripts/build_python_package.py --verify
+python3 scripts/build_python_package.py
 ```
 
 ```bash
@@ -155,11 +163,19 @@ from uncode import keeper
 from uncode.toolbox import toolbox
 ```
 
+That takes seconds. With `--verify` the build also installs the package in a new environment and runs
+the bricks' tests against it; that takes some minutes and needs `pip install pytest pytest-asyncio`.
+
 To check a log that some keeper wrote, with nothing but the log and its rules:
 
 ```bash
 verify/verify.sh <log.json> <rules.json> --head <the last stamp you expect>
 ```
+
+`<rules.json>` is the rules table your program uses, written as JSON. The last stamp is the text under
+`head` at the end of the log file. Whoever checks must have it from somewhere the program cannot
+write: read from the log on the day of the check, it shows nothing about records cut off.
+`python3 verify/keep.py` keeps the stamps for you; see [verify/README.md](verify/README.md).
 
 ## 6. If you are an AI agent, or you are building one
 
@@ -179,32 +195,102 @@ third party can check.
 | call a model or an API that may fail | retry, timeout, fallback, circuit-breaker | stated behaviour, no log needed |
 
 **How to use the toolbox.** Wrap each tool once. Then never call the tool directly; call it through
-the box.
+the box. Keep the rules in a file: the person who approves and whoever checks the log need them too.
+
+`rules.json`:
+
+```json
+{
+  "free":  {"approval": false},
+  "money": {"approval": true, "approvers": ["person:ana"]}
+}
+```
 
 ```python
+import json
 from uncode import keeper
 from uncode.toolbox import toolbox
 
-rules = {
-    "free":  {"approval": False},
-    "money": {"approval": True, "approvers": ["person:ana"]},
-}
-keeper.init("log.json")
+def read_rate(args):
+    return 1.1
+
+def send_money(args):  # the call to your bank goes here
+    return f"sent {args['amount']} to {args['to']}"
+
+with open("rules.json") as f:
+    rules = json.load(f)
+keeper.open_log("log.json")  # makes the log if there is none, and goes on with it after a restart
 box = toolbox("log.json", rules, "agent:a", {
     "read_rate":  {"fn": read_rate,  "rule": "free"},
     "send_money": {"fn": send_money, "rule": "money"},
 })
 
-box.call("read_rate", {}, key="step-1")                           # status: done
-box.call("send_money", {"to": "bob", "amount": 10}, key="step-2")  # status: waiting
+rate = box.call("read_rate", {}, key="rate-for-invoice-17")
+paid = box.call("send_money", {"to": "bob", "amount": 10}, key="pay-invoice-17")
+print(rate["status"], paid["status"], paid["result"])  # done waiting None
 ```
 
-A tool is a function of one argument, the `args`, which must be plain data. The `key` names the
-step: after a restart, make the same call with the same key and you get the same request back, not
-a second one. `waiting` means a person has to approve; that is done outside you, with
-`keeper.answer(path, rules, "approve", request_id, "person:ana")`, and then the same call runs the
-tool. `box.stuck()` lists calls that were started and never finished. Do not run those again; hand
-them to a person.
+A tool is a function of one argument, the `args`, which must be plain data. A call gives back a
+dictionary. Read its `status` before you go on:
+
+| `status` | What happened | What you do |
+|---|---|---|
+| `done` | the tool ran; what it gave is in `result` | go on; the same call again runs nothing |
+| `waiting` | a person has to approve | stop and say so; asking again changes nothing until they answer, and then the same call runs the tool |
+| `denied` | a person said no; `denied_by` has the name | stop; do not ask again under another key |
+| `failed` | the tool raised an error; `reason` has it | a payment that failed may still have gone out: hand it to a person, and do not ask again under another key |
+| `started` | it began and no end was written: the program died, or it is still running | do not run it again; `box.stuck()` lists the ones left behind, for a person |
+
+The `key` names the thing to be done, not the try: after a restart, make the same call with the
+same key and you get the same request back, not a second one. Take the key from the work, such as
+the invoice number. An id that is new at every try, such as the one a model gives each tool call,
+makes every try a new request, and then a payment can go out twice.
+
+**What the person does,** outside you, with the same two files. First look:
+
+```python
+import json
+from uncode import keeper
+
+with open("rules.json") as f:
+    rules = json.load(f)
+for request in keeper.pending("log.json", rules):
+    print(request["id"], request["status"], request["who"], request["data"])
+```
+
+Then answer one request, by its id:
+
+```python
+keeper.answer("log.json", rules, "approve", request_id, "person:ana")  # or "deny"
+```
+
+Or, for a call left `started`, look at the bank and say how it ended. The asker cannot do this:
+
+```python
+keeper.resolve("log.json", rules, request_id, "person:ana", done="seen at the bank")  # or failed="never left"
+```
+
+**How to answer the three questions,** from the log and the rules, without the tools:
+
+```python
+import json
+from uncode import keeper
+from uncode.toolbox import history
+
+with open("rules.json") as f:
+    rules = json.load(f)
+print(keeper.audit("log.json", rules)["ok"])  # the stamps fit together and every step followed the rules
+for call in history("log.json", rules):
+    print(call["key"], call["tool"], call["args"], call["status"],
+          "approved by", call["approved_by"], "denied by", call["denied_by"], "resolved by", call["resolved_by"],
+          "started", call["started_at"], "ended", call["ended_at"])
+with open("log.json") as f:
+    print(json.load(f)["head"])  # the last stamp: give it to whoever checks, by another route
+```
+
+Who allowed it is `approved_by`; it is empty where the rule asks for nobody. That it was tried once
+is one line for the key. What happened at the bank is on the bank's receipt, not in the log. And
+someone else can check with `verify/verify.sh log.json rules.json --head <that stamp>`.
 
 Without the installed package, load a brick from the checkout:
 `sys.path.insert(0, "<checkout>/implementations/python")`, then `from bricks import brick` and
@@ -221,10 +307,10 @@ Without the installed package, load a brick from the checkout:
   what was asked, allowed and noted. The bank's receipt says what happened at the bank.
 - Do not say the code is proved. The rules are proved on models; the code is tested against them.
 
-**What it cannot stop.** If you hold the credentials for a tool, nothing here physically prevents
-you from calling it around the box. The log would not show that call. Closing that gap, by keeping
-the credentials where only the gate can reach them, is planned and not built
-([LEAN-FOR-AGENTS.md](LEAN-FOR-AGENTS.md)).
+**What it cannot stop, and what can.** If you hold the credentials for a tool, nothing in the library
+physically prevents you from calling it around the box. The log would not show that call. The
+[broker](broker/README.md) closes that gap (25 Dec 2026, Linux only): a program of its own holds the
+credentials, the rules and the log, and you can only ask it, over a socket or as an MCP tool server.
 
 **If you change this repository.** A fix comes with a test that shows the fault in every language
 that has it, and a row in `BUGS.md`. Run `scripts/test_all.sh` and read its last lines: a group
@@ -323,7 +409,7 @@ scripts/test_all.sh python go
 `npm test` runs ten groups: typescript, python, go, rust, lunna, nolo, readme, package, verify,
 lean. Each language runs its static check first (tsc, ruff, gofmt and go vet, clippy); Go tests run
 under the race detector. A group whose tool is not installed is listed as SKIP, so read the last
-lines before trusting a run: without Lean on the PATH the proofs and the 59 comparisons do not run.
+lines before trusting a run: without Lean on the PATH the proofs and the comparisons do not run.
 
 The lean group fails on a skipped proof, an added axiom, a theorem that rests on anything but
 Lean's three standard axioms, or a count in the documents that differs from the files. The readme
@@ -341,7 +427,7 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. No proof reads the code of any brick. The comparisons run the Lean definitions beside the code on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
+2. No proof reads the code of any brick. The comparisons run the Lean definitions beside the code on random cases (hash, record and signature are compared between the languages only), and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
@@ -361,8 +447,12 @@ specs/level-N/name/           SPEC.md and SCENARIOS.md per brick; level-neg1, -n
 implementations/              typescript, python, go, rust, lunna, reasoning, nolo
 proofs/lean/                  the Lean library (Uncode), LIBRARY.md lists every theorem
 catalog/                      one sheet per brick, indexes, use cases, open work, how to contribute
-examples/                     errand-runner, agent-harness, release-bot, catalog-on-registry, from-each-language
+docs/                         three pages to open in a browser, no server needed: index.html (the patterns),
+                              compose.html (a recipe from them), taxonomy.html (a map of the project)
+examples/                     first-payment (start here), errand-runner, agent-harness, release-bot,
+                              catalog-on-registry, from-each-language
 verify/                       three separate checkers of a gate log
+broker/                       a program that holds an agent's tools and passwords, so that it can only ask
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog

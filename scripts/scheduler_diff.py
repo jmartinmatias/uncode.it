@@ -67,7 +67,7 @@ import types
 from concurrent.futures import Future
 
 from diff_clock import TICK_MS, HandClock
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 LONG = [17179869, 17179870, 40000000]  # ticks: a JavaScript timer holds 2^31 - 1 ms, just above the first
 
@@ -211,8 +211,7 @@ def play(module, group, owner=None):
                 told.append(("failed %d" % c["value"] if bad else "value %d" % c["value"], clock.now))
             if not bad:
                 return c["value"]
-            if not in_the_pool:
-                failed.append(c["n"])
+            failed.append(c["n"])
             raise (Boom if bad == 1 else asyncio.CancelledError if c["n"] % 2 else SystemExit)(c["value"])
 
         async def later():
@@ -255,7 +254,7 @@ def play(module, group, owner=None):
 
 
 def run_python(cases, by_id=False):
-    module = fresh_python(2, "scheduler")
+    module = python_brick(2, "scheduler")
     module.ThreadPoolExecutor = HereAndNow
     owner = module.Scheduler() if by_id else None  # one for all cases
     # Two at a time: a case, and one whose runs take no time and are plain functions, as they may fall into
@@ -304,7 +303,7 @@ def main():
     if shutil.which("cargo"):
         langs["rust (model)"] = rust_example("uncode-level2", "scheduler_diff", "".join(x + "\n" for x in lines)).splitlines()
     langs["lunna (model)"] = run_lunna(cases)
-    report(lean_rows("SchedulerDiff", lines), langs, lines, sum(1 + len(c["cancels"]) for c in cases))
+    sys.exit(1 if report(langs, lean_rows("SchedulerDiff", lines), lines.__getitem__, "%d events" % (sum(1 + len(c["cancels"]) for c in cases)), skipped=True) else 0)
 
 
 if __name__ == "__main__":

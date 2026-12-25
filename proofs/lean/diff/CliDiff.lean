@@ -1,3 +1,4 @@
+import DriverLines
 import Uncode.Level5
 
 /-!
@@ -37,11 +38,4 @@ def runLine (line : String) : String :=
     let names := path.map fun k => (cliCfg.cmds.getD k ⟨"?", none⟩).name
     s!"{cExit (fun a => a.contains "boom") (.ran path given args)} {".".intercalate names} [{",".intercalate (lastValues given)}] [{",".intercalate args}]"
 
-partial def loop (h : IO.FS.Stream) (o : IO.FS.Stream) : IO Unit := do
-  let line ← h.getLine
-  if line.isEmpty then return
-  o.putStrLn (runLine (String.ofList (line.toList.filter (· ≠ '\n'))))
-  loop h o
-
-def main : IO Unit := do
-  loop (← IO.getStdin) (← IO.getStdout)
+def main : IO Unit := eachLine runLine

@@ -6,6 +6,26 @@ Level 2 (Compounds) · family: Collections · introduced 2026-03-03
 
 (the spec gives no purpose)
 
+## Interface
+
+#### `batch(items, batchSize) → list<list>`
+Split into chunks.
+```
+batch([1..10], 3) → [[1,2,3], [4,5,6], [7,8,9], [10]]
+```
+
+#### `batchBy(items, batchSize, processFn) → promise<list>`
+Process in batches with concurrency control.
+```
+batchBy(items, 5, processItems) → batched results
+```
+
+#### `take(items, n) → list`
+Take first n items.
+```
+take([1,2,3,4,5], 2) → [1, 2]
+```
+
 ## Built from
 
 Imports no other brick.
@@ -48,7 +68,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-6 rows in `BUGS.md`: 0 failed the spec as it stood, 5 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 108 to 112, 146.
+7 rows in `BUGS.md`: 1 failed the spec as it stood, 5 were choices where the spec was silent, 0 were missing parts, 1 were wrong statements in the spec. Rows 108 to 112, 146, 715.
 
 ## Spec
 

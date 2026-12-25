@@ -1,18 +1,15 @@
 # SPEC: cli-tool
 
 ## Purpose
-A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results. Composed entirely from lower levels.
+A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results.
 
-## Composed From (Level 4)
-- `task-engine` — command execution as workflows
-- `data-pipeline` — input processing (stdin, files)
-- `event-bus` — inter-command communication
-- `notification-system` — output formatting and delivery (stdout, files, webhooks)
-
-## Composed From (Level 3)
-- `router` — command routing from parsed args
-- `store` — configuration and state persistence
-- `middleware` — pre/post command hooks (logging, auth)
+## Composed From
+What the code imports. The Go version stands alone.
+- `event-bus`: events of a run (Python and TypeScript)
+- `middleware`: hooks around a command (TypeScript)
+- `store`: configuration and state (TypeScript)
+- `task-engine`: a command as a workflow (Python)
+- `notification-system`: reporting the result (Python)
 
 ## Interface (pseudocode)
 ```
@@ -40,7 +37,6 @@ cli.version()       → string
 - Stdin support: pipe data into commands
 - Output formatters: json, table, plain (configurable)
 - Config file support: load defaults from ~/.toolrc or similar
-- This is Level 5: the organism. Pure composition, zero new primitives.
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`cli_*` in `proofs/lean/Uncode/Level5.lean`) on a model of the command line, read

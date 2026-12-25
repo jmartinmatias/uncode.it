@@ -4,7 +4,7 @@ Level 5 (Organisms) · family: Programs · introduced 2026-03-03
 
 ## What it is
 
-A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+A complete web application, composed of six level 4 bricks.
 
 ## Interface
 
@@ -58,7 +58,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-8 rows in `BUGS.md`: 4 failed the spec as it stood, 3 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 328 to 333, 416, 462.
+10 rows in `BUGS.md`: 6 failed the spec as it stood, 3 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 328 to 333, 416, 462, 719, 724.
 
 ## Spec
 

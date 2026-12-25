@@ -9,6 +9,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
 	"sync"
 	"time"
@@ -43,7 +44,7 @@ func NewPool[T any](create func() T, size int, timeoutMs ...int) *Pool[T] {
 		size: size,
 	}
 	if len(timeoutMs) > 0 && timeoutMs[0] > 0 {
-		p.timeout = time.Duration(timeoutMs[0]) * time.Millisecond
+		p.timeout = millis(timeoutMs[0])
 	}
 	for i := 0; i < size; i++ {
 		p.res <- create()
@@ -135,3 +136,12 @@ func (p *Pool[T]) Size() int { return len(p.res) }
 
 // Capacity returns the total pool capacity (fixed at construction).
 func (p *Pool[T]) Capacity() int { return p.size }
+
+// millis turns ms into a duration. Above about 292 years the multiplication wraps round to a
+// negative one, and the limit was dropped. Such a wait is as long as a duration can be.
+func millis(ms int) time.Duration {
+	if int64(ms) > int64(math.MaxInt64/time.Millisecond) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
+}

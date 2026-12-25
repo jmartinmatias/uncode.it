@@ -18,16 +18,13 @@ are. Not a proof that the code is right: a check that they agree.
 
     python3 scripts/narrative_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
-import importlib.util
-import os
 import random
 import re
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
-ROOT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
 THRESHOLDS = [(0, 1), (1, 10), (3, 10), (3, 10), (1, 3), (1, 2), (3, 5), (4, 5), (1, 1)]
 KINDS = ["milestone", "incident", "shift", "shift", "discovery"]
 SEPS = [" ", " ", ", ", "-", "/", ". ", "  "]
@@ -124,17 +121,8 @@ def num(s):
     return re.sub(r"\D", "", s)
 
 
-def load_python():
-    path = os.path.join(ROOT, "implementations", "python", "level-10", "narrative", "__init__.py")
-    spec = importlib.util.spec_from_file_location("narrative_diff_mod", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["narrative_diff_mod"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def run_python(cases, nm=None):
-    nm = nm or load_python()
+def run_python(cases):
+    nm = python_brick(10, "narrative")
 
     def dots(xs):
         return ".".join(num(x) for x in xs) or "-"
@@ -179,17 +167,8 @@ def run_models(cases):
     they are given with numbers for words (as the Lean driver)."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level10", "narrative_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    spec = importlib.util.spec_from_file_location("lunna_narrative", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    sys.setrecursionlimit(100000)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-10", "narrative.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(10, "narrative", [lean_line(c) for c in cases])
+    fn = lunna_model(10, "narrative")
 
     def dots(xs):
         return ".".join(map(str, xs)) or "-"
@@ -208,38 +187,37 @@ def run_models(cases):
     rows = []
     for c in cases:
         tn, td, lo, hi = c["tn"], c["td"], c["lo"], c["hi"]
-        s = fn("run", tuple(call(o) for o in c["ops"]))
+        s = fn("run")(tuple(call(o) for o in c["ops"]))
         events, arcs = s["events"], s["arcs"]
-        chapters = fn("chapters", c["min"], events)
-        period = fn("period", lo, hi, events)
-        coherence = fn("coherence", arcs, period)
-        drifts = fn("drifts", tn, td, arcs)
+        chapters = fn("chapters")(c["min"], events)
+        period = fn("period")(lo, hi, events)
+        coherence = fn("coherence")(arcs, period)
+        drifts = fn("drifts")(tn, td, arcs)
 
         def arc_row(a):
-            d = fn("dev", fn("mission", a), fn("heading", a))
+            d = fn("dev")(fn("mission")(a), fn("heading")(a))
             return "%d:%s:%s:%d" % (a["id"], "acb"[a["status"]], dots(st["event"] for st in a["steps"]),
                                     1000000 if d["d"] == 0 else millionths(d["d"] - d["n"], d["d"]))
 
         def drift_row(a):
-            m, h = fn("mission", a), fn("heading", a)
-            d = fn("dev", m, h)
-            return "%d:%d:%d:%s:%s" % (a["id"], millionths(d["n"], d["d"]), fn("severity", d), dots(fn("stray", m, h)), dots(fn("causes", tn, td, a)))
+            m, h = fn("mission")(a), fn("heading")(a)
+            d = fn("dev")(m, h)
+            return "%d:%d:%d:%s:%s" % (a["id"], millionths(d["n"], d["d"]), fn("severity")(d), dots(fn("stray")(m, h)), dots(fn("causes")(tn, td, a)))
         rows.append(" ; ".join([
             "E " + dots(e["id"] for e in events),
             "C " + ("|".join(dots(e["id"] for e in ch) for ch in chapters) or "-"),
             "A " + (",".join(arc_row(a) for a in arcs) or "-"),
             "D " + (",".join(drift_row(a) for a in drifts) or "-"),
             "R %d:%d:%d:%s:%d:%d:%d" % (len(period), 0 if coherence["d"] == 0 else millionths(coherence["n"], coherence["d"]),
-                                        fn("value", coherence), dots(e["id"] for e in fn("unaligned", arcs, period)),
-                                        len(fn("within", lo, hi, chapters)), sum(1 for a in arcs if a["status"] != 2), len(drifts)),
+                                        fn("value")(coherence), dots(e["id"] for e in fn("unaligned")(arcs, period)),
+                                        len(fn("within")(lo, hi, chapters)), sum(1 for a in arcs if a["status"] != 2), len(drifts)),
         ]))
     out["lunna (model)"] = rows
     return out
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
+    n, rng = arguments(800, 20261207)
     cases = [some_case(rng) for _ in range(n)]
     side = random.Random(n)
     for i in range(24, n, 25):                       # every 25th case sits on a line between two values
@@ -247,28 +225,16 @@ def main():
     lean = lean_rows("NarrativeDiff", [lean_line(c) for c in cases])
     langs = {"python": run_python(cases)}
     payload = [for_json(c) for c in cases]
-    if shutil.which("node"):
-        langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "narrative_diff_ts.ts")], ROOT, payload)
-    if shutil.which("go"):
-        langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "narrative_diff_go"), payload)
+    langs.update(other_languages("narrative", payload))
     langs.update(run_models(cases))
-    bad = 0
     field = lambda row, k: row.split(" ; ")[k][2:]   # noqa: E731
     events = sum(0 if field(row, 0) == "-" else field(row, 0).count(".") + 1 for row in lean)
     chapters = sum(0 if field(row, 1) == "-" else field(row, 1).count("|") + 1 for row in lean)
     arcs = sum(0 if field(row, 2) == "-" else field(row, 2).count(",") + 1 for row in lean)
     drifts = sum(0 if field(row, 3) == "-" else field(row, 3).count(",") + 1 for row in lean)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d events in %d chapters, %d arcs, %d of them drifting%s)"
-              % (lang, n - len(diffs), n, events, chapters, arcs, drifts,
-                 "; the words given as numbers, not read from a text" if lang.endswith("(model)") else ""))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    note = lambda lang: "%d events in %d chapters, %d arcs, %d of them drifting%s" % (
+        events, chapters, arcs, drifts, "; the words given as numbers, not read from a text" if lang.endswith("(model)") else "")
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), note) else 0)
 
 
 if __name__ == "__main__":

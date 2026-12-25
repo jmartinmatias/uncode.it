@@ -215,45 +215,50 @@ async def async_delay(ms: float) -> None:
 # ── Scheduler class ──────────────────────────────────────────────────────
 
 class Scheduler:
-    """Advanced scheduler with task-ID tracking and cancellation."""
+    """Advanced scheduler with task-ID tracking and cancellation.
+
+    An ID names one task. A task given an ID that is in use takes the place of the one that had
+    it, which is cancelled. Until 25 Dec 2026 the first of the two removed the ID when it had
+    run, and the second then never ran, without a word.
+    """
 
     def __init__(self) -> None:
         self._tasks: dict[str, ScheduledTask] = {}
         self._next_id = 1
+        self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=4)
 
     def _make_id(self, task_id: Optional[str]) -> str:
-        if task_id is None:
-            tid = str(self._next_id)
+        if task_id is not None:
+            return task_id
+        while str(self._next_id) in self._tasks:
             self._next_id += 1
-            return tid
-        return task_id
+        self._next_id += 1
+        return str(self._next_id - 1)
 
-    def schedule(self, task: Task, delay_ms: float, task_id: Optional[str] = None) -> str:
-        """Schedule a one-shot task with optional ID."""
-        tid = self._make_id(task_id)
-        st = ScheduledTask(task, delay_ms)
+    def _name(self, tid: str, st: ScheduledTask) -> None:
+        before = self._tasks.get(tid)
+        if before is not None:
+            before.cancel()
         self._tasks[tid] = st
 
-        def _run() -> None:
-            with st._lock:
-                if tid not in self._tasks or self._tasks[tid].cancelled:
-                    return
-                st._started = True
+    def schedule(self, task: Task, delay_ms: float, task_id: Optional[str] = None) -> str:
+        """Schedule a one-shot task with optional ID, by the rules of the function `schedule`."""
+        def _run() -> Any:
             try:
-                if inspect.iscoroutinefunction(task):
-                    self._executor.submit(asyncio.run, task())
-                else:
-                    _execute_task(task)  # until 25 Dec 2026 async work handed back was thrown away here
-            except BaseException as exc:
-                logger.warning("Error in scheduled task %s: %s", tid, exc)
+                outcome = task()
+                if not inspect.isawaitable(outcome):
+                    return outcome
+                return self._executor.submit(_execute_task, lambda: outcome).result()
             finally:
-                self._tasks.pop(tid, None)
+                with self._lock:
+                    if self._tasks.get(tid) is st:
+                        del self._tasks[tid]
 
-        timer = threading.Timer(delay_ms / 1000.0, _run)
-        timer.daemon = True
-        st._timer = timer
-        timer.start()
+        with self._lock:  # _run may be over before schedule() is back: it waits for the ID
+            tid = self._make_id(task_id)
+            st = schedule(_run, max(0.0, delay_ms))
+            self._name(tid, st)
         return tid
 
     def schedule_repeating(self, task: Task, interval_ms: float, task_id: Optional[str] = None) -> str:
@@ -263,34 +268,34 @@ class Scheduler:
         the last one (the fault fixed in the function on 24 Nov 2026), and no test ran it."""
         if interval_ms <= 0:
             raise ValueError("interval_ms must be > 0")
-        tid = self._make_id(task_id)
         st = ScheduledTask(task, interval_ms, repeating=True)
 
         def _run() -> Any:
-            if tid not in self._tasks or self._tasks[tid].cancelled:
-                return None
-            return task()
+            return None if st.cancelled else task()
 
-        self._tasks[tid] = st
-        st._timer = _Stopper(schedule_repeating(_run, interval_ms))  # cancel() stops it
+        with self._lock:
+            tid = self._make_id(task_id)
+            st._timer = _Stopper(schedule_repeating(_run, interval_ms))  # cancel() stops it
+            self._name(tid, st)
         return tid
 
     def cancel(self, task_id: str) -> bool:
-        """Cancel a scheduled task by ID. True if it was cancelled: a one-shot task that has started
-        is not, and runs to its end (until 25 Dec 2026 this said True about it)."""
-        st = self._tasks.get(task_id)
-        if st is None:
-            return False
-        st.cancel()
-        if st.cancelled:
-            self._tasks.pop(task_id, None)
-        return st.cancelled
+        """Cancel a scheduled task by ID. False if there is none, or if it has started: then the
+        cancel changes nothing, and the task keeps its ID until it is done."""
+        with self._lock:
+            st = self._tasks.get(task_id)
+            if st is None:
+                return False
+            st.cancel()
+            if st.cancelled:
+                del self._tasks[task_id]
+            return st.cancelled
 
     def cancel_all(self) -> None:
         """Cancel all scheduled tasks."""
-        for st in list(self._tasks.values()):  # a copy: a task that ends just now leaves the table
-            st.cancel()
-        self._tasks.clear()
+        with self._lock:
+            for tid in list(self._tasks):
+                self.cancel(tid)
 
     def get_active_tasks(self) -> List[str]:
         """Return list of active task IDs."""
@@ -335,11 +340,15 @@ def get_active_task_ids() -> List[str]:
 # ── CronScheduler ────────────────────────────────────────────────────────
 
 class CronScheduler:
-    """Simple cron-like scheduler for recurring jobs at fixed intervals."""
+    """Simple cron-like scheduler for recurring jobs at fixed intervals.
+
+    A job runs at the start and then once per interval, whether it succeeds or fails.
+    """
 
     def __init__(self) -> None:
         self._jobs: dict[str, dict] = {}
-        self._running = False
+        self._next_id = 1
+        self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
     def add_job(self, func: Callable, interval_seconds: int, job_id: Optional[str] = None) -> str:
@@ -354,11 +363,14 @@ class CronScheduler:
             The job ID.
         """
         if job_id is None:
-            job_id = f"job_{len(self._jobs) + 1}"
+            while f"job_{self._next_id}" in self._jobs:
+                self._next_id += 1
+            job_id = f"job_{self._next_id}"
+            self._next_id += 1
         self._jobs[job_id] = {
             'func': func,
             'interval': interval_seconds,
-            'last_run': 0.0,
+            'last_run': float('-inf'),
             'active': True,
         }
         return job_id
@@ -371,30 +383,32 @@ class CronScheduler:
         """Start the scheduler loop in a daemon thread."""
         if self._thread is not None and self._thread.is_alive():
             return
-        self._running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._stop = threading.Event()  # one per loop: a slow job's loop must not wake up again
+        self._thread = threading.Thread(target=self._loop, args=(self._stop,), daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         """Stop the scheduler loop."""
-        self._running = False
+        self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=1.0)
+            if self._thread is not threading.current_thread():  # a job may stop its scheduler
+                self._thread.join(timeout=1.0)
             self._thread = None
 
-    def _loop(self) -> None:
-        while self._running:
-            now = time.time()
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             for jid, info in list(self._jobs.items()):
-                if not info['active']:
+                now = time.monotonic()
+                if stop.is_set() or not info['active'] or now - info['last_run'] < info['interval']:
                     continue
-                if now - info['last_run'] >= info['interval']:
-                    try:
-                        info['func']()
-                        info['last_run'] = now
-                    except Exception as exc:
-                        logger.warning("Error in cron job %s: %s", jid, exc)
-            time.sleep(0.1)
+                # Before the run: until 25 Dec 2026 only a run that succeeded was written down,
+                # and an hourly job that failed ran again every 0.1 s.
+                info['last_run'] = now
+                try:
+                    _execute_task(info['func'])
+                except Exception as exc:
+                    logger.warning("Error in cron job %s: %s", jid, exc)
+            stop.wait(0.1)
 
 
 __all__ = [

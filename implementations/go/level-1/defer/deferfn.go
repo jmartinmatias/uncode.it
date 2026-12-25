@@ -58,14 +58,15 @@ func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 		select {
 		case <-ctx.Done():
 		case <-timer.C:
-			// Go picks either when both are ready, so ask whether a cancel has come as well.
-			if ctx.Err() == nil {
-				d.ch <- runSafe(fn)
-				return
-			}
 		}
-		var zero T
-		d.ch <- outcome[T]{zero, ErrCancelled}
+		// A select with both ready picks one at random, so a call cancelled in time could still
+		// run (one in two, with a delay of 0). The cancel is asked for on its own.
+		if ctx.Err() != nil {
+			var zero T
+			d.ch <- outcome[T]{zero, ErrCancelled}
+			return
+		}
+		d.ch <- runSafe(fn)
 	}()
 
 	return d

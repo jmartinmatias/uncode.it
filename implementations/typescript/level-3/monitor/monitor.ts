@@ -16,6 +16,10 @@
 import { type Result, ok as okResult, err as errResult } from '../../level-2/result/index'
 import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
+/** The longest wait one JavaScript timer can hold (about 24.8 days). A longer one counts as this one:
+ *  given to the timer as it is, it would fire after 1 ms. */
+const MAX_TIMER_MS = 2147483647
+
 type Unsubscribe = () => void
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -200,7 +204,7 @@ export function monitor(
       performCheck(mine).catch(() => {})
       timer = setInterval(() => {
         performCheck(mine).catch(() => {})
-      }, intervalMs)
+      }, Math.min(intervalMs, MAX_TIMER_MS))
     },
 
     stop(): void {

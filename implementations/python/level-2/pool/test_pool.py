@@ -373,6 +373,263 @@ def test_rule_async_after_close_and_all_back_everything_made_was_destroyed_once(
     asyncio.run(main())
 
 
+# ── The line (SPEC: "A resource given back goes straight to the first in line.") ──
+
+
+def _wait_until(condition, limit=2.0):
+    end = time.monotonic() + limit
+    while not condition() and time.monotonic() < end:
+        time.sleep(0.001)
+
+
+def test_rule_the_first_in_line_is_served_although_the_giver_asks_again_at_once():
+    p = Pool(object, PoolOptions(size=1, timeout=2.0))
+    held = p.acquire()
+    order = []
+
+    def waiter():
+        r = p.acquire()
+        order.append("waiter")
+        p.release(r)
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    time.sleep(0.05)  # it is in the line now
+    for _ in range(5):
+        p.release(held)
+        held = p.acquire()
+        order.append("giver")
+    thread.join()
+    assert order[0] == "waiter"
+
+
+def test_rule_async_the_first_in_line_is_served_although_the_giver_asks_again_at_once():
+    async def main():
+        p = AsyncPool(object, PoolOptions(size=1, timeout=2.0))
+        held = await p.acquire()
+        order = []
+
+        async def waiter(name):
+            r = await p.acquire()
+            order.append(name)
+            await p.release(r)
+
+        tasks = [asyncio.ensure_future(waiter(name)) for name in ("first", "second")]
+        await asyncio.sleep(0)
+        await p.release(held)
+        held = await p.acquire()
+        order.append("giver")
+        await p.release(held)
+        await asyncio.gather(*tasks)
+        return order
+
+    assert asyncio.run(main()) == ["first", "second", "giver"]
+
+
+def test_a_limit_of_zero_does_not_wait():
+    p = Pool(object, PoolOptions(size=1, timeout=1.0))
+    p.acquire()
+    start = time.monotonic()
+    try:
+        p.acquire(timeout=0)
+        assert False, "nothing was free"
+    except PoolTimeoutError:
+        pass
+    assert time.monotonic() - start < 0.5
+
+
+def test_an_endless_limit_waits_for_the_release():
+    for limit in (float("inf"), 1e300):
+        p = Pool(object, PoolOptions(size=1, timeout=limit))
+        held = p.acquire()
+        threading.Timer(0.03, lambda: p.release(held)).start()
+        assert p.acquire() is held
+
+
+def test_close_tells_those_waiting_at_once_and_makes_nothing_more():
+    made = []
+    p = Pool(lambda: made.append(object()) or made[-1], PoolOptions(size=1, timeout=1.0))
+    held = p.acquire()
+    said = []
+
+    def waiter():
+        try:
+            p.acquire()
+            said.append("served")
+        except PoolError as error:
+            said.append(type(error))
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    time.sleep(0.05)
+    start = time.monotonic()
+    p.close()
+    p.release(held)
+    thread.join()
+    assert said == [PoolError] and time.monotonic() - start < 0.5 and len(made) == 1
+
+    async def main():
+        q = AsyncPool(object, PoolOptions(size=1, timeout=1.0))
+        held = await q.acquire()
+        waiting = asyncio.ensure_future(q.acquire())
+        await asyncio.sleep(0)
+        await q.close()
+        begin = time.monotonic()
+        try:
+            await waiting
+        except PoolError as error:
+            await q.release(held)
+            return type(error), time.monotonic() - begin
+
+    kind, took = asyncio.run(main())
+    assert kind is PoolError and took < 0.5
+
+
+def test_while_one_is_being_made_the_others_can_give_back_and_take():
+    slow = []
+
+    def create():
+        if slow:
+            time.sleep(0.4)
+        slow.append(1)
+        return object()
+
+    p = Pool(create, PoolOptions(size=2, timeout=1.0))
+    first = p.acquire()
+    maker = threading.Thread(target=lambda: p.release(p.acquire()))
+    maker.start()
+    time.sleep(0.05)
+    start = time.monotonic()
+    p.release(first)
+    assert p.acquire() is first
+    assert time.monotonic() - start < 0.2
+    maker.join()
+
+    async def main():
+        begun = []
+
+        async def make():
+            if begun:
+                await asyncio.sleep(0.4)
+            begun.append(1)
+            return object()
+
+        q = AsyncPool(make, PoolOptions(size=2, timeout=1.0))
+        first = await q.acquire()
+        maker = asyncio.ensure_future(q.acquire())
+        await asyncio.sleep(0.01)
+        start = time.monotonic()
+        await q.release(first)
+        again = await q.acquire()
+        took = time.monotonic() - start
+        await maker
+        return again is first and took < 0.2
+
+    assert asyncio.run(main())
+
+
+def test_a_waiter_cancelled_as_it_is_served_passes_the_resource_on():
+    async def main():
+        p = AsyncPool(object, PoolOptions(size=1, timeout=0.5))
+        held = await p.acquire()
+        first = asyncio.ensure_future(p.acquire())
+        second = asyncio.ensure_future(p.acquire())
+        await asyncio.sleep(0)
+        await p.release(held)  # it is the first one's now
+        first.cancel()
+        assert await second is held
+        assert first.cancelled()
+
+    asyncio.run(main())
+
+
+def test_when_making_one_fails_the_next_in_line_may_try():
+    async def main():
+        outcomes = [OSError("no route"), "made"]
+
+        async def make():
+            await asyncio.sleep(0.01)
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        p = AsyncPool(make, PoolOptions(size=1, timeout=0.5))
+        return await asyncio.gather(p.acquire(), p.acquire(), return_exceptions=True)
+
+    failed, got = asyncio.run(main())
+    assert isinstance(failed, OSError) and got == "made"
+
+
+def test_many_threads_never_more_than_the_size_and_everything_is_destroyed():
+    made, destroyed, wrong = [], [], []
+    p = Pool(lambda: made.append(object()) or made[-1],
+             PoolOptions(size=3, timeout=10.0, on_destroy=destroyed.append))
+    holding = set()
+
+    def work():
+        for _ in range(100):
+            r = p.acquire()
+            if r in holding:
+                wrong.append("two holders of one resource")
+            holding.add(r)
+            time.sleep(0.0001)
+            holding.discard(r)
+            p.release(r)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    p.close()
+    assert not wrong and len(made) <= 3
+    assert len(destroyed) == len(made) == len(set(destroyed))
+
+
+def test_on_release_may_call_the_pool_and_the_size_and_the_close_still_hold():
+    for waiting in (False, True):
+        made, destroyed, got = [], [], []
+
+        def told(_):
+            if not got:
+                try:
+                    got.append(p.acquire(timeout=0))
+                except PoolTimeoutError:
+                    got.append("none free")
+
+        p = Pool(lambda: made.append(object()) or made[-1],
+                 PoolOptions(size=1, timeout=2.0, on_release=told, on_destroy=destroyed.append))
+        held = p.acquire()
+        threads = [threading.Thread(target=lambda: p.release(p.acquire()))] if waiting else []
+        for thread in threads:
+            thread.start()
+        _wait_until(lambda: len(p._line) == len(threads))
+        p.release(held)
+        for thread in threads:
+            thread.join()
+        assert len(made) == 1 and got == ["none free" if waiting else held]
+
+        p = Pool(object, PoolOptions(size=1, timeout=2.0, on_release=lambda _: p.close(), on_destroy=destroyed.append))
+        held = p.acquire()
+        errors = []
+
+        def ask():
+            try:
+                p.acquire()
+            except PoolError as error:
+                errors.append(type(error))
+
+        threads = [threading.Thread(target=ask)] if waiting else []
+        for thread in threads:
+            thread.start()
+        _wait_until(lambda: len(p._line) == len(threads))
+        p.release(held)
+        for thread in threads:
+            thread.join()
+        assert destroyed == [held] and errors == [PoolError] * len(threads)
+
+
 # Found on 25 Dec 2026 by running the Lean definitions beside this code (scripts/pool_diff.py).
 
 def _in_line(p, **kw):
@@ -504,7 +761,7 @@ def test_rule_a_closing_that_comes_first_counts_for_those_already_at_the_door():
         assert (destroyed == [r]) if held else (len(refused) == 1 and stats["total_created"] == 0)
 
 
-def test_rule_async_one_already_at_the_lock_when_the_pool_closes_is_refused():
+def test_rule_async_a_pool_closed_while_one_is_made_hands_out_nothing():
     # Before: whoever had come to the lock before the closing had the closed pool make one.
     async def main():
         made = []
@@ -515,12 +772,13 @@ def test_rule_async_one_already_at_the_lock_when_the_pool_closes_is_refused():
             return made[-1]
 
         p = AsyncPool(create, PoolOptions(size=2))
-        first = asyncio.ensure_future(p.acquire())  # holds the lock while one is made
+        first = asyncio.ensure_future(p.acquire())  # one is being made
         await asyncio.sleep(0)
         closing = asyncio.ensure_future(p.close())
         second = asyncio.ensure_future(p.acquire())
         answers = await asyncio.gather(first, closing, second, return_exceptions=True)
-        assert answers[0] is made[0] and isinstance(answers[2], PoolError) and len(made) == 1
+        assert isinstance(answers[0], PoolError) and isinstance(answers[2], PoolError)
+        assert len(made) == p._total_destroyed == 1
 
     asyncio.run(main())
 
@@ -558,7 +816,7 @@ def test_async_one_who_is_cancelled_with_a_resource_in_hand_loses_none():
         assert await line[2] is a
         assert all(w.cancelled() for w in line[:2])
         await p.release(a)
-        assert p._available.qsize() == 1 and not p._in_use
+        assert len(p._available) == 1 and not p._in_use
 
     asyncio.run(main())
 
@@ -634,29 +892,6 @@ def test_when_making_one_fails_the_next_in_line_has_a_try():
     assert isinstance(got1[0], PoolError) and not isinstance(got2[0], PoolError)
 
 
-def test_when_making_a_new_one_fails_on_release_the_first_in_line_has_a_try():
-    # Before: one too old was destroyed when it came back, making another in its place failed, and
-    # nobody told those in line that there was room. They waited until their limit ran out.
-    fail = []
-
-    def create():
-        if fail:
-            raise ValueError(fail.pop())
-        return object()
-
-    p = Pool(create, PoolOptions(size=1, min_size=1, timeout=30, max_idle_time=-1))
-    a = p.acquire()
-    t, got = _in_line(p)
-    fail.append("no")
-    try:
-        p.release(a)
-        assert False, "the failure was swallowed"
-    except PoolError:
-        pass
-    t.join(5)
-    assert len(got) == 1 and not isinstance(got[0], PoolError)
-
-
 def test_rule_async_close_destroys_every_idle_one_though_one_fails_to_go():
     # Before: the first that failed ended the closing, and the others were never destroyed.
     async def main():
@@ -671,11 +906,7 @@ def test_rule_async_close_destroys_every_idle_one_though_one_fails_to_go():
         held = [await p.acquire() for _ in range(3)]
         for r in held:
             await p.release(r)
-        try:
-            await p.close()
-            assert False, "the failure was swallowed"
-        except OSError:
-            pass
-        assert len(destroyed) == 3 and p._available.empty()
+        await p.close()
+        assert len(destroyed) == 3 and not p._available
 
     asyncio.run(main())

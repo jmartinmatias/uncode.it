@@ -18,15 +18,10 @@ matching of words is what is compared. Not a proof that the code is right: a che
 
     python3 scripts/registry_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
 
 # Names and tags are words, and a word's characters are its digits. 1234561, 1234562 and 1234571 have
@@ -98,10 +93,6 @@ def lean_line(c):
     return "%d ; %s" % (c["max"], " ; ".join(lean_op(o) for o in c["ops"]))
 
 
-def run_lean(cases):
-    return lean_rows("RegistryDiff", [lean_line(c) for c in cases])
-
-
 def name_of(n):
     """The name a test number stands for: 0 is empty, 90 to 99 have a ':'."""
     return "" if n == 0 else ("c:%d" % n if 90 <= n < 100 else str(n))
@@ -111,13 +102,8 @@ def num_of(name):
     return int(name)
 
 
-def run_python(cases, rm=None):
-    if rm is None:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("registry_for_diff", os.path.join(ROOT, "implementations", "python", "level-7", "registry", "__init__.py"))
-        rm = importlib.util.module_from_spec(spec)
-        sys.modules["registry_for_diff"] = rm
-        spec.loader.exec_module(rm)
+def run_python(cases):
+    rm = python_brick(7, "registry")
     show = lambda e: "%d/%s" % (num_of(e.primitive.name), e.primitive.lang[1:])
     show_all = lambda es: ",".join(show(e) for e in es) or "-"
     show_nums = lambda xs: ",".join(str(num_of(x)) for x in xs) or "-"
@@ -154,26 +140,13 @@ def run_python(cases, rm=None):
     return out
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def run_models(cases):
     """The Rust and lunna registries are models of the catalog: names, languages and words are
     numbers (a tag k and a name k are the word k, as the Lean driver has it), the catalog is a value."""
     out = {}
     if shutil.which("cargo"):
-        text = rust_example("uncode-level7", "registry_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = text.split("\n")[:len(cases)]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_registry", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-7", "registry.lunna")).env
-
-    def fn(name, *args):
-        lunna.STEPS[0] = 0
-        return lunna.call(lunna.lookup(env, name, 0), list(args))
+        out["rust (model)"] = rust_rows(7, "registry", [lean_line(c) for c in cases])
+    fn = lunna_model(7, "registry")
     show = lambda e: "%d/%d" % (e["name"], e["lang"])
     show_all = lambda es: ",".join(show(e) for e in es) or "-"
     show_nums = lambda xs: ",".join(map(str, xs)) or "-"
@@ -185,21 +158,21 @@ def run_models(cases):
             if k == "p":
                 e = {"name": op[1], "lang": op[2], "level": op[3], "deps": tuple(op[4]),
                      "words": tuple(op[5]) + (op[1],) + tuple(op[4]), "name_words": (op[1],), "deprecated": False}
-                cat = fn("publish", cat, e)
-                said.append("ok" if fn("valid", e) is True else "bad")
+                cat = fn("publish")(cat, e)
+                said.append("ok" if fn("valid")(e) is True else "bad")
             elif k == "f":
-                said.append(show_all(fn("find", c["max"], tuple(op[1:]), cat)))
+                said.append(show_all(fn("find")(c["max"], tuple(op[1:]), cat)))
             elif k == "r":
-                e = fn("resolve", cat, op[1], None if op[2] == "-" else op[2])
+                e = fn("resolve")(cat, op[1], None if op[2] == "-" else op[2])
                 said.append(show(e) if e is not None else "-")
             elif k == "x":
-                d = fn("deprecate", cat, op[1])
+                d = fn("deprecate")(cat, op[1])
                 cat = d["cat"]
                 said.append("true" if d["found"] is True else "false")
             elif k == "k":
-                said.append(show_nums(fn("breaking", cat, op[1], tuple(op[2]))))
+                said.append(show_nums(fn("breaking")(cat, op[1], tuple(op[2]))))
             elif k == "e":
-                said.append(show_nums(fn("dependents", cat, op[1])))
+                said.append(show_nums(fn("dependents")(cat, op[1])))
             elif k == "l":
                 said.append(show_all(e for e in cat if not e["deprecated"]))
             else:  # status: every entry, the deprecated ones, the distinct dependencies of the live ones
@@ -211,27 +184,12 @@ def run_models(cases):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "registry_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "registry_diff_go"), cases)
-    langs.update(run_models(cases))
-    bad = 0
+    lean = lean_rows("RegistryDiff", [lean_line(c) for c in cases])
+    langs = {"python": run_python(cases), **other_languages("registry", cases), **run_models(cases)}
     ops = sum(len(c["ops"]) for c in cases)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), "%d operations" % ops) else 0)
 
 
 if __name__ == "__main__":

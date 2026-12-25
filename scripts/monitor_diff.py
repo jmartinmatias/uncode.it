@@ -14,15 +14,10 @@ Not a proof that the code is right: a check that they agree.
 
 Timers (start, stop) are outside the model.
 """
-import os
-import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json, rust_example
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEAN = os.path.join(ROOT, "proofs", "lean")
+from diff_common import arguments, lean_rows, lunna_model, other_languages, python_brick, report, rust_rows
 
 
 def some_case(rng):
@@ -40,19 +35,13 @@ def lean_line(c):
     return "%d %d ; %s ; %s" % (c["cooldown"], c["window"], " ".join(c["thresholds"]), " ".join(c["readings"]))
 
 
-def run_lean(cases):
-    return lean_rows("MonitorDiff", [lean_line(c) for c in cases])
-
-
 def check_of(th):
     k = int(th.strip("<>!"))
     return (lambda v: v > k) if th[0] == ">" else (lambda v: v < k)
 
 
-def run_python(cases, mm=None):
-    if mm is None:
-        sys.path.insert(0, os.path.join(ROOT, "implementations", "python", "level-3"))
-        import monitor as mm
+def run_python(cases):
+    mm = python_brick(3, "monitor")
     out = []
     for c in cases:
         clock = [0]
@@ -84,21 +73,14 @@ def run_models(cases):
     """The monitor models in Rust and lunna: readings are handed in, no probe is called."""
     out = {}
     if shutil.which("cargo"):
-        printed = rust_example("uncode-level3", "monitor_diff", "".join(lean_line(c) + "\n" for c in cases))
-        out["rust (model)"] = printed.split("\n")[:len(cases)]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lunna_mod", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
-    lunna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lunna)
-    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "monitor.lunna")).env
-    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+        out["rust (model)"] = rust_rows(3, "monitor", [lean_line(c) for c in cases])
+    fn = lunna_model(3, "monitor")
     show = {"reading": lambda e: "r%d" % e["t"], "alert": lambda e: "a%d@%d" % (e["i"], e["t"]),
             "recovery": lambda e: "v%d" % e["i"], "error": lambda e: "e%d" % e["t"]}
     rows = []
     for c in cases:
         ths = tuple({"above": th[0] == ">", "crit": th.endswith("!"), "k": int(th.strip("<>!"))} for th in c["thresholds"])
         obs = tuple({"failed": v == "x", "t": int(t), "v": 0 if v == "x" else int(v)} for t, v in (o.split(":") for o in c["readings"]))
-        lunna.STEPS[0] = 0
         r = fn("run")(ths, c["cooldown"], c["window"], obs)
         hist = ",".join("%d:%s" % (o["t"], "x" if o["failed"] else o["v"]) for o in r["st"]["hist"])
         rows.append(",".join(show[e["e"]](e) for e in r["evs"]) + "/" + fn("status")(ths, r["st"])[0] + "/" + hist)
@@ -106,33 +88,15 @@ def run_models(cases):
     return out
 
 
-def run_other(cmd, cwd, cases):
-    return run_json(cmd, cwd, cases)
-
-
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
+    n, rng = arguments(800, 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
-    langs = {"python": run_python(cases)}
-    if shutil.which("node"):
-        langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "monitor_diff_ts.ts")], ROOT, cases)
-    if shutil.which("go"):
-        langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "monitor_diff_go"), cases)
+    lean = lean_rows("MonitorDiff", [lean_line(c) for c in cases])
+    langs = {"python": run_python(cases), **other_languages("monitor", cases)}
     models = run_models(cases)
     langs.update(models)
-    bad = 0
     alerts = sum(r.split("/")[0].count("a") for r in lean)
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
-        bad += len(diffs)
-        print("%-14s %d of %d cases agree with the Lean definition (%d alerts in all%s)" % (lang, n - len(diffs), n, alerts, "; readings are handed in, no probe or clock" if lang in models else ""))
-        for i in diffs[:4]:
-            print("   case:", lean_line(cases[i]))
-            print("   lean:", lean[i])
-            print("   %s:" % lang, got[i])
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if report(langs, lean, lambda i: lean_line(cases[i]), lambda lang: "%d alerts in all%s" % (alerts, "; readings are handed in, no probe or clock" if lang in models else "")) else 0)
 
 
 if __name__ == "__main__":

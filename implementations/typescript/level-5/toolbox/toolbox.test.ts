@@ -287,6 +287,16 @@ async function run() {
       && refused[0].includes('not failed') && refused[1].includes('no call') && refused[2].includes('not repeatable');
   });
 
+  await test('undefined in the args or the result of a call: the call is recorded, is safe to repeat, and the log goes on', async () => { // 24 Dec 2026
+    const p = fresh(); let runs = 0;
+    const box = toolbox(p, RULES, 'agent:a', { find: { fn: () => { runs++; return { rows: [], error: undefined }; }, rule: 'free' } });
+    const first = await box.call('find', { name: 'x', limit: undefined }, 'k');
+    const again = await box.call('find', { name: 'x', limit: undefined }, 'k');
+    const other = await box.call('find', { name: 'y' }, 'k2');
+    return first.status === 'done' && again.id === first.id && runs === 2 && other.status === 'done'
+      && JSON.stringify([first.args, first.result]) === '[{"name":"x"},{"rows":[]}]' && keeper.audit(p, RULES).ok;
+  });
+
   // A log in several files (7 Dec 2026): the cases of rollover.cases.ts, run here because the
   // runner takes the first test file of a brick only.
   const more = await rolloverCases();
@@ -300,4 +310,6 @@ async function run() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
-run();
+// "Failed" until run() has ended: a promise that never settles lets Node end early with code 0.
+process.exitCode = 1;
+run().then(() => { process.exitCode = 0; });

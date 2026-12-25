@@ -22,7 +22,7 @@ import shutil
 import sys
 
 from diff_clock import TICK_MS, HandClock
-from diff_common import ROOT, fresh_python, lean_rows, lunna_model, report, run_json, rust_example
+from diff_common import ROOT, lean_rows, lunna_model, python_brick, report, run_json, rust_example
 
 
 def some_case(rng):
@@ -42,7 +42,7 @@ def show(fired):
 
 
 def run_python(cases):
-    module, out = fresh_python(1, "debounce"), []
+    module, out = python_brick(1, "debounce"), []
     for c in cases:
         clock, fired = HandClock(), []
         clock.install(module)
@@ -80,7 +80,7 @@ def main():
     if shutil.which("cargo"):
         langs["rust (model)"] = rust_example("uncode-level1", "debounce_diff", "".join(x + "\n" for x in lines)).splitlines()
     langs["lunna (model)"] = run_lunna(cases)
-    report(lean_rows("DebounceDiff", lines), langs, lines, sum(len(c["events"]) for c in cases))
+    sys.exit(1 if report(langs, lean_rows("DebounceDiff", lines), lines.__getitem__, "%d events" % (sum(len(c["events"]) for c in cases)), skipped=True) else 0)
 
 
 if __name__ == "__main__":

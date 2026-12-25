@@ -223,5 +223,69 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = w.live(TOLD, "--allow-effects", fault=(errno.EINVAL, "all"))
     check("a system that cannot sync a folder is passed in silence", len(w.sent()) == 1 and "not known to survive" not in out and w.kinds("apologise") == ["request", "start", "done"], out)
 
+# 25 Dec 2026: a change to what an effect sends gives the rebuilt request another id. The recorded start
+# was then not found: a plain `nolo test` put a shorter log over the recorded one, and a run with
+# --live --allow-effects sent the effect a second time, for a run that was over or had crashed.
+def reword(w):
+    with open(w.f) as fh:
+        text = fh.read()
+    with open(w.f, "w") as fh:
+        fh.write(text.replace("{text: text, to: order(id).customer}", '{text: text + " (uncode)", to: order(id).customer}'))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    w = World(tmp)
+    w.live(TOLD, "--allow-effects")
+    with open(w.lock) as fh:
+        before = fh.read()
+    reword(w)
+    code, out = w.nolo("test", w.f)
+    with open(w.lock) as fh:
+        after = fh.read()
+    check("the program changed after an effect: a plain test fails and keeps the record",
+          code == 1 and "no longer matches the recorded one" in out and 'send_message("A17"' in out and before == after, out)
+    code, out = w.live(TOLD, "--allow-effects")
+    with open(w.lock) as fh:
+        after = fh.read()
+    check("and a live run does not send it a second time", len(w.sent()) == 1 and before == after, out)
+
+with tempfile.TemporaryDirectory() as tmp:
+    crash = 'runs "python3 effects/outbox.py > /dev/null; kill -9 $PPID" timeout 20'
+    w = World(tmp, lambda t: t.replace('runs "python3 effects/outbox.py" timeout 20', crash, 1))
+    w.live([call("send_message", "A17", APOLOGY)], "--allow-effects")
+    reword(w)
+    code, out = w.live(['{"answer": "told"}'], "--allow-effects")
+    check("nor after a crash with the outcome unknown", len(w.sent()) == 1 and w.kinds("apologise") == ["request", "start"], out)
+
+with tempfile.TemporaryDirectory() as tmp:
+    w = World(tmp)
+    w.live([call("send_message", "A17", APOLOGY)])
+    reword(w)
+    code, out = w.live(['{"answer": "told"}', call("order", "B80"), '{"answer": "not refunded"}'], "--allow-effects")
+    check("a run that stopped before anything was started goes on with the new text, once",
+          len(w.sent()) == 1 and w.sent()[0]["payload"]["text"] == APOLOGY + " (uncode)", out)
+
+# What was started before the point where the two logs part stays as recorded; the rest is asked anew.
+with tempfile.TemporaryDirectory() as tmp:
+    w = World(tmp)
+    w.f = os.path.join(tmp, "two.nolo")
+    w.lock = w.f + ".lock"
+    with open(w.f, "w") as fh:
+        fh.write('needs model\nneeds effects\nbudget 9\nrule "free" free\nrule "pay" approval by "person:ana"\n'
+                 'fn note(id) = {order: id, text: "Sorry"}\neffect note = "Say sorry" under "free" runs "python3 effects/outbox.py"\n'
+                 'fn pay(id) = {order: id, text: "Refund of it"}\neffect pay = "Pay" under "pay" runs "python3 effects/outbox.py"\n'
+                 'agent repay(id) = "Pay back" uses note, pay returns ["paid"] steps 6\ntest "one" = repay("A17") == "paid"\n')
+    w.live([call("note", "A17"), call("pay", "A17")], "--allow-effects")
+    with open(w.f) as fh:
+        text = fh.read()
+    with open(w.f, "w") as fh:
+        fh.write(text.replace("Refund of it", "Refund for it"))
+    w.live([], "--allow-effects")
+    rid = json.loads(w.nolo("pending", w.f, "--json")[1])["waiting"][0]["id"]
+    w.nolo("approve", w.f, rid, "--as", "person:ana")
+    code, out = w.live(['{"answer": "paid"}'], "--allow-effects")
+    check("a changed second request is asked anew, and the first effect is not sent again",
+          code == 0 and [s["payload"]["text"] for s in w.sent()] == ["Sorry", "Refund for it"], out)
+
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)

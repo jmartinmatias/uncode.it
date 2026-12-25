@@ -51,7 +51,7 @@ Throttle enforces a rate limit on execution. In concurrent contexts:
 - **Critical bypass**: Throttle should always allow a bypass mechanism for critical signals. An emergency that arrives during cooldown must not be silently dropped. Compose throttle with a guard that routes critical inputs directly, bypassing the rate limit.
 
 ## Rules Proved (24 Nov 2026)
-These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`throttle_*`).
+Proved in `proofs/lean/Uncode/Level1.lean` (`throttle_*`) on a model; implementations are tested against them.
 - **Never act twice within one interval.** This holds whatever arrives and in whatever order; it is the whole point.
 - **Act on the first input at once**, then ignore the rest of the interval.
 - **If you also act at the end of the interval, act on the last input that arrived, once**, and count that action as the start of the next interval.

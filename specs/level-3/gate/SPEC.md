@@ -16,7 +16,7 @@ done(rules, log, id, when, result?)                → log    (the requester car
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
-requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked }
+requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp? }
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
@@ -52,10 +52,12 @@ Where:
   final. If the caller dies between `start` and the outcome, the request stays started: nobody can
   start it again, and a person has to find out what happened and record `done` or `fail`.
 - **Several approvers.** With `needs: n`, the request stays waiting until n different people have
-  approved. The same person approving again is refused ("already approved by this person"). One
-  denial from a permitted approver is final, whatever approvals came before. A request under a rule
-  that lists fewer usable approvers than it needs is refused ("rule asks for more approvers than it
-  lists"; the requester does not count as usable).
+  approved. The same person approving again is refused ("already approved by this person"), and
+  so is one under a second name with the same key, when the rule lists `keys` ("already approved
+  with this key", 25 Dec 2026). One denial from a permitted approver is final, whatever approvals
+  came before. A request under a rule that lists fewer usable approvers than it needs is refused
+  ("rule asks for more approvers than it lists"; the requester does not count as usable). This
+  count is of names, not of keys.
 - **Checks.** Under a rule with `check: true` a request waits until someone other than the requester
   records a passing check: `checked(..., passed, evidence)`, where evidence is whatever they saw
   (a command, its exit code, a fingerprint of its output). Refused: a rule with no check ("no check
@@ -81,7 +83,9 @@ Where:
   ("gate: the log does not check out").
 - `audit` runs the record check, then replays every entry through the same rules as above and
   reports the first entry that should not be there. It also reports "wrong actor" (a `done` not
-  written by the requester) and "not a gate record" (an entry of no known kind). So an entry that
+  written by the requester) and "not a gate record" (an entry of no known kind, or, since 25 Dec 2026, one that answers a request
+  and whose own `what` or `rule` says something else: `what` is "approve", "deny", "check", "start",
+  "done" or "fail" by the kind, `rule` is the rule of the request). So an entry that
   went around the gate, straight into the record log, is found.
 - `audit` takes the rules as an argument: replaying an old log against today's rules shows which
   past actions would not pass now.
@@ -103,13 +107,28 @@ approvers. Under such a rule:
   is refused: "bad signature". `after` is not stored: it is read from the log, the `prev` of the
   request's own link, so nobody can state a place other than the one the request stands at.
 - **A signed request cannot be copied.** Because the message names the place, the same record
-  added a second time, at another place in the log or in another log, has a signature that no
-  longer checks out, and `audit` refuses the log at that record.
+  added a second time, at another place in the log or after other records, has a signature that no
+  longer checks out, and `audit` refuses the log at that record. A place is the records before it,
+  not a file: two logs that begin with the same records have the same places. (Corrected 25 Dec
+  2026: this said "or in another log".) So the first record of any log, signed over the genesis
+  value, is good as the first record of every log, and the signed approval of it, which names its
+  id, comes with it: whoever holds the first records of a log can begin a second log with them, act
+  on the request again there, and both logs check out. What tells the two apart is a head kept
+  elsewhere for each log. To tie the first request to one log, begin the log with a record of its
+  own, for example a request that names the log.
 - **The asker's key decides nothing about the request.** An approval, a denial or a check is
   refused ("self approval", "self check") when the key the rule lists for its author under `keys`
   is the key the rule lists for the asker under `askers`, whatever the two names are. The names
   are still compared as before. So with both tables on a rule, "someone other than the asker"
   no longer rests on a typed name: it takes a second key.
+- **Two names with one key are one party** (25 Dec 2026). When the rule lists the same key for two
+  approvers, only the first approval made with it is taken; the second is refused ("already
+  approved with this key"), and `audit` refuses a log that holds both. So `needs: n` takes n keys.
+  Until then the gate compared an approver's key with the asker's and not with the other
+  approvers', and one person listed under two names could give both approvals. This holds under
+  any rule with `keys`, with `askers` or without. It adds one refusal: a log written before, in
+  which one key approved twice, no longer checks out. A rule whose approvers hold fewer keys than
+  it needs is not refused when a request is made: the request waits until someone denies it.
 - **A rule whose `askers` is not a table of texts is refused**: "rule is not well formed". An
   empty table is the same as none.
 - `audit` checks every request's signature again, against the `prev` of its link.
@@ -159,9 +178,22 @@ rule:
 - **With `askers`, the asker signs the stamp too.** The signed message is the one of "Signed
   requests" with the stamp added at its end. Whoever holds the log then cannot move a request to
   a changed rule by writing the new stamp in: the signature no longer checks out.
+- **An open request keeps its stamp across a roll-over.** `requests` gives the stamp of a
+  request that carries one, as `stamp`, so the carry record a new file starts with holds it in
+  the row of each open request. The gate reads that record as it reads a request: a row whose
+  stamp is not the stamp of the rule it is judged by is refused ("rule does not match its
+  stamp"), and so is a row without a stamp under a stamped rule ("no rule stamp"). So the newest
+  file alone is refused under a changed rule, without reading the files before it. A request that
+  finished in an older file is carried by its id only and is not judged again. (The first build,
+  earlier the same day, carried no stamp; a log rolled over by it under a stamped rule is refused
+  with "no rule stamp".)
+- **A count no language reads alike is refused.** A rule whose `needs` is a whole number above
+  2**53 - 1 is not well formed, stamped or not. (Found the same day by comparing the stamps Python
+  and TypeScript give for 400 random rules: Python kept 2**53 + 1 as written, TypeScript read
+  2**53, and the same rule had two stamps.)
 - **A stamped rule is read strictly.** `stamped` that is not true or false, `approvers` or
   `checkers` that are not lists of texts, or `keys` that is not a table of texts: "rule is not
-  well formed".
+  well formed". (Every rule is, since 25 Dec 2026.)
 
 A rule without `stamped` behaves exactly as before, and a log written before this date checks out
 as it did.
@@ -180,11 +212,6 @@ What this leaves open, on purpose:
 - **Without `askers`, the stamp is as good as the head.** Whoever holds the log can write another
   stamp into an unsigned request and seal the log again; only a head kept elsewhere tells
   (`verify/selftest.py` shows it). With `askers` the asker's signature covers the stamp.
-- **A request carried into a new file is not checked against its stamp again.** When a log is
-  rolled over, the carry record lists the open requests without their stamps. A checker handed
-  the new file and a changed rule judges those requests by the changed rule and does not object.
-  Checking the old file too shows the change. Closing this needs the stamp in the carry record,
-  which changes its format; it belongs with the second part of step 7.
 - **The stamp covers the rule the request names, not the whole table.** That is what decides the
   request. It says nothing about rules the request does not name.
 - **The proofs assume a stamp that never gives two rules the same value.** No real hash is like
@@ -193,9 +220,30 @@ What this leaves open, on purpose:
 ### A rule that cannot be read is refused (6 Dec 2026)
 A rule's `approval` and `check`, when given, must be true or false. Anything else (`1`, `"true"`,
 `"yes"`, nothing) used to be read as "no", so a rule meant to require an approval required none;
-`request` now refuses with "rule is not well formed", in Python, TypeScript and lunna (Go and Rust
-rules are typed and cannot hold such a value). `needs` keeps its rule, that anything which is not
-a whole number above one means one; Python now reads `2.0` as 2, as TypeScript does.
+`request` now refuses with "rule is not well formed", in Python, TypeScript and lunna. `needs`
+keeps its rule, that anything which is not a whole number above one means one; Python now reads
+`2.0` as 2, as TypeScript does.
+
+Since 25 Dec 2026 every rule is read as strictly as a stamped one, and "rule is not well formed" is
+also the answer to:
+
+- **`approvers` or `checkers` that are not lists of texts, or `keys` that is not a table of texts.**
+  Nothing is the same as none. Until then `"approvers": "person:ana"`, one text where a list
+  belongs, let anyone approve whose name is a part of it ("person", "ana") in Python and TypeScript,
+  and `"keys": []` asked for no signature.
+- **`approvers` or `needs` without `approval`, or `checkers` without `check`.** Such a rule says who
+  decides and not whether anyone has to, and it was read as "no": with `approval` forgotten or
+  misspelled the action ran at once. `approval: false` beside a list of approvers is still a rule
+  that wants no approval.
+- **A name that is one of the eight in other letters** (`"Approval"`). Any other name is a remark and
+  changes nothing, so a misspelled `check` in a rule that lists no checkers is still not noticed.
+
+Go's rules are typed, so there the file is where such a value is met: `ReadRules` refuses all of
+this when the rules are read, and reads `2.0` as 2. (Until 25 Dec 2026 Go's JSON reader took nothing
+for false and a name in any letters. So `"approval": null` asked for no approval in Go alone, and an
+`"Approval": false` behind `"approval": true` opened the rule.) A rule built in Go or Rust code
+always holds the two flags. A `needs` that is no number at all (`"2"`) is refused by Go when the
+file is read, as before; the other languages read it as one.
 
 ### A log that starts with a carry record (7 Dec 2026)
 The keeper (level 4) may go on in a new file once its log is long
@@ -207,7 +255,7 @@ because the gate alone replays a log and so the gate alone can start from a stat
   `{ kind: "carry", open, finished, ... }`. The keeper adds fields of its own, which the gate does
   not read.
 - `open` is a list of the requests that are waiting, allowed or started, oldest first, each
-  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`.
+  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`, with `stamp` when the request carries one.
 - `finished` holds every other request by its id alone: `{ <rule>: { "done" | "failed" | "denied":
   [ids in text order] } }`, with no empty list and no empty rule. Of a finished request the gate
   reads only its rule and that it is finished.
@@ -215,6 +263,11 @@ because the gate alone replays a log and so the gate alone can start from a stat
   goes on record by record as before. A carry record that is not of this shape, names an id
   twice, or gives an open request a status that is not open, is refused: "carry record is not
   well formed". A carry record anywhere but first is "not a gate record".
+- An open request in it is held to the rule as if it stood in this file: when its rule is there and
+  cannot be read, the log is refused, "rule is not well formed" (25 Dec 2026). Until then only the
+  record of a request was asked this, so in a new file `"approvers": "person:anabel"`, a text where a
+  list belongs, let `person:ana` approve a request that was carried over. When its rule is gone, the
+  request can be neither approved nor started.
 - `requests` gives the open requests of the carry record first, then the requests of the log
   itself. A request that finished in an older file is not in the list.
 - A record that names a finished request from the carry record is refused with the reason it
@@ -231,7 +284,7 @@ because the gate alone replays a log and so the gate alone can start from a stat
 The rules are proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`):
 with who asked and who approved forgotten for every finished request, every record is answered as
 before, with the same reason. The model has no checks, no signatures and no lists of approvers.
-The TypeScript and Go gates read a carry record too (7 Dec 2026, later the same day; this line said they did not).
+The TypeScript and Go gates read a carry record too (7 Dec 2026, later the same day).
 
 Rust and lunna (7 Dec 2026): both gates take their state from a carry record that stands first,
 refuse one that is not well formed or not first, give the carried open requests first in
@@ -301,15 +354,18 @@ permitted to check), `gate_no_self_check`, `gate_no_approval_unchecked`,
 check when the rule wants only a check), and the lemmas they rest on: 28 theorems.
 
 For signed requests (13 Dec 2026), on the same model with a key for each person: the keyed gate
-refuses a decision made with the asker's key and otherwise is the gate (`gate_keyed_step_is_a_step`,
+refuses a decision made with the asker's key and a second approval made with one key, and
+otherwise is the gate (`gate_keyed_step_is_a_step`,
 `gate_keyed_run_is_a_run`, so every theorem above holds of it); `gate_no_self_approval_by_key` and
 `gate_no_self_decision_by_key`; `gate_keyed_approvers_hold_another_key` (whatever events arrive,
-every approver holds a key that is not the asker's); `gate_request_was_signed_by_its_asker` and
+every approver holds a key that is not the asker's); `gate_no_second_approval_by_key` and
+`gate_keyed_approvers_hold_different_keys` (whatever events arrive, the approvers' keys are all
+different); `gate_request_was_signed_by_its_asker` and
 `gate_a_request_is_signed_for_one_place` (if the asker never signed the request for a place, no
 signature makes the gate take it there); and `gate_done_was_asked_and_approved_under_different_keys`,
 which joins them: a request shown as done was signed by its asker for its place, and approved by
-enough different people, each permitted, each signing, none holding the asker's key. Nine
-theorems. They assume what the theorems on signed approvals assume: a signature that checks out
+enough different people, each permitted, each signing, each with a key of their own, none holding
+the asker's key. Twelve theorems. They assume what the theorems on signed approvals assume: a signature that checks out
 under a key was made by its holder. Ed25519 is believed to give that; it is not proved here.
 
 **A request names its rule** (24 Dec 2026), on a model where a rule is any value, `stampOf` gives
@@ -321,10 +377,29 @@ stamped log were handed the same rule and reach the same verdict) and
 `gate_stamped_log_is_refused_under_another_rule`. Six theorems. The model does not have the
 normal form of a rule or the hash; that the five languages compute the same stamp is tested.
 
+**A whole log** (25 Dec 2026). The theorems above follow one request and the events that name it,
+under a rule that wants approvals or a check. A log holds many requests, their records mixed, and
+a rule may want both. On a model of such a log, where the id of a request is the seal of its own
+record: `gate_a_request_in_a_log_goes_its_own_way` (where a request stands after the whole log is
+where it stands after its own events alone, whatever stands between them; nothing is assumed of
+the seal), `gate_in_a_whole_log_nothing_runs_unearned` (a request the log shows as allowed,
+started, done or failed has behind it, in the log, the record that asked for it and after that
+record everything its rule asks for: the approvals, the check, or both) and
+`gate_a_whole_pinned_log_shows_only_what_was_earned` (the same for whoever holds only the head: a
+log that verifies and ends at the head that was kept is the true log, and every such request in it
+earned it there). The last assumes an ideal seal, as `chain_head_injective` does; with it an id
+also names one request (`gate_an_id_names_one_request`). Six theorems with the lemmas. Signatures
+and keys are not in this model. A record that asks holds its whole rule there, so the seal covers
+the rule. In the code it holds the name of the rule, and a stamp of the rule only when the rule is
+`stamped`. So the theorem about a kept head speaks of a checker that was handed the rules the log
+was written under: with other rules for the same log and the same head, only a stamped rule tells
+("A request names its rule", above). The step of each request is the `step` compared with the code
+below; the walk through a log of several requests is not compared.
+
 **The code against the definition itself** (28 Nov 2026). The theorems are about `Uncode.L3.step`.
 `scripts/gate_diff.py` runs that very definition, through Lean's interpreter
-(`proofs/lean/diff/GateDiff.lean`), and the gate in Python, TypeScript and Go on the same random
-cases: a rule (approval or not, from how many, who may approve, a check or not, who may check) and
+(`proofs/lean/diff/GateDiff.lean`), and the gate in Python, TypeScript, Go, Rust and lunna on the
+same random cases (lunna on the first 1,000, its interpreter is slow): a rule (approval or not, from how many, who may approve, a check or not, who may check) and
 up to ten approvals, denials, checks, starts, dones and failures by four people. Each event must be
 accepted or refused alike, and leave the request in the same state. Every event goes through each
 language's own step, by adding it to the log as a record and asking the gate's audit, so even an
@@ -336,13 +411,13 @@ author. 600 cases, of which about one in five is decided by the key rule; Python
 and Rust on all of them, lunna on the first 8 (it checks each signature in its interpreter). It
 does not try a wrong or missing signature: the model has none to be wrong, and the tests of each
 language and `verify/selftest.py` do that.
-It runs in the test suite on 3,000 cases (about 16,000 events): all three languages agree on every
+It runs in the test suite on 3,000 cases (about 16,000 events): all five languages agree on every
 one. To see that it can fail, five faults were planted in the Python gate one at a time (self
 approval let through, one person approving twice, done without being allowed, a failed check
 counted as passed, one approval taken as enough); each made between 63 and 413 of the 3,000 cases
 disagree. This is not a proof that the code is right: it shows the code and the definition the
-proofs are about agree on every case tried. Signatures and keys are not part of it (the model has
-no keys), nor are several requests in one log.
+proofs are about agree on every case tried. Several requests in one log are not part of it, nor is
+the stamp of a rule.
 
 ## Why It Exists
 A record says what happened. A gate decides what may happen, and leaves the proof in the same log.

@@ -1239,6 +1239,6 @@ async def test_a_connection_that_breaks_after_it_was_made_is_a_network_error(bro
     """"Error type preservation: network vs validation vs timeout": it came out as UNKNOWN. Only a connection that was never made was NETWORK."""
     response = MagicMock()
     response.__enter__.return_value.read.side_effect = broken
-    with patch("fetcher.urlopen", **({"return_value": response} if in_the_body else {"side_effect": broken})):
+    with patch("fetcher.open_url", **({"return_value": response} if in_the_body else {"side_effect": broken})):
         error = (await fetcher("http://x", FetchOptions(retry=None))).unwrap_err()
     assert error.type == FetchErrorType.NETWORK and error.original_error is broken

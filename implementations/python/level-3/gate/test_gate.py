@@ -86,6 +86,15 @@ def slip(log, who, what, when, detail, rule="refunds-over-50"):
     return record.add(log, record.make(who, what, rule, when, detail))
 
 
+def test_a_record_whose_words_say_something_else_than_its_detail_is_refused():
+    # 25 Dec 2026: a signed approval sealed again as "deny" under another rule passed the audit
+    t, not_one = "2026-11-22T10:02:00Z", {"ok": False, "at": 3, "reason": "not a gate record"}
+    yes = {"kind": "approval", "ref": BIG}
+    assert g.audit(RULES, slip(A3, "person:ana", "approve", t, yes))["ok"]
+    assert g.audit(RULES, slip(A3, "person:ana", "deny", t, yes)) == not_one
+    assert g.audit(RULES, slip(A3, "person:ana", "approve", t, yes, "refunds-under-50")) == not_one
+
+
 def test_audit_finds_what_went_around_the_gate():
     t = "2026-11-22T10:02:00Z"
     assert g.audit(RULES, slip(A3, BOT, "done", t, {"kind": "done", "ref": BIG})) == {"ok": False, "at": 3, "reason": "not allowed"}
@@ -362,6 +371,14 @@ def test_audit_finds_an_approval_slipped_in_before_the_check_passed():
     assert g.audit(CK, forged) == {"ok": False, "at": 1, "reason": "bad signature"}
 
 
+def test_a_rule_that_names_approvers_and_not_whether_they_are_wanted_is_refused():
+    # 25 Dec 2026: {"approvers": [...]} with "approval" forgotten or misspelled ran the action at once
+    for bad in ({"approvers": ["person:ana"]}, {"aproval": True, "approvers": ["person:ana"]}, {"needs": 2}, {"approval": False, "checkers": ["ci"]}):
+        assert why(lambda: g.request({"x": bad}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")) == "gate: rule is not well formed"
+    for fine in ({}, {"approval": False, "approvers": ["person:ana"]}, {"approvers": None}, {"keys": {"ci": "ab"}}):
+        assert len(g.request({"x": fine}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")) == 1
+
+
 def test_a_rule_that_cannot_be_read_is_refused_not_guessed_at():
     # 6 Dec 2026: approval given as 1, "true" or "yes" meant no approval was needed
     for odd in (1, "true", "yes", 0, None):
@@ -375,3 +392,56 @@ def test_a_rule_that_cannot_be_read_is_refused_not_guessed_at():
     l = g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
     rid = chain.head(l)
     assert g.status(r, g.approve(r, l, "person:p", rid, "2026-11-22T10:00:01Z"), rid) == "waiting"
+
+
+def test_lists_and_keys_that_are_not_what_they_should_be_are_refused_under_any_rule():
+    # 25 Dec 2026: one text where a list belongs let "person" and "ana" approve for "person:ana",
+    # and a list where the keys belong asked for no signature
+    for odd in ({"approvers": "person:ana"}, {"approvers": {}}, {"approvers": ""}, {"approvers": 0}, {"approvers": [1]}, {"checkers": "person:ana"},
+                {"keys": []}, {"keys": ""}, {"keys": [["person:ana", PK]]}, {"keys": {"person:ana": None}}, {"Approval": False}, {"KEYS": {}}):
+        with pytest.raises(ValueError, match="rule is not well formed"):
+            g.request({"x": {"approval": True, **odd}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+    for fine in ({"approvers": None}, {"approvers": ("person:ana",)}, {"approvers": {"person:ana"}}, {"check": False, "checkers": []}, {"keys": {}}, {"keys": None}, {"note": "a remark"}):
+        g.request({"x": {"approval": True, **fine}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+
+
+def test_a_carried_request_is_held_to_a_rule_that_can_be_read():
+    # 25 Dec 2026: only the record of a request asked this, and in a new file an open request came
+    # without one, so a rule for person:anabel, written as a text, let person:ana approve it
+    good = {"x": {"approval": True, "approvers": ["person:anabel"]}, "y": {"approval": False}}
+    asked = g.request(good, g.request(good, (), BOT, "w", "x", T), BOT, "w", "y", T)
+    rid = asked[0]["seal"]
+    carry = record.add((), record.make("keeper", "carry", "carry", T, {"kind": "carry", **g.carry_state(good, asked)}))
+    assert g.audit(good, carry)["ok"]
+    for odd in ({"approval": True, "approvers": "person:anabel"}, {"approval": True, "keys": []}, {"Approval": True}, {"approval": None}, {"approvers": ["person:ana"]}, None):
+        rules = dict(good, x=odd)
+        assert g.audit(rules, carry) == {"ok": False, "at": 0, "reason": "rule is not well formed"}, odd
+        for call in (lambda: g.approve(rules, carry, "person:ana", rid, T), lambda: g.start(rules, carry, asked[1]["seal"], T)):
+            with pytest.raises(ValueError, match="gate: "):
+                call()
+    gone = {"y": good["y"]}  # the rule is no longer there: the request can be neither approved nor started
+    for call in (lambda: g.approve(gone, carry, "person:anabel", rid, T), lambda: g.start(gone, carry, rid, T)):
+        with pytest.raises(ValueError, match="no approval needed|not allowed"):
+            call()
+
+
+def test_every_call_checks_and_replays_the_log_once(monkeypatch):
+    # 24 Dec 2026: one check to see that the log is good and more for its state (BUGS.md, rows 681 and 701)
+    checking = {"x": {"approval": True, "approvers": [], "check": True}}
+    asked = g.request(checking, (), BOT, "w", "x", T)
+    rid, seen = chain.head(asked), []
+    check, replay = record.check, g._replay
+    monkeypatch.setattr(record, "check", lambda log: seen.append("check") or check(log))
+    monkeypatch.setattr(g, "_replay", lambda rules, log: seen.append("replay") or replay(rules, log))
+    started = g.start(RULES, A4, BIG, T)
+    for call in (lambda: g.audit(RULES, A4),
+                 lambda: g.request(RULES, A4, BOT, "w", "refunds-over-50", T),
+                 lambda: g.approve(RULES, A3, "person:ana", BIG, T),
+                 lambda: g.deny(RULES, A3, "person:ana", BIG, T),
+                 lambda: g.checked(checking, asked, "person:ana", rid, T, True),
+                 lambda: g.start(RULES, A4, BIG, T),
+                 lambda: g.done(RULES, started, BIG, T),
+                 lambda: g.fail(RULES, started, BIG, T, "no")):
+        seen.clear()
+        call()
+        assert seen == ["check", "replay"]

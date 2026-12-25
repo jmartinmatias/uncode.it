@@ -6,6 +6,81 @@ Level 2 (Compounds) · family: Collections · introduced 2026-03-03
 
 Unified interface for iterating over any collection or sequence, enabling composable iteration patterns.
 
+## Interface
+
+### Protocol
+```
+iterator<T> = {
+  hasNext() → boolean,
+  next() → T,
+  reset() → void
+}
+```
+
+### Core Operations
+
+#### `iterator(collection) → iterator`
+Create iterator from array, list, string, or custom collection.
+```
+iterator([1, 2, 3]) → iterator with hasNext/next/reset
+iterator("abc") → character iterator
+```
+
+#### `hasNext(it) → boolean`
+Check if more elements exist.
+```
+hasNext(iter) → true/false
+```
+
+#### `next(it) → T`
+Get next element or error if exhausted.
+```
+next(iter) → element
+next(exhausted) → ERROR
+```
+
+#### `reset(it) → void`
+Return iterator to start.
+```
+reset(iter) → (iter now at beginning)
+```
+
+#### `map(it, fn) → iterator`
+Create iterator that applies function to each element.
+```
+map(iterator([1,2,3]), x => x * 2) → iterator yielding 2,4,6
+```
+
+#### `filter(it, predicate) → iterator`
+Create iterator that skips non-matching elements.
+```
+filter(iterator([1,2,3,4]), x => x > 2) → iterator yielding 3,4
+```
+
+#### `take(it, n) → iterator`
+Create iterator that yields first n elements.
+```
+take(iterator([1,2,3,4]), 2) → iterator yielding 1,2
+```
+
+#### `drop(it, n) → iterator`
+Create iterator that skips first n elements.
+```
+drop(iterator([1,2,3,4]), 2) → iterator yielding 3,4
+```
+
+#### `fold(it, initial, fn) → T`
+Consume iterator and reduce to value.
+```
+fold(it, 0, (acc, x) => acc + x) → sum
+```
+
+#### `toList(it) → list`
+Consume iterator into list.
+```
+toList(it) → [elements]
+```
+
 ## Built from
 
 Imports no other brick.

@@ -814,3 +814,86 @@ class TestProvedRules:
         gate.set()
         assert await old == 1
         assert cb.get_state() == CircuitBreakerState.HALF_OPEN  # no trial was made
+
+    def test_a_callback_that_raises_changes_neither_the_breaker_nor_the_answer(self):
+        def listener(*_):
+            raise RuntimeError("listener")
+
+        cb = CircuitBreaker(CircuitBreakerOptions(
+            failure_threshold=3, success_threshold=2, timeout=0.02,
+            on_state_change=listener, on_success=listener, on_failure=listener))
+        up = [False]
+
+        def work():
+            if not up[0]:
+                raise ValueError("down")
+            return "up"
+
+        for _ in range(3):
+            with pytest.raises(ValueError, match="down"):
+                cb.call(work)
+        assert cb.get_state() == CircuitBreakerState.OPEN
+        time.sleep(0.03)
+        up[0] = True
+        assert cb.call(work) == "up" and cb.get_state() == CircuitBreakerState.HALF_OPEN
+        assert cb.call(work) == "up" and cb.get_state() == CircuitBreakerState.CLOSED
+        assert cb.get_failure_count() == 0
+        up[0] = False
+        with pytest.raises(ValueError, match="down"):
+            cb.call(work)
+        assert cb.get_state() == CircuitBreakerState.CLOSED  # one failure of three
+        cb.force_open()
+        cb.reset()
+        assert cb.get_failure_count() == 0
+
+    def _half_open(self):
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, success_threshold=2, timeout=0.01))
+        cb.force_open()
+        time.sleep(0.02)
+        return cb
+
+    def test_a_trial_ended_by_an_interrupt_is_over(self):
+        cb = self._half_open()
+
+        def interrupted():
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            cb.call(interrupted)
+        assert cb.call(lambda: "next") == "next"
+
+    @pytest.mark.asyncio
+    async def test_a_trial_dropped_before_its_first_step_is_over(self):
+        cb = self._half_open()
+        # A future and not a coroutine: Python warns about a coroutine that never ran, and here
+        # that is the point.
+        ready = asyncio.get_running_loop().create_future()
+        ready.set_result("next")
+        task = asyncio.ensure_future(cb.call(lambda: ready))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await cb.call(lambda: ready) == "next"
+        # A trial that is running is not taken for a dropped one.
+        gate = asyncio.Event()
+        slow = asyncio.ensure_future(cb.call(lambda: gate.wait()))
+        for _ in range(2):  # before its first step, and after it
+            with pytest.raises(CircuitBreakerOpenError):
+                cb.call(lambda: "refused")
+            await asyncio.sleep(0)
+        gate.set()
+        assert await slow is True
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+
+    def test_a_trial_whose_work_is_thrown_away_is_over(self):
+        class Ready:  # something to wait for that is not a coroutine, as above
+            def __await__(self):
+                return iter(())
+
+        cb = self._half_open()
+        dropped = cb.call(Ready)
+        with pytest.raises(CircuitBreakerOpenError):
+            cb.call(lambda: "refused")
+        dropped.close()
+        del dropped
+        assert cb.call(lambda: "next") == "next"

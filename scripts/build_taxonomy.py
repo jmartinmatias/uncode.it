@@ -8,16 +8,21 @@ Everything on the page is read from the repository, nothing is typed in by hand:
   scripts/*_diff.py                   which bricks are checked against their Lean definition
 
     python3 scripts/build_taxonomy.py          writes docs/taxonomy.html (one file, no outside request)
+    python3 scripts/build_taxonomy.py --check  exit 1 when the page is not what the repository gives (the
+                                               day and the branch of its data may differ)
 """
 import json
 import os
 import re
 import subprocess
+import sys
+
+from build_catalog import comparisons, runs_lean
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "taxonomy.html")
 
-LEVELS = [("-3", "level-neg3", "Mathematics"), ("-1", "level-neg1", "Substrate"), ("0", "level-0", "Primitives"),
+LEVELS = [("-3", "level-neg3", "Mathematics"), ("-2", "level-neg2", "Hardware"), ("-1", "level-neg1", "Substrate"), ("0", "level-0", "Primitives"),
           ("1", "level-1", "Molecules"), ("2", "level-2", "Proteins"), ("3", "level-3", "Cells"),
           ("4", "level-4", "Organs"), ("5", "level-5", "Organisms"), ("6", "level-6", "Ecosystems"),
           ("7", "level-7", "Civilisations"), ("8", "level-8", "Awareness"), ("9", "level-9", "Wisdom"),
@@ -104,48 +109,51 @@ def proofs():
 
 
 def faults():
-    rows, causes = [], {}
-    for line in read("BUGS.md").split("\n"):
+    """Every numbered row of BUGS.md. The build stops when they are not the ones its running line counts:
+    until 25 Dec 2026 a row at two levels, or at none (lunna, nolo, the packages), was left out unseen,
+    35 of 701, and four rows decided and fixed on 30 Nov 2026 were shown as waiting on the owner."""
+    rows, causes, text = [], {}, read("BUGS.md")
+    for line in text.split("\n"):
         m = re.match(r"^\| (RC\d+) \| (.+?) \|", line)
         if m:
             causes[m.group(1)] = m.group(2).strip()
             continue
-        m = re.match(r"^\| (\d+)\*? \| ([^|]+?) \| ([−-]?\d+) \| (.+)$", line)
+        m = re.match(r"^\| (\d+)\*? \| ([^|]+?) \| ([^|]+?) \| (.+)$", line)
         if not m:
             continue
         named = [re.sub(r" laws?$", "", n.strip()) for n in re.split(r",| and ", m.group(2)) if n.strip()]
         cells = [c.strip() for c in m.group(4).split(" | ")]
-        if len(cells) < 6:
-            continue
-        cls = next((c for c in cells[2:5] if c in ("A", "B", "C", "L")), "?")
         rc = re.findall(r"RC\d+", line)
         langs = [l for l in LANGS if LANG_NAME[l].lower() in cells[0].lower()]
-        rows.append({"n": int(m.group(1)), "bricks": named, "level": m.group(3).replace("−", "-"), "langs": langs,
-                     "summary": re.sub(r"\*\*|`", "", cells[1]), "class": cls, "rc": rc[0] if rc else "",
+        rows.append({"n": int(m.group(1)), "bricks": named, "levels": levels_of(m.group(3)), "langs": langs,
+                     "summary": re.sub(r"\*\*|`", "", cells[1]), "class": next((c for c in cells[2:5] if c in ("A", "B", "C", "L")), "?"),
+                     "rc": rc[0] if rc else "",
                      "found": re.sub(r"\*\*|`", "", cells[-1].rstrip(" |")) if len(cells) > 6 else "",
                      "open": "Not fixed" in line})
+    later = {int(n) for r in rows for n in re.findall(r"^Row (\d+) fixed", r["summary"])}  # a later row that closes this one
+    for r in rows:
+        r["open"] = r["open"] and r["n"] not in later
+    run = re.search(r"^Running figures[^:]*: (\d+) items; A (\d+), B (\d+), C (\d+), L (\d+);", text, re.M)
+    real = (len(rows), *(sum(r["class"] == c for r in rows) for c in "ABCL"))
+    if not run or tuple(map(int, run.groups())) != real:
+        sys.exit(f"build_taxonomy: BUGS.md's running line says {run and run.groups()} (items, A, B, C, L); its rows give {real}")
     return rows, causes
 
 
-def diff_checks():
-    out = {}
-    names = {"gate": "gate", "keeper": "keeper", "machine": "kept-machine", "toolbox": "toolbox", "slips": "keeper",
-             "clock": "keeper", "queue": "queue", "worker": "worker", "cache": "cache", "store": "store",
-             "middleware": "middleware", "pipeline": "pipeline", "router": "router", "monitor": "monitor",
-             "api_client": "api-client", "task_engine": "task-engine", "event_bus": "event-bus", "auth": "auth-system",
-             "gateway": "api-gateway", "notification": "notification-system", "data_pipeline": "data-pipeline", "bug_detector": "bug-detector", "agent": "agent", "cli": "cli-tool", "web_service": "web-service", "council": "council", "factory": "factory", "evolver": "evolver", "registry": "registry", "federation": "federation", "genesis": "genesis", "observer": "observer", "governor": "governor"}
-    for f in sorted(os.listdir(os.path.join(ROOT, "scripts"))):
-        m = re.match(r"(.+)_diff\.py$", f)
-        if m and m.group(1) in names:
-            out.setdefault(names[m.group(1)], []).append(f)
-    return out
+def levels_of(cell):
+    """The levels a row of BUGS.md names: "4, 5" is two, "0 to 5" is six, "language" or "n/a" none."""
+    cell = cell.replace("−", "-")
+    m = re.fullmatch(r"(-?\d+) to (-?\d+)", cell)
+    if m:
+        return [str(n) for n in range(int(m.group(1)), int(m.group(2)) + 1)]
+    return re.findall(r"-?\d+", cell)
 
 
 def main():
     bs = bricks()
     lib, sections, proved_by = proofs()
     fs, causes = faults()
-    diffs = diff_checks()
+    diffs = comparisons()
     date = subprocess.run(["git", "log", "-1", "--format=%cs"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     l0 = level0_theorems()
@@ -159,17 +167,23 @@ def main():
             b["proved"] = bool(b["sections"])
             b["theorems"] = sum(len(s["theorems"]) for s in sections if s["id"] in b["sections"])
         b["faults"] = [f["n"] for f in fs if b["id"] in f["bricks"]]
-        b["diff"] = diffs.get(b["id"], [])
+        b["diff"] = list(dict.fromkeys(os.path.basename(s.split()[0]) for s, _ in diffs.get(b["id"], []) if runs_lean(s)))
     data = {"date": date, "branch": branch, "levels": [{"level": l, "name": n} for l, _, n in LEVELS],
             "bricks": bs, "sections": sections, "faults": fs, "causes": causes,
             "counts": lib["counts"], "langNames": LANG_NAME}
     html = open(os.path.join(ROOT, "scripts", "taxonomy_template.html"), encoding="utf-8").read()
     html = html.replace("/*DATA*/null", json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     # The repository copy is a whole document; the body alone (BODY_OUT) is what an artifact host wraps.
+    page = '<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n' + html + "\n</html>\n"
+    if "--check" in sys.argv:
+        def undated(text):
+            return re.sub(r'\{"date":"[^"]*","branch":"[^"]*"', "{", text)
+        if undated(read(os.path.relpath(OUT, ROOT))) != undated(page):
+            sys.exit("docs/taxonomy.html is not what the repository gives; run python3 scripts/build_taxonomy.py")
+        print(f"docs/taxonomy.html ok: {len(bs)} bricks, {len(fs)} faults, {sum(f['open'] for f in fs)} open")
+        return
     with open(OUT, "w", encoding="utf-8") as f:
-        f.write('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' + html.replace("<style>", "</head>\n<body>\n<style>", 1)
-                if False else '<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n' + html + "\n</html>\n")
+        f.write(page)
     if os.environ.get("BODY_OUT"):
         with open(os.environ["BODY_OUT"], "w", encoding="utf-8") as f:
             f.write(html.replace('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n', ""))

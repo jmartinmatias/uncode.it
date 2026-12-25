@@ -231,6 +231,75 @@ theorem chain_head_injective (sealOf : H → E → H)
   have := key xs.reverse ys.reverse (by simpa using h)
   simpa using congrArg List.reverse this
 
+theorem chain_build_append (sealOf : H → E → H) (g : H) (xs ys : List E) :
+    chainBuild sealOf g (xs ++ ys) = chainBuild sealOf g xs ++ chainBuild sealOf (chainHead sealOf g xs) ys := by
+  induction xs generalizing g with
+  | nil => rfl
+  | cons x xs ih => simp [chainBuild, chainHead, ih]
+
+/-- A link of a chain says where it stands: its `prev` is the head of the entries before it. -/
+theorem chain_link_stands_after_its_prev (sealOf : H → E → H) (g : H) (es : List E) (l : Link H E)
+    (h : l ∈ chainBuild sealOf g es) :
+    ∃ before after, es = before ++ l.entry :: after ∧ l.prev = chainHead sealOf g before := by
+  induction es generalizing g with
+  | nil => cases h
+  | cons e es ih =>
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨[], es, rfl, rfl⟩
+    · obtain ⟨before, after, he, hp⟩ := ih _ h
+      exact ⟨e :: before, after, by rw [he]; rfl, hp⟩
+
+/-- (25 Dec 2026) Links taken out of a chain, moved or repeated break it: a chain that verifies and is made only
+of links of another that verifies is that other one with its tail cut, or whole. No head is needed
+to see it; to see a cut tail, one is. -/
+theorem chain_only_the_tail_can_go (sealOf : H → E → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (c c' : List (Link H E)) (hv : chainValid sealOf g c) (hv' : chainValid sealOf g c')
+    (hsub : ∀ l ∈ c', l ∈ c) : c' <+: c := by
+  have hc := chain_valid_is_build sealOf g c hv
+  have hc' := chain_valid_is_build sealOf g c' hv'
+  rcases List.eq_nil_or_concat (c'.map Link.entry) with hnil | ⟨before, e, hlast⟩
+  · rw [List.map_eq_nil_iff.mp hnil]; exact List.nil_prefix
+  · rw [List.concat_eq_append] at hlast
+    rw [hlast, chain_build_append] at hc'
+    have hin : (⟨e, chainHead sealOf g before, sealOf (chainHead sealOf g before) e⟩ : Link H E) ∈ c' := by
+      rw [hc']; simp [chainBuild]
+    have hin := hsub _ hin
+    rw [hc] at hin
+    obtain ⟨before', after, hes, hp⟩ := chain_link_stands_after_its_prev sealOf g _ _ hin
+    have hb := chain_head_injective sealOf hinj g hg _ _ hp
+    subst hb
+    rw [hc, hc', hes, show before ++ e :: after = (before ++ [e]) ++ after by simp, chain_build_append sealOf g (before ++ [e]),
+      chain_build_append sealOf g before]
+    exact List.prefix_append _ _
+
+/-- A stamp kept earlier pins the log up to it: a chain that verifies and holds, anywhere, the head
+that the log `es` once had starts with that log, link for link. What came after it is not pinned. -/
+theorem chain_kept_stamp_pins_the_log_before_it (sealOf : H → E → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (es : List E) (c : List (Link H E)) (hv : chainValid sealOf g c) (l : Link H E) (hl : l ∈ c)
+    (hs : l.sealed = chainHead sealOf g es) : ∃ rest, c = chainBuild sealOf g es ++ rest := by
+  have split : ∀ (c : List (Link H E)) (g' : H), chainValid sealOf g' c → l ∈ c →
+      ∃ xs rest, c = chainBuild sealOf g' xs ++ rest ∧ chainHead sealOf g' xs = l.sealed := by
+    intro c
+    induction c with
+    | nil => intro _ _ hl; cases hl
+    | cons k c ih =>
+      intro g' hv hl
+      obtain ⟨hp, hk, hr⟩ := hv
+      cases k with
+      | mk entry prev sl =>
+        simp only at hp hk hr
+        subst hp; subst hk
+        cases hl with
+        | head => exact ⟨[entry], c, rfl, rfl⟩
+        | tail _ hl =>
+          obtain ⟨xs, rest, hc, hh⟩ := ih _ hr hl
+          exact ⟨entry :: xs, rest, by rw [hc]; rfl, hh⟩
+  obtain ⟨xs, rest, hc, hh⟩ := split c g hv hl
+  rw [chain_head_injective sealOf hinj g hg xs es (hh.trans hs)] at hc
+  exact ⟨rest, hc⟩
+
 end chain
 
 /-! ## timeout: give work a time limit
