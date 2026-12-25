@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-196 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+197 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -203,3 +203,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 830 | broker | Python | When an older copy of the log is put back, such as a backup, a call that ran after that copy was made runs again when it is asked for with the same key. **Not fixed:** the log alone cannot show it; the README now says so, and to compare the head before a start on a restored log. A record of its own outside the log is the way out. | broker README: silent on a restored log |
 | 831 | queue | Python | Reading the queue with `async for` gave a copy and left the message in the line. With a limit the queue was full for good after `max_size` messages, though all had been read; `drain` never came back; what was pushed before the loop began was never read, and what `clear` dropped still was. The loop is now the consumer when there is no other. | none for the iterator: a Python extra; `drain`, `clear`, `pause` and `maxSize` of the SPEC were broken for it |
 | 833 | store, registry, federation, genesis, discoverer, governor, observer, philosopher, synthesizer, transcender, mirror, empathy, narrative | Python | An async listener never ran, and nothing said so: these 13 bricks call their listeners themselves and dropped what an async one gave back. It now runs on the event loop, its error is logged like any listener's, and without an event loop the log says that it did not run. | the specs were silent; the emitter SPEC named it as a limit |
+| 835 | broker | Python | Row 830 fixed: an older copy of the log is noticed. Before a tool runs, the broker writes the head of the log and the key of the call to a file of its own (`STARTED`), on disk first. When the log does not have the last head written there, `check` and `serve` stop and name the calls that ran and are missing, and a broker that runs refuses every call until the newest log is back: until now it paid again in that case too, without a restart. A log that was gone was begun anew; now it is refused. `accept-log` is for a log that is lost for good: the broker goes on with the older one, and the missing calls are never run again under the same key. Not noticed: the log and that file put back together. | broker README: named as a thing it does not do |

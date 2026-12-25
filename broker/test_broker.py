@@ -490,6 +490,139 @@ def main():
         ok("short of files for a moment, the broker hears the caller a little later", "one done" in said and "two done" in said and "three done 0" in said, said)
         ok("short of threads, it sends one caller away and goes on", "four done" not in said and "four" in said and "five done True" in said, said)
 
+        # an older copy of the log is put back: the call that ran after it was made does not run again
+        again, own, paid = state + "/again", top + "/own", len(Bank.paid)
+        for folder in (again, own):
+            os.mkdir(folder, 0o700)
+            os.chown(folder, BROKER, BROKER)
+        setup2, sock2, log2, record = state + "/setup2.py", run + "/again.sock", again + "/log.json", own + "/started.txt"
+        put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(log2)) + f"\nSTARTED = {record!r}\n")
+
+        def keep(name):
+            shutil.copytree(again, top + "/" + name)
+
+        def put_back(name):
+            shutil.rmtree(again)
+            shutil.copytree(top + "/" + name, again)
+            subprocess.run(["chown", "-R", f"{BROKER}:{BROKER}", again], check=True)
+
+        def serve2():
+            p = as_user(BROKER, program, "serve", setup2, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            running.append(p)
+            return p, p.stdout.readline()
+
+        def stop(p):
+            p.kill()
+            p.wait()
+
+        def pay2(key="invoice-7"):
+            return out_of(AGENT, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import agent; print(agent.Broker({sock2!r}).call('pay', {{'to': 'acme', 'euros': 7}}, key={key!r})['status'])")[1]
+        second, line = serve2()
+        out_of(AGENT, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import agent; agent.Broker({sock2!r}).call('rate', {{}}, key='r1')")
+        pay2()
+        said = out_of(ANA, program, "pending", sock2)[1]
+        out_of(ANA, program, "approve", sock2, said.split()[0], "--key", keyfile)
+        keep("older")  # with ana's yes in it, and without the payment
+        said = pay2()
+        ok("a payment with a yes is made", "done" in said and len(Bank.paid) == paid + 1, (line, said))
+        keep("newest")
+        put_back("older")
+        said = pay2()
+        ok("an older copy of the log put back under a broker that runs: the payment is not made again", "older" in said and len(Bank.paid) == paid + 1, said)
+        put_back("newest")
+        said = pay2()
+        ok("with the newest log back it goes on, without a restart", "done" in said and len(Bank.paid) == paid + 1, said)
+        stop(second)
+        put_back("older")
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("check says that the log is older, and which call it does not have", rc == 1 and "older" in said and "invoice-7" in said and "'r1'" not in said, said)
+        second, line = serve2()
+        said = pay2()
+        ok("a broker does not start on an older copy of its log, and nothing is paid twice", "UNSAFE" in line and len(Bank.paid) == paid + 1, (line, said))
+        stop(second)
+        shutil.rmtree(again)
+        os.mkdir(again, 0o700)
+        os.chown(again, BROKER, BROKER)
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("a log that is gone is not begun anew", rc == 1 and "invoice-7" in said and "'r1'" in said, said)
+        put_back("newest")
+        if os.path.exists(record):
+            os.rename(record, record + ".away")
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("a log that has calls, and no record of them, is not taken as the newest", rc == 1 and "accept-log" in said, said)
+        if os.path.exists(record + ".away"):
+            os.rename(record + ".away", record)
+            with open(record, "ab") as fh:
+                fh.write(b'{"head": "12')  # the machine stopped while the line was written: its tool had not begun
+        second, line = serve2()
+        said = pay2("invoice-8")
+        ok("a last line cut short by a crash is no reason to stop", "listening" in line and "waiting" in said, (line, said))
+        rc, said = out_of(BROKER, program, "accept-log", setup2)
+        ok("a log is not accepted under a broker that runs", rc == 1 and "stop" in said, said)
+        stop(second)
+        # the newest log is lost for good: a person says so, and what ran is still not run again
+        put_back("older")
+        rc, said = out_of(BROKER, program, "accept-log", setup2)
+        ok("a person accepts the older log, and is told what ran after it", rc == 0 and "invoice-7" in said, said)
+        second, line = serve2()
+        said = pay2()
+        ok("the broker then starts, and the call that ran is still not made again", "listening" in line and "ran before" in said and len(Bank.paid) == paid + 1, (line, said))
+        said = out_of(AGENT, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import agent; print(agent.Broker({sock2!r}).call('rate', {{}}, key='r2')['status'])")[1]
+        ok("other calls go on", "done" in said, said)
+        stop(second)
+        second, line = serve2()
+        said = pay2()
+        ok("and so it is after another start", "listening" in line and "ran before" in said and len(Bank.paid) == paid + 1, (line, said))
+        stop(second)
+        with open(record, "r+b") as fh:
+            fh.write(b"xx")
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("a record that was damaged is not read past", rc == 1 and "line 1" in said, said)
+        os.chmod(own, 0o755)
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("not served: a record in a folder others may read", rc == 1 and "others may read the folder of the broker's own record" in said, said)
+        put(setup2, open(setup2).read().replace(repr(record), repr(log2)))
+        rc, said = out_of(BROKER, program, "check", setup2)
+        ok("not served: the log as its own record", rc == 1 and "the log itself" in said, said)
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, os, json, shutil, tempfile, threading; sys.path.insert(0, {code + '/broker'!r}); import broker
+            s, where = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r})
+            s.LOG, s.STARTED, s.LIMIT, ran = where + "/a/log.json", where + "/started.txt", 6, []
+            os.umask(0o077); os.mkdir(where + "/a")
+            s.TOOLS["rate"]["fn"] = lambda args: ran.append(args) or 7
+            b = broker.Broker(s)
+            call = lambda key: b.handle({AGENT}, json.dumps(dict(op="call", tool="rate", args={{}}, key=key)).encode())["status"]
+            def back(name):
+                shutil.rmtree(where + "/a"); shutil.copytree(where + "/" + name, where + "/a")
+            for i in range(9):
+                shutil.copytree(where + "/a", where + f"/{{i}}")
+                call(str(i))
+            shutil.copytree(where + "/a", where + "/9")
+            said = []
+            for i in range(10):
+                back(str(i)); said.append(bool(broker.problems(s)))
+            print("files", len(broker.keeper.parts(s.LOG)), "refused", said)
+            back("9"); note = b.note
+            def swapped():
+                back("8"); note()
+            b.note = swapped
+            try: call("late")
+            except BaseException as err: print("swapped", type(err).__name__, len(ran))
+            back("9"); b.note, lock = note, broker.fcntl.flock
+            def full(*a): raise OSError(28, "No space left on device")
+            broker.fcntl.flock = full
+            print("full", call("no-room"), len(ran))
+            broker.fcntl.flock = lock
+            together = [threading.Thread(target=call, args=(f"t{{i}}",)) for i in range(8)]
+            [t.start() for t in together], [t.join() for t in together]
+            rows = broker.read_started(s.STARTED)
+            print("together", len(ran), len(rows), broker.problems(s))""")
+        ok("a log in several files: every older copy is refused, the newest is not", "refused [" + "True, " * 9 + "False]" in said and "files 1 " not in said, said)
+        ok("a log put back between the start and the tool: the tool does not run", "swapped LogIsOlder 9" in said, said)
+        ok("no room for the broker's own record: the tool does not run, and the call has failed", "full failed 9" in said, said)
+        ok("eight calls at once are all in the record", "together 17 17 []" in said, said)
+        del Bank.paid[paid:]
+
         # an agent that speaks MCP
         talk = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
                 {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"},
