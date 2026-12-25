@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-303 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 153 faults fixed, 71 behaviours chosen where the spec was silent,
+304 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 154 faults fixed, 71 behaviours chosen where the spec was silent,
 40 parts added, 32 spec statements corrected, 7 found and not fixed.
 
 ### Not in this release
@@ -516,6 +516,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python): The broker refused a rule that names the one log it is for, which the gate had learned the same day in another branch: [829]
 - found, not fixed (Python): When an older copy of the log is put back, such as a backup, a call that ran after that copy was made runs again when it is asked for with the same key. **Not fixed:** the log alone cannot show it; the README now says so, and to compare the head before a ... [830]
 - chosen (Python): Row 830 fixed: an older copy of the log is noticed. [835]
+- fixed (Python): `copy` counted the files whose names look like files of the log and tried again until the count was right. [836]
 
 ### L3
 

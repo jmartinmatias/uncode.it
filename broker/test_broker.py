@@ -657,7 +657,7 @@ def main():
 
             s, where, ran, b = fresh(6); call(b, "a"); keep(where, "older"); [call(b, str(i)) for i in range(5)]
             shutil.copytree(where + "/older", where + "/a", dirs_exist_ok=True)
-            print("[4]", ["does not go on from it" in broker.problems(s, accepting=how)[0] for how in (False, True)])
+            print("[4]", ["is there already" in broker.problems(s, accepting=how)[0] for how in (False, True)])
             newest = max((n for n in os.listdir(where + "/a") if n[9:].isdigit()), key=lambda n: int(n[9:]))
             os.replace(where + "/a/" + newest, s.LOG); print("[4b]", broker.problems(s, accepting=True))
 
@@ -688,14 +688,36 @@ def main():
             try: said = call(b, "K")
             except Exception as err: said = str(err)
             broker.add_line, broker.keeper._write = add, write
-            print("[9]", "the tool did not run" in said and "the effect ran" not in said, ran)""")
+            print("[9]", "the tool did not run" in said and "the effect ran" not in said, ran)
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); call(b, "K"); back(where, "older")
+            b.here.call, b.here.unwritten = ("agent:payer", "K", "rate"), False  # a second ask that had passed every look at the log before the copy came back
+            try: said = b.boxes["agent:payer"].call("rate", dict(k="K"), "K")["status"]
+            except BaseException as err: said = type(err).__name__
+            print("[10]", said, ran)
+
+            s, where, ran, b = fresh(); call(b, "a"); keep(where, "older"); call(b, "K"); s2, where2, ran2, b2 = fresh()
+            shutil.rmtree(where2 + "/a"); shutil.copytree(where + "/older", where2 + "/a"); said = " ".join(broker.problems(s2))
+            print("[11]", "does not have calls that ran" in said and "accept-log" in said)
+
+            s, where, ran, b = fresh(); os.chdir(where + "/a"); s.LOG = "log.json"
+            print("[12]", broker.problems(s), call(broker.Broker(s), "a"), broker.problems(s))
+            shutil.copy("log.json", "log.json.20261224"); call(b, "b"); signal.alarm(20)
+            print("[13]", broker.problems(s), sorted(b.copy("person:ana", {{}})["files"])); signal.alarm(0)
+
+            s, where, ran, b = fresh(4); [call(b, str(i)) for i in range(5)]; got = b.copy("person:ana", {{}})["files"]; parts = len(broker.keeper.parts(s.LOG))
+            print("[14]", parts > 2, sorted(got) == ["log.json"] + [f"log.json.{{n}}" for n in range(1, parts)])""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
                               (4, "newer files of the log beside an older one: neither served nor accepted", "[True, True]"), ("4b", "and the newest of them can take its place", "[]"),
                               (6, "check beside a broker that works meanwhile is no false alarm", "'' ['a', 'meanwhile']"),
                               (7, "a child that a tool left behind does not hold up the next call", "done True"),
-                              (9, "when neither the record nor the log can be written, nobody is told that the tool ran", "True ['a']")):
+                              (9, "when neither the record nor the log can be written, nobody is told that the tool ran", "True ['a']"),
+                              (10, "a key in the broker's own record never begins again, whatever the log says", "DoesNotRun ['a', 'K']"),
+                              (11, "a log with calls that ran, put beside a record that was begun without them, is not taken as the newest", "True"),
+                              (12, "a log named without a folder", "[] done []"), (13, "a dated copy beside the log stops neither check nor copy", "[] ['log.json']"),
+                              (14, "a copy has every file of a log that goes on in new files", "True True")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")

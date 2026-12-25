@@ -21,7 +21,7 @@ Built 25 Dec 2026. It is step 8 of [LEAN-FOR-AGENTS.md](../LEAN-FOR-AGENTS.md).
 - **A yes is signed.** A rule that needs an approval must list a key for each approver. The key stays with the person; the broker sees the signature.
 - **The person signs what they read.** The id of a request is the seal of its record. The person's own program computes it again from what it shows, and does not sign when the two differ.
 - **The same key is the same call.** Asked again after a crash, it is not done twice.
-- **An older copy of the log is noticed.** Before a tool runs, the broker writes one line to a file of its own, outside the log. When the log does not have what that file says was started, nothing runs.
+- **An older copy of the log is noticed.** Before a tool runs, the broker writes its key to a file of its own, outside the log. A key in that file never begins again, whatever the log says, unless its tool is declared `repeatable`. When the log does not have what that file says was started, nothing runs.
 - **It does not start on an unsafe setup.** `check` says what is wrong: the broker run as the agent's own user, a file that others can write or a link they can point somewhere else, an approver without a key, one key under two names, a key or a count of yeses that cannot be meant, a misspelt field in a rule or a tool.
 
 `test_broker.py` holds it to this with real users of the operating system. An agent with full
@@ -85,9 +85,9 @@ If the newest log is lost for good, go on with the older one:
 sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py accept-log /var/lib/uncode/setup.py
 ```
 
-It lists every call that ran and is not in that log: look outside at what came of each. The same key
-never runs them again. A log made by an earlier broker has no record beside it yet, so it needs
-`accept-log` once too. Do it while the log is the newest: what ran after an older one cannot be named then.
+It lists every call that is in the broker's file and not in that log: look outside at what came of
+each. The same key never runs them again. A log made by an earlier broker has no such file yet, so it
+needs `accept-log` once too. Do it while the log is the newest: what ran after an older one cannot be named then.
 
 ## Change a rule or a tool
 
@@ -146,8 +146,8 @@ The agent's next call with the same key runs the tool. `copy` gives you the log 
 - **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so it must check it.
 - **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow. It cannot act that way.
 - **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
-- **It does not notice when the log and its own file are put back together,** as when a whole disk is restored. A call that ran later then runs again when it is asked for with the same key, and without a new yes when the yes is in the copy. So keep the file that `STARTED` names out of the backup. Without `STARTED` it stands beside the log, where a backup of the folder takes both. After a whole restore, compare the head of the log with the last one that `copy` gave you.
-- **An older log is taken as it is when no tool began after it was made.** It may lack a yes, a no or how the last calls ended. Nothing runs twice: the person is asked again, or finds a call left `started` and says how it ended.
+- **It does not notice when the log and its own file are put back together,** as when a whole disk is restored. A call that ran later then runs again when it is asked for with the same key, and without a new yes when the yes is in the copy. So keep the file that `STARTED` names out of the backup. Without `STARTED` it stands beside the log, where a backup of the folder takes both. The same goes when that file is lost and the log that is put in has no call that ran. After a whole restore, compare the head of the log with the last one that `copy` gave you.
+- **An older log may be taken as it is when no tool began after it was made.** It may lack a yes, a no or how the last calls ended. Nothing runs twice: the person is asked again, or finds a call left `started` and says how it ended.
 - **A tool with `repeatable: True` may run again under the same key** when a call of it was left started. That is what the word says, so never give it to a tool that pays.
 - **How a call ended that was left started is a person's word, not signed.** `resolve` goes by the user at the socket. A tool that starts another program can still be at work after the broker was stopped: look again before you say that it failed.
 - **Passwords are taken out of results and errors as they are written in `HIDE`.** One that comes back encoded or in pieces is not recognised.
