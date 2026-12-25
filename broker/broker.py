@@ -177,6 +177,9 @@ def problems(s):
             bad.append(f"others may read {what}: chmod go= {path}")
     if not isinstance(s.HIDE, list) or any(not isinstance(t, str) for t in s.HIDE):
         bad.append("HIDE must be a list of texts, [PASSWORD] and not PASSWORD: a password that is not a text cannot be taken out of a result")
+    logs = sorted({r["log"] for r in s.RULES.values() if gate._log_name(r)})
+    if len(logs) > 1:
+        bad.append(f"the rules name more than one log, {', '.join(map(repr, logs))}: every call under them would be refused")
     for name, tool in s.TOOLS.items():
         odd = sorted(set(tool) - {"fn", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
         if odd or not callable(tool.get("fn")):
@@ -185,8 +188,8 @@ def problems(s):
         if rule is None:
             bad.append(f"tool {name!r} names the rule {tool.get('rule')!r}, which RULES does not have")
             continue
-        if not isinstance(rule, dict) or set(rule) - {"approval", "approvers", "keys", "needs", "stamped"}:
-            odd = sorted(set(rule) - {"approval", "approvers", "keys", "needs", "stamped"}) if isinstance(rule, dict) else rule
+        if not isinstance(rule, dict) or set(rule) - {"approval", "approvers", "keys", "needs", "stamped", "log"}:
+            odd = sorted(set(rule) - {"approval", "approvers", "keys", "needs", "stamped", "log"}) if isinstance(rule, dict) else rule
             bad.append(f"rule {tool['rule']!r} has something the broker does not know, a slip of the pen or a check, which cannot be handed to it yet: {odd}")
             continue
         approvers, keys = rule.get("approvers", []), rule.get("keys", {})
@@ -195,6 +198,8 @@ def problems(s):
             continue
         if type(rule.get("stamped", False)) is not bool:
             bad.append(f"rule {tool['rule']!r} must say stamped: True or stamped: False")
+        if rule.get("log") is not None and (gate._log_name(rule) is None or rule.get("stamped") is not True):
+            bad.append(f"rule {tool['rule']!r} names its log, so it must say stamped: True, and the name must be a text: every call under it would be refused")
         if not rule["approval"]:
             if approvers or keys or "needs" in rule:
                 bad.append(f"rule {tool['rule']!r} says that no approval is needed and yet names approvers: the call would run at once")

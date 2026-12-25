@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-193 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+194 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -200,3 +200,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 812 | broker | Python | A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. `check` now reads the log under the rules and names the record that does not fit; the README says to add a rule under a new name. | broker README: silent |
 | 813 | broker | Python | `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. It now answers with an error and hears the next message. | broker README: silent; JSON-RPC asks for an error in reply |
 | 814 | broker | Python | When the system was short of files or threads for a moment, the loop that takes callers ended and the broker with it: every later call was turned away, and a call that ran was left started. The broker now waits for files, and sends one caller away when there is no thread, with word that nothing was done. | broker README: silent |
+| 830 | broker | Python | When an older copy of the log is put back, such as a backup, a call that ran after that copy was made runs again when it is asked for with the same key. **Not fixed:** the log alone cannot show it; the README now says so, and to compare the head before a start on a restored log. A record of its own outside the log is the way out. | broker README: silent on a restored log |
