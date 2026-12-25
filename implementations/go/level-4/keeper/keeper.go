@@ -16,12 +16,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1250,6 +1252,17 @@ type fileKey struct {
 	next        string
 }
 
+// copyRules gives rules that share nothing with the ones it is handed.
+func copyRules(rules gate.Rules) gate.Rules {
+	own := maps.Clone(rules)
+	for name, r := range own {
+		r.Approvers, r.Checkers = slices.Clone(r.Approvers), slices.Clone(r.Checkers)
+		r.Keys, r.Askers = maps.Clone(r.Keys), maps.Clone(r.Askers)
+		own[name] = r
+	}
+	return own
+}
+
 // allCheckOut gives, for a log in several files that checks out, every file of it, the seal of the
 // carry record the newest starts with; "" for every other log: audited then says what is wrong, if
 // anything is.
@@ -1260,12 +1273,14 @@ type fileKey struct {
 // rules, the seal of the carry record after the file, and the bytes of the file. checkedFiles holds
 // the three for each file that did, with the seal of its own carry record ("" for the first file). So
 // a file is read every time, and checked again only when one of the three is another. anew: every
-// file is checked again, for Audit, which believes nothing. (25 Dec 2026: every action checked every
+// file is checked again, for Audit, which believes nothing. The files are judged by a copy of the
+// rules, the one the key is made of: another goroutine may change the caller's meanwhile. (25 Dec 2026: every action checked every
 // file again, 17 seconds on a log of 20 000 calls.)
 func allCheckOut(path string, rules gate.Rules, anew bool) string {
 	if _, err := os.Lstat(path + ".1"); err != nil {
 		return ""
 	}
+	rules = copyRules(rules)
 	log, _, err := readFile(path)
 	if err != nil || !gate.Audit(rules, log).Ok || gate.Carried(log) == nil {
 		return ""
