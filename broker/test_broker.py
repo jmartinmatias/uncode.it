@@ -877,7 +877,7 @@ def main():
                               (29, "and so is one that begins while another broker starts for the first time", "['K'] True"),
                               (30, "a call that another ask ran is not said to have not run", "True []"),
                               (31, "a start that waits too long for the record says for what", "True"),
-                              (32, "accept-log waits for no call that runs: it says to stop the brokers, and the call goes on", "[True] done ['a', 'K'] [] []"),
+                              (32, "accept-log refuses while a call runs: it says to stop every broker, and the call goes on", "[True] done ['a', 'K'] [] []"),
                               (33, "older files are read only for a call that the record lacks, and then name it", "True True  True True"),
                               (34, "a call that begins between the looks of accept-log at the log goes on", "['done'] ['a', 'K'] []")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])

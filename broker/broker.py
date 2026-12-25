@@ -384,7 +384,7 @@ def accept_log(s):
         for q in keeper.pending(s.LOG, s.RULES):  # after that look, so that none begins in between
             key = q["data"].get("key") if isinstance(q["data"], dict) else None
             if q["status"] == "started" and isinstance(key, str) and (q["who"], key) not in noted and keeper.running(s.LOG, q["id"]) is True:
-                raise Refused(f"another broker is at work on this log now, on key {key[:60]!r} of {q['who']}: stop every broker of this log, or wait until that call has ended, and try again")
+                raise Refused(f"another broker is at work on this log now, on key {key[:60]!r} of {q['who']}. When that call has ended, or now if it cannot wait, stop every broker of this log. Then try again")
         row = {"head": chain.head(keeper.load(s.LOG, rolled=True)), "when": keeper.now(()), "had": [c for of, c in began.items() if of not in noted]}
         add_line(fh, row)
     return row["head"], [c for of, c in noted.items() if of not in began]
