@@ -21,7 +21,7 @@ Built 25 Dec 2026. It is step 8 of [LEAN-FOR-AGENTS.md](../LEAN-FOR-AGENTS.md).
 - **A yes is signed.** A rule that needs an approval must list a key for each approver. The key stays with the person; the broker sees the signature.
 - **The person signs what they read.** The id of a request is the seal of its record. The person's own program computes it again from what it shows, and does not sign when the two differ.
 - **The same key is the same call.** Asked again after a crash, it is not done twice.
-- **It does not start on an unsafe setup.** `check` says what is wrong: the broker run as the agent's own user, a file that others can write, an approver without a key, one key under two names, a misspelt field in a rule.
+- **It does not start on an unsafe setup.** `check` says what is wrong: the broker run as the agent's own user, a file that others can write or a link they can point somewhere else, an approver without a key, one key under two names, a key or a count of yeses that cannot be meant, a misspelt field in a rule or a tool.
 
 `test_broker.py` holds it to this with real users of the operating system. An agent with full
 control of its own process tries to pay in 36 ways: read the password, write the log, attach a
@@ -63,6 +63,21 @@ sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py check /var/lib/unc
 sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py serve /var/lib/uncode/setup.py
 ```
 
+Stop it when you like: a call that ran at that moment stays `started` until you say how it ended,
+and the lock of the log that a stopped broker leaves is removed at the next start. In a container
+that lock stays, since a new container cannot see whether the old one still runs: delete
+`log.json.lock` by hand. After a restart of the machine `/run/uncode` is gone and has to be made again.
+
+## Change a rule or a tool
+
+The whole log is read under the rules that are in the setup now. So a rule that was used stays in
+`RULES` as it was. For a new key, another approver or a second yes, add a rule under a new name and
+give the tool that one. `check` says so when the two no longer fit. Start the broker again after a change.
+
+What was asked before stays under the old rule: a yes given then still counts, and a request that
+waits can still get one. If a key was lost, say no to what waits. The person signs the name of the
+tool and the args, not the code: after you change what a tool does, a yes given before runs the new code.
+
 ## The agent's side
 
 `agent.py` is one file with nothing to install and nothing secret in it.
@@ -101,7 +116,8 @@ The agent's next call with the same key runs the tool. `copy` gives you the log 
 
 - **It guards what it holds.** Give the agent the password some other way, or run it as root or as the broker's user, and there is no gap left to close.
 - **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so it must check it.
-- **An agent can still be a nuisance.** It may fill 50 waiting requests and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow. It cannot act that way.
-- **How a call ended that was left started is a person's word, not signed.** `resolve` goes by the user at the socket.
+- **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow. It cannot act that way.
+- **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
+- **How a call ended that was left started is a person's word, not signed.** `resolve` goes by the user at the socket. A tool that starts another program can still be at work after the broker was stopped: look again before you say that it failed.
 - **Passwords are taken out of results and errors as they are written in `HIDE`.** One that comes back encoded or in pieces is not recognised.
 - **Not there yet:** rules that ask for a check, requests signed by the agent, a second machine, macOS and Windows, a broker in another language.

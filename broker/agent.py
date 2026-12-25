@@ -80,11 +80,14 @@ def mcp(broker, lines, out):
         try:
             m = json.loads(line)
             method, rid, params = m.get("method"), m.get("id"), m.get("params") or {}
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):
             tell(None, error={"code": -32700, "message": "not a JSON-RPC message"})
             continue
         if rid is None:
             continue  # a notification: nothing to answer
+        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+            tell(rid, error={"code": -32602, "message": "params, and the arguments in them, are objects with names: {\"name\": ..., \"arguments\": {\"args\": ..., \"key\": ...}}"})
+            continue
         if method == "initialize":
             tell(rid, result={"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
                               "serverInfo": {"name": "uncode-broker", "version": "1"}})

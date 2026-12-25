@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-234 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 107 faults fixed, 59 behaviours chosen where the spec was silent,
+243 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 113 faults fixed, 62 behaviours chosen where the spec was silent,
 40 parts added, 28 spec statements corrected.
 
 ### Not in this release
@@ -436,6 +436,21 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **README**
 - spec corrected (the program for agents): The program in section 6 named two functions it did not define and opened its log with `keeper.init`, which refuses a log that exists, so it ended in an error at its first restart. [742]
+
+### Tools
+
+**broker**
+- fixed (Python): `check` looked at where the paths of the setup lead and not at the links on the way. [767]
+- fixed (Python): A broker stopped while it wrote to the log left the lock behind, and after the restart every call was refused until the file was deleted by hand. [768]
+- fixed (Python): `check` said ok to `"needs": "2"`, which the gate reads as one yes, to 0 or more yeses than there are approvers, to a key nobody could have made, to a misspelt option of a tool and to a password that cannot be taken out. [769]
+- fixed (Python): A tool that ended the program (`sys.exit`) left its call started and the agent without an answer. [770]
+- fixed (Python): An agent got past its limit of 50 waiting requests by using the start of its own request ids as keys. [771]
+- fixed (Python): On the person's side: a call that was still running could be resolved when only the start of its id was sent, an empty id fitted whichever request was open, a program in the broker's place could write over the screen, and a time in the future was signed. [772]
+- chosen (Python): Every signature in the file of the log was checked again at every step, so after 240 approvals one payment took about 9 seconds and calls at the same moment were refused. [773]
+- chosen (Python): A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. [774]
+- chosen (Python): `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. [775]
+
+### Documents
 
 **catalog**
 - spec corrected (the sheets): Sixteen sheets had no interface, though the README says that each sheet gives it: the builder knew one heading of the four in use. [745]

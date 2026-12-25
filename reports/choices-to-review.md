@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-183 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+186 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -190,3 +190,6 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 738 | checkers | Python, TypeScript, Go | Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. They now refuse a field beside the log or a record that no stamp covers, and a name given twice in one object. The keepers still read past such words. | verify/README.md: silent |
 | 739 | gate | Python, TypeScript, Go, Rust, lunna | A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. A record that answers a request must now say in `what` and `rule` what its detail says, or it is "not a gate record". | gate SPEC: silent |
 | 765 | event-bus | Rust | The Rust model matched a pattern with many `**` by trying every way to share out the topic, which takes longer than anyone can wait. Python, TypeScript and Go had been changed on 6 Dec 2026; Rust now works the same way. | event-bus SPEC: silent on time |
+| 773 | broker | Python | Every signature in the file of the log was checked again at every step, so after 240 approvals one payment took about 9 seconds and calls at the same moment were refused. The broker now keeps the answer of each check in memory. | broker README: silent on time |
+| 774 | broker | Python | A rule changed after it had been used (a new key, another approver) made the broker refuse every call, while `check` said ok and no page said how to change one. `check` now reads the log under the rules and names the record that does not fit; the README says to add a rule under a new name. | broker README: silent |
+| 775 | broker | Python | `agent.py mcp` ended on a message whose params or arguments are not objects, and on very deep brackets. It now answers with an error and hears the next message. | broker README: silent; JSON-RPC asks for an error in reply |
