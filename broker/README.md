@@ -63,20 +63,24 @@ sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py check /var/lib/unc
 sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py serve /var/lib/uncode/setup.py
 ```
 
-Stop it when you like: a call that ran at that moment stays `started` until you say how it ended,
-and the lock of the log that a stopped broker leaves is removed at the next start. In a container
-that lock stays, since a new container cannot see whether the old one still runs: delete
-`log.json.lock` by hand. After a restart of the machine `/run/uncode` is gone and has to be made again.
+Stop it when you like: a call that ran at that moment stays `started` until you say how it ended.
+A broker stopped while it wrote leaves the lock of the log behind. The next start removes that lock
+when it can tell that its process is gone. In a new container it cannot tell. Then every call says
+that the log is locked: see that no broker runs and delete `log.json.lock` by hand.
+After a restart of the machine `/run/uncode` is gone and has to be made again.
 
 ## Change a rule or a tool
 
 The whole log is read under the rules that are in the setup now. So a rule that was used stays in
 `RULES` as it was. For a new key, another approver or a second yes, add a rule under a new name and
-give the tool that one. `check` says so when the two no longer fit. Start the broker again after a change.
+give the tool that one. `check` says so when the newest file of the log and the rules no longer fit; the
+checkers in `verify/` read the older files too. Start the broker again after a change.
 
-What was asked before stays under the old rule: a yes given then still counts, and a request that
-waits can still get one. If a key was lost, say no to what waits. The person signs the name of the
-tool and the args, not the code: after you change what a tool does, a yes given before runs the new code.
+What was asked before stays under the old rule and its old key: a yes given then still counts, and a
+request that waits can still get one. If someone else may have the old key, say no with it to what
+waits. If the old key is gone, nobody can answer what waits: the agent asks again with a new key of its
+own. The person signs the name of the tool and the args, not the code: after you change what a tool
+does, a yes given before runs the new code.
 
 ## The agent's side
 

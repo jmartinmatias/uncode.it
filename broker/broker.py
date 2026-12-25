@@ -74,7 +74,8 @@ def load_setup(path):
     missing = [n for n in ("SOCKET", "LOG", "AGENTS", "PEOPLE", "RULES", "TOOLS") if not hasattr(s, n)]
     if missing:
         raise Refused(f"the setup does not say {', '.join(missing)}")
-    s.HIDE = sorted((t for t in getattr(s, "HIDE", []) if t), key=lambda t: len(str(t)), reverse=True)
+    hide = getattr(s, "HIDE", [])
+    s.HIDE = sorted((t for t in hide if t), key=lambda t: len(str(t)), reverse=True) if isinstance(hide, (list, tuple, set)) else hide
     for name in ("AGENTS", "PEOPLE"):
         setattr(s, name, {uid_of(u): who for u, who in getattr(s, name).items()})
     return s
@@ -123,7 +124,11 @@ def inside(folder):
         here = left.pop()
         if os.path.realpath(here) not in seen:
             seen.add(os.path.realpath(here))
-            for name in sorted(os.listdir(here)):
+            try:
+                names = sorted(os.listdir(here))
+            except PermissionError:
+                continue  # closed to this user, such as a cache that root made for itself; the folder was judged
+            for name in names:
                 yield os.path.join(here, name)
                 if os.path.isdir(os.path.join(here, name)):
                     left.append(os.path.join(here, name))
@@ -170,8 +175,8 @@ def problems(s):
     for what, path in (("the setup", s.FILE), ("the folder of the log", os.path.dirname(os.path.realpath(s.LOG)))):
         if os.path.exists(path) and os.stat(path).st_mode & 0o077:
             bad.append(f"others may read {what}: chmod go= {path}")
-    if any(not isinstance(t, str) or len(t) < 4 for t in s.HIDE):
-        bad.append("HIDE is a list of texts of at least 4 characters: a password that is not a text cannot be taken out, and a very short one is found everywhere")
+    if not isinstance(s.HIDE, list) or any(not isinstance(t, str) for t in s.HIDE):
+        bad.append("HIDE must be a list of texts, [PASSWORD] and not PASSWORD: a password that is not a text cannot be taken out of a result")
     for name, tool in s.TOOLS.items():
         odd = sorted(set(tool) - {"fn", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
         if odd or not callable(tool.get("fn")):
@@ -212,8 +217,10 @@ def problems(s):
             elif who not in s.PEOPLE.values():
                 bad.append(f"rule {tool['rule']!r} names {who!r}, who is not in PEOPLE and so could never answer")
     if not bad and os.path.lexists(s.LOG):
-        # The log is read under the rules as they are now: a rule changed under it stops every call.
-        told = keeper.audit(s.LOG, s.RULES)
+        # Every call reads the newest file of the log, under the rules as they are now: a rule changed
+        # under that file stops them all. The older files are left to the checkers: reading them all
+        # took 10 seconds for 1,000 signed payments, at every start.
+        told = gate.audit(s.RULES, keeper.load(s.LOG, rolled=True))
         if not told["ok"]:
             bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If you changed a rule, "
                        f"put it back as it was and give the tool a new rule under another name")
@@ -246,6 +253,8 @@ class Broker:
             try:
                 result = fn(args)
             except BaseException as err:  # SystemExit too: a library that calls sys.exit ends its call, and nothing else
+                if isinstance(err, SystemExit) and err.code in (None, 0):  # how a command ends that went well
+                    return {"result_not_recorded": "the tool ended with sys.exit and exit code 0, which stands for success, and gave nothing back"}
                 raise RuntimeError(self.clean(f"{type(err).__name__}: {err}")) from None
             try:
                 return self.clean(result)
@@ -529,19 +538,19 @@ def main(argv):
             print(show(dict(q, status=f"signed: {what}; the request is now {status}")))
         elif what == "resolve" and rest and len(options) == 1 and set(options) <= {"--done", "--failed"}:
             q, (name, text) = one_of(where, rest[0]), next(iter(options.items()))
-            print("the request is now " + ask(where, op="resolve", id=q["id"], **{name[2:]: text}))
+            print(plain(f"the request is now {ask(where, op='resolve', id=q['id'], **{name[2:]: text})}"))
         elif what == "copy" and rest:
             got = ask(where, op="copy")
             os.makedirs(rest[0], exist_ok=True)
             for name, text in dict(got["files"], **{"rules.json": json.dumps(got["rules"], indent=1)}).items():
                 with open(os.path.join(rest[0], os.path.basename(name)), "x", encoding="utf-8") as fh:
                     fh.write(text)
-            print(f"{len(got['files'])} files of the log and rules.json are in {rest[0]}\nhead {ask(where, op='last')['head']}")
+            print(f"{len(got['files'])} files of the log and rules.json are in {rest[0]}\n" + plain(f"head {ask(where, op='last')['head']}"))
         else:
             print(__doc__)
             return 2
     except (Refused, keeper.KeeperError, OSError) as err:
-        print(f"refused: {err}", file=sys.stderr)
+        print(plain(f"refused: {err}"), file=sys.stderr)  # it may be the text of whoever answers at the socket
         return 1
     return 0
 
