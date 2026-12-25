@@ -699,14 +699,15 @@ async function run() {
 
   await test('a dedupKey that throws is a failure of that record', async () => {
     const loaded: unknown[] = []
-    let batch: unknown[] | null = [{ id: 1 }, null, { id: 2 }]
+    let rounds = 0
     const dp = dataPipeline({
-      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      // the whole batch on every call; the run ends by itself, with one failure told (100: a run that does not)
+      sources: { main: { extract: () => ++rounds > 100 ? [] : [{ id: 1 }, null, { id: 2 }] } },
       stages: [], errorPolicy: 'dead-letter', dedupKey: (r: unknown) => String((r as { id: number }).id),
       destinations: { out: { load: (rs) => { loaded.push(...rs) } } },
     })
     await dp.start()
-    return loaded.length === 2 && dp.status().failed === 1 && !dp.status().running
+    return loaded.length === 2 && dp.status().failed === 1 && !dp.status().running && rounds === 2
       && dp.deadLetters()[0].stage === 'dedupKey'
   })
 

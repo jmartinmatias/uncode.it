@@ -8,6 +8,7 @@
  *   L2: result, validator, emitter
  */
 
+import { inspect } from 'node:util'
 import { pipeline as createPipeline } from '../../level-3/pipeline/pipeline'
 import { createCache } from '../../level-3/cache/cache'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
@@ -274,7 +275,8 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
             if (replaying && (at < replayRange[0] || at >= replayRange[1])) continue
 
             // Deduplication check. A key that cannot be made is a failure of the record: until
-            // 25 Dec 2026 it ended the run, and the pipeline stayed "running" for good.
+            // 25 Dec 2026 it ended the run, and the pipeline stayed "running" for good. Such a record is
+            // remembered by its text: a source that gives its whole batch on every call would never end.
             let result: Result<unknown, { stage: string; error: unknown }> | null = null
             if (dedupKey && dedupCache) {
               try {
@@ -284,6 +286,9 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
                 }
                 dedupCache.set(key, true)
               } catch (error) {
+                const text = 'no key: ' + inspect(record, { depth: null, maxArrayLength: null, maxStringLength: null })
+                if (!replaying && dedupCache.has(text)) continue
+                dedupCache.set(text, true)
                 events.emit('stage:error', { stage: 'dedupKey', error, record })
                 events.emit('record:failed', { record, stage: 'dedupKey', error })
                 result = err({ stage: 'dedupKey', error })
