@@ -660,10 +660,12 @@ Every action checked every file again, and each file's stamps three times in the
 of an agent with 20 000 calls behind it one action took 34 s in Python, and it took them at every call
 (`BUGS.md`, row 839).
 
-- **Whether an older file checks out depends on three things:** the rules, the carry record of the file
-  after it, and its own bytes. A process that has checked a file keeps those three as fingerprints, with
-  the seal of the carry record the file itself starts with; no record is kept. At the next action every
-  file is read again, and one whose three are the same is not checked again.
+- **What a file gives depends on two things:** the rules and its own bytes. A process that has checked a
+  file keeps those two as fingerprints, with the seal of the carry record the file starts with and of the
+  one it gives; no record is kept. At the next action every file is read again, and one whose two are the
+  same is not checked again. Each file must start with the carry record the file before it gives, by its
+  seal. (Until that evening the carry record of the file after it was a third thing, and the files were
+  read from the newest back.)
 - **The rules are told apart by their exact text**, not by the hash of level 0, which reads half a
   character as U+FFFD (and in TypeScript `2n` as `2`) where the gate does not. Under rules that are not
   plain data (an object of a class, a field that does not show) nothing is remembered, and every file is
@@ -676,29 +678,63 @@ of an agent with 20 000 calls behind it one action took 34 s in Python, and it t
   and refused in the words of the table under "Checking". The times and the size of a file are not asked.
 - **`audit` believes nothing:** it checks every file, each time. What it has checked, the next action of
   the same process need not check again.
-- The files are read from the newest back, with one in hand at a time, and each is checked once.
+- After the newest, the files are read from the oldest on, with one in hand at a time, and each is
+  checked once.
 - At most 65 536 files are remembered; then the memory is emptied and begins again. It is in the process
   and never on disk: a new process checks everything, and so does each `start` of the command line.
-- Python, TypeScript and Go. Proved in Lean on a model: a check from the newest file back that skips what
+- Python, TypeScript and Go. Proved in Lean on a model: a check from the oldest file on that skips what
   it knows says yes exactly when the check of every file does, provided that each file it knows did check
   out (`keeper_roll_a_check_that_remembers_is_the_check`). Tested against the rules: files changed at
   random and sealed again, 120 times, each judged the same with the memory and without it.
 
-One `act`, limit 1 000 (the median of 7, on the longer log of 5, smallest and largest in brackets; the
-figures under "before" and "first" are one run each):
+### A carry record is worked out once (25 Dec 2026, evening)
+The first action of a process still checked everything, and on a log of 20 000 calls that took 17 s in
+Python (`BUGS.md`, row 848). A carry record names every request before it, so on a long log they are most
+of what the files hold: 122 of the 158 MB. Each was sealed twice, once as read and once as worked out from
+the file before, and looked through several times more.
+
+- **Each carry record is worked out from the file before and sealed once.** The next file must start with
+  that very record. The two are compared, and what is read from there on is the one worked out, not the
+  one in the file. In the model that is the carry in hand, and the theorem above speaks of it.
+- **What compares equal must also be a record the file may hold.** Python takes `true` and `1.0` for `1`,
+  and a program that reads JSON may not see how a number was written: the numbers of the keeper's own
+  fields must be whole numbers as written, as in the full check, and what was asked may be no deeper
+  than a log holds. A record that says the same in other words (another order of the names, other
+  spaces, a letter written as an escape) passes, as it does in the full check.
+- **A record that is not the same is read in full,** as before, and the file is judged by itself; the log
+  is then refused, because the file does not start with what the one before it gives. The words of the
+  refusal come from the full check, which shares none of this and is made again from nothing.
+- The stamps themselves are made faster: the hash of level 0 writes a value into one buffer, and the texts
+  of a value are checked for half characters together (Python) or where they stand.
+- What it was tried on: 5 388 logs in several files, damaged in one to two places (a value changed and
+  sealed again, a careful forgery, numbers written in other ways, names twice, files swapped, cut or
+  gone), each judged by the keeper before and after in the three languages: the same answer each time,
+  with nothing remembered, with everything, and as `audit`. For the hash and the text check, random
+  values: 630 000 in Python, 810 000 in TypeScript, 800 000 in Go.
+
+One `act`, limit 1 000, on logs of finished calls that each have a key. The median of 7 processes, on
+the longer log of 3, smallest and largest in brackets, the form before and this one in turn:
 
 | The log | | Python | TypeScript | Go |
 |---|---|---|---|---|
-| 11 files, 10 310 records | before, each time | 1.4 s | 0.9 s | 0.7 s |
-| | the first of a process | 0.8 s | 0.5 s | 0.5 s |
-| | each later one | 0.20 s (0.16 to 0.25) | 0.13 s (0.13 to 0.14) | 0.16 s (0.15 to 0.17) |
-| 61 files, 59 860 records, 146 MB | before, each time | 34 s, 410 MB | 27 s, 450 MB | 18 s, 705 MB |
-| | the first of a process | 13 s, 61 MB | 10 s, 273 MB | 11 s, 69 MB |
-| | each later one | 0.97 s (0.93 to 1.00) | 0.97 s (0.93 to 1.05) | 0.98 s (0.95 to 0.99) |
+| 5 000 calls: 16 files, 15 MB | the first of a process, before | 1.46 s (1.42 to 2.09) | 1.07 s (1.01 to 1.10) | 1.10 s (1.07 to 1.16) |
+| | the first of a process, now | 0.61 s (0.58 to 0.74) | 0.52 s (0.51 to 0.56) | 0.58 s (0.51 to 0.59) |
+| | each later one, now | 0.16 s (0.15 to 0.19) | 0.15 s (0.13 to 0.16) | 0.21 s (0.19 to 0.23) |
+| 20 000 calls: 61 files, 158 MB | the first of a process, before | 17.5 s (15.1 to 19.4) | 11.1 s (11.0 to 11.5) | 13.1 s (12.9 to 13.3) |
+| | the first of a process, now | 4.3 s (4.2 to 4.5) | 4.2 s (4.2 to 4.3) | 4.8 s (4.8 to 4.8) |
+| | each later one, before | 1.15 s (1.10 to 1.33) | 1.10 s (1.04 to 1.14) | 1.25 s (1.15 to 1.32) |
+| | each later one, now | 0.79 s (0.75 to 0.81) | 0.73 s (0.72 to 0.75) | 0.95 s (0.92 to 0.99) |
 
-What is left at a later one is mostly the newest file, whose carry record names every finished request
-(4.5 MB on the longer log): it is read three times, and checked four times in Python and Go and five in
-TypeScript. The older files cost their reading and one SHA-256 over their bytes.
+Four more runs of the longer log took 4.1 to 5.0 s for the first action. Before the files were remembered
+every action on a log of this size took 34 s in Python, 27 s in TypeScript and 18 s in Go. The memory in
+hand on the longer log is 71 MB in Python and Go and 254 MB in TypeScript.
+
+What is left of a first action grows with the bytes of the files, and those grow with the square of the
+history, since every carry record names every finished request again. Only another form of the carry
+record would change that ("What it does not do", below). What is left at a later one is mostly the newest
+file, whose carry record is about 4 MB on the longer log: it is read three times, and checked four times
+in Python and Go and five in TypeScript. The older files cost their reading and one SHA-256 over their
+bytes.
 
 ### What it costs (Python, measured 7 Dec 2026 on the machine of the measurements)
 One request on a log of 10 000 records, by the method of `scripts/measure.py` (the file copied
@@ -801,11 +837,12 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   tell one true history: each carry record what the whole history up to there gives, and the
   whole history accepted from nothing (`keeper_roll_files_check_iff_the_history_is_true`,
   `keeper_roll_checked_files_are_one_accepted_history`).
-- **A check that remembers says what the check says** (25 Dec 2026). Read from the newest file back, and
-  asking nothing again of a file it knows, it accepts exactly the files the check from the first on
-  accepts, provided that each file it knows did check out under the same number and the same carry record
-  after it (`keeper_roll_a_check_that_remembers_is_the_check`). The model has one table of rules and
-  compares whole files and whole carry records. That the code tells two tables apart is tested, not
+- **A check that remembers says what the check says** (25 Dec 2026). It goes from the oldest file on with
+  the carry record the file before gives in hand, compares it with the one the next file starts with,
+  reads the file from the one in hand, and asks nothing again of a file it knows. It accepts exactly the
+  files the full check accepts, provided that each file it knows did check out under the same number and
+  gave that carry record (`keeper_roll_a_check_that_remembers_is_the_check`). The model has one table of
+  rules and compares whole files and whole carry records. That the code tells two tables apart is tested, not
   proved, and that two files with one SHA-256 are the same file is assumed. Not in the Rust and lunna
   models below.
 - **The last stamp of the newest file stands for every file** (25 Dec 2026). Two logs in several

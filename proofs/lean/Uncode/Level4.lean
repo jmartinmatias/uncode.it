@@ -1393,89 +1393,55 @@ def rFactsIn (init : F) (f : RFile H F) : F := (f.carry.map (·.2.2)).getD init
 def rFits (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F) (n : Nat) (c : H × RState × F) (f : RFile H F) : Prop :=
   ∃ s, rReplay (rStart f) f.recs = .ok s ∧ c = (headOf f, rForget s, step (rFactsIn init f) n f.recs)
 
-/-- The older files, newest first, read back from a carry: each is one of the `known`, or fits. The
-file that has no carry is the first, and there the reading ends. -/
-def rBack (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F) (known : Nat → H × RState × F → RFile H F → Prop) :
-    Option (H × RState × F) → List (RFile H F) → Prop
-  | none, older => older = []
-  | some _, [] => False
-  | some c, f :: older =>
-    (known (older.length + 1) c f ∨ rFits headOf step init (older.length + 1) c f) ∧ rBack headOf step init known f.carry older
+/-- The files from the number `n` on, the oldest first. `given` is the carry the file before gives: worked
+out, not read. A file must start with that very carry. What it gives in turn is `known`, or it is worked
+out from the carry in hand and the records of the file: the one written in the file is not looked at
+again. The newest file is the last, and gives nothing. -/
+def rOnward (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F) (known : Nat → RFile H F → H × RState × F → Prop) :
+    Nat → Option (H × RState × F) → RFile H F → List (RFile H F) → Prop
+  | _, given, f, [] => f.carry = given ∧ ∃ t, rReplay (rStart ⟨given, f.recs⟩) f.recs = .ok t
+  | n, given, f, g :: rest => f.carry = given ∧
+      ∃ c, (known n f c ∨ rFits headOf step init n c ⟨given, f.recs⟩) ∧ rOnward headOf step init known (n + 1) (some c) g rest
 
-theorem rChecksFrom_snoc_iff (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F) (f : RFile H F) (xs : List (RFile H F)) :
-    ∀ (p : RFile H F) (n : Nat) (s : RState) (k : F), rReplay (rStart p) p.recs = .ok s → k = step (rFactsIn init p) n p.recs →
-      (rChecksFrom headOf step p n s k (xs ++ [f]) ↔ rChecksFrom headOf step p n s k xs ∧
-        (∃ c, f.carry = some c ∧ rFits headOf step init (n + xs.length) c ((p :: xs).getLast (by simp))) ∧
-        ∃ t, rReplay (rStart f) f.recs = .ok t) := by
-  induction xs with
+theorem rOnward_iff (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F)
+    (known : Nat → RFile H F → H × RState × F → Prop) (hk : ∀ n f c, known n f c → rFits headOf step init n c f) (rest : List (RFile H F)) :
+    ∀ (n : Nat) (given : Option (H × RState × F)) (f : RFile H F), rOnward headOf step init known n given f rest ↔
+      f.carry = given ∧ ∃ s, rReplay (rStart f) f.recs = .ok s ∧ rChecksFrom headOf step f n s (step (rFactsIn init f) n f.recs) rest := by
+  induction rest with
   | nil =>
-    intro p n s k hs hk
+    rintro n given f
     constructor
-    · rintro ⟨hc, t, ht, _⟩
-      exact ⟨trivial, ⟨_, hc, s, hs, by simp [hk]⟩, t, by simpa [rStart, hc] using ht⟩
-    · rintro ⟨_, ⟨c, hc, s', hs', he⟩, t, ht⟩
-      simp only [List.getLast_singleton] at hs' he
-      rw [hs] at hs'
-      cases hs'
-      subst he
-      exact ⟨by simpa [hk] using hc, t, by simpa [rStart, hc] using ht, trivial⟩
-  | cons x xs ih =>
-    intro p n s k hs hk
-    simp only [List.cons_append, rChecksFrom, List.getLast_cons_cons, List.length_cons]
+    · rintro ⟨rfl, t, ht⟩
+      exact ⟨rfl, t, ht, trivial⟩
+    · rintro ⟨rfl, t, ht, _⟩
+      exact ⟨rfl, t, ht⟩
+  | cons g rest ih =>
+    rintro n given f
+    simp only [rOnward, rChecksFrom, ih]
     constructor
-    · rintro ⟨hc, t, ht, hrest⟩
-      have h := (ih x (n + 1) t _ (by simpa [rStart, hc] using ht) (by simp [rFactsIn, hc])).mp hrest
-      exact ⟨⟨hc, t, ht, h.1⟩, by simpa [Nat.add_assoc, Nat.add_comm 1] using h.2.1, h.2.2⟩
-    · rintro ⟨⟨hc, t, ht, h1⟩, h2, h3⟩
-      exact ⟨hc, t, ht, (ih x (n + 1) t _ (by simpa [rStart, hc] using ht) (by simp [rFactsIn, hc])).mpr
-        ⟨h1, by simpa [Nat.add_assoc, Nat.add_comm 1] using h2, h3⟩⟩
+    · rintro ⟨rfl, c, hc, hg, t, ht, hrest⟩
+      obtain ⟨s, hs, rfl⟩ : rFits headOf step init n c f := hc.elim (hk _ _ _) id
+      exact ⟨rfl, s, hs, hg, t, by simpa [rStart, hg] using ht, by simpa [rFactsIn, hg] using hrest⟩
+    · rintro ⟨rfl, s, hs, hg, t, ht, hrest⟩
+      exact ⟨rfl, _, Or.inr ⟨s, hs, rfl⟩, hg, t, by simpa [rStart, hg] using ht, by simpa [rFactsIn, hg] using hrest⟩
 
-theorem rChecks_snoc_iff (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F) (ys : List (RFile H F)) (g f : RFile H F) :
-    rChecks headOf step init (ys ++ [g] ++ [f]) ↔ rChecks headOf step init (ys ++ [g]) ∧
-      (∃ c, f.carry = some c ∧ rFits headOf step init (ys.length + 1) c g) ∧ ∃ t, rReplay (rStart f) f.recs = .ok t := by
-  obtain ⟨x, xs, hx⟩ : ∃ x xs, ys ++ [g] = x :: xs := by cases ys <;> simp
-  have hlen : ys.length + 1 = 1 + xs.length := by have := congrArg List.length hx; simp at this; omega
-  have hlast : (x :: xs).getLast (by simp) = g := by simp [← hx]
-  rw [hx, hlen]
-  simp only [List.cons_append, rChecks]
+/-- The check from the oldest file on that keeps in hand the carry the file before gives, compares it
+with the one the next file starts with and reads the file from the one in hand, and that asks nothing
+again of a file it knows, says yes exactly when the check of every file does: provided that each file it
+knows did fit, under the same number. So a program may work out each carry record once, and remember
+what each file it has checked itself gives, and is told the same. The model has one table of rules and
+compares whole files and whole carries, not fingerprints of them: that a program keeps what it knows
+under one table apart from another is not said here. -/
+theorem keeper_roll_a_check_that_remembers_is_the_check (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F)
+    (known : Nat → RFile H F → H × RState × F → Prop) (hk : ∀ n f c, known n f c → rFits headOf step init n c f)
+    (f : RFile H F) (rest : List (RFile H F)) :
+    rOnward headOf step init known 1 none f rest ↔ rChecks headOf step init (f :: rest) := by
+  rw [rOnward_iff headOf step init known hk]
   constructor
   · rintro ⟨hc, s, hs, hrest⟩
-    have h := (rChecksFrom_snoc_iff headOf step init f xs x 1 s _ (by simpa [rStart, hc] using hs) (by simp [rFactsIn, hc])).mp hrest
-    rw [hlast] at h
-    exact ⟨⟨hc, s, hs, h.1⟩, h.2⟩
-  · rintro ⟨⟨hc, s, hs, h1⟩, h2⟩
-    refine ⟨hc, s, hs, (rChecksFrom_snoc_iff headOf step init f xs x 1 s _ (by simpa [rStart, hc] using hs) (by simp [rFactsIn, hc])).mpr ⟨h1, ?_⟩⟩
-    rw [hlast]
-    exact h2
-
-/-- The check from the newest file back, which asks nothing again of a file it knows, says yes
-exactly when the check of every file from the first on does: provided that each file it knows did
-fit, under the same number and the same carry record after it. So a program that remembers only
-what it has checked itself may look at the newest file and at what changed, and is told the same.
-The model has one table of rules and compares whole files, not fingerprints of them: that a program
-keeps what it knows under one table apart from another is not said here. -/
-theorem keeper_roll_a_check_that_remembers_is_the_check (headOf : RFile H F → H) (step : F → Nat → List RRec → F) (init : F)
-    (known : Nat → H × RState × F → RFile H F → Prop) (hk : ∀ n c f, known n c f → rFits headOf step init n c f)
-    (older : List (RFile H F)) (f : RFile H F) :
-    ((∃ t, rReplay (rStart f) f.recs = .ok t) ∧ rBack headOf step init known f.carry older) ↔
-      rChecks headOf step init (older.reverse ++ [f]) := by
-  induction older generalizing f with
-  | nil =>
-    cases hc : f.carry with
-    | none => simp [rBack, rChecks, rChecksFrom, rStart, hc]
-    | some c => simp [rBack, rChecks, hc]
-  | cons g older ih =>
-    rw [List.reverse_cons, rChecks_snoc_iff, ← ih g, List.length_reverse]
-    cases hc : f.carry with
-    | none => simp [rBack]
-    | some c =>
-      simp only [rBack, Option.some.injEq, exists_eq_left']
-      constructor
-      · rintro ⟨ht, hg, hrest⟩
-        have hfit := hg.elim (hk _ _ _) id
-        exact ⟨⟨hfit.imp fun _ h => h.1, hrest⟩, hfit, ht⟩
-      · rintro ⟨⟨_, hrest⟩, hfit, ht⟩
-        exact ⟨ht, Or.inr hfit, hrest⟩
+    exact ⟨hc, s, by simpa [rStart, hc] using hs, by simpa [rFactsIn, hc] using hrest⟩
+  · rintro ⟨hc, s, hs, hrest⟩
+    exact ⟨hc, s, by simpa [rStart, hc] using hs, by simpa [rFactsIn, hc] using hrest⟩
 
 /-- What a history holds for each request the gate read from it: the record that asked for it, and
 when its rule wants approvals and it got past waiting without being denied, that many of them, by

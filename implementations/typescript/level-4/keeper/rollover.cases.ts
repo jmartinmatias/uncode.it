@@ -757,6 +757,100 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     });
   }
 
+  // The carry record a file starts with is compared with the one the file before gives, not looked
+  // through again. The text of one is changed here by hand and no stamp is: what says the same passes,
+  // and what no log may hold is refused though it compares equal. audit remembers nothing and act does.
+  test('roll: a carry record that says the same in other words passes, and one that no log may hold does not', () => {
+    const log = join(dir(), 'log.json'), file = `${log}.3`;
+    init(log, 4);
+    request(log, RULES, 'agent:a', 'pay', 'two', { n: 1, f: 0.5 }, when(0));
+    for (let n = 0; n < 8; n++) act(log, RULES, request(log, RULES, 'agent:a', 'note', 'notes', { key: `k${n}`, machine: 'm' }, when(n)), () => n, when(n));
+    setLimit(log, 0); // no roll-over from here on
+    const good = readFileSync(file, 'utf8'), id = request(log, RULES, 'agent:a', 'last', 'notes', null, when(9)), newest = bytes(log);
+    const judged = (name: string, text: string, want: boolean): void => {
+      must((text === good) === (name === 'as it was'), `${name}: nothing was changed`);
+      writeFileSync(file, text);
+      must(audit(log, RULES).ok === want, `${name}: audit`);
+      for (let turn = 0; turn < 2; turn++) {
+        let ran = 0;
+        const said = why(() => act(log, RULES, id, () => ++ran, when(9)));
+        must(want ? said === 'accepted' && ran === 1 : said.startsWith('keeper: the log does not check out, and nothing was run: ') && ran === 0, `${name}, turn ${turn}: ${ran} ${said}`);
+        writeFileSync(log, newest, 'latin1');
+      }
+    };
+    const put = (want: boolean, pattern: RegExp, text: string): void => judged(text, good.replace(pattern, text), want);
+    const records = /"records": (\d+)/, number = /(",\s+)(\d+)(\s+\])/; // number: the file a request with a key ended in
+    judged('as it was', good, true);
+    put(true, records, '"records":\n$1 ');
+    put(true, records, '"r\\u0065cords": $1');
+    put(true, records, '"records": 7, "records": $1');
+    put(true, /"n": 1/, '"n": 1.0');
+    put(true, /"n": 1/, '"n": 1e0');
+    put(true, /"f": 0.5/, '"f": 5e-1');
+    put(false, records, '"records": $1.0');
+    put(false, records, '"records": $1e0');
+    put(false, records, '"records": "$1"');
+    put(false, records, '"records": $1, "records": 7');
+    put(false, records, '"records": $1, "more": null');
+    put(false, /"records": \d+,/, '');
+    put(false, /"file": 2/, '"file": 2.0');
+    put(false, number, '$1$2.0$3');
+    put(false, number, '$1$2, 1$3');
+    put(false, /"steps": (\d+)/, '"steps": $1.0');
+    put(false, /"n": 1/, '"n": true');
+    put(false, /"n": 1/, '"n": 2');
+    put(false, /"n": 1/, '"n": 1, "\\ud800": 1');
+    put(false, /"checked": null/, '"checked": false');
+    for (const field of ['prev', 'seal']) put(false, new RegExp(`"${field}": "[0-9a-f]{64}"`), `"${field}": "${'a'.repeat(64)}"`);
+    const turned = (v: unknown): unknown => (Array.isArray(v) ? v.map(turned) // the names of every object in the other order
+      : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([name, x]) => [name, turned(x)])) : v);
+    judged('turned', JSON.stringify(turned(JSON.parse(good))), true);
+    judged('small', JSON.stringify(JSON.parse(good)), true);
+    return true;
+  });
+
+  test('roll: a file in the middle that was changed and sealed again stops every act', () => {
+    // Each file is good by itself, and the newest is the one that follows from the file before it.
+    const log = join(dir(), 'log.json'), file = `${log}.3`;
+    init(log, 4);
+    note(log, 0);
+    let id = '';
+    for (let n = 0; n < 14; n++) id = request(log, RULES, 'agent:a', 'asked', 'notes', n, when(n)); // no record names another of its file: it can be sealed again
+    const good = readFileSync(file);
+    must(parts(log).length > 4 && audit(log, RULES).ok, 'the log is not good');
+    for (const change of [(d) => { d.records += 1; }, (d) => { d.from = 'a'.repeat(64); }, (d) => { d.finished.notes.done = ['a'.repeat(64)]; }] as ((d: Detail) => void)[]) {
+      forge(file, change);
+      let ran = 0;
+      must(gate.audit(RULES, load(file, true)).ok, 'the changed file is not good by itself');
+      must(!audit(log, RULES).ok, 'the audit accepts it');
+      const said = why(() => act(log, RULES, id, () => ++ran, when(40)));
+      must(ran === 0 && said.startsWith('keeper: the log does not check out, and nothing was run: '), `${ran} ${said}`);
+      writeFileSync(file, good);
+    }
+    return audit(log, RULES).ok;
+  });
+
+  test('roll: a carry record that holds what no log may hold is refused, though it follows', () => {
+    // What was asked lies one level deeper in a carry record than in its own. No keeper takes data as
+    // deep as this; a forger can write it, and every stamp with it. The request ends in the second file:
+    // the carry record of the third holds nothing of it.
+    const carry = (links: Chain, file: number, records: number): Chain => append([], { who: 'keeper', what: 'carry', rule: 'carry', when: when(file),
+      detail: { kind: 'carry', file, from: head(links), records, ...gate.carryState(RULES, links), slips: [], keys: {}, machines: {} } });
+    return [105, 106, 107].every((deep) => {
+      let data: unknown = 1;
+      for (let n = 0; n < deep; n++) data = [data];
+      const log = join(dir(), 'log.json'), write = (file: string, field: string, links: Chain): void => writeFileSync(file, JSON.stringify({ [field]: links, head: head(links) }));
+      const first = append([], { who: 'agent:a', what: 'note', rule: 'notes', when: when(1), detail: { kind: 'request', data } }), id = first[0].seal;
+      const second = gate.done(RULES, gate.start(RULES, carry(first, 1, 1), id, when(2)), id, when(2));
+      write(`${log}.1`, 'log', first);
+      write(`${log}.2`, 'rolled', second);
+      write(log, 'rolled', carry(second, 2, 4));
+      const told = audit(log, RULES);
+      must(told.ok === (deep === 105), `${deep}: ${JSON.stringify(told)}`);
+      return true;
+    });
+  });
+
   test('roll: act runs at every place in a file, its own roll-over among them', () => {
     const log = join(dir(), 'log.json');
     init(log, 4);

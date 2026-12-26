@@ -2,6 +2,7 @@ package record
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -342,5 +343,39 @@ func TestDetailThatHoldsItselfIsRefused(t *testing.T) {
 	}
 	if _, err := Add(chain.Empty(), Record{"a", "x", "r", t5, loop}); !errors.Is(err, ErrNotARecord) {
 		t.Errorf("Add gave %v", err)
+	}
+}
+
+// 25 Dec 2026.
+func TestRecordsTheCallerHasCheckedAreNotCheckedAgain(t *testing.T) {
+	log, rs := demo(t)
+	early, err := chain.Append(log, rs[0].Value())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for known := range 4 {
+		if c := Verify(log, known); !c.Ok {
+			t.Fatal(known, c)
+		}
+		for at := range log {
+			entries := chain.Entries(log)
+			more := maps.Clone(rs[at].Value())
+			more["more"] = 1
+			entries[at] = more
+			worse, err := chain.Build(entries)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Check{Ok: true, At: -1}
+			if at >= known {
+				want = Check{At: at, Reason: "not a record"}
+			}
+			if got := Verify(worse, known); got != want {
+				t.Fatalf("known %d, changed %d: %+v", known, at, got)
+			}
+		}
+	}
+	if c := Verify(early, 3); c != (Check{At: 3, Reason: "time goes backwards"}) || c != Verify(early) { // the time goes on from them
+		t.Fatalf("%+v", c)
 	}
 }

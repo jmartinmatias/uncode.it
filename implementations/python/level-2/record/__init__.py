@@ -110,11 +110,12 @@ def add(log, r: Any):
     return _chain.append(log, dict(r))
 
 
-def check(log) -> dict:
-    """{ok, at, reason}: the first problem, or ok. Reasons: broken link, not a record, time goes backwards."""
-    broken = _chain.first_broken(log)
-    at, last, reason = 0, "", ""
-    for link in log:
+def check(log, known: int = 0) -> dict:
+    """{ok, at, reason}: the first problem, or ok. Reasons: broken link, not a record, time goes backwards.
+    known: how many links at the start the caller has checked already; they are not checked again."""
+    broken = _chain.first_broken(log, known)
+    at, last, reason = known, log[known - 1]["entry"]["when"] if known else "", ""
+    for link in log[known:]:
         entry = link.get("entry") if isinstance(link, dict) else None
         if not is_record(entry):
             reason = "not a record"

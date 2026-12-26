@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-315 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 162 faults fixed, 76 behaviours chosen where the spec was silent,
+316 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 162 faults fixed, 77 behaviours chosen where the spec was silent,
 41 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -324,6 +324,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Go, TypeScript): `resolve` took both answers or neither: an empty reason in Go recorded a payment that never landed as done. [752]
 - chosen (Python, TypeScript, Go): `act` and `find` believe the carry record at the start of a log file. [767]
 - chosen (Python, TypeScript, Go): Before it runs anything `act` checks every file of the log, and it checked every one again at every action, the stamps of each file three times. [839]
+- chosen (Python, TypeScript, Go): The first action of a process on a log of 20 000 calls (61 files, 158 MB) takes 4.3 s in Python, 4.2 s in TypeScript and 4.8 s in Go, where it took 17, 11 and 13 s. [848]
 
 **keeper, checkers**
 - fixed (Go, TypeScript, Python): Some damaged log files were read as whole by one language and refused by the others: bytes that are not UTF-8 and half of a surrogate pair (Go, TypeScript), a second seal of null (Go), a log that is no list and a NaN beside it (Python). [737]

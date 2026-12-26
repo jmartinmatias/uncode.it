@@ -31,6 +31,9 @@ Where:
 - `add` returns a new log; the log and the record passed in are not changed.
 - `check` reports the first problem and where: "broken link" (the chain's own check), "not a record"
   (an entry put in through the chain directly), "time goes backwards". When two problems exist, the earlier position wins; at the same position, "broken link".
+- `check(log, known)` (Python, TypeScript and Go, 25 Dec 2026) takes how many records at the start the
+  caller has checked already, as the chain's `first_broken` does. They are not checked again, and the
+  time goes on from the last of them.
 - `by` compares by content, as level 0 hash does.
 - `receipt` is what to hand to a third party: the count, the first and last times, and the head.
   `from` and `to` are nothing for an empty log.

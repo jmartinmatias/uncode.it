@@ -648,5 +648,17 @@ test('a carried request is held to a rule that can be read', () => {
   }) && refused(() => approve(gone, carry, 'person:anabel', asked[0].seal, T)) && refused(() => start(gone, carry, asked[0].seal, T));
 });
 
+// 25 Dec 2026: the keeper works out the carry record a file must start with, compares, and hands on its own
+test('a carry record the caller worked out is taken as it is, and the rest is checked', () => {
+  const asked = request(RULES, [], BOT, 'w', 'refunds-over-50', T), id = asked[0].seal;
+  let log = add([], make('keeper', 'carry', 'carry', T, { kind: 'carry', ...carryState(RULES, asked) }));
+  log = request(RULES, approve(RULES, log, 'person:ana', id, T), BOT, 'w', 'refunds-under-50', T);
+  const changed = [log[0], log[1], { ...log[2], entry: log[1].entry }] as Chain;
+  const unknown = append(log, make(BOT, 'start', 'refunds-under-50', T, { kind: 'start', ref: '0'.repeat(64) }));
+  return log.length === 3 && requests(RULES, log).map((row) => row.status).join() === 'allowed,allowed'
+    && JSON.stringify(requests(RULES, log, 1)) === JSON.stringify(requests(RULES, log))
+    && [changed, unknown].every((wrong) => why(() => requests(RULES, wrong, 1)).startsWith('gate: ') && why(() => requests(RULES, wrong, 1)) === why(() => requests(RULES, wrong)));
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -52,7 +52,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098
 
 ## Rules proved
 
-82 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+81 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -99,7 +99,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
 - `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
 - `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
-- `keeper_roll_a_check_that_remembers_is_the_check`: The check from the newest file back, which asks nothing again of a file it knows, says yes exactly when the check of every file from the first on does: provided that each file it knows did fit, under the same number and the same carry record after it.
+- `keeper_roll_a_check_that_remembers_is_the_check`: The check from the oldest file on that keeps in hand the carry the file before gives, compares it with the one the next file starts with and reads the file from the one in hand, and that asks nothing again of a file it knows, says yes exactly when the check of every file does: provided that each file it knows did fit, under the same number.
 - `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
 - `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
@@ -122,7 +122,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-54 rows in `BUGS.md`: 25 failed the spec as it stood, 14 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839.
+55 rows in `BUGS.md`: 25 failed the spec as it stood, 15 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848.
 
 ## Limits and open points
 

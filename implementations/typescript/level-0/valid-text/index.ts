@@ -74,7 +74,10 @@ export function validValue(x: unknown, limit: number = MAX_DEPTH): boolean {
       if ((entered.get(v) ?? -1) >= depth) continue;
       entered.set(v, depth);
       if (!Array.isArray(v) && !Object.keys(v).every(valid)) return false;
-      for (const item of inside(v)) todo.push([item, depth + 1]);
+      for (const item of inside(v)) {
+        if (typeof item !== 'string') todo.push([item, depth + 1]);
+        else if (!valid(item)) return false;
+      }
     }
   }
   return true;

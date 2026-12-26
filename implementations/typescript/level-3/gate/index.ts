@@ -242,8 +242,9 @@ export function carried(log: Chain): Carried | null {
 /** Take the state from a carry record. Returns the reason it is refused, or ''.
  *  `open` holds every request that is waiting, allowed or started, in full, oldest first.
  *  `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
- *  finished request the gate reads only its rule and that it is finished. */
-function seed(state: State, r: DecisionRecord, rules: Rules): string {
+ *  finished request the gate reads only its rule and that it is finished.
+ *  known: the caller has checked this record, so its finished ids are not looked at one by one. */
+function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): string {
   const d = r.detail as { open?: unknown; finished?: unknown };
   const rows = d.open, ended = d.finished;
   if (r.who !== 'keeper' || r.what !== 'carry' || r.rule !== 'carry' || !Array.isArray(rows) || !isObject(ended)) return BAD_CARRY;
@@ -268,6 +269,11 @@ function seed(state: State, r: DecisionRecord, rules: Rules): string {
   for (const [rule, by] of Object.entries(ended)) {
     if (!rule || !isObject(by) || Object.keys(by).length === 0) return BAD_CARRY;
     for (const [how, ids] of Object.entries(by)) {
+      if (known) {
+        const row: Req = { who: null, rule, status: how as Status, approved: [], checked: null }; // one for all: nothing changes a finished request
+        for (const id of ids as string[]) state.set(id, row);
+        continue;
+      }
       if (!ENDED.includes(how) || !Array.isArray(ids) || ids.length === 0) return BAD_CARRY;
       let last = '';
       for (const id of ids) {
@@ -302,11 +308,11 @@ export function carryState(rules: Rules, log: Chain, rows: RequestInfo[] = reque
   return { open: rows.filter((row) => OPEN.includes(row.status)), finished };
 }
 
-function replay(rules: Rules, log: Chain): { state: State; at: number; reason: string } {
+function replay(rules: Rules, log: Chain, known: number): { state: State; at: number; reason: string } {
   const state: State = new Map();
   for (let at = 0; at < log.length; at++) {
     if (at === 0 && carried(log) !== null) {
-      const refused = seed(state, log[0].entry as DecisionRecord, rules);
+      const refused = seed(state, log[0].entry as DecisionRecord, rules, known > 0);
       if (refused) return { state, at: 0, reason: refused };
       continue;
     }
@@ -317,18 +323,18 @@ function replay(rules: Rules, log: Chain): { state: State; at: number; reason: s
 }
 
 /** The log checked and replayed, once: the state, and the first entry that should not be there. */
-function judge(rules: Rules, log: Chain): { state: State; verdict: Audit } {
-  const c: Check = check(log);
+function judge(rules: Rules, log: Chain, known = 0): { state: State; verdict: Audit } {
+  const c: Check = check(log, known);
   if (!c.ok) return { state: new Map(), verdict: c };
-  const { state, at, reason } = replay(rules, log);
+  const { state, at, reason } = replay(rules, log, known);
   return { state, verdict: reason ? { ok: false, at, reason } : { ok: true, at: -1, reason: '' } };
 }
 
 /** Replay the whole log against the rules: the first entry that should not be there. */
 export const audit = (rules: Rules, log: Chain): Audit => judge(rules, log).verdict;
 
-function stateOf(rules: Rules, log: Chain): State {
-  const { state, verdict } = judge(rules, log);
+function stateOf(rules: Rules, log: Chain, known = 0): State {
+  const { state, verdict } = judge(rules, log, known);
   if (!verdict.ok) throw new Error('gate: the log does not check out');
   return state;
 }
@@ -403,9 +409,11 @@ export interface RequestInfo { id: string; who: string; what: string; rule: stri
 /** Every request in the log, oldest first, with where it stands and who has approved it.
  *  A log that starts with a carry record gives the open requests it carries first; the requests
  *  that finished in older files are not in it (the keeper's `requests` reads those files).
- *  A request that carries the stamp of its rule has it here too, as `stamp`. */
-export function requests(rules: Rules, log: Chain): RequestInfo[] {
-  const state = stateOf(rules, log);
+ *  A request that carries the stamp of its rule has it here too, as `stamp`.
+ *  known: 1 when the log starts with a carry record the caller has worked out itself, from the file
+ *  before it: that record is then taken as it is. Every other record is checked, as always. */
+export function requests(rules: Rules, log: Chain, known = 0): RequestInfo[] {
+  const state = stateOf(rules, log, known);
   const out: RequestInfo[] = [];
   for (const row of carried(log)?.open ?? []) {
     const q = state.get(row.id)!;

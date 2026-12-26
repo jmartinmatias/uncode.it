@@ -90,9 +90,9 @@ def counted(monkeypatch, keeper, sizes=False):
         read.append(name)
         return data
 
-    def checking(rules, log):
+    def checking(rules, log, *known):
         checks.append(len(log))
-        return judge(rules, log)
+        return judge(rules, log, *known)
 
     monkeypatch.setattr(keeper, "_bytes_of", reading)
     monkeypatch.setattr(keeper.gate, "_judge", checking)

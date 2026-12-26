@@ -1079,7 +1079,7 @@ def test_act_on_a_log_in_one_file_reads_it_no_more_than_before(tmp_path, monkeyp
 
 def test_an_older_file_is_checked_once_by_a_program_that_stays(tmp_path, monkeypatch):
     """Every action reads every file, and checked every one anew: 32 seconds on a log of 20 000 calls.
-    What checked out is a function of the rules, the bytes and the carry record after them."""
+    What a file gives is a function of the rules and its bytes."""
     log, rid = _allowed_over_files(tmp_path)
     older = len(k.parts(log)) - 1
     k._CHECKED.clear()
@@ -1246,6 +1246,114 @@ def test_what_is_remembered_says_what_a_check_of_every_file_says(tmp_path, monke
                 fh.write(good[f])
         assert k.audit(log, RULES)["ok"]
     assert refused > 100
+
+
+def _with_an_open_request(tmp_path, data):
+    """A log in several files; each carry record holds one open request, keys and machines."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=4)
+    k.request(log, RULES, "agent:a", "pay", "two", data, at=when(0))
+    for n in range(8):
+        rid = k.request(log, RULES, "agent:a", "note", "notes", {"key": "k%d" % n, "machine": "m"}, at=when(n))
+        assert k.act(log, RULES, rid, lambda q: n, at=when(n))["ok"]
+    assert len(k.parts(log)) > 5 and k.audit(log, RULES)["ok"]
+    return log
+
+
+def test_a_carry_record_that_says_the_same_in_other_words_is_judged_as_the_full_check_judges_it(tmp_path):
+    """(25 Dec 2026, evening) The carry record a file starts with is compared with the one the file
+    before gives, not looked through again. The text of one is changed here by hand and no stamp is:
+    what says the same passes, and what no log may hold is refused though it compares equal."""
+    import re
+    log = _with_an_open_request(tmp_path, {"n": 1, "f": 0.5})
+    file, records = log + ".3", r'"records": (\d+)'
+    good, seen = _bytes(file).decode(), []
+
+    def judged(text):
+        assert text != good
+        with open(file, "wb") as fh:
+            fh.write(text.encode())
+        told = k._audited(log, RULES)[0]["ok"]
+        for forget in (True, False, False):  # and with what was remembered of the others, and of this one
+            if forget:
+                k._CHECKED.clear()
+            assert (k._all_check_out(log, RULES) is not None) == told, text[:900]
+        assert k.audit(log, RULES)["ok"] == told
+        seen.append(told)
+        return told
+
+    def put(pattern, new):
+        return judged(re.sub(pattern, new, good, count=1))
+
+    number = r'(",\s+)(\d+)(\s+\])'  # the file a request with a key ended in
+    for same in ((records, r'"records":\n\1 '), (records, r'"r\\u0065cords": \1'), (records, r'"records": 7, "records": \1'),
+                 (r'"n": 1', '"n": 1.0'), (r'"n": 1', '"n": 1e0'), (r'"f": 0.5', '"f": 5e-1')):
+        assert put(*same), same
+    for other in ((records, r'"records": \1.0'), (records, r'"records": \1e0'), (records, r'"records": "\1"'), (records, r'"records": \1, "records": 7'),
+                  (records, r'"records": \1, "more": null'), (r'"records": \d+,', ''), (r'"file": 2', '"file": 2.0'), (number, r'\1\2.0\3'), (number, r'\1\2, 1\3'),
+                  (r'"steps": (\d+)', r'"steps": \1.0'), (r'"n": 1', '"n": true'), (r'"n": 1', '"n": 2'), (r'"n": 1', '"n": 1, "\\\\ud800": 1'), (r'"checked": null', '"checked": false')):
+        assert not put(*other), other
+    stored = json.loads(good)
+
+    def turned(v):  # the names of every object in the other order
+        return {name: turned(v[name]) for name in reversed(v)} if isinstance(v, dict) else [turned(x) for x in v] if isinstance(v, list) else v
+
+    assert judged(json.dumps(turned(stored))) and judged(json.dumps(stored, separators=(",", ":")))
+    for field in ("prev", "seal"):
+        wrong = json.loads(good)
+        wrong["rolled"][0][field] = "a" * 64
+        assert not judged(json.dumps(wrong)), field
+    assert len(seen) == 24
+
+
+def test_a_carry_record_that_holds_what_no_log_may_hold_is_refused_though_it_follows(tmp_path):
+    """What was asked lies one level deeper in a carry record than in its own. No keeper takes data as
+    deep as this; a forger can write it, and every stamp with it. The request ends in the second file:
+    the carry record of the third holds nothing of it."""
+    for deep in (105, 106, 107):
+        data = 1
+        for _ in range(deep):
+            data = [data]
+        log = str(tmp_path / ("log-%d.json" % deep))
+        first = chain.append((), gate._record.make("agent:a", "note", "notes", when(0), {"kind": "request", "data": data}))
+        second = gate.done(RULES, gate.start(RULES, k._carry(RULES, first), first[0]["seal"], when(1)), first[0]["seal"], when(1))
+        for number, links in ((1, first), (2, second), (None, k._carry(RULES, second))):
+            with open(log + (".%d" % number if number else ""), "w") as fh:
+                json.dump({"log" if number == 1 else "rolled": list(links), "head": chain.head(links)}, fh)
+        fits = deep == 105
+        k._CHECKED.clear()
+        assert k._audited(log, RULES)[0]["ok"] == fits, deep
+        assert (k._all_check_out(log, RULES) is not None) == fits and k.audit(log, RULES)["ok"] == fits, deep
+
+
+def test_working_out_a_carry_record_changes_nothing_of_the_old_file(tmp_path):
+    """The new record takes over the lists of the one before. A key used in both files adds to one."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=4)
+    for n in range(4):
+        rid = k.request(log, RULES, "agent:a", "note", "notes", {"key": "one", "machine": "m"}, at=when(n))
+        k.act(log, RULES, rid, lambda q: n, at=when(n))
+    for old in k.parts(log)[1:]:
+        before = json.dumps(old)
+        assert k._carry(RULES, old) == k._carry(RULES, old) and json.dumps(old) == before
+
+
+def test_each_carry_record_is_sealed_once(tmp_path, monkeypatch):
+    """Each names every request before it. With two seals of each and six walks through each, the
+    first action of a program on a log of 20 000 calls took 20 seconds."""
+    log = _with_an_open_request(tmp_path, {"n": 1})
+    older, sealed, real = len(k.parts(log)) - 1, [], k._chain._hash.hash_value
+
+    def counting(value):
+        if isinstance(value, list) and isinstance(value[1], dict) and value[1].get("what") == "carry":
+            sealed.append(value[1]["detail"]["file"])
+        return real(value)
+
+    monkeypatch.setattr(k._chain._hash, "hash_value", counting)
+    k._CHECKED.clear()
+    assert k._all_check_out(log, RULES)
+    assert [sealed.count(n) for n in range(1, older)] == [1] * (older - 1)
+    assert sealed.count(older) == 2  # the newest file is read first and by itself
 
 
 def test_a_signature_is_checked_once_by_a_program_that_stays(tmp_path):

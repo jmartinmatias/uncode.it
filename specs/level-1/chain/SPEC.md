@@ -29,6 +29,11 @@ Where:
 - A value that is not a list of links does not verify, and `first_broken` gives position 0 for it. Neither raises an error. (Go takes only a list of links, by its types.)
 - A chain made with `append` or `build` always verifies, and `entries` gives back what was put in.
 - Change one entry and leave the rest: `verify` is false and `first_broken` is that position.
+- **`first_broken(chain, known)`** (Python, TypeScript and Go, 25 Dec 2026) takes how many links at the
+  start the caller has checked already, 0 when not said. They are not hashed again; the link after them
+  must still follow from the last of them. Whoever says a number that is not true is not told. It is
+  for a caller that made those links itself: the keeper works out the first record of a file, which can
+  be megabytes.
 - Change one entry and recompute its seal: the next link's `prev` no longer matches, so that link breaks.
 - Remove or swap links other than cutting the tail: `verify` is false. Proved in Lean on a model
   (25 Dec 2026, `chain_only_the_tail_can_go`): a chain that verifies and is made only of links of

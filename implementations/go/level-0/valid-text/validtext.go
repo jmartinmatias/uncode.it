@@ -94,7 +94,11 @@ func checked(v any, limit int, texts bool) bool {
 			}
 			entered[w] = p.depth
 			for _, item := range x {
-				todo = append(todo, place{item, p.depth + 1})
+				if s, isText := item.(string); !isText {
+					todo = append(todo, place{item, p.depth + 1})
+				} else if texts && !Valid(s) {
+					return false
+				}
 			}
 		case map[string]any:
 			if p.depth >= limit {
@@ -112,7 +116,11 @@ func checked(v any, limit int, texts bool) bool {
 				if texts && !Valid(k) {
 					return false
 				}
-				todo = append(todo, place{item, p.depth + 1})
+				if s, isText := item.(string); !isText {
+					todo = append(todo, place{item, p.depth + 1})
+				} else if texts && !Valid(s) {
+					return false
+				}
 			}
 		}
 	}

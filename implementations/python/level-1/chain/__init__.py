@@ -55,12 +55,14 @@ def entries(chain: Chain) -> List[Any]:
     return [link["entry"] for link in chain]
 
 
-def first_broken(chain: Any) -> int:
-    """The position of the first link that does not check out, or -1 when every link does."""
+def first_broken(chain: Any, known: int = 0) -> int:
+    """The position of the first link that does not check out, or -1 when every link does.
+    known: how many links at the start the caller has checked already; they are not hashed again."""
     if not isinstance(chain, (list, tuple)):
         return 0  # not a list at all: nothing in it checks out (row 661)
-    prev = GENESIS
-    for i, link in enumerate(chain):
+    prev = chain[known - 1]["seal"] if known else GENESIS
+    for i in range(known, len(chain)):
+        link = chain[i]
         try:
             ok = (isinstance(link, dict) and link["prev"] == prev and isinstance(link["seal"], str)
                   and link["seal"] == _seal(link["prev"], link["entry"]))

@@ -264,3 +264,13 @@ def test_the_answer_does_not_depend_on_how_deep_the_caller_is():
             from_deep(lambda: r.make("a", "x", "r", T5, nested(DEEPEST + 1, obj=obj)))
         with pytest.raises(ValueError, match="not valid Unicode"):
             from_deep(lambda: r.make("a", "x", "r", T5, nested(DEEPEST, LONE, obj)))
+
+
+def test_records_the_caller_has_checked_are_not_checked_again():
+    for known in range(4):
+        assert r.check(DEMO, known) == r.check(DEMO)
+        for at in range(3):
+            worse = chain.build([link["entry"] if i != at else {**link["entry"], "more": 1} for i, link in enumerate(DEMO)])
+            assert r.check(worse, known) == ({"ok": False, "at": at, "reason": "not a record"} if at >= known else r.check(DEMO)), (known, at)
+    early = chain.append(DEMO, dict(R1))
+    assert r.check(early, 3) == r.check(early) == {"ok": False, "at": 3, "reason": "time goes backwards"}  # the time goes on from them

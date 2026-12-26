@@ -97,3 +97,14 @@ def test_what_is_not_a_list_does_not_verify():
     for not_a_chain in (None, 5, 1.5, True, "x", {"a": 1}):
         assert c.verify(not_a_chain) is False
         assert c.first_broken(not_a_chain) == 0
+
+
+def test_links_the_caller_has_checked_are_not_hashed_again():
+    # 25 Dec 2026: the keeper works out the first record of a file itself, and it can be megabytes
+    chain = c.build(["a", "b", "c", "d"])
+    for known in range(5):
+        assert c.first_broken(chain, known) == -1
+        for at in range(4):
+            changed = chain[:at] + ({**chain[at], "entry": "x"},) + chain[at + 1:]
+            assert c.first_broken(changed, known) == (at if at >= known else -1), (known, at)
+    assert c.first_broken(chain[:2] + chain[3:], 2) == 2  # the link after them must still follow them

@@ -160,11 +160,17 @@ func Add(log []chain.Link, r Record) ([]chain.Link, error) {
 }
 
 // Verify reports the first problem in the log: a broken link, an entry that is not a record,
-// or time going backwards.
-func Verify(log []chain.Link) Check {
-	broken := chain.FirstBroken(log)
+// or time going backwards. known, when given, is how many links at the start the caller has checked
+// already; they are not checked again.
+func Verify(log []chain.Link, known ...int) Check {
+	broken := chain.FirstBroken(log, known...)
 	at, last, reason := 0, "", ""
-	for _, link := range log {
+	if len(known) > 0 && known[0] > 0 {
+		at = known[0]
+		entry, _ := log[at-1].Entry.(map[string]any)
+		last, _ = entry["when"].(string)
+	}
+	for _, link := range log[at:] {
 		r, ok := FromValue(link.Entry)
 		if !ok {
 			reason = "not a record"
