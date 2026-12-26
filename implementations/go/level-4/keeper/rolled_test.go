@@ -1449,10 +1449,14 @@ func TestWhatWasCheckedUnderOneSetOfRulesIsNotBelievedUnderAnother(t *testing.T)
 }
 
 // Another goroutine changes the rules between the look at one file and the look at the next, and
-// changes them back. The oldest file is a pipe here, so that the check waits for the change.
+// changes them back. The second file is a pipe here, so that the check waits for the change. Not the first:
+// between its copy of the rules and that file the check takes no lock, and the race detector then sees no order
+// between the copy and the change (26 Dec 2026: 69 of 200 runs of this test alone failed for it).
 func TestRulesChangedDuringACheckAreNotRememberedAsWhatTheyWere(t *testing.T) {
 	log, names := rollLog(t, 5), []string{"person:bo"}
 	rules, one := gate.Rules{"notes": {}, "pay": {Approval: true, Approvers: names}}, func(gate.RequestInfo) (any, error) { return 1, nil }
+	note(t, log, 0)
+	note(t, log, 0) // a sixth record: what follows is in the second file
 	paid := must(Request(log, rules, "agent:a", "pay", "pay", nil, when(0)))(t)
 	if _, err := Answer(log, rules, "approve", paid, "person:bo", "", when(1)); err != nil {
 		t.Fatal(err)
@@ -1464,17 +1468,22 @@ func TestRulesChangedDuringACheckAreNotRememberedAsWhatTheyWere(t *testing.T) {
 		}
 		id = must(Request(log, rules, "agent:a", "again", "notes", n, when(n)))(t)
 	}
-	names[0] = "person:ana" // under these the log is not good
-	oldest := log + ".1"
-	good := bytesOf(t, oldest)
-	if err := errors.Join(os.Remove(oldest), syscall.Mkfifo(oldest, 0o600)); err != nil {
+	names[0] = "person:ana" // under these the second file is not good, and the first is
+	second := log + ".2"
+	for file, ok := range map[string]bool{log + ".1": true, second: false} {
+		if gate.Audit(rules, must(LoadRolled(file))(t)).Ok != ok {
+			t.Fatal(file)
+		}
+	}
+	good := bytesOf(t, second)
+	if err := errors.Join(os.Remove(second), syscall.Mkfifo(second, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	changed := make(chan error, 1)
 	go func() {
-		pipe, err := os.OpenFile(oldest, os.O_WRONLY, 0) // opens when the check has come to this file
+		pipe, err := os.OpenFile(second, os.O_WRONLY, 0) // opens when the check has come to this file
 		if err == nil {
-			checkedFiles.Lock() // after what the check did before, for the race detector too
+			checkedFiles.Lock() // after the look at the first file, for the race detector too
 			names[0] = "person:bo"
 			checkedFiles.Unlock()
 			_, err = pipe.Write(good)
@@ -1491,10 +1500,10 @@ func TestRulesChangedDuringACheckAreNotRememberedAsWhatTheyWere(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(20 * time.Second):
-		t.Fatal("the check never came to the oldest file")
+		t.Fatal("the check never came to the second file")
 	}
 	names[0] = "person:ana"
-	if err := errors.Join(os.Remove(oldest), os.WriteFile(oldest, good, 0o600)); err != nil {
+	if err := errors.Join(os.Remove(second), os.WriteFile(second, good, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Act(log, rules, id, func(gate.RequestInfo) (any, error) { t.Error("it ran"); return nil, nil }, when(21))
