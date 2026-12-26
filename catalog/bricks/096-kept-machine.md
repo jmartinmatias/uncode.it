@@ -30,7 +30,7 @@ No other brick imports it.
 
 ## Rules proved
 
-17 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+18 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `kept_last_record_is_where_the_machine_is`: The last record is where the machine is: reading the log gives exactly the state and context that running the events gives, and the start when nothing was recorded.
 - `kept_refused_event_records_nothing`: A refused event records nothing.
@@ -47,6 +47,7 @@ No other brick imports it.
 - `kept_roll_carry_reads_one_older_file`: It reads at most one older file: the one the carry record names.
 - `kept_roll_carry_counts_the_steps`: The number of the next step is read from the carry record and the newest file: the steps the carry record counts and those of the newest file are the steps of the whole log.
 - `kept_roll_carry_knows_the_keys`: An event under a key: the keys the carry record holds are the keys of every older file, so a key is known from the carry record and the newest file exactly when it is in the whole log, and an event recorded under it in any file is not recorded again.
+- `kept_roll_walk_back_gathers_what_the_carry_held`: What the walk gathers is what a carry record of the second form held: that of the newest record of the second form (`c`, after the files `old`), and then what each later file gave alone.
 
 ## How the code is held to the rules
 
@@ -63,7 +64,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-8 rows in `BUGS.md`: 4 failed the spec as it stood, 0 were choices where the spec was silent, 3 were missing parts, 1 were wrong statements in the spec. Rows 408, 678, 680, 682, 685, 687, 727, 730.
+10 rows in `BUGS.md`: 6 failed the spec as it stood, 0 were choices where the spec was silent, 3 were missing parts, 1 were wrong statements in the spec. Rows 408, 678, 680, 682, 685, 687, 727, 730, 851 to 852.
 
 ## Limits and open points
 

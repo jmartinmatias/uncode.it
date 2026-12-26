@@ -184,7 +184,7 @@ made before it writes the first slip.
 ## A log that goes on in a new file (7 Dec 2026)
 
 A log whose file names a limit goes on in a new file once the file holds that many records
-(`specs/level-4/keeper/SPEC.md`, "A log in several files"; Python only so far). The storage
+(`specs/level-4/keeper/SPEC.md`, "A log in several files"; Python, TypeScript and Go). The storage
 rules are not changed for this: each file is saved whole by the four steps, as before, and no
 file is ever written in place. What is new is one more name. The old file must keep a name of
 its own, `<log>.<n>`, and the new file takes the name `<log>`.
@@ -199,7 +199,12 @@ The steps of a roll-over, in the order of the code, under the lock:
 6. Rename it to `<log>`.
 7. Sync the folder.
 
-Steps 4 to 7 are the four steps of every save. What is found after a kill, by the moment:
+Steps 4 to 7 are the four steps of every save. Two things are looked at on the way since 26 Dec 2026: before
+step 1, whether the lock is still this writer's own, and before step 2, whether the file it has linked is
+the one it read (it ends at the same stamp). A writer whose lock somebody deleted, while
+another writer rolled the log over, linked the other's new file and renamed it over the full one: the
+records of the full file were gone, and the call said that nothing was written (`BUGS.md`, row 850). What is
+found after a kill, by the moment:
 
 | Killed | `<log>` | `<log>.<n>` | The log is | Left behind |
 |---|---|---|---|---|

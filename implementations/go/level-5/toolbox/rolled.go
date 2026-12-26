@@ -2,18 +2,19 @@ package toolbox
 
 // A log in several files (7 Dec 2026; specs/level-5/toolbox/SPEC.md, "A log in several files";
 // the rules are proved in Lean on a model, `toolbox_roll_*` in proofs/lean/Uncode/Level5.lean, and
-// this code is tested against them). A keeper's log may go on in a new file. The newest file
-// starts with a carry record that holds every open request in full; of a finished one its id, its
-// rule and how it ended; and, under who asked and the key, every finished request that was asked
-// with a key, with the number of the file it ended in. So, from the newest file alone:
+// this code is tested against them). A keeper's log may go on in a new file. That file starts with
+// a carry record that holds every open request in full, and of each request that ended in the file
+// before it its id, who asked, its rule, how it ended and the key it was asked with (26 Dec 2026; in
+// a log from before that day, of every request that ended in any file before it). So, from the newest
+// file and the carry records the older ones start with (keeper.Past reads them, from the newest back):
 //
-//	the requests of a key   are those the carry record names under it, those it carries open,
-//	                        and those asked in the newest file;
-//	where a request stands  is in the newest file, which the carry record makes enough.
+//	the requests of a key   are those the carry records name under it, those the newest carries
+//	                        open, and those asked in the newest file;
+//	where a request stands  is in the newest file, or in the carry record that names it.
 //
-// What the carry record does not hold of a finished call (its args, when it started and ended,
-// its result) is read from the one older file the carry record names, and from the files before
-// that one only when the call was started in one file and ended in a later one.
+// What a carry record does not hold of a finished call (its args, when it started and ended, its
+// result) is read from the one older file the record names, and from the files before that one only
+// when the call was started in one file and ended in a later one.
 
 import (
 	"fmt"
@@ -78,40 +79,6 @@ type keyedCall struct {
 	file int
 }
 
-// endedIn is what the carry record of the newest file names under this asker and key: the
-// finished requests, each with the file it ended in, in the order they ended.
-func endedIn(log []chain.Link, who, key string) []keyedCall {
-	before := gate.Carried(log)
-	if before == nil {
-		return nil
-	}
-	keys, _ := before["keys"].(map[string]any)
-	by, _ := keys[who].(map[string]any)
-	pairs, _ := by[key].([]any)
-	out := make([]keyedCall, 0, len(pairs))
-	for _, item := range pairs {
-		pair, _ := item.([]any)
-		if len(pair) != 2 {
-			continue
-		}
-		id, _ := pair[0].(string)
-		out = append(out, keyedCall{id: id, file: number(pair[1])})
-	}
-	return out
-}
-
-// fileOf is the older file with this number, of the log whose newest file is log. The file just
-// before the newest must end at the stamp the carry record names; an older one is read as the
-// keeper's Find reads it, by its name and its own head.
-func fileOf(path string, log []chain.Link, n int) ([]chain.Link, error) {
-	before := gate.Carried(log)
-	var stamp any
-	if before != nil && number(before["file"]) == n {
-		stamp = before["from"]
-	}
-	return keeper.OlderFile(path, n, stamp, loadFile)
-}
-
 // held is the data of the request with this id as one file holds it: from its request record, or
 // from the carry record that carried it in. false when the file does not hold it.
 func held(part []chain.Link, id string) (any, bool) {
@@ -134,14 +101,14 @@ func held(part []chain.Link, id string) (any, bool) {
 
 // asked is the data a finished request was asked with, read from the file the carry record says
 // it ended in. What it gives is shared: it is read, never changed.
-func asked(path string, log []chain.Link, id string, n int) (any, error) {
+func asked(path string, log []chain.Link, id string, n int, past *keeper.Past) (any, error) {
 	askedMu.Lock()
 	data, known := askedData[id]
 	askedMu.Unlock()
 	if known {
 		return data, nil
 	}
-	part, err := fileOf(path, log, n)
+	part, err := past.OlderFile(log, n, loadFile)
 	if err != nil {
 		return nil, err
 	}
@@ -173,19 +140,25 @@ func keyOf(data any) (map[string]any, string, bool) {
 }
 
 // withKey gives every request who asked with this key in the whole log, of which log is the
-// newest file. First those that ended in older files, in the order they ended; then those
+// newest file; past looks into the files before it. First those that ended in older files, in the
+// order of the files; then those
 // carried open; then those asked in the newest file. That is the order they were asked in
 // whenever a later request of a key did not end in an earlier file than an earlier one, which the
 // toolbox never writes: it asks again under a key only when the request before it has ended.
-func withKey(path string, log []chain.Link, who, key string) ([]keyedCall, error) {
+func withKey(path string, log []chain.Link, who, key string, past *keeper.Past) ([]keyedCall, error) {
+	ended, err := past.Keyed(log, who, key)
+	if err != nil {
+		return nil, err
+	}
 	out := []keyedCall{}
-	for _, c := range endedIn(log, who, key) {
-		data, err := asked(path, log, c.id, c.file)
+	for _, e := range ended {
+		data, err := asked(path, log, e.ID, e.File, past)
 		if err != nil {
 			return nil, err
 		}
-		c.data, _ = data.(map[string]any)
-		out = append(out, c)
+		call := keyedCall{id: e.ID, file: e.File}
+		call.data, _ = data.(map[string]any)
+		out = append(out, call)
 	}
 	for _, row := range carriedOpen(log) {
 		if d, k, has := keyOf(row["data"]); has && k == key && row["who"] == who {
@@ -206,9 +179,9 @@ func withKey(path string, log []chain.Link, who, key string) ([]keyedCall, error
 	return out, nil
 }
 
-// standing says where a request stands, read from the newest file alone: the status of one that
-// is in it, how one that finished in an older file ended (the carry record says), or "".
-func standing(rules gate.Rules, log []chain.Link, id string) (string, error) {
+// standing says where a request stands: the status of one that is in log, the newest file; how one
+// that finished in an older file ended (a carry record says); or "".
+func standing(rules gate.Rules, log []chain.Link, id string, past *keeper.Past) (string, error) {
 	requests, err := gate.Requests(rules, log)
 	if err != nil {
 		return "", err
@@ -218,21 +191,11 @@ func standing(rules gate.Rules, log []chain.Link, id string) (string, error) {
 			return q.Status, nil
 		}
 	}
-	if before := gate.Carried(log); before != nil {
-		finished, _ := before["finished"].(map[string]any)
-		for _, item := range finished {
-			by, _ := item.(map[string]any)
-			for how, item := range by {
-				ids, _ := item.([]any)
-				for _, x := range ids {
-					if x == id {
-						return how, nil
-					}
-				}
-			}
-		}
+	ended, err := past.StartsWith(log, id)
+	if err != nil || len(ended) == 0 {
+		return "", err
 	}
-	return "", nil
+	return ended[0].How, nil
 }
 
 // told says whether this file says how the request began: its request, its start or its denial.
@@ -254,11 +217,25 @@ func told(part []chain.Link, id string) bool {
 	return false
 }
 
+// endedAt is the older file a request ended in, 0 when no carry record says.
+func endedAt(past *keeper.Past, log []chain.Link, who, id, key string) (int, error) {
+	if key == "" {
+		return past.Where(log, id)
+	}
+	ended, err := past.Keyed(log, who, key)
+	for _, e := range ended {
+		if e.ID == id {
+			return e.File, err
+		}
+	}
+	return 0, err
+}
+
 // filesOf gives the files that tell the story of one request of who, oldest first. One that is in
 // the newest file and was not started is read from that file alone. One that ended in an older
-// file is read from that file, which the carry record names under its key; without a key, by
-// going back from the newest file. Either way the files before are read only as far back as its
-// start, or its request when it never started.
+// file is read from that file, which a carry record names; where that is of the old form and the
+// call has no key, by going back from the newest file. Either way the files before are read only as
+// far back as its start, or its request when it never started.
 func filesOf(path string, rules gate.Rules, who, id, key string) ([][]chain.Link, error) {
 	log, err := loadFile(path)
 	if err != nil {
@@ -282,16 +259,18 @@ func filesOf(path string, rules gate.Rules, who, id, key string) ([][]chain.Link
 		return [][]chain.Link{log}, nil // nothing was done to it yet, and who approved it is carried with it
 	}
 	files, n := [][]chain.Link{log}, top
-	if !here && key != "" {
-		for _, c := range endedIn(log, who, key) {
-			if c.id == id { // it ended in an older file, and the carry record says which
-				part, err := fileOf(path, log, c.file)
-				if err != nil {
-					return nil, err
-				}
-				files, n = [][]chain.Link{part}, c.file
-				break
+	if !here {
+		past := keeper.NewPast(path)
+		ended, err := endedAt(past, log, who, id, key)
+		if err != nil {
+			return nil, err
+		}
+		if ended > 0 { // it ended in an older file, and a carry record says which
+			part, err := past.OlderFile(log, ended, loadFile)
+			if err != nil {
+				return nil, err
 			}
+			files, n = [][]chain.Link{part}, ended
 		}
 	}
 	for n > 1 && !told(files[0], id) {

@@ -71,16 +71,17 @@ const callData = (q: gate.RequestInfo): CallData | null => {
 };
 
 // ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
-// A keeper's log may go on in a new file. The newest file starts with a carry record that holds
-// every open request in full; of a finished one its id, its rule and how it ended; and, under who
-// asked and the key, every finished request that was asked with a key, with the number of the
-// file it ended in. So, from the newest file alone:
-//   the requests of a key   are those the carry record names under it, those it carries open,
+// A keeper's log may go on in a new file. That file starts with a carry record that holds every open
+// request in full, and of each request that ended in the file before it its id, who asked, its rule,
+// how it ended and the key it was asked with (26 Dec 2026; in a log from before that day, of every
+// request that ended in any file before it). So, from the newest file and the carry records the older
+// ones start with (the keeper's Past reads them, from the newest back):
+//   the requests of a key   are those the carry records name under it, those the newest carries open,
 //                           and those asked in the newest file;
-//   where a request stands  is in the newest file, which the carry record makes enough.
-// What the carry record does not hold of a finished call (its args, when it started and ended,
-// its result) is read from the one older file the carry record names, and from the files before
-// that one only when the call was started in one file and ended in a later one.
+//   where a request stands  is in the newest file, or in the carry record that names it.
+// What a carry record does not hold of a finished call (its args, when it started and ended, its
+// result) is read from the one older file the record names, and from the files before that one only
+// when the call was started in one file and ended in a later one.
 const ASKED = new Map<string, unknown>(); // the id of a finished request -> the data it was asked with (an id is a stamp: it names one request)
 /** Forget what this process has read of older files: what a new process knows. For tests. */
 export const forget = (): void => ASKED.clear();
@@ -98,7 +99,7 @@ const keyOf = (data: unknown): string | null => {
   const key = own(data, 'key');
   return typeof key === 'string' ? key : null;
 };
-type Carry = gate.Carried & { file: number; from: string; keys: Record<string, Record<string, [string, number][]>> };
+type Carry = gate.Carried & { file: number; from: string };
 const carried = (log: Chain): Carry | null => gate.carried(log) as Carry | null;
 /** One request of a key: its id, the data it was asked with, and the number of the older file it ended in (null: it is in the newest file). */
 type Keyed = [id: string, data: Data, file: number | null];
@@ -114,14 +115,6 @@ function keyedIn(links: Chain, who: string, key: string): [string, Data][] {
   return out;
 }
 
-/** The older file with this number, of the log whose newest file is `log`. The file just before
- *  the newest must end at the stamp the carry record names; an older one is read as the keeper's
- *  `find` reads it, by its name and its own head. */
-function fileOf(path: string, log: Chain, number: number): Chain {
-  const before = carried(log)!;
-  return keeper.olderFile(keeper.real(path), number, before.file === number ? before.from : null);
-}
-
 /** The request with this id as one file holds it: { data }, from its request record or from the
  *  carry record that carried it in; null when the file does not hold it. */
 function held(part: Chain, id: string): { data: unknown } | null {
@@ -135,18 +128,12 @@ function held(part: Chain, id: string): { data: unknown } | null {
 
 /** The data a finished request was asked with, read from the file the carry record says it ended
  *  in. Read once for each process: a finished request does not change. */
-function asked(path: string, log: Chain, id: string, number: number): unknown {
+function asked(path: string, log: Chain, id: string, number: number, past: keeper.Past): unknown {
   if (ASKED.has(id)) return ASKED.get(id);
-  const found = held(fileOf(path, log, number), id);
+  const found = held(past.olderFile(log, number), id);
   if (found === null) throw new keeper.KeeperError(`keeper: ${keeper.real(path)}.${number} does not hold the request ${id.slice(0, 12)} the carry record names under a key`);
   ASKED.set(id, found.data);
   return found.data;
-}
-
-/** What the carry record of the newest file names under this asker and key: [[id, file], ...]. */
-function endedIn(log: Chain, who: string, key: string): [string, number][] {
-  const pairs = own(own(carried(log)?.keys, who), key);
-  return Array.isArray(pairs) ? [...(pairs as [string, number][])] : [];
 }
 
 /** Every request `who` asked with this key in the whole log: [id, data, the number of the older
@@ -155,21 +142,18 @@ function endedIn(log: Chain, who: string, key: string): [string, number][] {
  *  asked in the newest file. That is the order they were asked in whenever a later request of a
  *  key did not end in an earlier file than an earlier one, which the toolbox never writes: it
  *  asks again under a key only when the request before it has ended. */
-function withKey(path: string, log: Chain, who: string, key: string): Keyed[] {
-  const out: Keyed[] = endedIn(log, who, key).map(([id, number]) => [id, asked(path, log, id, number) as Data, number]);
+function withKey(path: string, log: Chain, who: string, key: string, past = new keeper.Past(path)): Keyed[] {
+  const out: Keyed[] = past.keyed(log, who, key).map(([id, number]) => [id, asked(path, log, id, number, past) as Data, number]);
   for (const row of carried(log)?.open ?? []) if (row.who === who && keyOf(row.data) === key) out.push([row.id, row.data as Data, null]);
   for (const [id, data] of keyedIn(log, who, key)) out.push([id, data, null]);
   return out;
 }
 
-/** Where a request stands, read from the newest file alone: the status of one that is in it, how
- *  one that finished in an older file ended (the carry record says), or null. */
-function standing(rules: Rules, log: Chain, id: string): gate.Status | null {
+/** Where a request stands: the status of one that is in `log`, the newest file; how one that finished
+ *  in an older file ended (a carry record says); or null. */
+function standing(rules: Rules, log: Chain, id: string, past: keeper.Past): gate.Status | null {
   for (const q of gate.requests(rules, log)) if (q.id === id) return q.status;
-  for (const by of Object.values(carried(log)?.finished ?? {})) {
-    for (const [how, ids] of Object.entries(by)) if (ids.includes(id)) return how as gate.Status;
-  }
-  return null;
+  return past.startsWith(log, id)[0]?.how ?? null;
 }
 
 /** The stories of the tool calls in these files of one log, oldest first, by request id. A
@@ -320,15 +304,15 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     guard(() => withKey(path, log, who, key)).filter((c) => typeof own(c[1], 'tool') === 'string' && kept.has(c[1].tool as string));
   const statusOf = (id: string): gate.Status => {
     const log = newest();
-    const status = guard(() => standing(rules, log, id));
+    const status = guard(() => standing(rules, log, id, new keeper.Past(path)));
     if (status === null) throw new ToolboxError(`toolbox: no request ${id.slice(0, 12)} in ${path}`);
     return status;
   };
   /** The story of one request of this toolbox. It is read from the files that hold it. One that
    *  is in the newest file and was not started is read from that file alone. One that ended in an
-   *  older file is read from that file, which the carry record names under its key; without a
-   *  key, by going back from the newest file. Either way the files before are read only as far
-   *  back as its start, or its request when it never started. */
+   *  older file is read from that file, which a carry record names; where that is of the second form
+   *  and the call has no key, by going back from the newest file. Either way the files before are read
+   *  only as far back as its start, or its request when it never started. */
   const storyOf = (id: string, key: string | null = null): Story => {
     const files = guard((): Chain[] => {
       const log = keeper.load(path, true);
@@ -344,11 +328,12 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       const rows = new Map(gate.requests(rules, log).map((q) => [q.id, q.status]));
       if (rows.get(id) === 'waiting' || rows.get(id) === 'allowed') return [log]; // nothing was done to it yet, and who approved it is carried with it
       let found = [log], number = top;
-      if (!rows.has(id) && key !== null) {
-        const ended = endedIn(log, who, key).filter(([one]) => one === id).map(([, n]) => n);
-        if (ended.length) { // it ended in an older file, and the carry record says which
-          found = [fileOf(path, log, ended[0])];
-          number = ended[0];
+      if (!rows.has(id)) {
+        const past = new keeper.Past(path);
+        const ended = key !== null ? past.keyed(log, who, key).find(([one]) => one === id)?.[1] ?? null : past.where(log, id);
+        if (ended !== null) { // it ended in an older file, and a carry record says which
+          found = [past.olderFile(log, ended)];
+          number = ended;
         }
       }
       while (number > 1 && !told(found[0])) {
@@ -372,11 +357,12 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     }
     const data: CallData = { tool, args: guard(() => keeper.plain(args ?? null)), key }; // as the log will hold them
     const fingerprint = hash(data.args);
+    const past = new keeper.Past(path);
     let id = '';
     guard(() => keeper.update(path, (log: Chain) => {
       if (key !== null) { // asked again inside the lock: another process may have asked meanwhile
         gate.requests(rules, log); // the file must check out before anything is read from it
-        for (const [found, was] of withKey(path, log, who, key)) {
+        for (const [found, was] of withKey(path, log, who, key, past)) {
           if (own(was, 'tool') !== tool || hash(own(was, 'args') ?? null) !== fingerprint) throw new ToolboxError(`toolbox: the key '${key}' was already used for a different call`);
           id = found; // the newest request with this key: a repeatable call may have been asked again
         }
@@ -437,7 +423,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       let id = ask(tool, args, key, at);
       if (key !== null && kept.get(tool)!.repeatable && statusOf(id) === 'started') id = askAgain(id, tool, args, key, at);
       if (statusOf(id) === 'allowed') await runIfStillAllowed(id, at);
-      return storyOf(id, key); // with its key, the file a finished call ended in is known from the carry record
+      return storyOf(id, key); // with its key, the file a finished call ended in is known from a carry record
     },
     async runAllowed(limit = 2, at) {
       const ids = open().filter((q) => q.status === 'allowed').map((q) => q.id);
@@ -454,10 +440,11 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       if (!calls.length) throw new ToolboxError(`toolbox: no call of this toolbox has the key '${key}'`);
       const tool = calls[calls.length - 1][1].tool as string;
       if (!kept.get(tool)!.repeatable) throw new ToolboxError(`toolbox: tool '${tool}' is not repeatable: its failure is final`);
+      const past = new keeper.Past(path);
       let id = '';
       guard(() => keeper.update(path, (log: Chain) => {
-        const [last, data] = withKey(path, log, who, key).slice(-1)[0];
-        const status = standing(rules, log, last);
+        const [last, data] = withKey(path, log, who, key, past).slice(-1)[0];
+        const status = standing(rules, log, last, past);
         if (status !== 'failed') throw new ToolboxError(`toolbox: the newest call with the key '${key}' is ${status}, not failed`);
         const next = file(log, tool, keeper.now(log, at), data);
         id = head(next);

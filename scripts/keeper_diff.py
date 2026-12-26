@@ -32,19 +32,23 @@ are compared here on real logs.
 
 The Rust and lunna keepers are models that touch no file. Their `r_write` is the model of the
 keeper that rolls, and it runs on the same rolled cases: every answer, every count of files and
-of records and every final status compared with Lean's. So is what the last carry record names:
-their `r_facts` with `r_key_step` over the files before the newest, beside Lean's `rFacts
-rKeyStep` (see run_rust_roll and run_lunna_roll for what the last part of the line is there).
+of records and every final status compared with Lean's. So are the finished requests and the
+files they ended in: their `r_facts` with `r_key_step` over the files before the newest, beside
+Lean's `rFacts rKeyStep` (see run_rust_roll and run_lunna_roll for what the machines part of the
+line is there).
 
-The keys and the machines of the carry record (7 Dec 2026). Every request of these cases is asked
-with a key (`k0`, `k1` or `k2`) and as a step of the machine `m` of whoever asks. At the end the
-last carry record must name, under `keys`, exactly the requests that ended in the files before
-the newest, each with the number of the file the definition says (`Uncode.L4.rFacts rKeyStep`);
-and under `machines`, for each asker, the number of the file of its last request done and how
-many are done, as counted from the records of the definition. The id of the last step is checked
-on the spot: it must be a request of that asker that the carry record names with that file. It
-is not compared with a last step of the definition, because the keeper takes the requests done
-in one file in the order they were asked (see the SPEC).
+The keys and the machines (7 Dec 2026; read by walking back since 26 Dec 2026, when a carry record
+began to name only what ended in the file before it). Every request of these cases is asked with a
+key (`k0`, `k1` or `k2`) and as a step of the machine `m` of whoever asks. At the end the keeper,
+going back from the newest file through the carry records, must find under the keys exactly the
+requests that ended in the files before the newest, each with the number of the file the
+definition says (`Uncode.L4.rFacts rKeyStep`); and for each asker the number of the file of its
+last request done and how many are done, as counted from the records of the definition. The id
+of the last step is checked on the spot: it must be a request of that asker found with that
+file. It is not compared with a last step of the definition, because the keeper takes the requests
+done in one file in the order they were asked (see the SPEC). Last on the line: the requests the
+newest carry record itself names as finished, which must be those the definition's own newest
+carry names (`Uncode.L4.rKeep`): what ended in the file before, and nothing older.
 """
 import os
 import shutil
@@ -79,6 +83,7 @@ def blind_deaths(c, answer):
 # ---- a log in several files ----
 ROLL_RULES = {"free": {"approval": False}, "one": {"approval": True}, "two": {"approval": True, "needs": 2}}
 ROLL_RULE = {0: "free", 1: "one", 2: "two"}
+WHOS = ("x1", "x2", "x3")  # whoever asks in these cases
 REASONS = {"no such request": "unknown", "not allowed": "notAllowed", "not started": "notStarted", "wrong actor": "wrongActor",
            "no approval needed": "noApprovalNeeded", "already decided": "alreadyDecided", "self approval": "selfApproval",
            "already approved by this person": "twice"}
@@ -111,7 +116,7 @@ def run_python_roll(cases, work):
     for n, c in enumerate(cases):
         path = os.path.join(work, "py-roll-%d.json" % n)
         k.init(path, limit=c["limit"])
-        ids, out = [], []
+        ids, out, past = [], [], k._Past(path)
         for step, rec in enumerate(c["recs"]):
             kind, fields = rec[0], [int(x) for x in rec[1:].split(":")]
             at = "2026-12-07T%02d:%02d:%02dZ" % (10 + step // 3600, step // 60 % 60, step % 60)
@@ -123,8 +128,9 @@ def run_python_roll(cases, work):
                 elif kind in "pn":
                     k.answer(path, ROLL_RULES, "approve" if kind == "p" else "deny", rid, "x%d" % fields[1], at=at)
                 else:
-                    write = {"s": lambda log: gate.start(ROLL_RULES, log, rid, at), "d": lambda log: gate.done(ROLL_RULES, log, rid, at),
-                             "f": lambda log: gate.fail(ROLL_RULES, log, rid, at, "it failed")}[kind]
+                    # as the keeper's own `start`, `done` and `fail` ask: a request that ended in an older file is judged by the record that names it
+                    write = {"s": lambda log: gate.start(ROLL_RULES, k._judges(log, rid, past), rid, at), "d": lambda log: gate.done(ROLL_RULES, k._judges(log, rid, past), rid, at),
+                             "f": lambda log: gate.fail(ROLL_RULES, k._judges(log, rid, past), rid, at, "it failed")}[kind]
                     k.update(path, write, rules=ROLL_RULES)
                 answer = "ok"
             except (k.KeeperError, ValueError) as err:
@@ -137,21 +143,28 @@ def run_python_roll(cases, work):
         if not k.audit(path, ROLL_RULES)["ok"] or len(ends) != len(ids):
             out.append("the files do not check out")
         out += ["|"] + [ends.get(rid, "none") for rid in ids]
-        # what the last carry record names: each request under a key with its file, each machine
-        carry = gate.carried(k.load(path, rolled=True)) or {"keys": {}, "machines": {}}
+        # what the walk back finds: each request asked with a key and the file it ended in, each machine
+        newest = k.load(path, rolled=True)
         named, asker = {}, {}
-        for who, by in carry["keys"].items():
-            for key, ended in by.items():
-                for rid, number in ended:
-                    if rid in named or rid not in ids or key != "k%d" % (ids.index(rid) % 3):
+        for who in WHOS:
+            for key in ("k0", "k1", "k2"):
+                for rid, number in past.keyed(newest, who, key):
+                    if rid in named or rid not in ids or key != "k%d" % (ids.index(rid) % 3) or past.where(newest, rid) != number:
                         out.append("a wrong key")
                     named[rid], asker[rid] = number, who
         out += ["|"] + ["%d:%d" % (i, named[rid]) for i, rid in enumerate(ids) if rid in named] + ["|"]
-        for who in sorted(carry["machines"]):
-            m = carry["machines"][who].get("m") or {}
-            if list(carry["machines"][who]) != ["m"] or asker.get(m["last"]) != who or named.get(m["last"]) != m["file"] or ends.get(m["last"]) != "done":
+        for who in WHOS:
+            last = past.last_step(newest, who, "m")
+            if last is None:
+                continue
+            if asker.get(last[0]) != who or named.get(last[0]) != last[1] or ends.get(last[0]) != "done":
                 out.append("a wrong last step")
-            out.append("%s:%d:%d" % (who[1:], m["file"], m["steps"]))
+            out.append("%s:%d:%d" % (who[1:], last[1], past.steps(newest, who, "m")))
+        # and what the newest carry record itself names
+        ended = [row["id"] for row in (gate.carried(newest) or {"ended": []})["ended"]]
+        out += ["|"] + [str(i) for i, rid in enumerate(ids) if rid in ended]
+        if len(ended) != len(set(ended)) or not set(ended) <= set(ids):
+            out.append("a wrong ended")
         answers.append(out)
     return answers
 
@@ -210,23 +223,23 @@ def run_lunna_roll(cases, work):
     key_step = fn.lunna.lookup(fn.env, "r_key_step", 0)
     answers = []
     for c in cases:
-        k, out, asked = {"count": 0, "older": 0, "state": ()}, [], 0
+        k, out, asked = {"carries": (), "count": 0, "state": ()}, [], 0
         files, asker = [[]], {}  # the records of each file, as the keeper wrote them: a record that is refused is in none
         for rec in c["recs"]:
             f = [int(x) for x in rec[1:].split(":")]
             asked += rec[0] == "a"
             r = {"id": f[0], "kind": "ask", "needs": f[2], "who": f[1]} if rec[0] == "a" else {"a": f[1], "id": f[0], "kind": kinds[rec[0]]}
-            answer = fn("r_answer")(fn("r_rolled")(c["limit"], k)["state"], r)
+            answer = fn("r_told")(c["limit"], k, r)
             nxt = fn("r_write")(c["limit"], k, r)
             if answer == "ok":
-                if nxt["older"] > k["older"]:
+                if len(nxt["carries"]) > len(k["carries"]):
                     files.append([])
                 files[-1].append(r)
                 if rec[0] == "a":
                     asker[f[0]] = f[1]
             k = nxt
-            out.append("%s/%d/%d" % (answer, k["older"], k["count"]))
-        ends = [fn("r_find")(k["state"], rid) for rid in range(asked)]
+            out.append("%s/%d/%d" % (answer, len(k["carries"]), k["count"]))
+        ends = [fn("r_sees")(k["state"], k["carries"], rid) for rid in range(asked)]
         out += ["|"] + [q["status"] if q else "none" for q in ends]
         before = files[:-1]
         facts = fn("r_facts")(key_step, (), 1, tuple(tuple(recs) for recs in before))
@@ -238,6 +251,7 @@ def run_lunna_roll(cases, work):
             done = [n + 1 for n, recs in enumerate(before) for r in recs if r["kind"] == "done" and asker.get(r["id"]) == who]
             if done:
                 out.append("%d:%d:%d" % (who, done[-1], len(done)))
+        out += ["|"] + [str(rid) for rid in range(asked) if fn("r_over")(fn("r_began")(k), rid)]
         answers.append(out)
     return answers
 

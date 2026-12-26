@@ -8,6 +8,7 @@ package keptmachine
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,10 +35,41 @@ func when(n int) string {
 	return fmt.Sprintf("2026-12-07T%02d:%02d:%02dZ", 10+n/3600, n/60%60, n%60)
 }
 
+// The forms of the carry record a log of this test is written in. Until 26 Dec 2026 it named every
+// finished request of every file before it; since then, those that ended in the one file before it. "old
+// and new": the second and the third file of a log in the old form, the files after them in the new one.
+var forms = []string{"new", "old", "old and new"}
+
+func writeForm(t *testing.T, form string) {
+	t.Helper()
+	keeper.ForTests.Second = func(old []chain.Link) bool {
+		return form == "old" || form == "old and new" && number(gate.Carried(old)["file"]) < 2
+	}
+	t.Cleanup(func() { keeper.ForTests.Second = nil })
+}
+
+// inForms runs a test on logs of each form, each time as a process that has read nothing yet.
+func inForms(t *testing.T, test func(t *testing.T)) {
+	t.Helper()
+	for _, form := range forms {
+		t.Run(form, func(t *testing.T) { forget(); writeForm(t, form); test(t) })
+	}
+}
+
+// newest is the newest file of a log, with what looks into the files before it.
+func newest(t *testing.T, path string) (*keeper.Past, []chain.Link) {
+	t.Helper()
+	log, err := keeper.LoadRolled(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keeper.NewPast(path), log
+}
+
 // forget makes this process as a new one: nothing remembered of any file.
 func forget() {
 	seenMu.Lock()
-	seenSteps = map[string]*step{}
+	seenSteps = map[[2]string]*step{}
 	seenMu.Unlock()
 }
 
@@ -173,17 +205,37 @@ func sendAt(t *testing.T, m *Machine, event string, payload any, key string, n i
 	return state, accepted
 }
 
-func carryOf(t *testing.T, path string) map[string]any {
+// held is what the files before the newest hold of a machine of agent:a: its last step and how many there are.
+func held(t *testing.T, path, name string) (last keeper.EndedAt, steps int) {
 	t.Helper()
-	log, err := keeper.LoadRolled(path)
+	past, log := newest(t, path)
+	last, err := past.LastStep(log, "agent:a", name)
+	if err == nil {
+		steps, err = past.Steps(log, "agent:a", name)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gate.Carried(log)
+	return last, steps
+}
+
+// keyed is what they hold under a key of agent:a.
+func keyed(t *testing.T, path, key string) []keeper.EndedAt {
+	t.Helper()
+	past, log := newest(t, path)
+	ended, err := past.Keyed(log, "agent:a", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ended
 }
 
 // ---- where it was (kept_roll_walk_back_finds_the_last_record, kept_roll_step_is_the_step_on_the_whole_log) ----
 func TestAMachineWhoseLastStepIsTwoFilesBackIsWhereItWasAfterARestart(t *testing.T) {
+	inForms(t, testAMachineWhoseLastStepIsTwoFilesBackIsWhereItWasAfterARestart)
+}
+
+func testAMachineWhoseLastStepIsTwoFilesBackIsWhereItWasAfterARestart(t *testing.T) {
 	path := rollLog(t, 4)
 	m := machine(t, path, "agent:a", "run")
 	for n, event := range []string{"PROPOSE", "FAIL", "NEXT"} {
@@ -219,6 +271,10 @@ func TestAMachineWhoseLastStepIsTwoFilesBackIsWhereItWasAfterARestart(t *testing
 }
 
 func TestAMachineThatNeverMovedIsAtItsStartOnARolledLog(t *testing.T) {
+	inForms(t, testAMachineThatNeverMovedIsAtItsStartOnARolledLog)
+}
+
+func testAMachineThatNeverMovedIsAtItsStartOnARolledLog(t *testing.T) {
 	path := rollLog(t, 4)
 	notes(t, path, 4, 0)
 	if files(t, path) < 3 {
@@ -271,6 +327,10 @@ func TestARefusedEventWritesNothingOnARolledLog(t *testing.T) {
 
 // ---- a key ----
 func TestAnEventRecordedUnderAKeyInTheFirstFileIsNotSentAgainInTheThird(t *testing.T) {
+	inForms(t, testAnEventRecordedUnderAKeyInTheFirstFileIsNotSentAgainInTheThird)
+}
+
+func testAnEventRecordedUnderAKeyInTheFirstFileIsNotSentAgainInTheThird(t *testing.T) {
 	path := rollLog(t, 4)
 	m := machine(t, path, "agent:a", "run")
 	if state, ok := sendAt(t, m, "PROPOSE", nil, "go", 0); !ok || state != "acting" {
@@ -302,6 +362,10 @@ func TestAnEventRecordedUnderAKeyInTheFirstFileIsNotSentAgainInTheThird(t *testi
 }
 
 func TestSendOutcomeIsSentOnceAcrossFiles(t *testing.T) {
+	inForms(t, testSendOutcomeIsSentOnceAcrossFiles)
+}
+
+func testSendOutcomeIsSentOnceAcrossFiles(t *testing.T) {
 	path := rollLog(t, 4)
 	m := machine(t, path, "agent:a", "run")
 	sendAt(t, m, "PROPOSE", nil, "", 0)
@@ -360,6 +424,10 @@ func aLife(t *testing.T, path string) ([]string, []Event, []Event) {
 }
 
 func TestEveryEventIsAnsweredOnARolledLogAsOnALogInOneFile(t *testing.T) {
+	inForms(t, testEveryEventIsAnsweredOnARolledLogAsOnALogInOneFile)
+}
+
+func testEveryEventIsAnsweredOnARolledLogAsOnALogInOneFile(t *testing.T) {
 	for _, limit := range []int{2, 3, 4, 5, 7} {
 		dir := t.TempDir()
 		one := rollLogAt(t, filepath.Join(dir, "one.json"), 0)
@@ -389,6 +457,10 @@ func TestOnlyInReadsARolledLog(t *testing.T) {
 // A failed step does not count as a step of a machine: a request with a machine's data that
 // failed is neither its last step nor one of its steps, in the file it failed in or after it.
 func TestAFailedStepIsNotAStepOfTheMachineInTheNewestFileOrInAnOlderOne(t *testing.T) {
+	inForms(t, testAFailedStepIsNotAStepOfTheMachineInTheNewestFileOrInAnOlderOne)
+}
+
+func testAFailedStepIsNotAStepOfTheMachineInTheNewestFileOrInAnOlderOne(t *testing.T) {
 	got := map[string][]string{}
 	dir := t.TempDir()
 	for name, limit := range map[string]int{"one.json": 0, "rolled.json": 4} {
@@ -428,9 +500,8 @@ func TestAFailedStepIsNotAStepOfTheMachineInTheNewestFileOrInAnOlderOne(t *testi
 		look()
 		got[name] = seen
 		if name == "rolled.json" {
-			held := carryOf(t, path)["machines"].(map[string]any)["agent:a"].(map[string]any)["run"].(map[string]any)
-			if files(t, path) < 4 || held["steps"] != 2.0 {
-				t.Fatalf("%d files, the carry record counts %v steps", files(t, path), held["steps"])
+			if _, steps := held(t, path, "run"); files(t, path) < 4 || steps != 2 {
+				t.Fatalf("%d files, which hold %d steps", files(t, path), steps)
 			}
 			audited(t, path, rules)
 		}
@@ -483,7 +554,27 @@ func largest(read []readFile) int {
 	return n
 }
 
-// hideOlder moves every older file of the log away but those named, and gives the way back. What
+// hollow leaves of a file its carry record and its last lines, which is all that a look back reads of it.
+func hollow(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := bytes.Index(data, []byte("\n  }")) + 4
+	if end < 4 || end > len(data)-200 {
+		t.Fatal(from, "is too short for this test")
+	}
+	for n := end; n < len(data)-200; n++ {
+		data[n] = 'x'
+	}
+	if err := os.WriteFile(to, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hideOlder moves every older file of the log away but those named, and gives the way back. A log of the
+// new form keeps of each the carry record it starts with, and nothing else that can be read. What
 // a step does with the others out of reach, it does without reading them: this also holds for the
 // keeper's own reads, which the counting does not see.
 func hideOlder(t *testing.T, path string, keep ...int) func() {
@@ -496,7 +587,8 @@ func hideOlder(t *testing.T, path string, keep ...int) func() {
 	for _, n := range keep {
 		kept[fmt.Sprintf("%s.%d", filepath.Base(path), n)] = true
 	}
-	moved := []string{}
+	_, log := newest(t, path)
+	moved, old := []string{}, gate.NamesAll(gate.Carried(log))
 	entries, _ := os.ReadDir(filepath.Dir(path))
 	for _, e := range entries {
 		rest := strings.TrimPrefix(e.Name(), filepath.Base(path)+".")
@@ -507,6 +599,9 @@ func hideOlder(t *testing.T, path string, keep ...int) func() {
 			t.Fatal(err)
 		}
 		moved = append(moved, e.Name())
+		if rest != "1" && !old { // the first file starts with no carry record
+			hollow(t, filepath.Join(away, e.Name()), filepath.Join(filepath.Dir(path), e.Name()))
+		}
 	}
 	return func() {
 		for _, name := range moved {
@@ -520,6 +615,10 @@ func hideOlder(t *testing.T, path string, keep ...int) func() {
 // Counted, not timed: once this process has read the older files, a step with a key and a look at
 // the state read the newest file and no older file, which are moved away meanwhile.
 func TestAStepReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
+	inForms(t, testAStepReadsTheNewestFileAndNoMoreHoweverLongTheHistory)
+}
+
+func testAStepReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
 	seen := map[string]int{}
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -557,11 +656,15 @@ func TestAStepReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
 	}
 }
 
-// Counted from a cold start, at 20 files. The carry record names, for each machine, its last step
-// and the file that step is in, and counts its steps; and under each key the finished requests and
-// their files. So a new process reads the newest file, the one older file of the last step, and
-// for an old key the one older file of that key. The other older files are moved away meanwhile.
+// Counted from a cold start, at 20 files. The carry records name every step with its machine, its key and
+// the file it was done in. So a new process reads the newest file, the one older file of the last step,
+// and for an old key the one older file of that key. Of the others it reads the carry record they start
+// with, and no more: the rest of them is out of reach meanwhile.
 func TestTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarryRecordNames(t *testing.T) {
+	inForms(t, testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarryRecordNames)
+}
+
+func testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarryRecordNames(t *testing.T) {
 	path := rollLog(t, 6)
 	m := machine(t, path, "agent:a", "run")
 	if _, ok := sendAt(t, m, "PROPOSE", nil, "first", 0); !ok {
@@ -579,13 +682,11 @@ func TestTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarry
 		n++
 		notes(t, path, 1, n)
 	}
-	carry := carryOf(t, path)
-	held := carry["machines"].(map[string]any)["agent:a"].(map[string]any)["run"].(map[string]any)
-	keys := carry["keys"].(map[string]any)["agent:a"].(map[string]any)
-	last := number(held["file"])
-	if files(t, path) != 20 || size(t, path) <= 110 || held["steps"] != 2.0 || last < 8 || last > 10 ||
-		number(keys["first"].([]any)[0].([]any)[1]) != 1 || !reflect.DeepEqual(keys["second"], []any{[]any{held["last"], held["file"]}}) {
-		t.Fatalf("%d files, %d records, the carry record holds %v and %v", files(t, path), size(t, path), held, keys)
+	of, steps := held(t, path, "run")
+	last, first, second := of.File, keyed(t, path, "first"), keyed(t, path, "second")
+	if files(t, path) != 20 || size(t, path) <= 110 || steps != 2 || last < 8 || last > 10 ||
+		len(first) != 1 || first[0].File != 1 || !reflect.DeepEqual(second, []keeper.EndedAt{of}) {
+		t.Fatalf("%d files, %d records, the carry records hold %v, %d steps, %v and %v", files(t, path), size(t, path), of, steps, first, second)
 	}
 	cold := func(what, machineName string, keep []int, use func(m *Machine)) {
 		t.Helper()
@@ -647,9 +748,13 @@ func TestTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarry
 	audited(t, path, rules)
 }
 
-// The carry record names every finished request of an asker under a key, whatever it is: a tool
+// The carry records name every finished request of an asker under a key, whatever it is: a tool
 // call, a step of another machine. A machine takes for its own only its own steps.
 func TestAKeyOfAToolCallAndOfAnotherMachineIsNotThisMachines(t *testing.T) {
+	inForms(t, testAKeyOfAToolCallAndOfAnotherMachineIsNotThisMachines)
+}
+
+func testAKeyOfAToolCallAndOfAnotherMachineIsNotThisMachines(t *testing.T) {
 	path := rollLog(t, 6)
 	id, err := keeper.Request(path, rules, "agent:a", "note", "free", map[string]any{"tool": "note", "args": 1, "key": "k"}, when(0))
 	if err != nil {
@@ -662,9 +767,8 @@ func TestAKeyOfAToolCallAndOfAnotherMachineIsNotThisMachines(t *testing.T) {
 		t.Fatal("PROPOSE was refused")
 	}
 	notes(t, path, 6, 2)
-	named := carryOf(t, path)["keys"].(map[string]any)["agent:a"].(map[string]any)["k"].([]any)
-	if files(t, path) < 3 || len(named) != 2 {
-		t.Fatalf("%d files, the carry record names %v", files(t, path), named)
+	if named := keyed(t, path, "k"); files(t, path) < 3 || len(named) != 2 {
+		t.Fatalf("%d files, the carry records name %v", files(t, path), named)
 	}
 	forget()
 	m := machine(t, path, "agent:a", "run")
@@ -691,7 +795,11 @@ func forge(t *testing.T, path string, change func(d map[string]any)) {
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	rolled := file["rolled"].([]any)
+	name := "goes_on"
+	if _, old := file["rolled"]; old {
+		name = "rolled"
+	}
+	rolled := file[name].([]any)
 	change(rolled[0].(map[string]any)["entry"].(map[string]any)["detail"].(map[string]any))
 	links, now := chain.Empty(), map[string]string{}
 	for _, item := range rolled { // a request of this file has a new id once the carry record has changed
@@ -711,7 +819,7 @@ func forge(t *testing.T, path string, change func(d map[string]any)) {
 	for _, l := range links {
 		list = append(list, map[string]any{"entry": l.Entry, "prev": l.Prev, "seal": l.Seal})
 	}
-	out, err := json.Marshal(map[string]any{"rolled": list, "head": chain.Head(links), "limit": file["limit"]})
+	out, err := json.Marshal(map[string]any{name: list, "head": chain.Head(links), "limit": file["limit"]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +829,36 @@ func forge(t *testing.T, path string, change func(d map[string]any)) {
 }
 
 // The kept machine believes the carry record, as every writer does; Audit does not.
+func TestACarryRecordThatCallsAnotherRequestAStepStopsTheMachine(t *testing.T) {
+	path := rollLog(t, 6)
+	sendAt(t, machine(t, path, "agent:a", "run"), "PROPOSE", nil, "", 0)
+	notes(t, path, 6, 1)
+	if files(t, path) < 3 {
+		t.Fatal("the log did not roll")
+	}
+	forge(t, path, func(d map[string]any) {
+		rows := d["ended"].([]any)
+		row := rows[len(rows)-1].(map[string]any)
+		row["who"], row["machine"] = "agent:a", "run"
+	})
+	for name, use := range map[string]func(m *Machine) error{
+		"a look": func(m *Machine) error { _, err := m.State(); return err },
+		"a step": func(m *Machine) error { _, _, _, err := m.Send("FAIL", nil, "", when(60)); return err },
+	} {
+		forget()
+		if err := use(machine(t, path, "agent:a", "run")); err == nil || !strings.Contains(err.Error(), "does not hold the step ") ||
+			!strings.Contains(err.Error(), " the carry record names as the last of a machine") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if v := keeper.Audit(path, rules); v.Ok || !strings.Contains(v.Reason, "alters a finished request of the file before it") {
+		t.Fatalf("audit: %+v", v)
+	}
+}
+
+// The same for one of the old form, which names the last step of every machine.
 func TestACarryRecordThatNamesAWrongLastStepStopsTheMachine(t *testing.T) {
+	writeForm(t, "old")
 	path := rollLog(t, 6)
 	m := machine(t, path, "agent:a", "run")
 	sendAt(t, m, "PROPOSE", nil, "", 0)
@@ -745,6 +882,7 @@ func TestACarryRecordThatNamesAWrongLastStepStopsTheMachine(t *testing.T) {
 }
 
 func TestALogRolledOverInTheFirstFormOfTheCarryRecordIsRefused(t *testing.T) {
+	writeForm(t, "old")
 	path := rollLog(t, 6)
 	m := machine(t, path, "agent:a", "run")
 	sendAt(t, m, "PROPOSE", nil, "", 0)
@@ -809,6 +947,68 @@ func TestKeptRollChild(t *testing.T) {
 		out.Flush()
 	}
 	os.Exit(0)
+}
+
+func TestAStateChangedInAnOlderFileIsNotGoneOnFrom(t *testing.T) {
+	inForms(t, testAStateChangedInAnOlderFileIsNotGoneOnFrom)
+}
+
+func testAStateChangedInAnOlderFileIsNotGoneOnFrom(t *testing.T) {
+	// (26 Dec 2026, a second reader) One word of the file the last step is in was changed, its stamps left as they
+	// were: the machine went on from the state it then read, and with the word put back the audit was good.
+	path := rollLog(t, 4)
+	sendAt(t, machine(t, path, "agent:a", "run"), "PROPOSE", nil, "", 0)
+	notes(t, path, 6, 1)
+	file, word := path+".1", []byte(`"state": "acting"`)
+	good, err := os.ReadFile(file)
+	if err != nil || bytes.Count(good, word) != 1 {
+		t.Fatal(err, "the state is not there once")
+	}
+	was, _ := os.ReadFile(path)
+	os.WriteFile(file, bytes.Replace(good, word, []byte(`"state": "planning"`), 1), 0o644)
+	for _, use := range []func(m *Machine) error{
+		func(m *Machine) error { _, err := m.State(); return err },
+		func(m *Machine) error { _, _, _, err := m.Send("PROPOSE", nil, "", when(20)); return err },
+	} {
+		forget()
+		if err := use(machine(t, path, "agent:a", "run")); err == nil || !strings.Contains(err.Error(), "log.json.1: broken link at record 2: the file was changed") {
+			t.Fatal(err)
+		}
+	}
+	if now, _ := os.ReadFile(path); !bytes.Equal(now, was) {
+		t.Fatal("something was written")
+	}
+	os.WriteFile(file, good, 0o644)
+	if state, _ := at(t, machine(t, path, "agent:a", "run")); state != "acting" {
+		t.Fatalf("it is in %s", state)
+	}
+}
+
+func TestTwoLogsThatBeginAlikeAreTwoForOneProcess(t *testing.T) {
+	inForms(t, testTwoLogsThatBeginAlikeAreTwoForOneProcess)
+}
+
+func testTwoLogsThatBeginAlikeAreTwoForOneProcess(t *testing.T) {
+	// (26 Dec 2026, a second reader) The first steps have the same id, for an id is the stamp of what was asked and of
+	// the head of the log: by it alone the second machine was given the context of the first.
+	var ids []string
+	for _, start := range []int{0, 100} {
+		path := rollLog(t, 4)
+		m, err := New(path, rules, "agent:a", "counter", Config{Initial: "count", Context: Context{"n": start}, States: map[string]state{"count": {On: map[string]arrow{
+			"TICK": {Target: "count", Action: func(c *Context) { (*c)["n"] = num(*c, "n") + 1 }}}}}}, "free")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sendAt(t, m, "TICK", nil, "", 0)
+		ids = append(ids, events(t, m)[0].ID)
+		notes(t, path, 6, 1)
+		if _, context := at(t, m); num(context, "n") != float64(start+1) {
+			t.Fatalf("a machine begun at %d is at %v", start, context)
+		}
+	}
+	if ids[0] != ids[1] {
+		t.Fatal("the logs do not begin alike")
+	}
 }
 
 func TestStepsKilledFromOutsideWhileTheLogRollsOverAgainAndAgain(t *testing.T) {

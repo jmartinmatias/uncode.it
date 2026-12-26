@@ -2,6 +2,22 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { build, head, type Chain } from '../../level-1/chain/index';
+import { carried } from '../../level-3/gate/index';
+import { forTests } from './index';
+
+/** The forms of the carry record. Until 26 Dec 2026 it named every finished request of every file before
+ *  it ("rolled"); since then, those that ended in the one file before it ("goes_on"). Logs of both forms
+ *  are read, and one of the first kind goes on in the second. */
+export const FORMS = ['new', 'old', 'old and new'] as const;
+export type Form = typeof FORMS[number];
+/** From here on the keeper rolls over in the form named; 'old and new': the second and the third file of
+ *  a log in the old one, the files after them in the new one. */
+export function writeForm(form: Form): void {
+  forTests.second = (old) => form === 'old' || (form === 'old and new' && ((carried(old)?.file as number | undefined) ?? 0) < 2);
+}
+type Stored = { log?: Chain; rolled?: Chain; goes_on?: Chain; head: string; limit?: number };
+/** The name the records of a file stand under. */
+export const nameOf = (stored: Stored): 'log' | 'rolled' | 'goes_on' => (['log', 'rolled', 'goes_on'] as const).find((name) => name in stored)!;
 
 /** For a child that is to die while its log rolls over: from now on this process kills itself at
  *  `moment` of a roll-over for which on(the roll-overs since rolled.count was last set to 0) is true.
@@ -43,8 +59,8 @@ export function countReads(path: string): { read: [string, number][]; stop: () =
   fs.readFileSync = (file: unknown, ...rest: unknown[]): unknown => {
     const text = real(file, ...rest);
     if (typeof file === 'string' && (basename(file) === name || (basename(file).startsWith(name + '.') && /^[0-9]+$/.test(basename(file).slice(name.length + 1))))) {
-      const stored = JSON.parse(String(text)) as { log?: unknown[]; rolled?: unknown[] };
-      read.push([basename(file), (stored.log ?? stored.rolled ?? []).length]);
+      const stored = JSON.parse(String(text)) as Stored;
+      read.push([basename(file), stored[nameOf(stored)]!.length]);
     }
     return text;
   };
@@ -54,17 +70,17 @@ export const namesRead = (read: [string, number][]): string => [...new Set(read.
 
 /** Rewrite the carry record of the newest file and seal the file again. */
 export function forge(path: string, change: (d: Record<string, unknown>) => void): void {
-  const stored = JSON.parse(readFileSync(path, 'utf8')) as { rolled: Chain; limit: number };
-  const entries = stored.rolled.map((link) => JSON.parse(JSON.stringify(link.entry)) as { detail: Record<string, unknown> });
+  const stored = JSON.parse(readFileSync(path, 'utf8')) as Stored, name = nameOf(stored);
+  const entries = stored[name]!.map((link) => JSON.parse(JSON.stringify(link.entry)) as { detail: Record<string, unknown> });
   change(entries[0].detail);
   const now = new Map<string, string>(); // a request of this file has a new id once the carry record has changed
   let links: Chain = [];
   entries.forEach((entry, at) => {
     if (typeof entry.detail?.ref === 'string' && now.has(entry.detail.ref)) entry.detail.ref = now.get(entry.detail.ref);
     links = build([...links.map((link) => link.entry), entry]);
-    now.set(stored.rolled[at].seal, head(links));
+    now.set(stored[name]![at].seal, head(links));
   });
-  writeFileSync(path, JSON.stringify({ rolled: links, head: head(links), limit: stored.limit }));
+  writeFileSync(path, JSON.stringify({ [name]: links, head: head(links), limit: stored.limit }));
 }
 
 const two = (n: number): string => String(n).padStart(2, '0');

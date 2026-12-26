@@ -49,14 +49,14 @@ def test_a_new_process_reads_the_newest_file_once_and_at_most_the_one_older_file
         assert m.send("GO", key="k%d" % n, at=when(n))
     for filler in range(4):  # the machine's last step now lies in an older file
         k.act(path, RULES, k.request(path, RULES, "agent:b", "note", "free", at=when(20 + filler)), lambda q: 1, at=when(20 + filler))
-    last = k.gate.carried(k.load(path, rolled=True))["machines"]["agent:a"]["m"]
+    _, last = k._Past(path).last_step(k.load(path, rolled=True), "agent:a", "m")
     for at, look in enumerate((lambda c: c.state(), lambda c: c.send("GO", key="k0", at=when(40)), lambda c: c.send("GO", at=when(41)))):
         cold = fresh("kept_machine_reads_cold_%d" % at)
         read, _ = kit.counted(monkeypatch, cold.keeper)
         assert look(cold.kept_machine(path, RULES, "agent:a", "m", "a", STATES, context={}, rule="free"))
         monkeypatch.undo()
         assert read.count("log.json") == 1 and len(read) == len(set(read)) and len(read) <= 3, (at, read)
-        assert "log.json.%d" % last["file"] in read
+        assert "log.json.%d" % last in read
     # an event under each old key: the file of the last step and the file of the step under the
     # key, each once, also when they are one file (it was read twice)
     for n in range(9):
@@ -76,9 +76,10 @@ def test_the_last_step_and_the_step_under_a_key_in_one_older_file_cost_one_read_
     assert m.send("GO", key="k0", at=when(0)) and m.send("GO", key="k1", at=when(1))
     for filler in range(4):
         k.act(path, RULES, k.request(path, RULES, "agent:b", "note", "free", at=when(2 + filler)), lambda q: 1, at=when(2 + filler))
-    carry = k.gate.carried(k.load(path, rolled=True))
-    assert carry["machines"]["agent:a"]["m"]["file"] == 1 and carry["keys"]["agent:a"]["k0"][0][1] == 1
-    assert carry["keys"]["agent:a"]["k0"][0][0] != carry["machines"]["agent:a"]["m"]["last"]
+    newest, past = k.load(path, rolled=True), k._Past(path)
+    (keyed, first), = past.keyed(newest, "agent:a", "k0")
+    last, number = past.last_step(newest, "agent:a", "m")
+    assert first == number == 1 and keyed != last
     held = sum(len(part) for part in k.parts(path))
     cold = fresh("kept_machine_reads_cold_two")
     read, _ = kit.counted(monkeypatch, cold.keeper)

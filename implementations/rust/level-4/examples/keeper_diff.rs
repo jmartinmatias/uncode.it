@@ -5,10 +5,12 @@
 //! A line that starts with `roll` is a case of a log in several files, for the model of the
 //! keeper that rolls (`r_write`): "roll <limit> ; <records>", in the Lean driver's form and
 //! answered in its form (proofs/lean/diff/KeeperDiff.lean): the answers, where each request
-//! stands, then what the last carry record names (`r_facts` with `r_key_step` over the files
-//! before the newest), then the requests done by each asker in those files.
+//! stands (`r_sees`), then the finished requests with the file each ended in (`r_facts` with
+//! `r_key_step` over the files before the newest, which is what the walk back gathers), then the
+//! requests done by each asker in those files, then the finished requests the newest carry record
+//! itself names.
 use std::io::{self, BufRead, Write};
-use uncode_level4::keeper::{r_answer, r_facts, r_key_step, r_rolled, r_write, step_try, RKeeper, RRec, State, Try};
+use uncode_level4::keeper::{r_began, r_facts, r_key_step, r_over, r_sees, r_told, r_write, step_try, RKeeper, RRec, State, Try};
 
 fn name(s: State) -> &'static str {
     match s {
@@ -43,7 +45,8 @@ fn record(w: &str) -> RRec {
 /// is not a definition of the model, here or in Lean: the model has no machines. The Lean driver
 /// counts it from the records its `rWrite` accepted, file by file, and so does this one from the
 /// records this `r_write` accepted, so what is compared there is which records each model
-/// accepted and which file each fell in.
+/// accepted and which file each fell in. Then `|` and the requests the newest carry record itself
+/// names as finished, by id: those that ended in the file before it.
 fn roll(line: &str) -> String {
     let (limit, words) = line[5..].split_once(';').expect("a rolled case");
     let limit: u64 = limit.trim().parse().expect("a limit");
@@ -56,23 +59,24 @@ fn roll(line: &str) -> String {
         let r = record(w);
         asked += w.starts_with('a') as u64;
         // The names of the reasons and of the statuses are Lean's: notAllowed, started.
-        let refused = r_answer(&r_rolled(limit, &k).state, &r);
+        let refused = r_told(limit, &k, &r);
         let answer = refused.map_or("ok".to_string(), |e| {
             let name = format!("{e:?}");
             name[..1].to_lowercase() + &name[1..]
         });
         let next = r_write(limit, &k, &r);
         if refused.is_none() {
-            if next.older > k.older {
+            if next.carries.len() > k.carries.len() {
                 files.push(Vec::new());
             }
             files.last_mut().expect("a file").push(r);
         }
         k = next;
-        out.push(format!("{answer}/{}/{}", k.older, k.count));
+        out.push(format!("{answer}/{}/{}", k.carries.len(), k.count));
     }
+    let seen = r_sees(&k.state, &k.carries);
     out.push("|".to_string());
-    out.extend((0..asked).map(|id| k.state.get(&id).map_or("none".to_string(), |q| format!("{:?}", q.status).to_lowercase())));
+    out.extend((0..asked).map(|id| seen.get(&id).map_or("none".to_string(), |q| format!("{:?}", q.status).to_lowercase())));
     out.push("|".to_string());
     let before = &files[..files.len() - 1];
     let facts = r_facts(&r_key_step, Vec::new(), 1, before);
@@ -91,6 +95,9 @@ fn roll(line: &str) -> String {
             out.push(format!("{who}:{last}:{}", done.len()));
         }
     }
+    out.push("|".to_string());
+    let began = r_began(&k);
+    out.extend((0..asked).filter(|&id| r_over(&began, id)).map(|id| id.to_string()));
     out.join(" ")
 }
 

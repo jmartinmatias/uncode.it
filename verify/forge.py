@@ -102,7 +102,7 @@ def forge_records(r, path, rules):
     name = r.choice(files)
     with open(name, encoding="utf-8") as fh:
         stored = json.load(fh)
-    part = "rolled" if "rolled" in stored else "log"
+    part = next(name for name in ("log", "rolled", "goes_on") if name in stored)
     entries = [(copy.deepcopy(link["entry"]), link["seal"]) for link in stored[part]]
     for _ in range(r.choice([1, 1, 2])):
         if not entries:

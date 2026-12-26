@@ -10,6 +10,27 @@ def when(n):
     return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
 
 
+# ---- the forms of the carry record ----
+# A file that goes on from another starts with a carry record. Until 26 Dec 2026 that record named every
+# finished request of every file before it ("rolled"); since then, those that ended in the one file
+# before it ("goes_on"). Logs of both forms are read, and one of the first kind goes on in the second.
+FORMS = ("new", "old", "old and new")
+
+
+def write_form(monkeypatch, keeper, form):
+    """From here on this keeper rolls over in the form named; "old and new": the second and the
+    third file of a log in the old one, the files after them in the new one."""
+    real = keeper._carry
+    monkeypatch.setattr(keeper, "_carry", lambda rules, old, second=False: real(
+        rules, old, second or form == "old" or (form == "old and new" and (keeper.gate.carried(old) or {"file": 0})["file"] < 2)))
+
+
+def name_of(stored):
+    """The name the records of a file stand under."""
+    name, = (n for n in ("log", "rolled", "goes_on") if n in stored)
+    return name
+
+
 # The first lines of a child program that is to die while its log rolls over. The child sets
 # `die_at(k, log, moment, on)`: from then on it kills itself at `moment` of a roll-over for which
 # on(number of the roll-overs since rolled[0] was last set to 0) is true:
@@ -63,16 +84,17 @@ def forge(chain, path, change):
     changed, and the records that name it are given the new one."""
     with open(path, encoding="utf-8") as fh:
         stored = json.load(fh)
-    change(stored["rolled"][0]["entry"]["detail"])
+    name = name_of(stored)
+    change(stored[name][0]["entry"]["detail"])
     links, now = (), {}
-    for link in stored["rolled"]:
+    for link in stored[name]:
         detail = link["entry"]["detail"]
         if isinstance(detail, dict) and detail.get("ref") in now:
             detail["ref"] = now[detail["ref"]]
         links = chain.append(links, link["entry"])
         now[link["seal"]] = links[-1]["seal"]
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"rolled": list(links), "head": chain.head(links), "limit": stored["limit"]}, fh)
+        json.dump({name: list(links), "head": chain.head(links), "limit": stored["limit"]}, fh)
 
 
 def counted(monkeypatch, keeper, sizes=False):
@@ -86,7 +108,7 @@ def counted(monkeypatch, keeper, sizes=False):
         name = os.path.basename(path)
         if sizes:
             stored = json.loads(data)
-            name = name, len(stored["rolled" if "rolled" in stored else "log"])
+            name = name, len(stored[name_of(stored)])
         read.append(name)
         return data
 

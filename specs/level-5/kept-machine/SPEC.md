@@ -116,15 +116,17 @@ kept machines ("TypeScript" and "In Go" below).
 ### What the kept machine reads from the history, and where it now comes from
 | What is read | Who reads it | Where it comes from on a rolled log |
 |---|---|---|
-| the last step of the machine: the state and the context it led to | `state`, `context`, `can`, `only_in`, `send` | the last step done in the newest file; when there is none, the step the `machines` of the carry record names (`specs/level-4/keeper/SPEC.md`, "The keys and the machines"), read from the one older file it names. That file never changes, so each process reads it once and keeps the step by the file's last stamp. A machine the carry record does not name never moved |
-| how many steps the machine made (the number `n` of the next) | `send` | the `steps` of the carry record, plus the steps done in the newest file |
-| whether an event was recorded under a key, and which | `send` with a key, `send_outcome` | the newest file; and for each request the `keys` of the carry record name under the asker and the key, the one older file it names. A request of that key that is a tool call, or a step of another machine of the same asker, is read and passed over |
+| the last step of the machine: the state and the context it led to | `state`, `context`, `can`, `only_in`, `send` | the last step done in the newest file; when there is none, the last one that the newest carry record naming a step of the machine names, going back from the newest file (`specs/level-4/keeper/SPEC.md`, "The third form"; one of the second form says it in `machines` for every file before it), read from the one older file it ended in. That file never changes, so each process reads it once, checks every seal of it, and keeps the step by the file's last stamp and the id. A machine no carry record names never moved |
+| how many steps the machine made (the number `n` of the next) | `send` | the steps the carry records name, counted going back (one of the second form gives the count of all before it), plus the steps done in the newest file |
+| whether an event was recorded under a key, and which | `send` with a key, `send_outcome` | the newest file; and for each request the carry records name under the asker and the key, the one older file it ended in. A request of that key that is a tool call, or a step of another machine of the same asker, is read and passed over |
 | every step | `events()` | every file, each time |
 | the time of the last record, the last stamp | every accepted event | the carry record (the keeper's business) |
 
-So the first look and the first step of a new process read the newest file and at most two
+So the first look and the first step of a new process read whole only the newest file and at most two
 older files, whatever the length of the history: the file of the machine's last step, and for
-a key used before the file of that key. Counted in the tests from a cold start on a log of 20
+a key used before the file of that key. Since 26 Dec 2026 a step also reads the start and the last lines of
+every older file, to count the steps and look for the key in their carry records, and a look those back
+to the last step. Counted (the files read whole) in the tests from a cold start on a log of 20
 files and more than 110 records, with a limit of 6, each in at most 4 reads of at most 8
 records: a look, a step with a new key and a refused event read the newest file and the file of
 the last step; a look at a machine that never moved read the newest file alone; an event sent
@@ -152,6 +154,10 @@ keeper's spec).
 - A log in one file is read and written as before. No test from before the morning's change
   had its expectation changed. The afternoon's change replaced one test of the morning, about
   how far back a new process reads.
+- **A missing older file stops every step** since 26 Dec 2026: the walk back cannot go past it. So does one
+  whose first record is not the one the file after it names, and one whose records are used and have not
+  their seals ("the file was changed"); before, one word changed in the file of the last step was believed
+  (`BUGS.md`, row 851).
 - A carry record that names as the last step a request the file it names does not hold as a
   step of this machine stops the machine: "keeper: <log>.<n> does not hold the step <id> the
   carry record names as the last of a machine". A log rolled over in the first form of the
@@ -173,7 +179,11 @@ at every step: every step counted once, and the log checks out after each.
   then the last one done in the order the gate gives the requests of a file (those carried open
   first), and when two such steps share a key, which of them is "the first" may differ from a
   log in one file.
-- **The older files are trusted**, as the keeper's writers trust them.
+- **The older files are trusted**, as the keeper's writers trust them, once they start and end at the stamps
+  the file after them names and have their seals ("The older files are trusted by a writer" in the keeper's spec).
+- **A step takes longer as the log grows,** by the start of each older file: 0.17 s in Python on a log of
+  20 000 calls in 61 files, 0.4 s on one of 60 000 in 182 files (26 Dec 2026; 0.7 s on the first with the
+  second form of the carry record).
 
 ### Rules proved (7 Dec 2026)
 Proved in Lean on a model (`kept_roll_*` in `proofs/lean/Uncode/Level5.lean`); the code is
@@ -196,13 +206,16 @@ machine reached in it; no carry record, no keeper, no disk, no memory of files r
   of the whole log** (`kept_roll_carry_counts_the_steps`), and **an event recorded under a key
   is found through the keys the carry holds** (`kept_roll_carry_knows_the_keys`). No statement
   of the morning changed.
+- (26 Dec 2026) **Walking back through carry records of the third form gathers what one of the second form
+  held**, the last step and the count of steps (`kept_roll_walk_back_gathers_what_the_carry_held`), so the
+  three results before hold of it too.
 
 `scripts/machine_diff.py` runs a third as many event lists again on a log that rolls over after
 2 to 6 records, with another writer's records between the events and every third event sent
 twice under a key: 133 cases in the test suite, 851 events, 507 roll-overs, every answer and
 every count of steps the one the Lean definition gives. Five faults were planted one at a time in the Python kept machine and taken out again (the comparison run with 30 rolled cases): the machine looked for in the newest file alone (18 tests failed, 24 of 30 cases disagreed); a key looked for in the newest file alone (10 tests, 10 cases); the number of a step counted from the newest file alone (13 tests; the comparison does not read the number and did not see it); the file being rolled over not read while the roll-over is under way (19 tests; the comparison stopped with an error); what was read of an older file kept under the name of the log and not under its stamp (the walk back then goes round for ever: the tests and the comparison did not end and were stopped by hand, which is a failure but not a clean one).
 
-(afternoon) At the end of each rolled case the comparison now also reads the carry record: the steps it counts for the machine, with those done in the newest file, must be the steps the definition accepted; its last step must be done in the file it names, with no step in a file after that one but the newest; and a kept machine loaded afresh must stand in the same state with the same context. Four faults were planted in the reading through the carry record and taken out again (the comparison run with 10 rolled cases): the last step looked for in the newest file alone (a test failed, 8 of 10 cases disagreed); a key looked for in the newest file alone (a test failed, 3 of 10 cases); the number of a step counted from the newest file alone (14 tests; the comparison does not read the number and did not see it); a key of a tool call or of another machine taken for this machine's (1 test; the comparison has one machine and no tool call and did not see it).
+(afternoon) At the end of each rolled case the comparison now also reads the carry record (since 26 Dec 2026: walks back through them): the steps it counts for the machine, with those done in the newest file, must be the steps the definition accepted; its last step must be done in the file it names, with no step in a file after that one but the newest; and a kept machine loaded afresh must stand in the same state with the same context. Four faults were planted in the reading through the carry record and taken out again (the comparison run with 10 rolled cases): the last step looked for in the newest file alone (a test failed, 8 of 10 cases disagreed); a key looked for in the newest file alone (a test failed, 3 of 10 cases); the number of a step counted from the newest file alone (14 tests; the comparison does not read the number and did not see it); a key of a tool call or of another machine taken for this machine's (1 test; the comparison has one machine and no tool call and did not see it).
 
 ### In Go (7 Dec 2026)
 The Go kept machine (`implementations/go/level-5/kept-machine`, `rolled.go`) reads a log in
@@ -241,7 +254,9 @@ stopped with an error); every step read from the newest file alone (8 tests; 7 o
 The TypeScript kept machine reads and writes a log in several files as the Python kept machine
 does: the list under "What a port needs" below, each point. `forget()` drops what
 the process keeps of the older files (for tests and for the comparison). What it keeps is kept
-by the id of the request, in Python too: an id is a stamp and names one request.
+by the last stamp of the file and the id of the request, in Python and Go too. Until 26 Dec 2026 it was the
+id alone: two logs that begin alike have the same first ids, and in one process the second machine was given
+the context of the first (`BUGS.md`, row 852).
 - The tests of `test_kept_machine_rollover.py` are in
   `implementations/typescript/level-5/kept-machine/rollover.cases.ts`, run from
   `kept-machine.test.ts`: 25 tests. The steps killed are child processes killed by a signal, at
@@ -266,14 +281,14 @@ by the id of the request, in Python too: an id is a stamp and names one request.
   added and catches it now.
 
 ### What a port needs
-Python, TypeScript and Go have this now (7 Dec 2026). For another language, once its keeper writes and reads the carry record with `keys` and
-`machines`: `send` calls the keeper's update with the rules; the last step is the last one done
-in the newest file, or else the request `machines[who][name].last` read from the file
-`machines[who][name].file` (an error when that file does not hold it as a done step of this
-machine); the number of the next step is `machines[who][name].steps` plus the steps done in
-the newest file; a key is looked for in the files the pairs of `keys[who][key]` name, taking
+Python, TypeScript and Go have this now (7 Dec 2026). For another language, once its keeper writes and reads the carry record and walks back
+through them ("The third form" in the keeper's spec): `send` calls the keeper's update with the rules; the last step is the last one done
+in the newest file, or else the last one the walk back finds, read from the file
+it ended in (an error when that file does not hold it as a done step of this
+machine); the number of the next step is the count the walk back gives plus the steps done in
+the newest file; a key is looked for in the files the walk back finds it in, taking
 the first that is a step of this machine, then in the newest file;
-what was read of an older file kept by its last stamp; `events` over every file; the file at
+what was read of an older file kept by its last stamp and the id, after every seal of the file was checked; `events` over every file; the file at
 the name of the log read as the file before while a roll-over is under way; then the tests of
 `test_kept_machine_rollover.py` in their style and the rolled cases of `machine_diff.py`.
 The models in Rust and lunna keep the log as a list in memory: they need `kmWalk` over a list

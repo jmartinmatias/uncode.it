@@ -112,16 +112,12 @@ func uncovered(path string) string {
 		return err.Error()
 	}
 	for field := range stored {
-		if field != "log" && field != "rolled" && field != "head" && field != "limit" {
+		if field != "log" && field != "rolled" && field != "goes_on" && field != "head" && field != "limit" {
 			return name + " holds a field beside the log that no stamp covers"
 		}
 	}
-	records := stored["log"]
-	if records == nil {
-		records = stored["rolled"]
-	}
 	var links []map[string]json.RawMessage
-	if err := json.Unmarshal(records, &links); err != nil {
+	if err := json.Unmarshal(records(stored), &links); err != nil {
 		return err.Error()
 	}
 	for at, link := range links {
@@ -134,6 +130,16 @@ func uncovered(path string) string {
 	return ""
 }
 
+// records are the records of a file, under the name that file has them.
+func records(stored map[string]json.RawMessage) json.RawMessage {
+	for _, name := range []string{"log", "rolled", "goes_on"} {
+		if stored[name] != nil {
+			return stored[name]
+		}
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) != 3 && len(os.Args) != 4 {
 		fmt.Println("usage: verify <log.json> <rules.json> [<stamps.txt>]")
@@ -141,26 +147,25 @@ func main() {
 	}
 	out := map[string]any{"checker": "go", "ok": false, "records": 0, "head": "", "reason": ""}
 	// A log may be in several files (7 Dec 2026): the file given is the newest, its records are
-	// under "rolled", its first record says how many records the older files hold, and the older
-	// files stand beside it as <log>.1, <log>.2 and so on. The keeper's Audit reads them all and
-	// computes every carry record again from the file before it.
+	// under "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the
+	// older files hold, and the older files stand beside it as <log>.1, <log>.2 and so on. The
+	// keeper's Audit reads them all and computes every carry record again from the file before it.
 	// The names are read as they are written: a struct would take "HEAD" for "head", and a remark of that
 	// name made this checker report another head than the other two (24 Dec 2026).
 	var stored map[string]json.RawMessage
 	if data, err := os.ReadFile(os.Args[1]); err == nil && json.Unmarshal(data, &stored) == nil {
-		var log, rolled []json.RawMessage
+		var links []json.RawMessage
 		var head string
-		_ = json.Unmarshal(stored["log"], &log)
+		_ = json.Unmarshal(records(stored), &links)
 		_ = json.Unmarshal(stored["head"], &head)
-		out["records"], out["head"] = len(log), head
-		if json.Unmarshal(stored["rolled"], &rolled) == nil && log == nil && len(rolled) > 0 {
-			out["records"] = len(rolled)
+		out["records"], out["head"] = len(links), head
+		if stored["log"] == nil && len(links) > 0 {
 			var link, entry, detail map[string]json.RawMessage
 			var kind string
-			if json.Unmarshal(rolled[0], &link) == nil && json.Unmarshal(link["entry"], &entry) == nil && json.Unmarshal(entry["detail"], &detail) == nil &&
+			if json.Unmarshal(links[0], &link) == nil && json.Unmarshal(link["entry"], &entry) == nil && json.Unmarshal(entry["detail"], &detail) == nil &&
 				json.Unmarshal(detail["kind"], &kind) == nil && kind == "carry" {
 				before, _ := strconv.Atoi(string(detail["records"])) // a count written 8.0 is no count: the keeper refuses the log
-				out["records"], out["files"] = len(rolled)+before, 0
+				out["records"], out["files"] = len(links)+before, 0
 				if file, err := strconv.Atoi(string(detail["file"])); err == nil {
 					out["files"] = file + 1
 				}

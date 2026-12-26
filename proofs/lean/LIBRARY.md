@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 951 definitions and 1556 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 963 definitions and 1586 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1938,7 +1938,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 163 definitions, 161 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 174 definitions, 190 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1987,32 +1987,43 @@ Definitions:
 - `rFinal`: A request that will never change again.
 - `rForgetReq`: What a carry record keeps of one request: all of an open one; of a finished one its key (its place in the state), its rule and how it ended.
 - `rForget`: What a carry record holds of a state.
+- `rOver`: Whether a request is known and finished.
+- `rKeep`: What a carry record keeps after a file that started from `s0` and ended at `s`.
 - `rSeen`: A result as far as a call can read it: the refusal with its reason, or the state as a carry holds it.
 - `rIsStart`: A record that starts the request `id`.
 - `rStarts`: How many records of a history start the request `id`.
 - `rPast`: Started, done or failed: the effect has been let go.
+- `rAsks`: The request a record asks for.
+- `rEnds`: The request a record ends, when the gate accepts it: denied, done or failed.
+- `rHide`: The state `S` with the requests `D` left out.
 - `RFile`: One file of a log: the carry it starts with (none in the first file) and its records.
 - `rFacts`: The facts the files of a history give, read from the first file on: `k` is what was carried into the file with the number `n`.
 - `rChecksFrom`: How a checker reads the files after the first: each from its own carry, never further back.
 - `rChecks`: The check of a log in several files, one file at a time.
-- `rTrueFrom`: What the files must mean: `hist` is the records of every file up to `p`, oldest first, and `S` the state that whole history replays to, with nothing forgotten.
+- `rTrueFrom`: What the files must mean: `hist` is the records of every file up to `p`, oldest first, `S0` the state the whole history before `p` replays to and `S` the one it replays to with `p`, with nothing forgotten or left out.
 - `rTrue`: The files tell one true history: replayed from nothing as one log, never reading a carry.
 - `rWhole`: The whole history of the files, as one log.
-- `rAsks`: The request a record asks for.
-- `rEnds`: The request a record ends, when the gate accepts it: denied, done or failed.
-- `rKeyStep`: What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.
 - `rStart`: The state and the facts a file goes on from: those of its carry, or nothing in the first file.
 - `rFactsIn`
+- `rBack`: The walk back: `cs` are the states the carry records hold, the newest first, each with its form.
+- `rSees`: What the keeper sees of a request: the newest file first, then the carry records.
+- `rCarries`: The carry records of a log, the newest first: `n` is the number of the file before `rest`.
+- `RBoth`: What the reading of the files, each from its own carry, and the reading of the whole history have in common at the end of the file `n`.
+- `rKeyStep`: What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.
+- `rWayBack`: First records, the newest first, each naming the seal of the one that follows.
 - `rFits`: The file with the number `n` is accepted from its own carry and gives the carry `c`.
 - `rOnward`: The files from the number `n` on, the oldest first.
 - `rEarned`: What a history holds for each request the gate read from it: the record that asked for it, and when its rule wants approvals and it got past waiting without being denied, that many of them, by different people, none the asker, each a record of this history.
 - `rAnswer`: What a call is told: nothing when its record was written, or the reason it was refused.
 - `rCall`: A keeper with one file: a call that is refused writes nothing.
 - `rCalls`: The answers a keeper with one file gives to a run of calls.
-- `RKeeper`: A keeper that rolls: how many records its newest file holds, how many older files there are, and the state its gate reads from the newest file.
-- `rRolled`: The newest file as it would be after a roll-over: the carry record alone.
+- `RKeeper`: A keeper that rolls: how many records its newest file holds, the state its gate reads from that file, and the states its carry records hold, that of the newest file first, one for each older file.
+- `rBegan`: What the newest file started from: its own carry record, or nothing in the first file.
+- `rRolled`: The newest file as it would be after a roll-over: the carry record alone, of the third form whatever the form of those before it.
+- `rTold`: What a call on a keeper that rolls is told: judged by what the keeper sees after a roll-over.
 - `rWrite`: One call on a keeper that rolls.
 - `rWrites`: The answers a keeper that rolls gives to a run of calls.
+- `RWell`: What holds of every keeper that opened a log that checks out: a request that was finished when the newest file began is known there as it ended, and one that only an older carry record names is finished.
 
 Theorems:
 
@@ -2051,24 +2062,40 @@ Theorems:
 - `rStep_start`: An accepted start leaves the request started.
 - `rReplay_starts_at_most_once`: In one file: an accepted history starts each request at most once.
 - `keeper_roll_starts_at_most_once`: (ii) At most once across a roll-over.
-- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what the whole history up to there implies of the state and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.
-- `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
-- `rStep_ended`: One accepted record: the finished requests after it are those before it and the one it ends.
-- `rReplay_ended`: An accepted history: the finished requests at its end are those at its start and those its records end.
+- `rStep_final`: A finished request stays as it ended, whatever is recorded after it.
+- `rStep_hide`: One record on a state with finished requests left out: accepted exactly when the whole state accepts it, and then the same requests are left out of what follows.
 - `rStep_asked`: One accepted record: the requests the gate knows after it are those before it and the one it asks.
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
+- `rReplay_kept`: The records of a file, read from what the carry keeps and from the state of the whole history: accepted by both or by neither, and the two states go on alike but for what the carry left out.
+- `RBoth.next`: The next file: its records are accepted from what the carry keeps exactly when the whole history goes on being accepted with them, and then the two readings go on having the same in common.
+- `RBoth.sees`: The walk back finds what the files left out: what a keeper sees is the state of the whole history.
+- `RBoth.past`: And a request the newest file does not know, but a carry record names, is finished.
+- `rChecksFrom_opened`: The files read one after the other, down to the newest: what the reading and the whole history have in common there.
+- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what its form keeps of the state of the whole history up to there and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.
+- `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
+- `keeper_roll_checked_files_start_at_most_once`: At most once in the files of a log, whatever the form of its carry records: files that check out one at a time hold, all together, at most one start of any request.
+- `rStep_ended`: One accepted record: the finished requests after it are those before it and the one it ends.
+- `rReplay_ended`: An accepted history: the finished requests at its end are those at its start and those its records end.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `keeper_roll_carry_names_what_ended_in_the_file_before`: A carry record of the third form names a request as finished exactly when a record of the file before it ended that request: as many as that file ended and no more, however long the history.
+- `keeper_roll_walk_back_gathers_the_same_list`: What the walk back gathers of the finished requests is the very list a carry record of the second form held: that of the newest carry record of the second form (`old` are the files before it; none, when no record has that form), and then what each later file ended, with its number.
 - `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
 - `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_roll_the_newest_carry_pins_every_carry`: The newest file stands for the way back.
 - `keeper_roll_a_check_that_remembers_is_the_check`: The check from the oldest file on that keeps in hand the carry the file before gives, compares it with the one the next file starts with and reads the file from the one in hand, and that asks nothing again of a file it knows, says yes exactly when the check of every file does: provided that each file it knows did fit, under the same number.
 - `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
 - `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
+- `rStep_sees`: The gate takes every record the keeper lets through, and the keeper then sees what it would see of the history with that record.
+- `keeper_roll_accepted_call_is_written`: A call that is not refused is written: its record is one more in the newest file.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
+- `keeper_roll_changes_no_answer_from_the_start`: A new keeper, with no file yet.
+- `keeper_roll_walk_back_sees_the_whole_history`: What a keeper sees of a log that checks out, reading the newest file from its own carry record and walking back through the carry records of the others, is the state of the whole history replayed from nothing, as far as any call can read it.
+- `keeper_roll_an_opened_log_answers_as_the_whole_history`: So a keeper that opens a log that checks out and goes on, rolling at any limit, answers every call from then on as one that holds the whole history in one file.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
-- `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
-- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kRunDies_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rFacts_append`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rChecksFrom_snoc`, `rOnward_iff`, `rOn_earned`, `rStep_earned`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
+- `keeper_roll_needs_the_finished_keys`: The finished requests are needed for the answers: a keeper that did not know one that finished would change what a later call is told (from "not allowed" to "no such request").
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kRunDies_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rReplay_final`, `rOver_some`, `rForgetReq_status`, `rOver_alike`, `rReplay_hide`, `rFacts_append`, `rKeep_like`, `rKeep_hides`, `rReplay_over`, `RBoth.first`, `RBoth.keep`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rReplay_ends_no_finished`, `rChecksFrom_snoc`, `rOnward_iff`, `rOn_earned`, `rStep_earned`, `rStep_known`, `rRolled_well`, `rAnswer_alike`, `rWrite_alike`, `rOpened`
 
 ### task-engine: a workflow of steps that depend on each other, run in waves
 
@@ -2301,7 +2328,7 @@ Theorems:
 
 ## Level 5: all 5 bricks
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 73 definitions, 86 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 74 definitions, 87 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -2371,14 +2398,15 @@ Theorems:
 - `toolbox_call_never_runs_a_key_twice`: A tool that is not repeatable runs once for a key: whatever is called, approved, resolved or retried, in whatever order, and however often the process dies, the attempts under the key are at most `L` in all, when no call asks for more than `L`.
 - `toolbox_roll_reads_as_the_whole_history`: What a toolbox reads for a key from a log in several files is what it reads from the whole history in one file: the same requests in the same order, each standing where it stands.
 - `toolbox_roll_call_answers_as_on_the_whole_history`: A call, an approval, a denial, a resolve or a retry gives the same answer on a log in several files as on the whole history in one file.
-- `xStep_final`: A finished request stays as it ended, whatever is recorded after it.
 - `toolbox_roll_finished_call_is_not_run_again`: A call finished before a roll-over is not run again after it.
 - `toolbox_call_on_a_finished_key_runs_nothing`: And the toolbox, reading a key whose newest request is finished, asks nothing and tries nothing: the call gives back the requests as they were and the count of attempts unchanged.
 - `toolbox_roll_needs_the_older_files`: The older files are needed, or what the carry record holds of them: read from the request records of the newest file alone, a key whose call is in an older file has no request, and a call with that key would file a second one.
 - `toolbox_roll_carry_finds_the_requests_of_a_key`: What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.
 - `toolbox_roll_carry_says_where_each_request_stands`: And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.
 - `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in, and that file holds the record that ended it.
-- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`, `tApprovals_cons`, `tSetLast_last`, `xIds_files`, `xStatus_forget`, `xStatus_alike`, `xNewest_seen`, `xReplay_final`, `xIds_mem`
+- `toolbox_roll_walk_back_finds_the_requests_of_a_key`: What the toolbox finds for a key by walking back is what it finds in the whole history.
+- `toolbox_roll_walk_back_says_where_each_request_stands`: And each request found stands where it stands in the whole history: read from the newest file, or for one that finished earlier from the carry record that names it.
+- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`, `tApprovals_cons`, `tSetLast_last`, `xIds_files`, `xStatus_forget`, `xStatus_alike`, `xNewest_seen`, `xIds_mem`
 
 ### kept-machine: a state machine that is where it was after a restart
 
@@ -2390,6 +2418,7 @@ Definitions:
 - `kmCarry`: What the carry record after the file `n` holds of a machine: the number of the file with its last step (none: it never moved) and how many steps it made.
 - `kmCarries`: What the files give, read from the first on: `c` was carried into the file with the number `n`.
 - `kmRead`: Where the machine is, read through the carry record: the last record of the newest file, or else the last record of the one older file the carry record names, or the start.
+- `kmGather`: What the walk gathers, from the carry records given newest first, each with what its own file gave: the first number of a file, and the sum of the steps.
 
 Theorems:
 
@@ -2408,6 +2437,7 @@ Theorems:
 - `kept_roll_carry_reads_one_older_file`: It reads at most one older file: the one the carry record names.
 - `kept_roll_carry_counts_the_steps`: The number of the next step is read from the carry record and the newest file: the steps the carry record counts and those of the newest file are the steps of the whole log.
 - `kept_roll_carry_knows_the_keys`: An event under a key: the keys the carry record holds are the keys of every older file, so a key is known from the carry record and the newest file exactly when it is in the whole log, and an event recorded under it in any file is not recorded again.
+- `kept_roll_walk_back_gathers_what_the_carry_held`: What the walk gathers is what a carry record of the second form held: that of the newest record of the second form (`c`, after the files `old`), and then what each later file gave alone.
 - Without a sentence (the name says it, or it is a helper step): `kmWalk_newest_first`, `kmCarries_spec`
 
 ### agent: a tool that is not allowed never runs, the budget and the step limit hold before every call

@@ -58,15 +58,19 @@ const guard = <T>(call: () => T): T => {
 type EventData = { machine: string; n: number; event: string; payload: unknown; key: string | null };
 
 // ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
-// A keeper's log may go on in a new file. The newest file starts with a carry record, and a step
-// of a machine is a finished request, of which the carry record holds no result. It holds instead,
-// for each asker and machine, the id of its last step, the number of the file that step was done
-// in and how many steps there are; and under each asker and key the finished requests asked with
-// it, each with the file it ended in. So a machine is read from the newest file, and from at most
-// the one older file the carry record names: for where it is, that of its last step; for an event
-// under a key, that of the step recorded under the key.
+// A keeper's log may go on in a new file. That file starts with a carry record, and a step of a
+// machine is a finished request, of which the carry record holds no result. It holds instead, of
+// each request that ended in the file before it, its id, who asked, the machine and the key (26 Dec
+// 2026; in a log from before that day, for each machine its last step and how many there are, and
+// under each key every request of any file before). So a machine is read from the newest file, from
+// the carry records the older ones start with (the keeper's Past), and whole from at most the one
+// older file they name: for where it is, that of its last step; for an event under a key, that of
+// the step recorded under the key.
 type Step = { machine: string; record: KeptEvent }; // machine: the asker and the name, as `at` writes them
-const SEEN = new Map<string, Step | null>(); // the id of a finished request -> the step it is, or null for no step
+// The last stamp of the file it ended in (or the name of the file, where no record tells it) and the id of a
+// finished request -> the step it is, or null for no step. (26 Dec 2026) By the id alone two logs in one
+// process that begin alike were taken for one.
+const SEEN = new Map<string, Step | null>();
 /** Forget what this process has read of older files: what a new process knows. For tests. */
 export const forget = (): void => SEEN.clear();
 
@@ -75,8 +79,7 @@ const isObject = (x: unknown): x is Data => typeof x === 'object' && x !== null 
 const own = (x: unknown, name: string): unknown => (isObject(x) && Object.prototype.hasOwnProperty.call(x, name) ? x[name] : undefined);
 /** A machine is who owns it and its name: the two as one text that no other pair gives. */
 const at = (who: unknown, name: unknown): string => JSON.stringify([who, name]);
-type Held = { last: string; file: number; steps: number };
-type Carry = gate.Carried & { file: number; from: string; keys: Record<string, Record<string, [string, number][]>>; machines: Record<string, Record<string, Held>> };
+type Carry = gate.Carried & { file: number; from: string };
 const carried = (log: Chain): Carry | null => gate.carried(log) as Carry | null;
 const copy = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 
@@ -123,13 +126,10 @@ function stepsIn(links: Chain): Steps {
 /** The step a finished request is, or null when it is no step of a machine: read from the older
  *  file the carry record of `log` says it ended in. Read once for each process: a finished
  *  request does not change. */
-function seen(path: string, log: Chain, id: string, number: number): Step | null {
-  if (!SEEN.has(id)) {
-    const before = carried(log)!;
-    const part = keeper.olderFile(keeper.real(path), number, before.file === number ? before.from : null);
-    SEEN.set(id, stepsIn(part).done.get(id) ?? null);
-  }
-  return copy(SEEN.get(id)!);
+function seen(path: string, log: Chain, id: string, number: number, past: keeper.Past): Step | null {
+  const one = `${id} ${past.stamp(log, number) ?? `${keeper.real(path)}.${number}`}`;
+  if (!SEEN.has(one)) SEEN.set(one, stepsIn(past.olderFile(log, number)).done.get(id) ?? null);
+  return copy(SEEN.get(one)!);
 }
 
 /** A state machine named `name`, owned by `who`, kept in the keeper log at `path`. `rule` names a
@@ -171,29 +171,26 @@ export function keptMachine<C extends Context = Context>(
     }
     return out;
   };
-  /** What the carry record of the newest file holds of this machine: { last, file, steps }, or null. */
-  const held = (log: Chain): Held | null => (own(own(carried(log)?.machines, who), name) as Held | undefined) ?? null;
   /** The last recorded event of this machine, or null: the last step done in the newest file
-   *  `log`, or else the one the carry record names, read from the one older file it is in. */
-  const last = (log: Chain, steps?: Steps): KeptEvent | null => {
+   *  `log`, or else the last one a carry record names, read from the one older file it is in. */
+  const last = (log: Chain, past: keeper.Past, steps?: Steps): KeptEvent | null => {
     gate.requests(rules, log); // the file must check out before anything is read from it
     const here = (steps ?? stepsIn(log)).last.get(me);
     if (here) return here;
-    const named = held(log);
+    const named = past.lastStep(log, who, name);
     if (named === null) return null;
-    const step = seen(path, log, named.last, named.file);
+    const step = seen(path, log, named.last, named.file, past);
     if (step === null || step.machine !== me) {
       throw new keeper.KeeperError(`keeper: ${keeper.real(path)}.${named.file} does not hold the step ${named.last.slice(0, 12)} the carry record names as the last of a machine`);
     }
     return step.record;
   };
   /** The first event of this machine recorded under the key, [event, payload], or null: from the
-   *  older files the carry record names under the key, one for each request it names, and then
+   *  older files the carry records name under the key, one for each request they name, and then
    *  from the newest file. */
-  const under = (log: Chain, steps: Steps, key: string): [unknown, unknown] | null => {
-    const pairs = own(own(carried(log)?.keys, who), key);
-    for (const [id, number] of (Array.isArray(pairs) ? pairs : []) as [string, number][]) {
-      const step = seen(path, log, id, number);
+  const under = (log: Chain, past: keeper.Past, steps: Steps, key: string): [unknown, unknown] | null => {
+    for (const [id, number] of past.keyed(log, who, key)) {
+      const step = seen(path, log, id, number, past);
       if (step !== null && step.machine === me) return [step.record.event, step.record.payload];
     }
     return steps.keys.get(at(me, key)) ?? null;
@@ -206,7 +203,7 @@ export function keptMachine<C extends Context = Context>(
       throw new KeptMachineError(`kept-machine: the log holds a state this table does not have: ${(e as Error).message}`);
     }
   };
-  const now = (): Machine<C> => machineAt(guard(() => last(keeper.load(path, true))));
+  const now = (): Machine<C> => machineAt(guard(() => last(keeper.load(path, true), new keeper.Past(path))));
 
   const self: KeptMachine<C> = {
     state: () => now().state(),
@@ -226,12 +223,13 @@ export function keptMachine<C extends Context = Context>(
       }
       const recorded = guard(() => keeper.plain(payload ?? null)); // as the log will hold it
       const fingerprint = hash(recorded);
+      const past = new keeper.Past(path);
       let answer: Result<string, Error> | undefined;
       guard(() => keeper.update(path, (log: Chain) => {
         const steps = stepsIn(log);
-        const machine = machineAt(last(log, steps));
+        const machine = machineAt(last(log, past, steps));
         if (key !== null) {
-          const was = under(log, steps, key);
+          const was = under(log, past, steps, key);
           if (was) {
             if (was[0] !== event || hash(was[1] ?? null) !== fingerprint) throw new KeptMachineError(`kept-machine: the key '${key}' was already used for a different event`);
             answer = ok(machine.state());
@@ -243,7 +241,7 @@ export function keptMachine<C extends Context = Context>(
           answer = result;
           return log;
         }
-        const data: EventData = { machine: name, n: (held(log)?.steps ?? 0) + (steps.count.get(me) ?? 0), event, payload: recorded, key };
+        const data: EventData = { machine: name, n: past.steps(log, who, name) + (steps.count.get(me) ?? 0), event, payload: recorded, key };
         const seen = machine.toJSON();
         try {
           hash(seen);

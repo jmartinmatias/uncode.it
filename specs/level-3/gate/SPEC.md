@@ -331,13 +331,16 @@ carry record: what the gate had read from all the files before it. The gate was 
 because the gate alone replays a log and so the gate alone can start from a state that is given.
 
 - A carry record is a level 2 record with who `keeper`, what `carry`, rule `carry` and, in detail,
-  `{ kind: "carry", open, finished, ... }`. The keeper adds fields of its own, which the gate does
-  not read.
+  `{ kind: "carry", open, ended, ... }`, or in the second form `finished` for `ended`. The keeper adds
+  fields of its own, which the gate does not read.
 - `open` is a list of the requests that are waiting, allowed or started, oldest first, each
   exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`, with `stamp` when the request carries one.
-- `finished` holds every other request by its id alone: `{ <rule>: { "done" | "failed" | "denied":
+- `ended` (the third form, 26 Dec 2026) is a list with one row for each request that ended in the file
+  before: `{ id, who, rule, how }`, and `key`, `machine` or `slip` where there is one. Those that ended
+  in older files are not in it: see "The third form" below.
+- `finished` (the second form) holds every other request by its id alone: `{ <rule>: { "done" | "failed" | "denied":
   [ids in text order] } }`, with no empty list and no empty rule. Of a finished request the gate
-  reads only its rule and that it is finished.
+  reads only its rule and that it is finished, in either form.
 - When the first record of a log is a carry record, the replay takes its state from it and then
   goes on record by record as before. A carry record that is not of this shape, names an id
   twice, or gives an open request a status that is not open, is refused: "carry record is not
@@ -355,7 +358,9 @@ because the gate alone replays a log and so the gate alone can start from a stat
   with "not allowed", a failure with "not started". Each of these reasons is decided by the rule
   and the status alone, before the gate asks who wrote the record, which is why the id, the rule
   and the status are enough.
-- `carry_state(rules, log)` gives `{ open, finished }` for a carry record written after `log`. It
+- `carry_state(rules, log)` gives `{ open, finished }` for a carry record of the second form written after
+  `log`, and refuses a `log` that starts with one of the third form, which does not say what ended before
+  it: "gate: the carry record this log starts with does not name every finished request". It
   is a function of the rules and the log alone, so a checker computes it again and compares. A
   caller that already has what `requests` gives for this very log may hand it over as a third argument
   (Python, TypeScript, Go; 25 Dec 2026): the log is then not checked again.
@@ -390,6 +395,25 @@ and not the other, is "carry record is not well formed". The gate reads nothing 
 fields: every answer is the one it gave before. The Python and Go gates do not look at them;
 their keepers do. The story above is now told with a carry record of the second form, both
 fields empty, and its hashes were made again by the Python keeper.
+
+**The third form** (26 Dec 2026, all five languages; why there is one is in `specs/level-4/keeper/SPEC.md`,
+"The third form"). A carry record with `ended` in place of `finished` names the requests that ended in the
+file before it and no others.
+
+- The gate takes the finished requests it names as it takes those of the second form, and refuses the
+  same things about them. The answer to every record is the one it would be with the whole history in one log,
+  but for one case: **a record that names a request which ended in a file further back is "no such request"**
+  where the whole history says "not allowed", "already decided" and so on. It is refused either way. The
+  keeper asks the gate with the carry record that names the request, as a log of its own, and so gives the
+  words of the whole history. A program that uses the gate without the keeper has to do the same.
+- `ended` is a list; each row has `id` (64 hex characters), `who`, `rule` (texts, not empty) and `how`
+  (`done`, `failed` or `denied`), and may have `key`, `machine` (texts) and `slip` (64 hex characters), and nothing else.
+  An id that stands twice, there or in `open`, both `ended` and `finished`, or a field of the second form
+  beside `ended` (Rust and lunna, which have no keeper to ask that) is "carry record is not well formed".
+- A checker computes `ended` again from the file before: `requests` of that file, those that are finished.
+  lunna's `carry_ended` gives it and `carry_holds` compares a carry record of either form. The Rust gate
+  has no function for it (its tests work it out), and `carry_state` there is for the second form, as here.
+- `names_all(carry)` (`namesAll`, `NamesAll`) says which of the two a carry record is: true for the second.
 
 ## What it does not do
 - **It does not run the action.** `start`, `done` and `fail` record what the requester says. The

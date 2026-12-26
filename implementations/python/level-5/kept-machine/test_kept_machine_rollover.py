@@ -67,7 +67,17 @@ def plain(events):
 
 
 # ---- where it was (kept_roll_walk_back_finds_the_last_record, kept_roll_step_is_the_step_on_the_whole_log) ----
-def test_a_machine_whose_last_step_is_two_files_back_is_where_it_was_after_a_restart(tmp_path):
+
+
+@pytest.fixture(params=kit.FORMS)
+def form(request, monkeypatch):
+    """The form of the carry records this process writes: see test_rolled_kit. A process made by
+    `fresh` goes on in the new one."""
+    kit.write_form(monkeypatch, k, request.param)
+    return request.param
+
+
+def test_a_machine_whose_last_step_is_two_files_back_is_where_it_was_after_a_restart(tmp_path, form):
     path = new_log(tmp_path)
     m = machine(path)
     assert m.send("PROPOSE", at=when(0)) and m.send("FAIL", at=when(1)) and m.send("NEXT", {"note": "x"}, at=when(2))
@@ -110,7 +120,7 @@ def test_a_refused_event_writes_nothing_on_a_rolled_log(tmp_path):
 
 
 # ---- a key ----
-def test_an_event_recorded_under_a_key_in_the_first_file_is_not_sent_again_in_the_third(tmp_path):
+def test_an_event_recorded_under_a_key_in_the_first_file_is_not_sent_again_in_the_third(tmp_path, form):
     path = new_log(tmp_path)
     m = machine(path)
     assert m.send("PROPOSE", key="go", at=when(0)).value == "acting"
@@ -154,7 +164,7 @@ def _a_life(path):
 
 
 @pytest.mark.parametrize("limit", [2, 3, 4, 5, 7])
-def test_every_event_is_answered_on_a_rolled_log_as_on_a_log_in_one_file(tmp_path, limit):
+def test_every_event_is_answered_on_a_rolled_log_as_on_a_log_in_one_file(tmp_path, limit, form):
     one = str(tmp_path / "one.json")
     k.init(one)
     rolled = new_log(tmp_path, limit=limit, name="rolled.json")
@@ -171,7 +181,7 @@ def test_only_in_reads_a_rolled_log(tmp_path):
 
 
 # ---- what a call reads ----
-def test_a_step_reads_the_newest_file_and_no_more_however_long_the_history(tmp_path, monkeypatch):
+def test_a_step_reads_the_newest_file_and_no_more_however_long_the_history(tmp_path, monkeypatch, form):
     """Counted, not timed: once this process has read the older files, a step with a key and a
     look at the state read the newest file once each and no older file."""
     seen = {}
@@ -193,12 +203,12 @@ def test_a_step_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
     assert all(3 <= count <= 4 for count in seen.values())
 
 
-def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_older_files_the_carry_record_names(tmp_path, monkeypatch):
-    """Counted from a cold start, at 20 files. The carry record names, for each machine, its last
-    step and the file that step is in, and counts its steps; and under each key the finished
-    requests and their files. So a new process reads the newest file, the one older file of the
-    last step, and for an old key the one older file of that key. Until 7 Dec 2026 the first
-    step read every older file, and so did a look at a machine that never moved."""
+def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_older_files_the_carry_record_names(tmp_path, monkeypatch, form):
+    """Counted from a cold start, at 20 files. The carry records name every step with its machine, its
+    key and the file it was done in. So a new process reads the newest file, the one older file of the
+    last step, and for an old key the one older file of that key. Until 7 Dec 2026 the first step read
+    every older file, and so did a look at a machine that never moved. (Of the others it reads the
+    carry record they start with: the keeper's tests of looking back count that.)"""
     path = new_log(tmp_path, limit=6)
     m = machine(path)
     assert m.send("PROPOSE", key="first", at=when(0))
@@ -210,12 +220,13 @@ def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_old
     while files(path) < 20:
         n += 1
         notes(path, 1, start=n)
-    carry = k.gate.carried(k.load(path, rolled=True))
-    held, keys = carry["machines"]["agent:a"]["run"], carry["keys"]["agent:a"]
+    past, newest = k._Past(path), k.load(path, rolled=True)
+    rid, held = past.last_step(newest, "agent:a", "run")
     whole = sum(len(part) for part in k.parts(path))
     assert files(path) == 20 and whole > 110
-    assert held["steps"] == 2 and 8 <= held["file"] <= 10 and keys["first"][0][1] == 1 and keys["second"] == [[held["last"], held["file"]]]
-    last, first = "log.json.%d" % held["file"], "log.json.1"
+    assert past.steps(newest, "agent:a", "run") == 2 and 8 <= held <= 10
+    assert past.keyed(newest, "agent:a", "first")[0][1] == 1 and past.keyed(newest, "agent:a", "second") == [[rid, held]]
+    last, first = "log.json.%d" % held, "log.json.1"
 
     def cold(tag, use, name="run"):
         mod = fresh("kept_machine_roll_cold_" + tag)
@@ -241,8 +252,8 @@ def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_old
     assert k.audit(path, RULES)["ok"]
 
 
-def test_a_key_of_a_tool_call_and_of_another_machine_is_not_this_machines(tmp_path):
-    """The carry record names every finished request of an asker under a key, whatever it is: a
+def test_a_key_of_a_tool_call_and_of_another_machine_is_not_this_machines(tmp_path, form):
+    """The carry records name every finished request of an asker under a key, whatever it is: a
     tool call, a step of another machine. A machine takes for its own only its own steps."""
     path = new_log(tmp_path, limit=6)
     rid = k.request(path, RULES, "agent:a", "note", "free", {"tool": "note", "args": 1, "key": "k"}, at=when(0))
@@ -250,16 +261,31 @@ def test_a_key_of_a_tool_call_and_of_another_machine_is_not_this_machines(tmp_pa
     assert machine(path, name="other").send("PROPOSE", key="k", at=when(1))
     notes(path, 6, start=2)
     assert files(path) >= 3
-    named = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]["k"]
-    assert len(named) == 2
+    assert len(k._Past(path).keyed(k.load(path, rolled=True), "agent:a", "k")) == 2
     m = machine(path, mod=fresh("kept_machine_roll_shared"))
     assert m.state() == "planning"
     assert m.send("FINISH", key="k", at=when(50)).value == "done"  # the key is new to this machine
     assert [e["n"] for e in m.events()] == [0] and machine(path, name="other").state() == "acting"
 
 
-def test_a_carry_record_that_names_a_wrong_last_step_stops_the_machine(tmp_path):
+def test_a_carry_record_that_calls_another_request_a_step_stops_the_machine(tmp_path):
     """The kept machine believes the carry record, as every writer does; `audit` does not."""
+    path = new_log(tmp_path, limit=6)
+    assert machine(path).send("PROPOSE", at=when(0))
+    notes(path, 6, start=1)
+    assert files(path) >= 3
+    kit.forge(km._chain, path, lambda d: d["ended"][-1].update(who="agent:a", machine="run"))
+    for number, use in enumerate((lambda m: m.state(), lambda m: m.send("FAIL", at=when(60)))):
+        cold = fresh("kept_machine_roll_forged_new_%d" % number)
+        with pytest.raises(cold.KeptMachineError, match="does not hold the step .* the carry record names as the last of a machine"):
+            use(machine(path, mod=cold))
+    verdict = k.audit(path, RULES)
+    assert verdict["ok"] is False and "alters a finished request of the file before it" in verdict["reason"]
+
+
+def test_a_carry_record_that_names_a_wrong_last_step_stops_the_machine(tmp_path, monkeypatch):
+    """The same for one of the old form, which names the last step of every machine."""
+    kit.write_form(monkeypatch, k, "old")
     path = new_log(tmp_path, limit=6)
     m = machine(path)
     assert m.send("PROPOSE", at=when(0))
@@ -274,7 +300,8 @@ def test_a_carry_record_that_names_a_wrong_last_step_stops_the_machine(tmp_path)
     assert verdict["ok"] is False and "names a last step of a machine that is not its last" in verdict["reason"]
 
 
-def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path):
+def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path, monkeypatch):
+    kit.write_form(monkeypatch, k, "old")
     path = new_log(tmp_path, limit=6)
     m = machine(path)
     assert m.send("PROPOSE", at=when(0))
@@ -335,6 +362,41 @@ def test_a_step_killed_at_each_moment_of_a_roll_over_is_recorded_whole_or_not_at
     assert [e["key"] for e in m.events()] == ["tick-%d" % n for n in range(4)] and [e["n"] for e in m.events()] == [0, 1, 2, 3]
     assert [e["context"] for e in m.events()] == [{"n": n} for n in range(1, 5)]
     assert k.audit(log, FREE)["ok"] and files(log) >= 3
+
+
+def test_a_state_changed_in_an_older_file_is_not_gone_on_from(tmp_path, form):
+    """(26 Dec 2026, a second reader) One word of the file the last step is in was changed, its stamps left as
+    they were: the machine went on from the state it then read, and with the word put back the audit was good."""
+    path = new_log(tmp_path, limit=4)
+    machine(path).send("PROPOSE", at=when(0))
+    notes(path, 6, start=1)
+    with open(path + ".1", encoding="utf-8") as fh:
+        good = fh.read()
+    assert good.count('"state": "acting"') == 1
+    with open(path + ".1", "w", encoding="utf-8") as fh:
+        fh.write(good.replace('"state": "acting"', '"state": "planning"'))
+    cold, was = fresh("kept_machine_roll_changed"), k.load(path, rolled=True)
+    for use in (lambda m: m.state(), lambda m: m.send("PROPOSE", at=when(20))):
+        with pytest.raises(cold.KeptMachineError, match="log.json.1: broken link at record 2: the file was changed"):
+            use(machine(path, mod=cold))
+    assert k.load(path, rolled=True) == was
+    with open(path + ".1", "w", encoding="utf-8") as fh:
+        fh.write(good)
+    assert machine(path, mod=cold).state() == "acting"
+
+
+def test_two_logs_that_begin_alike_are_two_for_one_process(tmp_path, form):
+    """(26 Dec 2026, a second reader) The first steps have the same id, for an id is the stamp of what was asked
+    and of the head of the log: by it alone the second machine was given the context of the first."""
+    seen = []
+    for start in (0, 100):
+        path = new_log(tmp_path, limit=4, name=f"log-{start}.json")
+        m = km.kept_machine(path, RULES, "agent:a", "run", "count", {"count": {"on": {"TICK": {"target": "count", "action": lambda c, p: c.update(n=c["n"] + 1)}}}}, context={"n": start}, rule="free")
+        m.send("TICK", at=when(0))
+        rid = m.events()[0]["id"]
+        notes(path, 6, start=1)
+        seen.append((rid, m.context()))
+    assert seen[0][0] == seen[1][0] and [context for _, context in seen] == [{"n": 1}, {"n": 101}]
 
 
 def test_steps_killed_from_outside_while_the_log_rolls_over_again_and_again(tmp_path):

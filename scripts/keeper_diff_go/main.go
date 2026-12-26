@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -46,7 +45,7 @@ func roll(in input) [][]string {
 		if err := keeper.Init(path, c.Limit); err != nil {
 			panic(err)
 		}
-		ids, out := []string{}, []string{}
+		ids, out, past := []string{}, []string{}, keeper.NewPast(path)
 		for step, rec := range c.Recs {
 			fields := []int{}
 			for _, f := range strings.Split(rec[1:], ":") {
@@ -72,6 +71,12 @@ func roll(in input) [][]string {
 				_, err = keeper.Answer(path, rules, "deny", id, fmt.Sprintf("x%d", fields[1]), "", at)
 			default:
 				_, err = keeper.UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
+					// a request that ended in an older file is judged by the carry record that names it, as in the keeper's own Act and Resolve
+					if older, err := past.StartsWith(log, id); err != nil {
+						return nil, err
+					} else if len(older) > 0 {
+						log = []chain.Link{older[0].By}
+					}
 					switch rec[0] {
 					case 's':
 						return gate.Start(rules, log, id, at)
@@ -111,28 +116,30 @@ func roll(in input) [][]string {
 				out = append(out, "none")
 			}
 		}
-		// what the last carry record names: each request under a key with its file, each machine
+		// what the walk back finds: each request asked with a key and the file it ended in, each machine
 		newest, err := keeper.LoadRolled(path)
 		if err != nil {
 			panic(err)
 		}
-		carry := gate.Carried(newest)
 		at := map[string]int{}
 		for i, id := range ids {
 			at[id] = i
 		}
+		whos := []string{"x1", "x2", "x3"}
 		named, asker := map[string]int{}, map[string]string{}
-		keys, _ := carry["keys"].(map[string]any)
-		for who, by := range keys {
-			for key, ended := range by.(map[string]any) {
-				for _, item := range ended.([]any) {
-					pair := item.([]any)
-					id := pair[0].(string)
-					i, asked := at[id]
-					if _, twice := named[id]; twice || !asked || key != fmt.Sprintf("k%d", i%3) {
+		for _, who := range whos {
+			for _, key := range []string{"k0", "k1", "k2"} {
+				found, err := past.Keyed(newest, who, key)
+				if err != nil {
+					panic(err)
+				}
+				for _, e := range found {
+					i, asked := at[e.ID]
+					where, err := past.Where(newest, e.ID)
+					if _, twice := named[e.ID]; twice || !asked || key != fmt.Sprintf("k%d", i%3) || err != nil || where != e.File {
 						out = append(out, "a wrong key")
 					}
-					named[id], asker[id] = int(pair[1].(float64)), who
+					named[e.ID], asker[e.ID] = e.File, who
 				}
 			}
 		}
@@ -143,22 +150,35 @@ func roll(in input) [][]string {
 			}
 		}
 		out = append(out, "|")
-		machines, _ := carry["machines"].(map[string]any)
-		whos := []string{}
-		for who := range machines {
-			whos = append(whos, who)
-		}
-		sort.Strings(whos)
 		for _, who := range whos {
-			by := machines[who].(map[string]any)
-			m, _ := by["m"].(map[string]any)
-			last, _ := m["last"].(string)
-			file, _ := m["file"].(float64)
-			steps, _ := m["steps"].(float64)
-			if len(by) != 1 || asker[last] != who || named[last] != int(file) || ends[last] != "done" {
+			last, err := past.LastStep(newest, who, "m")
+			if err != nil {
+				panic(err)
+			}
+			if last.File == 0 {
+				continue
+			}
+			steps, err := past.Steps(newest, who, "m")
+			if err != nil || asker[last.ID] != who || named[last.ID] != last.File || ends[last.ID] != "done" {
 				out = append(out, "a wrong last step")
 			}
-			out = append(out, fmt.Sprintf("%s:%d:%d", who[1:], int(file), int(steps)))
+			out = append(out, fmt.Sprintf("%s:%d:%d", who[1:], last.File, steps))
+		}
+		// and what the newest carry record itself names
+		out = append(out, "|")
+		ended := map[string]bool{}
+		rows, _ := gate.Carried(newest)["ended"].([]any)
+		for _, item := range rows {
+			id, _ := item.(map[string]any)["id"].(string)
+			if _, asked := at[id]; !asked || ended[id] {
+				out = append(out, "a wrong ended")
+			}
+			ended[id] = true
+		}
+		for i, id := range ids {
+			if ended[id] {
+				out = append(out, strconv.Itoa(i))
+			}
 		}
 		answers[n] = out
 	}

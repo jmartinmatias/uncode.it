@@ -98,7 +98,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 0 | 6 | no | 4 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 7 | 6 | no | 11 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 62 | 6 | yes | 19 |
-| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 81 | 6 | yes | 55 |
-| 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 17 | 6 | yes | 8 |
-| 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 47 | 6 | yes | 14 |
+| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 110 | 6 | yes | 59 |
+| 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 18 | 6 | yes | 10 |
+| 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 47 | 6 | yes | 16 |
 | 098 | [valid-text](bricks/098-valid-text.md) | 0 | Audit trail | 2026-12-07 | 36 | 6 | yes | 3 |

@@ -177,13 +177,13 @@ func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, 
 	if key != "" {
 		keyValue = key
 	}
-	id := ""
+	id, past := "", keeper.NewPast(b.path)
 	_, err = keeper.UpdateWith(b.path, b.rules, func(log []chain.Link) ([]chain.Link, error) {
 		if key != "" { // asked again inside the lock: another process may have asked meanwhile
 			if _, err := gate.Requests(b.rules, log); err != nil { // the file must check out before anything is read from it
 				return nil, err
 			}
-			calls, err := withKey(b.path, log, b.who, key)
+			calls, err := withKey(b.path, log, b.who, key, past)
 			if err != nil {
 				return nil, err
 			}
@@ -289,7 +289,7 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 }
 
 // story is the story of one request of this toolbox, read from the files that hold it (filesOf).
-// With its key, the file a finished call ended in is known from the carry record.
+// The file a finished call ended in is known from the carry records.
 func (b *Toolbox) story(id, key string) (Story, error) {
 	files, err := filesOf(b.path, b.rules, b.who, id, key)
 	if err != nil {
@@ -307,13 +307,13 @@ func (b *Toolbox) story(id, key string) (Story, error) {
 	return Story{}, fmt.Errorf("toolbox: no request %s of this toolbox in %s", short(id), b.path)
 }
 
-// status says where a request stands, from the newest file of the log alone.
+// status says where a request stands, from the newest file of the log and the carry records before it.
 func (b *Toolbox) status(id string) (string, error) {
 	log, err := loadFile(b.path)
 	if err != nil {
 		return "", err
 	}
-	status, err := standing(b.rules, log, id)
+	status, err := standing(b.rules, log, id, keeper.NewPast(b.path))
 	if err == nil && status == "" {
 		err = fmt.Errorf("toolbox: no request %s in %s", short(id), b.path)
 	}
@@ -348,7 +348,7 @@ func (b *Toolbox) keyedCalls(key string) ([]keyedCall, error) {
 	if _, err := gate.Requests(b.rules, log); err != nil {
 		return nil, err
 	}
-	all, err := withKey(b.path, log, b.who, key)
+	all, err := withKey(b.path, log, b.who, key, keeper.NewPast(b.path))
 	if err != nil {
 		return nil, err
 	}
@@ -470,9 +470,9 @@ func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
 	if !b.tools[tool].Repeatable {
 		return Story{}, fmt.Errorf("toolbox: tool %q is not repeatable: its failure is final", tool)
 	}
-	id := ""
+	id, past := "", keeper.NewPast(b.path)
 	_, err = keeper.UpdateWith(b.path, b.rules, func(log []chain.Link) ([]chain.Link, error) {
-		calls, err := withKey(b.path, log, b.who, key)
+		calls, err := withKey(b.path, log, b.who, key, past)
 		if err != nil {
 			return nil, err
 		}
@@ -480,7 +480,7 @@ func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
 			return nil, fmt.Errorf("toolbox: no call of this toolbox has the key %q", key)
 		}
 		newest := calls[len(calls)-1]
-		status, err := standing(b.rules, log, newest.id)
+		status, err := standing(b.rules, log, newest.id, past)
 		if err != nil {
 			return nil, err
 		}

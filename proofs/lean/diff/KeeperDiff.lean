@@ -21,10 +21,13 @@ a record is `a<id>:<who>:<needs>` (a request is asked; needs is how many approva
 wants), `p<id>:<who>` (approve), `n<id>:<who>` (deny), `s<id>:<who>` (start), `d<id>:<who>`
 (done) or `f<id>:<who>` (fail). Out: for each record `<answer>/<older files>/<records in the
 newest file>`, the answer being `ok` or the reason of the refusal; then `|` and where each of the
-requests 0, 1, ... up to the number of `a` records stands at the end; then `|` and what the last
-carry record names (`Uncode.L4.rFacts rKeyStep` over the files before the newest): `<id>:<file>`
-for each request that ended in one of them, by id; then `|` and, for each asker 1, 2, 3 with a
-request done in those files, `<who>:<file of the last one done>:<how many are done>`.
+requests 0, 1, ... up to the number of `a` records stands at the end (`Uncode.L4.rSees`); then `|`
+and what walking back through the carry records gathers of the finished requests
+(`Uncode.L4.rFacts rKeyStep` over the files before the newest, which is the same list, by
+`keeper_roll_walk_back_gathers_the_same_list`): `<id>:<file>` for each request that ended in one of
+them, by id; then `|` and, for each asker 1, 2, 3 with a request done in those files, `<who>:<file of
+the last one done>:<how many are done>`; then `|` and the ids of the finished requests the newest
+carry record itself names (`Uncode.L4.rBegan`): those that ended in the file before it.
 -/
 
 open Uncode.L4
@@ -68,25 +71,33 @@ def rRecOf (w : String) : Option RRec :=
     | _ => none
   | _ => none
 
+/-- A state read from a table of its requests: `rLook (rRows n s)` is `s` as long as no request has an
+id of `n` or more. A state is a function, and what a carry keeps asks the state before it twice, so
+without the table each file would double the work of the interpreter. -/
+def rLook (rows : Array (Option RReq)) (j : Nat) : Option RReq := (rows[j]?).join
+def rRows (n : Nat) (s : RState) : Array (Option RReq) := ((List.range n).map s).toArray
+
 def runRoll (limit : Nat) (words : List String) : String :=
+  let asked := (words.filter (fun w => w.toList.head? == some 'a')).length
+  let once := fun (k : RKeeper) => { k with state := rLook (rRows asked k.state), carries := k.carries.map fun c => (c.1, rLook (rRows asked c.2)) }
   let (k, out, files) := words.foldl (fun (acc : RKeeper × List String × List (List RRec)) w =>
     let (k, out, files) := acc
     match rRecOf w with
     | none => (k, out ++ ["bad"], files)
     | some r =>
-      let refused := rAnswer (rRolled limit k).state r
+      let refused := rTold limit k r
       let answer := match refused with
         | none => "ok"
         | some e => rNoName e
-      let k' := rWrite limit k r
+      let k' := once (rWrite limit k r)
       -- the records of each file, as the keeper wrote them: a record that is refused is in none
       let files' := if refused.isSome then files
-        else if k'.older > k.older then files ++ [[r]]
+        else if k'.carries.length > k.carries.length then files ++ [[r]]
         else files.dropLast ++ [files.getLast?.getD [] ++ [r]]
-      (k', out ++ [answer ++ "/" ++ toString k'.older ++ "/" ++ toString k'.count], files')) (⟨0, 0, rEmpty⟩, [], [[]])
-  let asked := (words.filter (fun w => w.toList.head? == some 'a')).length
+      (k', out ++ [answer ++ "/" ++ toString k'.carries.length ++ "/" ++ toString k'.count], files')) (⟨0, rEmpty, []⟩, [], [[]])
+  -- where each request stands, as the keeper sees it: in its newest file, or walking back
   let ends := (List.range asked).map fun id =>
-    match k.state id with
+    match rSees k.state k.carries id with
     | none => "none"
     | some q => rStatusName q.status
   let before := files.dropLast
@@ -106,7 +117,9 @@ def runRoll (limit : Nat) (words : List String) : String :=
         | _ => none
     if done.isEmpty then none
     else some (toString w ++ ":" ++ toString (done.getLast?.getD 0) ++ ":" ++ toString done.length)
-  " ".intercalate (out ++ ["|"] ++ ends ++ ["|"] ++ keys ++ ["|"] ++ machines)
+  -- the finished requests the newest carry record itself names: those that ended in the file before it
+  let named := ((List.range asked).filter (rOver (rBegan k))).map toString
+  " ".intercalate (out ++ ["|"] ++ ends ++ ["|"] ++ keys ++ ["|"] ++ machines ++ ["|"] ++ named)
 
 def runCase (line : String) : String :=
   if line.startsWith "roll " then
