@@ -1893,6 +1893,46 @@ theorem keeper_roll_the_newest_stamp_pins_every_file (headOf : RFile H F → H) 
         rw [ih xs ys (by simpa using hn) (fun a ha b hb => hinj a (by simp [ha]) b (by simp [hb])) hx hy (by simp [hp, hq, hpq])]
   exact key _ fs fs' rfl hinj h h' hlast
 
+/-! The way back over the first records alone (26 Dec 2026). To look for a request that ended long ago the
+keeper reads the first record of each older file and not the file. Each such record names the seal of the
+first record of the file before it. What is assumed is, again, that no two of the records at hand have the
+same seal unless they are the same record. -/
+
+/-- First records, the newest first, each naming the seal of the one that follows. The last names none: it
+starts the log, or it is of the second form, which names everything before it, and the way ends there. -/
+def rWayBack {C : Type} (sealOf : C → H) (first : C → Option H) : List C → Prop
+  | [] => True
+  | [c] => first c = none
+  | c :: d :: rest => first c = some (sealOf d) ∧ rWayBack sealOf first (d :: rest)
+
+/-- The newest file stands for the way back. From one and the same newest first record there is one way
+back: an older file whose first record was changed and sealed again, alone, is not on it. So what is
+gathered on the way is what was written, or the way back is refused, with no older file read whole. -/
+theorem keeper_roll_the_newest_carry_pins_every_carry {C : Type} (sealOf : C → H) (first : C → Option H) :
+    ∀ (cs ds : List C), (∀ c ∈ cs, ∀ d ∈ ds, sealOf c = sealOf d → c = d) → rWayBack sealOf first cs → rWayBack sealOf first ds →
+      cs.head? = ds.head? → cs = ds := by
+  intro cs
+  induction cs with
+  | nil => intro ds _ _ _ hh; cases ds with
+    | nil => rfl
+    | cons d ds => simp at hh
+  | cons c cs ih =>
+    intro ds hinj h h' hh
+    cases ds with
+    | nil => simp at hh
+    | cons d ds =>
+      obtain rfl : c = d := by simpa using hh
+      cases cs with
+      | nil => cases ds with
+        | nil => rfl
+        | cons d' ds => have h1 : first c = none := h; rw [h'.1] at h1; cases h1
+      | cons c' cs => cases ds with
+        | nil => have h1 : first c = none := h'; rw [h.1] at h1; cases h1
+        | cons d' ds =>
+          have hs : sealOf c' = sealOf d' := Option.some.inj (h.1.symm.trans h'.1)
+          have hc : c' = d' := hinj c' (by simp) d' (by simp) hs
+          rw [ih (d' :: ds) (fun a ha b hb => hinj a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)) h.2 h'.2 (by simp [hc])]
+
 /-! The check from the newest file back, and what it may remember (25 Dec 2026). Before it runs
 anything the keeper checks every file. It starts from the newest and asks of each older file: does
 it check out, and does it give the carry record of the file after it? A file for which the answer

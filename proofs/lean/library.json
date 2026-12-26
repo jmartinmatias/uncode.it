@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 109,
-  "theorems": 1585,
-  "definitions": 962,
+  "theorems": 1586,
+  "definitions": 963,
   "links_between_bricks": 86
  },
  "bricks": [
@@ -16683,6 +16683,22 @@
       "Uncode.L4.RState",
       "Uncode.L4.rChecks",
       "Uncode.L4.rChecks_snoc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rWayBack",
+     "full": "Uncode.L4.rWayBack",
+     "says": "First records, the newest first, each naming the seal of the one that follows.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_the_newest_carry_pins_every_carry",
+     "full": "Uncode.L4.keeper_roll_the_newest_carry_pins_every_carry",
+     "says": "The newest file stands for the way back.",
+     "uses": [
+      "Uncode.L4.rWayBack"
      ]
     },
     {

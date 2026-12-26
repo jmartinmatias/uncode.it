@@ -116,7 +116,7 @@ kept machines ("TypeScript" and "In Go" below).
 ### What the kept machine reads from the history, and where it now comes from
 | What is read | Who reads it | Where it comes from on a rolled log |
 |---|---|---|
-| the last step of the machine: the state and the context it led to | `state`, `context`, `can`, `only_in`, `send` | the last step done in the newest file; when there is none, the last one that the newest carry record naming a step of the machine names, going back from the newest file (`specs/level-4/keeper/SPEC.md`, "The third form"; one of the second form says it in `machines` for every file before it), read from the one older file it ended in. That file never changes, so each process reads it once and keeps the step by the file's last stamp. A machine no carry record names never moved |
+| the last step of the machine: the state and the context it led to | `state`, `context`, `can`, `only_in`, `send` | the last step done in the newest file; when there is none, the last one that the newest carry record naming a step of the machine names, going back from the newest file (`specs/level-4/keeper/SPEC.md`, "The third form"; one of the second form says it in `machines` for every file before it), read from the one older file it ended in. That file never changes, so each process reads it once, checks every seal of it, and keeps the step by the file's last stamp and the id. A machine no carry record names never moved |
 | how many steps the machine made (the number `n` of the next) | `send` | the steps the carry records name, counted going back (one of the second form gives the count of all before it), plus the steps done in the newest file |
 | whether an event was recorded under a key, and which | `send` with a key, `send_outcome` | the newest file; and for each request the carry records name under the asker and the key, the one older file it ended in. A request of that key that is a tool call, or a step of another machine of the same asker, is read and passed over |
 | every step | `events()` | every file, each time |
@@ -154,7 +154,10 @@ keeper's spec).
 - A log in one file is read and written as before. No test from before the morning's change
   had its expectation changed. The afternoon's change replaced one test of the morning, about
   how far back a new process reads.
-- **A missing older file stops every step** since 26 Dec 2026: the walk back cannot go past it.
+- **A missing older file stops every step** since 26 Dec 2026: the walk back cannot go past it. So does one
+  whose first record is not the one the file after it names, and one whose records are used and have not
+  their seals ("the file was changed"); before, one word changed in the file of the last step was believed
+  (`BUGS.md`, row 851).
 - A carry record that names as the last step a request the file it names does not hold as a
   step of this machine stops the machine: "keeper: <log>.<n> does not hold the step <id> the
   carry record names as the last of a machine". A log rolled over in the first form of the
@@ -176,7 +179,8 @@ at every step: every step counted once, and the log checks out after each.
   then the last one done in the order the gate gives the requests of a file (those carried open
   first), and when two such steps share a key, which of them is "the first" may differ from a
   log in one file.
-- **The older files are trusted**, as the keeper's writers trust them.
+- **The older files are trusted**, as the keeper's writers trust them, once they start and end at the stamps
+  the file after them names and have their seals ("The older files are trusted by a writer" in the keeper's spec).
 - **A step takes longer as the log grows,** by the start of each older file: 0.17 s in Python on a log of
   20 000 calls in 61 files, 0.4 s on one of 60 000 in 182 files (26 Dec 2026; 0.7 s on the first with the
   second form of the carry record).
@@ -250,7 +254,9 @@ stopped with an error); every step read from the newest file alone (8 tests; 7 o
 The TypeScript kept machine reads and writes a log in several files as the Python kept machine
 does: the list under "What a port needs" below, each point. `forget()` drops what
 the process keeps of the older files (for tests and for the comparison). What it keeps is kept
-by the id of the request, in Python too: an id is a stamp and names one request.
+by the last stamp of the file and the id of the request, in Python and Go too. Until 26 Dec 2026 it was the
+id alone: two logs that begin alike have the same first ids, and in one process the second machine was given
+the context of the first (`BUGS.md`, row 852).
 - The tests of `test_kept_machine_rollover.py` are in
   `implementations/typescript/level-5/kept-machine/rollover.cases.ts`, run from
   `kept-machine.test.ts`: 25 tests. The steps killed are child processes killed by a signal, at
@@ -282,7 +288,7 @@ it ended in (an error when that file does not hold it as a done step of this
 machine); the number of the next step is the count the walk back gives plus the steps done in
 the newest file; a key is looked for in the files the walk back finds it in, taking
 the first that is a step of this machine, then in the newest file;
-what was read of an older file kept by its last stamp; `events` over every file; the file at
+what was read of an older file kept by its last stamp and the id, after every seal of the file was checked; `events` over every file; the file at
 the name of the log read as the file before while a roll-over is under way; then the tests of
 `test_kept_machine_rollover.py` in their style and the rolled cases of `machine_diff.py`.
 The models in Rust and lunna keep the log as a list in memory: they need `kmWalk` over a list

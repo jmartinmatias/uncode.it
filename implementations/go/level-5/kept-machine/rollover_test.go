@@ -69,7 +69,7 @@ func newest(t *testing.T, path string) (*keeper.Past, []chain.Link) {
 // forget makes this process as a new one: nothing remembered of any file.
 func forget() {
 	seenMu.Lock()
-	seenSteps = map[string]*step{}
+	seenSteps = map[[2]string]*step{}
 	seenMu.Unlock()
 }
 
@@ -947,6 +947,68 @@ func TestKeptRollChild(t *testing.T) {
 		out.Flush()
 	}
 	os.Exit(0)
+}
+
+func TestAStateChangedInAnOlderFileIsNotGoneOnFrom(t *testing.T) {
+	inForms(t, testAStateChangedInAnOlderFileIsNotGoneOnFrom)
+}
+
+func testAStateChangedInAnOlderFileIsNotGoneOnFrom(t *testing.T) {
+	// (26 Dec 2026, a second reader) One word of the file the last step is in was changed, its stamps left as they
+	// were: the machine went on from the state it then read, and with the word put back the audit was good.
+	path := rollLog(t, 4)
+	sendAt(t, machine(t, path, "agent:a", "run"), "PROPOSE", nil, "", 0)
+	notes(t, path, 6, 1)
+	file, word := path+".1", []byte(`"state": "acting"`)
+	good, err := os.ReadFile(file)
+	if err != nil || bytes.Count(good, word) != 1 {
+		t.Fatal(err, "the state is not there once")
+	}
+	was, _ := os.ReadFile(path)
+	os.WriteFile(file, bytes.Replace(good, word, []byte(`"state": "planning"`), 1), 0o644)
+	for _, use := range []func(m *Machine) error{
+		func(m *Machine) error { _, err := m.State(); return err },
+		func(m *Machine) error { _, _, _, err := m.Send("PROPOSE", nil, "", when(20)); return err },
+	} {
+		forget()
+		if err := use(machine(t, path, "agent:a", "run")); err == nil || !strings.Contains(err.Error(), "log.json.1: broken link at record 2: the file was changed") {
+			t.Fatal(err)
+		}
+	}
+	if now, _ := os.ReadFile(path); !bytes.Equal(now, was) {
+		t.Fatal("something was written")
+	}
+	os.WriteFile(file, good, 0o644)
+	if state, _ := at(t, machine(t, path, "agent:a", "run")); state != "acting" {
+		t.Fatalf("it is in %s", state)
+	}
+}
+
+func TestTwoLogsThatBeginAlikeAreTwoForOneProcess(t *testing.T) {
+	inForms(t, testTwoLogsThatBeginAlikeAreTwoForOneProcess)
+}
+
+func testTwoLogsThatBeginAlikeAreTwoForOneProcess(t *testing.T) {
+	// (26 Dec 2026, a second reader) The first steps have the same id, for an id is the stamp of what was asked and of
+	// the head of the log: by it alone the second machine was given the context of the first.
+	var ids []string
+	for _, start := range []int{0, 100} {
+		path := rollLog(t, 4)
+		m, err := New(path, rules, "agent:a", "counter", Config{Initial: "count", Context: Context{"n": start}, States: map[string]state{"count": {On: map[string]arrow{
+			"TICK": {Target: "count", Action: func(c *Context) { (*c)["n"] = num(*c, "n") + 1 }}}}}}, "free")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sendAt(t, m, "TICK", nil, "", 0)
+		ids = append(ids, events(t, m)[0].ID)
+		notes(t, path, 6, 1)
+		if _, context := at(t, m); num(context, "n") != float64(start+1) {
+			t.Fatalf("a machine begun at %d is at %v", start, context)
+		}
+	}
+	if ids[0] != ids[1] {
+		t.Fatal("the logs do not begin alike")
+	}
 }
 
 func TestStepsKilledFromOutsideWhileTheLogRollsOverAgainAndAgain(t *testing.T) {

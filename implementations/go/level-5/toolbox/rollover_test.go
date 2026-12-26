@@ -921,6 +921,76 @@ func TestACarryRecordThatNamesTheWrongFileForAKeyStopsTheCall(t *testing.T) {
 // The older file must end at the stamp the carry record names. Here the last record of the file,
 // how the keyed call ended, is rewritten and the file is made whole again: it reads as a good file,
 // and what it says must not be handed back as the result of the call.
+func TestAKeyAnOlderFileNoLongerNamesIsNotAskedAnew(t *testing.T) {
+	// (26 Dec 2026, a second reader) The carry record that names the key is changed and sealed again, the call
+	// made, and the file put back. The call was refused before it ran, but a new request under the key had been
+	// written: the next call ran the tool a second time, and the audit had nothing to say.
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	call(t, box, "note", "first", "first", 0)
+	fill(t, box, 9, 1)
+	file := path + ".2"
+	good, err := os.ReadFile(file)
+	var stored map[string]any
+	if err != nil || json.Unmarshal(good, &stored) != nil || files(t, path) < 5 {
+		t.Fatal(err, files(t, path))
+	}
+	link := stored["goes_on"].([]any)[0].(map[string]any)
+	d, kept := link["entry"].(map[string]any)["detail"].(map[string]any), []any{}
+	for _, row := range d["ended"].([]any) {
+		if row.(map[string]any)["key"] != "first" {
+			kept = append(kept, row)
+		}
+	}
+	d["ended"] = kept
+	again, err := chain.Build([]any{link["entry"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link["seal"] = again[0].Seal
+	changed, _ := json.MarshalIndent(stored, "", " ")
+	was, _ := os.ReadFile(path)
+	os.WriteFile(file, append(changed, '\n'), 0o644)
+	words := "log.json.2 does not start with the record the file after it names"
+	forget()
+	_, err = rollBox(t, path, ran, 0, false).Call("note", "first", "first", when(20))
+	refused(t, err, words)
+	forget()
+	_, err = rollBox(t, path, ran, 0, false).Ask("note", "first", "first", when(20))
+	refused(t, err, words)
+	if now, _ := os.ReadFile(path); !bytes.Equal(now, was) {
+		t.Fatal("something was written")
+	}
+	os.WriteFile(file, good, 0o644)
+	if s := call(t, rollBox(t, path, ran, 0, false), "note", "first", "first", 21); !reflect.DeepEqual(s.Result, map[string]any{"did": "first"}) || ran.count("first") != 1 {
+		t.Fatal(s, ran.count("first"))
+	}
+}
+
+func TestAResultChangedInAnOlderFileIsNotHandedBack(t *testing.T) {
+	inForms(t, testAResultChangedInAnOlderFileIsNotHandedBack)
+}
+
+func testAResultChangedInAnOlderFileIsNotHandedBack(t *testing.T) {
+	path, ran := rollLog(t, 6), &ranList{} // the last stamp of the file is as it was: only its own seals tell
+	box := rollBox(t, path, ran, 0, false)
+	call(t, box, "note", "first", "first", 0)
+	fill(t, box, 9, 1)
+	file := path + ".1"
+	good, err := os.ReadFile(file)
+	if err != nil || bytes.Count(good, []byte(`"did": "first"`)) != 1 {
+		t.Fatal(err, "the result is not there once")
+	}
+	os.WriteFile(file, bytes.Replace(good, []byte(`"did": "first"`), []byte(`"did": "nothing of the kind"`), 1), 0o644)
+	forget()
+	_, err = rollBox(t, path, ran, 0, false).Call("note", "first", "first", when(20))
+	refused(t, err, "log.json.1: broken link at record 2: the file was changed")
+	os.WriteFile(file, good, 0o644)
+	if s := call(t, rollBox(t, path, ran, 0, false), "note", "first", "first", 21); !reflect.DeepEqual(s.Result, map[string]any{"did": "first"}) || ran.count("first") != 1 {
+		t.Fatal(s, ran.count("first"))
+	}
+}
+
 func TestAnOlderFileThatWasChangedIsRefusedAtACallOfAKeyThatEndedInIt(t *testing.T) {
 	inForms(t, testAnOlderFileThatWasChangedIsRefusedAtACallOfAKeyThatEndedInIt)
 }

@@ -33,10 +33,12 @@ type step struct {
 	ev Event
 }
 
-// The id of a finished request -> the step it is, or nil when it is no step of a machine. A
-// finished request does not change, so it is read once for each process.
+// The last stamp of the file it ended in (or the name of the file, where no record tells it) and the id of
+// a finished request -> the step it is, or nil when it is no step of a machine. A finished request does
+// not change, so it is read once for each process. (26 Dec 2026) By the id alone two logs in one process
+// that begin alike were taken for one.
 var (
-	seenSteps = map[string]*step{}
+	seenSteps = map[[2]string]*step{}
 	seenMu    sync.Mutex
 )
 
@@ -155,17 +157,20 @@ func stepsOf(links []chain.Link) (fileSteps, error) {
 
 // seen is the step a finished request is, or nil when it is no step of a machine: read from the
 // older file the carry record of log says it ended in. What it gives is the caller's own copy.
-func seen(path string, log []chain.Link, id string, n int) (*step, error) {
+func seen(path string, log []chain.Link, id string, n int, past *keeper.Past) (*step, error) {
+	stamp, err := past.Stamp(log, n)
+	if err != nil {
+		return nil, err
+	}
+	if stamp == "" {
+		stamp = fmt.Sprintf("%s.%d", keeper.RealPath(path), n)
+	}
+	one := [2]string{stamp, id}
 	seenMu.Lock()
-	found, known := seenSteps[id]
+	found, known := seenSteps[one]
 	seenMu.Unlock()
 	if !known {
-		before := gate.Carried(log)
-		var stamp any
-		if before != nil && number(before["file"]) == n {
-			stamp = before["from"]
-		}
-		part, err := keeper.OlderFile(path, n, stamp, loadFile)
+		part, err := past.OlderFile(log, n, loadFile)
 		if err != nil {
 			return nil, err
 		}
@@ -177,7 +182,7 @@ func seen(path string, log []chain.Link, id string, n int) (*step, error) {
 			found = &s
 		}
 		seenMu.Lock()
-		seenSteps[id] = found
+		seenSteps[one] = found
 		seenMu.Unlock()
 	}
 	if found == nil {
@@ -206,7 +211,7 @@ func (m *Machine) last(log []chain.Link, steps fileSteps, past *keeper.Past) (*E
 	if err != nil || held.File == 0 {
 		return nil, err
 	}
-	s, err := seen(m.path, log, held.ID, held.File)
+	s, err := seen(m.path, log, held.ID, held.File, past)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +232,7 @@ func (m *Machine) under(log []chain.Link, steps fileSteps, key string, past *kee
 		return nil, err
 	}
 	for _, e := range ended {
-		s, err := seen(m.path, log, e.ID, e.File)
+		s, err := seen(m.path, log, e.ID, e.File, past)
 		if err != nil {
 			return nil, err
 		}

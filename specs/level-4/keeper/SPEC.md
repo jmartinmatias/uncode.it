@@ -255,6 +255,7 @@ not run backwards across files. Its detail:
 { "kind": "carry",
   "file": 2,                      the number of the file before this one: <log>.2
   "from": "<64 hex>",             the last stamp of that file: the link
+  "first": "<64 hex>",            the stamp of the first record of that file: the way back
   "records": 2000,                how many records the files before this one hold, carry records included
   "open": [ { id, who, what, rule, when, data, status, approvals, checked, stamp? }, ... ],
   "ended": [ { id, who, rule, how, key?, machine?, slip? }, ... ] }
@@ -266,7 +267,7 @@ example, the carry record of the third file of a log where `agent:a` called a to
 key, the second time in file 2, and made two steps of the machine `run` in file 2:
 
 ```
-{"kind":"carry","file":2,"from":"<64 hex>","records":14,"open":[],
+{"kind":"carry","file":2,"from":"<64 hex>","first":"<64 hex>","records":14,"open":[],
  "ended":[{"id":"<id>","who":"agent:a","rule":"notes","how":"done","key":"k2"},
           {"id":"<id>","who":"agent:a","rule":"notes","how":"done","machine":"run"},
           {"id":"<id>","who":"agent:a","rule":"notes","how":"done","machine":"run"}]}
@@ -284,6 +285,7 @@ What it holds was settled by listing everything a call reads from the log:
 | of a finished request (done, failed, denied): that it exists, its rule, how it ended | the gate, to refuse a record that names it, with the reason | `ended`, of the carry record after the file it ended in: `id`, `rule`, `how` |
 | the time of the last record | `now`, and the record brick ("time goes backwards") | the time of the carry record |
 | the last stamp | every new stamp; the id of a request | `from`, sealed into the first stamp of the new file |
+| that the first record of an older file is the one that was written | whoever goes back through the carry records | `first`, sealed with the rest |
 | which slips were taken | `ingest`, so that a slip that comes round again is not taken twice | `slip` of its row in `ended`; a slip whose request is open is in `open` |
 | how many records there are | the `audit` command | `records` |
 | which finished requests were asked with a key, and where each ended | the toolbox and the kept machine of level 5, for a call or an event that names a key | `who` and `key` of its row in `ended`; the file is the `file` of that carry record. The result itself stays in that file |
@@ -300,7 +302,7 @@ gives a row, in that order: `id`, `who`, `rule`, and `how` it ended. When its `d
 has `key` when `data.key` is a text, `machine` when `data.machine` is a text, and `slip` when the request
 was made of a slip (`ingest`).
 
-It is well formed only when: `ended` is a list of rows with exactly these names; `id` and `slip` are 64
+It is well formed only when: `ended` is a list of rows with exactly these names; `first`, `id` and `slip` are 64
 hex characters; `who` and `rule` are texts that are not empty, `key` and `machine` texts; `how` is `done`,
 `failed` or `denied`; no id stands twice, in `ended` or in `open`; and it has none of the fields of the
 second form. A file whose carry record is not well formed, or whose records stand under the name of the
@@ -438,9 +440,19 @@ the first file. A carry record of the second form names everything before it, an
   `start`, a `done`, an answer or a `resolve` on such a request, to say why it is refused. A plain
   `request`, an answer to an open request and `pending` read the newest file alone.
 - Of each older file only the start, with its first record, and the last 200 bytes, with its last stamp, are
-  read. The stamp must be the one the carry record after it names, and the first record must have its own
-  seal: otherwise `keeper: <log>.<n>: broken link at its first record: the carry record was changed`. A file that
+  read. Both stamps must be the ones the carry record after it names, `first` and `from`, and the first record
+  must have its own seal: otherwise `keeper: <log>.<n>: broken link at its first record: the carry record was
+  changed`, or `does not start with the record the file after it names: it was changed, cut or replaced`. A file that
   is laid out in another way than keepers write it is read whole. What was read is held for that one call.
+- **The newest file vouches for the way back.** It is checked whole by the gate before anything is believed,
+  its first record names the first record of the file before it, that one the next, and so on. So one row
+  taken out of an older `ended` is found also when that record is sealed again. The first draft of this form
+  had no `first`: each older carry record was believed for its own seal, and a second reader showed that a
+  call with a key could then run twice, a slip be taken twice and a machine step from the wrong state, with
+  a good audit after the file was put back. It was found before the form was in any `main`.
+- **A file whose records are used is read whole and every seal of it checked** (what a key was asked with, the
+  last step of a machine): otherwise `keeper: <log>.<n>: broken link at record <i>: the file was changed`.
+  Before, its last stamp alone was compared (`BUGS.md`, row 851).
   Of a carry record of the second form found on the way the shape of `finished` is asked too, which for the
   newest file the gate asks: otherwise "does not hold a log".
 - **An older file that is missing now stops a call with a key**, an `ingest`, and a `find` that has to go
@@ -465,20 +477,20 @@ smallest and the largest in brackets, of 5 processes (3 on the longest log):
 
 | The log | | Python | TypeScript | Go |
 |---|---|---|---|---|
-| 5 000 calls: 16 files, 7 MB | the first of a process | 0.34 s (0.28 to 0.36) | 0.21 s (0.19 to 0.23) | 0.20 s (0.19 to 0.23) |
+| 5 000 calls: 16 files, 7 MB | the first of a process | 0.31 s (0.29 to 0.33) | 0.19 s (0.18 to 0.21) | 0.19 s (0.19 to 0.19) |
 | | each later one | 0.03 s | 0.02 s | 0.03 s |
-| 20 000 calls: 61 files, 31 MB | the first of a process | 1.3 s (1.2 to 1.3) | 0.65 s (0.60 to 0.72) | 0.76 s (0.72 to 0.82) |
-| | each later one | 0.08 s | 0.06 s | 0.07 s |
-| 60 000 calls: 182 files, 94 MB | the first of a process | 3.6 s (3.4 to 3.8) | 1.7 s (1.7 to 1.8) | 2.2 s (2.1 to 2.2) |
-| | each later one | 0.11 s | 0.12 s | 0.14 s |
+| 20 000 calls: 61 files, 31 MB | the first of a process | 1.3 s (1.2 to 1.3) | 0.61 s (0.59 to 0.63) | 0.70 s (0.70 to 0.72) |
+| | each later one | 0.08 s | 0.07 s | 0.07 s |
+| 60 000 calls: 182 files, 94 MB | the first of a process | 3.8 s (3.4 to 3.9) | 1.6 s (1.6 to 1.7) | 2.1 s (2.1 to 2.1) |
+| | each later one | 0.12 s | 0.11 s | 0.13 s |
 
 In the second form (the table under "A carry record is worked out once") the log of 20 000 calls took 4.2
 to 4.8 s for a first action and 0.7 to 1.0 s for a later one, that of 5 000 calls 0.5 to 0.6 s and 0.15 to
-0.21 s. The memory in hand on the longest log is 25 MB in Python, 16 MB in Go and 192 MB in TypeScript.
+0.21 s. The memory in hand on the longest log is 29 MB in Python, 16 MB in Go and 182 MB in TypeScript.
 
 The walk is what a call with a key now pays for. In Python on the log of 20 000 calls: asking with a new
-key 0.15 s (0.42 s in the second form), a later whole call with a new key 0.24 s (1.6 s), a call whose key
-finished in file 1 0.16 s (0.28 s), a step of a machine 0.17 s (0.68 s). On the log of 60 000 calls: 0.4,
+key 0.14 s (0.42 s in the second form), a later whole call with a new key 0.22 s (1.6 s), a call whose key
+finished in file 1 0.17 s (0.28 s), a step of a machine 0.17 s (0.68 s). On the log of 60 000 calls: 0.4,
 0.5, 0.4 and 0.4 s. These grow with the number of files.
 
 **What is still so.** The first action of a process checks every file there is, so it still takes longer
@@ -488,15 +500,20 @@ somebody. Neither is built.
 
 **What was chosen** (class B): a row holds who asked, because a key and a machine belong to an asker; the
 rows are in the order of the gate, so nothing is sorted; `records`, `from`, `file` and `open` stay as they
-were; the walk is made anew by each call and nothing of it is kept between calls.
+were; `first` is one stamp, not a list of the older ones, so a carry record does not grow with the number of
+files; it is the keeper's own field, like `file`, `from` and `records`, and the gates do not judge it; the walk
+is made anew by each call and nothing of it is kept between calls.
 
-What it was tried on: 1 680 logs in several files of the third form, some begun in the second, damaged in up
+What it was tried on: 4 080 logs in several files of the third form, some begun in the second, damaged in up
 to two places (a value changed and sealed again, a careful forgery, the other form or the other name put in
-its place, files swapped, cut or gone). The three keepers took and refused the same logs, but for five
+its place, files swapped, cut or gone). The three keepers took and refused the same logs, but for a few
 with a name written twice in one object, which Go refuses and the other two read by the last one, as before.
 In each language the check that remembers agreed with the full one, and every log that was taken was read
-again by a program that shares no code with them: each `ended`, each `open`, and all that the walk back
-finds were what the records of the files say.
+again by a program that shares no code with them: each `ended`, each `open`, each `first`, and all that the
+walk back finds were what the records of the files say. In 4 260 more, only older files were damaged and the
+newest left as it was, many with one record changed and sealed again: whatever a keeper then said of the
+past was the truth, or it refused. The draft without `first` fails that comparison. The same
+comparison found the fault of `find` (`BUGS.md`, row 854), which is older than this form.
 
 Rust and lunna have no file keeper. Their gates read a carry record of either form and refuse one that is
 not well formed. Their models of the keeper walk back as Lean's does.
@@ -631,7 +648,10 @@ records:
    to the byte. So the last stamp changes only when a record is written, as before.
 3. When the change adds a record: the old file gets its name `<log>.<n>` and that name is put on
    disk; then the new file, the carry record and the new record, is saved under the name of the
-   log by the four steps of every save.
+   log by the four steps of every save. Before the old file gets its name the writer looks whether the lock is
+   still its own, and whether what it has just linked is the file it read (since 26 Dec 2026; `BUGS.md`, row
+   850): a writer whose lock was deleted, while another rolled the log over, put the other's new file in the
+   place of the full one.
 
 The order of these steps, what a kill at each moment leaves, and why, is in
 `specs/level-neg2/STORAGE.md`, "A log that goes on in a new file". In short: until the last
@@ -656,7 +676,9 @@ earlier"). The keeper itself reads neither: it is the one being checked.
 ### Reading
 - `pending` reads the newest file alone: every open request is in it.
 - `requests` reads every file and gives every request, oldest first, each as it stands at the end.
-- `find` reads the newest file, and an older one only for a request that finished in it. To know that, and
+- `find` reads the newest file, and an older one only for a request that finished in it, once that file is
+  found to be the one the file after it names, with every seal (since 26 Dec 2026: before, a file cut short
+  told that a request done long ago was still waiting; `BUGS.md`, row 854). To know which file, and
   that no other request starts with the same characters, it walks back through the carry records ("The third
   form"), unless it is given a whole id that the newest file holds.
 - `audit` reads every file (see "Checking").
@@ -698,6 +720,8 @@ morning; both read such a log since, so no test holds it now.)
 | an older file is missing | `<log>.<n> is missing: the log goes on from it` |
 | an older file cannot be read | `cannot read a log from <log>.<n>` |
 | a file does not end at the stamp the carry record after it names | `<log>.<n> does not end at the stamp the file after it names: it was changed, cut or replaced` |
+| (a walk back) the first record of a file is not the one the carry record after it names | `<log>.<n> does not start with the record the file after it names: it was changed, cut or replaced` |
+| (a file whose records a call uses) a record does not have its seal | `<log>.<n>: broken link at record <i>: the file was changed` |
 | the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
 
 - then compare the carry record with the one computed, in the form the file has, and say what is
@@ -708,6 +732,7 @@ morning; both read such a log since, so no test holds it now.)
 |---|---|
 | a carry record that is not first in its file | `not a gate record` |
 | the count of the records before is wrong | `the carry record does not count the records before it rightly` |
+| (third form) `first` is not the stamp of the first record of the file before | `the carry record does not name the first record of the file before it` |
 | (third form) who asked, the key, the machine or the slip of a request in `ended` is not what the file before shows | `the carry record alters a finished request of the file before it (<id, 12 characters>)` |
 | (third form) the rows of `ended` stand in another order | `the carry record does not hold the finished requests in their order` |
 | a request named under a key that the files before do not show as finished with a key | `the carry record names under a key a request the files before it do not show (<id, 12 characters>)` |
@@ -879,7 +904,11 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
   and a walk back was not built, because every refusal of an unknown id would read every file. It is
   built now, and such a refusal does read the start of every file: a few thousandths of a second each.
 - **The first action of a process checks every file** ("The third form", "What is still so").
-- **The older files are trusted by a writer** once the newest file holds; `audit` reads them, and
+- **The older files are trusted by a writer** once the newest file holds, but for two things since 26 Dec
+  2026: the first record of each on the way back must be the one the file after it names, and a file whose
+  records are used must have its seals. Neither says that a carry record is right, nor what a record of the
+  second form leaves out: it gives the number of the file a request with a key ended in, and not the stamp of
+  that file. `audit` reads them all, and
   `act` before it runs anything ("Before anything runs", above). So a request, an answer or a
   `resolve` on a log with a carry record written by hand is written, and `find` and `pending` tell
   what that record says. A missing older file is found by `requests`, `find` (for a request in it),
@@ -964,6 +993,11 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   (`keeper_roll_carry_names_what_ended_in_the_file_before`): as many requests as that file ended, however
   long the history. And what the walk gathers, file by file, is the very list a carry record of the second
   form held (`keeper_roll_walk_back_gathers_the_same_list`), so what is proved of that list is proved of it.
+- **The newest file stands for the way back** (26 Dec 2026). First records, the newest first, each naming the
+  stamp of the next: from one and the same newest record there is one way back
+  (`keeper_roll_the_newest_carry_pins_every_carry`). So an older carry record that was changed and sealed
+  again, alone, is not on it, and that is known without reading an older file whole. Assumed: among the first
+  records at hand two different ones have different stamps.
 - One thing is assumed of a log with a carry record of the third form: no two records of the whole
   history ask for a request of the same number. In the code the number is the seal of the record, so two
   would be a collision. A carry record of the third form does not name the older requests, so a check of the
@@ -1300,7 +1334,8 @@ empty. `token` is a random word of this holder for this one taking. Three rules 
   only the first thread's state was read, and a live process whose first thread had ended lost its lock.
 - The holder reads the lock again just before it renames the new log into place. When the token is
   not its own (the lock was cleared or deleted while the writer was alive) it saves nothing and
-  `update` fails with "the lock ... was taken from this writer before it saved". A release, of a
+  `update` fails with "the lock ... was taken from this writer before it saved". Since 26 Dec 2026 it reads
+  it before a roll-over gives the full file its new name too. A release, of a
   lock, a clearer's file or a running marker, removes the file only when the token is its own.
 
 **A pid that is used again** (24 Dec 2026). `start` says when the holder was started: field 22 of

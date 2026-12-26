@@ -255,9 +255,7 @@ def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = No
         except OSError:
             mode = None
         _write_to(tmp, log, mode, limit)
-        if lock is not None and _token(lock) != token:
-            raise _locked(f"keeper: the lock of {path} was taken from this writer before it saved "
-                          f"(it was cleared or deleted while the writer was alive); nothing was written")
+        _still_locked(path, lock, token)
         os.replace(tmp, path)  # the file is the old log or the new one, never half of each
     except BaseException as err:
         try:
@@ -270,6 +268,12 @@ def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = No
     # (8 Dec 2026) From here the new log is at the name. A folder sync that fails is an error:
     # the caller is told the save is in place and not known to survive.
     _settle(f"the save of {path}", os.path.dirname(path))
+
+
+def _still_locked(path: str, lock: Optional[str], token: Optional[str]) -> None:
+    if lock is not None and _token(lock) != token:
+        raise _locked(f"keeper: the lock of {path} was taken from this writer before it saved "
+                      f"(it was cleared or deleted while the writer was alive); nothing was written")
 
 
 def _create(path: str, limit: Optional[int] = None) -> bool:
@@ -343,9 +347,9 @@ def _carry_ok(d: dict) -> bool:
             and isinstance(d.get("open"), list) and all(isinstance(row, dict) for row in d["open"])):
         return False
     if not gate.names_all(d):
-        return gate.ended_ok(d.get("ended")) and not d.keys() & {"slips", "keys", "machines"}
+        return gate._is_id(d.get("first")) and gate.ended_ok(d.get("ended")) and not d.keys() & {"slips", "keys", "machines"}
     slips = d.get("slips")
-    return (isinstance(d["finished"], dict) and "ended" not in d
+    return (isinstance(d["finished"], dict) and not d.keys() & {"ended", "first"}
             and isinstance(slips, list) and all(gate._is_id(x) for x in slips)
             and all(a < b for a, b in zip(slips, slips[1:]))
             and _keys_ok(d.get("keys"), d["file"]) and _machines_ok(d.get("machines"), d["file"]))
@@ -502,8 +506,8 @@ def _carry(rules, old, second: bool = False) -> tuple:
 def _handed_on(rules, old, known: bool = False, second: bool = False) -> dict:
     """What the carry record after `old` says.
     It holds what a call reads from the history and would no longer find: the number of the file
-    before and its last stamp; how many records all the files before hold; every open request in
-    full; and `ended`, one row for each request that ended in `old`, in the order gate.requests
+    before, its last stamp and the stamp of its first record; how many records all the files before
+    hold; every open request in full; and `ended`, one row for each request that ended in `old`, in the order gate.requests
     gives them: {id, who, rule, how}, and `key`, `machine` and `slip` for one whose data is an
     object with a text `key`, with a text `machine`, or made of a slip. Its time is the time of the
     last record before it. It is a function of the rules and of `old` alone, so a checker computes
@@ -529,7 +533,7 @@ def _handed_on(rules, old, known: bool = False, second: bool = False) -> dict:
     before = gate.carried(old)
     rows = _gate(lambda: gate.requests(rules, old, int(known)))
     number = (before["file"] if before else 0) + 1
-    detail = {"kind": "carry", "file": number, "from": _chain.head(old),
+    detail = {"kind": "carry", "file": number, "from": _chain.head(old), **({} if second else {"first": old[0]["seal"]}),
               "records": (before["records"] if before else 0) + len(old),
               "open": [row for row in rows if row["status"] in OPEN]}
     entry = {"who": "keeper", "what": "carry", "rule": "carry", "when": old[-1]["entry"]["when"], "detail": detail}
@@ -580,12 +584,14 @@ class _Past:
     """What the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
     record names what ended in the file before it. So whoever looks for a key, a slip, a machine or
     a finished request goes back from the newest file, from one carry record to the one before: that of
-    the file it names, which must end at the stamp it names. One of the second form names everything
-    before it, and there the way ends. Of each older file only the start and the last lines are read
-    (_first_link). What was read is held for as long as the one call lasts, by its stamp.
+    the file it names, which must end at the stamp it names and start with the record whose stamp it names. One
+    of the second form names everything before it, and there the way ends. Of each older file only the start
+    and the last lines are read (_first_link). What was read is held for as long as the one call lasts.
 
-    A writer believes these records, as it believes the file it loads: each by its own seal, and by the
-    stamp its file says it ends at. Before anything runs the whole log is checked (_whole_log)."""
+    So the newest file, which the gate checks whole, stands for every one of these records: a record
+    changed in an older file, and sealed again, is not the one named. Without the stamp of the first
+    record a writer believed it, and a key it no longer named was asked anew. Before anything runs the
+    whole log is checked (_whole_log)."""
 
     def __init__(self, path: str):
         self._path, self._held = path, {}
@@ -598,12 +604,21 @@ class _Past:
             d = link["entry"]["detail"]
             if gate.names_all(d) or d["file"] == 1:
                 return
-            if d["from"] not in self._held:
-                self._held[d["from"]] = _carry_of(_real(self._path), d["file"], d["from"])
-            link = self._held[d["from"]]
+            if (d["from"], d["first"]) not in self._held:
+                self._held[d["from"], d["first"]] = _carry_of(_real(self._path), d["file"], d["from"], d["first"])
+            link = self._held[d["from"], d["first"]]
 
     def details(self, log):
         return (link["entry"]["detail"] for link in self.links(log))
+
+    def stamp(self, log, number: int) -> Optional[str]:
+        """The stamp the older file with this number ends at, from the carry record after it; None when the way ends
+        before it: at a record of the second form, whose file then has only its own word for it."""
+        return next((d["from"] for d in self.details(log) if d["file"] == number), None)
+
+    def older_file(self, log, number: int, older: Optional[dict] = None) -> tuple:
+        """The older file with this number: _older_file, with the stamp it must end at where one is known."""
+        return _older_file(_real(self._path), number, self.stamp(log, number), older)
 
     def starts_with(self, log, prefix: str) -> list:
         """The finished requests whose id starts with prefix: [(id, rule, how, link)], link being the
@@ -679,6 +694,12 @@ class _Past:
         return sum(count for _, _, count in self._machine(log, who, name))
 
 
+def _ends_at(fh, stamp: str) -> bool:
+    """Whether the last lines of an open file, as keepers write them, say that it ends at this stamp."""
+    fh.seek(max(0, fh.seek(0, os.SEEK_END) - 200))
+    return re.search(rb'\n "head": "%s"(,\n "limit": [0-9]+)?\n}\n\Z' % stamp.encode(), fh.read()) is not None
+
+
 def _first_link(file: str, number: int, stamp: str) -> Optional[dict]:
     """The carry record file `number` of a log starts with, when the file ends at this stamp: read from
     the start and the last lines of the file, without what lies between. A keeper gives every item its
@@ -687,8 +708,7 @@ def _first_link(file: str, number: int, stamp: str) -> Optional[dict]:
     for: the caller then reads all of it."""
     try:
         with open(file, "rb") as fh:
-            fh.seek(max(0, fh.seek(0, os.SEEK_END) - 200))
-            if not re.search(rb'\n "head": "%s"(,\n "limit": [0-9]+)?\n}\n\Z' % stamp.encode(), fh.read()):
+            if not _ends_at(fh, stamp):
                 return None
             fh.seek(0)
             data = fh.read(2 ** 18)
@@ -709,16 +729,18 @@ def _first_link(file: str, number: int, stamp: str) -> Optional[dict]:
         return None
 
 
-def _carry_of(real: str, number: int, stamp: str) -> dict:
-    """The carry record file `number` of the log starts with; the file must end at this stamp. While a
-    roll-over is under way it may still stand at the name of the log: see _older_file. To read a file
-    is to compare its last stamp; that this record is as it was written is told by its own seal."""
+def _carry_of(real: str, number: int, stamp: str, first: str) -> dict:
+    """The carry record file `number` of the log starts with; the file must end at this stamp, and this
+    record must have the stamp `first`. While a roll-over is under way the file may still stand at the name
+    of the log: see _older_file."""
     held = _rolling(real, number)
     if held is not None and _chain.head(held) == stamp:
         return held[0]
     link = _first_link(f"{real}.{number}", number, stamp) or _read_older(real, number, stamp)[0]
     if link.get("prev") != _chain.GENESIS or link.get("seal") != _chain._seal(link["prev"], link["entry"]):
         raise KeeperError(f"keeper: {real}.{number}: broken link at its first record: the carry record was changed")
+    if link["seal"] != first:
+        raise KeeperError(f"keeper: {real}.{number} does not start with the record the file after it names: it was changed, cut or replaced")
     d = link["entry"]["detail"]
     if gate.names_all(d) and not _finished_ok(d["finished"]):
         raise KeeperError(f"keeper: {real}.{number} does not hold a log")
@@ -742,17 +764,30 @@ def _stale_copy(file: str, old) -> bool:
     return 0 < len(links) <= len(old) and links == tuple(old[:len(links)])
 
 
+def _holds(file: str, old) -> bool:
+    """Whether file holds these records: it ends at their last stamp."""
+    try:
+        with open(file, "rb") as fh:
+            return _ends_at(fh, _chain.head(old)) or _read_file(file)[0] == tuple(old)
+    except (OSError, KeeperError):
+        return False
+
+
 def _keep_old(path: str, number: int, old) -> None:
     """The first half of a roll-over: give the file of the log a second name, `<log>.<number>`,
     and put that name on disk. Nothing is copied: the name is a hard link to the same file,
     whose content was synced when it was saved. The name is made under a name of this writer's
     own first and renamed into place, so `<log>.<number>` is this file or is not there. After
-    this the log is still not rolled: no file names `<log>.<number>` as the file before it."""
+    this the log is still not rolled: no file names `<log>.<number>` as the file before it.
+    (26 Dec 2026) What was linked is read before it gets the name: a writer whose lock was deleted, while
+    another rolled the log over, put that one's new file in the place of the full one, which was gone."""
     target = f"{path}.{number}"
     mine = _own(path + ".tmp.")
     try:
         try:
             os.link(path, mine)
+            if not _holds(mine, old):
+                raise KeeperError(f"keeper: {path} was written by another writer while this one was at work; nothing was written")
             if os.path.lexists(target) and not _same_file(target, path) and not _stale_copy(target, old):
                 raise KeeperError(f"keeper: cannot go on from {path} in a new file: {target} is in the way and is not "
                                   f"an earlier length of this log; move it away")
@@ -835,6 +870,8 @@ def _carry_fault(rules, before, log) -> str:
     if not _same(w["records"], g["records"]):
         return "the carry record does not count the records before it rightly"
     if not second:
+        if w["first"] != g["first"]:
+            return "the carry record does not name the first record of the file before it"
         rows = {row["id"]: row for row in g["ended"]}
         for row in w["ended"]:
             if rows[row["id"]] != row:
@@ -898,8 +935,9 @@ def _rolling(path: str, number: int) -> Optional[tuple]:
 
 
 def _older_file(real: str, number: int, stamp: Optional[str], older: Optional[dict] = None) -> tuple:
-    """The older file with this number. When the stamp it must end at is known (the file after it
-    names it), it is checked. While a roll-over is under way (inside the keeper's update, or
+    """The older file with this number, checked by its seals (26 Dec 2026: only its last one was looked at, so a
+    result changed in it was believed). When the stamp it must end at is known (the file after it
+    names it), that is asked too. While a roll-over is under way (inside the keeper's update, or
     after a kill half way through one) the file before the new one still stands at the name of
     the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
     the name of the log is the one. For the toolbox and the kept machine: `older` holds the files one of their
@@ -931,6 +969,9 @@ def _read_older(real: str, number: int, stamp: Optional[str]) -> tuple:
             earlier = gate.carried(part)
             if (earlier["file"] if earlier else 0) != number - 1:
                 raise KeeperError(f"keeper: {file} is not file {number} of the log")
+            at = _chain.first_broken(part)
+            if at >= 0:
+                raise KeeperError(f"keeper: {file}: broken link at record {at}: the file was changed")
             return part
     if not os.path.lexists(name):
         raise KeeperError(f"keeper: {name} is missing: the log goes on from it")
@@ -994,6 +1035,7 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0, rules
                 raise KeeperError("keeper: a change may only add records to a log that goes on in a new file")
             if len(log) > 1:
                 _keep_links(log)
+                _still_locked(path, lock, token)
                 _keep_old(path, gate.carried(fresh)["file"], old)
                 _write(path, log, lock, token, limit)
                 return log
@@ -1314,16 +1356,16 @@ def find(path: str, rules, prefix: str) -> dict:
     if q["who"] is not None:
         return q
     # A carry record of the third form names what ended in the very file before it; one of the
-    # second, what ended there or in any file before that.
+    # second, what ended there or in any file before that. Each file must be the one the file after it
+    # names (26 Dec 2026: a file cut before the end of a request told that it was still waiting).
     named = gate.carried(q["named_by"])
+    stamp = named["from"]
     for number in range(named["file"], 0 if gate.names_all(named) else named["file"] - 1, -1):
-        older = f"{path}.{number}"
-        if not os.path.lexists(older):
-            raise KeeperError(f"keeper: {older} is missing: the log goes on from it")
-        part = _read_file(older)[0]
+        part = _older_file(path, number, stamp)
         for row in _gate(lambda: gate.requests(rules, part)):
             if row["id"] == q["id"]:
                 return row
+        stamp = (gate.carried(part) or {"from": None})["from"]
     raise KeeperError(f"keeper: the older files of {path} do not hold the request {q['id'][:12]} its carry record names")
 
 
@@ -1604,7 +1646,7 @@ def _judges(log, rid: str, past: _Past) -> tuple:
     it; for one that finished in an older file, the carry record that names it, as a log of its own.
     The gate refuses every change of a finished request, and there it knows it and says why in the
     words it has for it in a log that is whole in one file."""
-    if any(link["seal"] == rid for link in log) or any(row["id"] == rid for row in (gate.carried(log) or {"open": ()})["open"]):
+    if any(link["seal"] == rid for link in log) or any(row.get("id") == rid for row in (gate.carried(log) or {"open": ()})["open"]):
         return log
     return next(((link,) for _, _, _, link in past.starts_with(log, rid)), log)
 

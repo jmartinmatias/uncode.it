@@ -52,7 +52,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098
 
 ## Rules proved
 
-109 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+110 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -109,6 +109,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098
 - `keeper_roll_walk_back_gathers_the_same_list`: What the walk back gathers of the finished requests is the very list a carry record of the second form held: that of the newest carry record of the second form (`old` are the files before it; none, when no record has that form), and then what each later file ended, with its number.
 - `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
 - `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_roll_the_newest_carry_pins_every_carry`: The newest file stands for the way back.
 - `keeper_roll_a_check_that_remembers_is_the_check`: The check from the oldest file on that keeps in hand the carry the file before gives, compares it with the one the next file starts with and reads the file from the one in hand, and that asks nothing again of a file it knows, says yes exactly when the check of every file does: provided that each file it knows did fit, under the same number.
 - `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
 - `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
@@ -137,7 +138,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-56 rows in `BUGS.md`: 25 failed the spec as it stood, 16 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 849.
+59 rows in `BUGS.md`: 28 failed the spec as it stood, 16 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 851, 854.
 
 ## Limits and open points
 
@@ -180,7 +181,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
 
-- Still open: Keeper, built on the word of the owner on 25 Dec 2026 (row 767): `act` checks every file of the log before it runs anything, so a carry record written by hand runs nothing, in Python, TypeScript and Go. Left: an action on a log in several files reads the whole history, and the first of a process checks it (rows 839, 848 and 849: on 20 000 calls 1.3 s in Python, 0.65 s in TypeScript and 0.76 s in Go, each later one under 0.1 s; with 1 000 signed yeses in the log the first action of a Python process takes 3.8 s), so the first one still grows in step with the log; `find`, `pending` and the other writes still take the carry record as it stands; a program that writes `start` itself through `update` is not stopped; a log written anew, every file of it, still checks out unless its requests are signed or its head is kept elsewhere.
+- Still open: Keeper, built on the word of the owner on 25 Dec 2026 (row 767): `act` checks every file of the log before it runs anything, so a carry record written by hand runs nothing, in Python, TypeScript and Go. Left: an action on a log in several files reads the whole history, and the first of a process checks it (rows 839, 848 and 849: on 20 000 calls 1.3 s in Python, 0.61 s in TypeScript and 0.70 s in Go, each later one under 0.1 s; with 1 000 signed yeses in the log the first action of a Python process takes 3.8 s), so the first one still grows in step with the log; `find`, `pending` and the other writes still take the carry record as it stands; a program that writes `start` itself through `update` is not stopped; a log written anew, every file of it, still checks out unless its requests are signed or its head is kept elsewhere.
 - Still open: Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ## Spec

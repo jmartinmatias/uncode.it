@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-317 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 162 faults fixed, 78 behaviours chosen where the spec was silent,
+322 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 167 faults fixed, 78 behaviours chosen where the spec was silent,
 41 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -24,7 +24,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate, signed requests (13 Dec 2026, step 2 of `LEAN-FOR-AGENTS.md`): a rule may list `askers`, and under it every request is signed by its asker for its place in the log, in Python, TypeScript and Go; Rust and lunna carry the rule at level 3. Left: a rule without `askers` works as before, so who asked is then a typed name; `start`, `done` and `fail` are not signed; a request handed in as a slip cannot be signed and is refused under such a rule; one party with two keys is two parties. The comparison of the code with the Lean definition makes cases with keys since 24 Dec 2026 (`gate_diff.py --keys`, 600 cases against `stepKeyed`); it does not make a wrong or missing signature, which the tests of each language and `verify/selftest.py` do.
 - Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are signed only where the rules list askers (step 2, built 13 Dec 2026); a request names the rule it was asked under only where the rule says `stamped` (step 7, first part, built 24 Dec 2026: the stamp of the rule on every request, signed by the asker where the rule lists askers, in the gate of all five languages), and a rule cannot change inside a log: a change of rules as a record is not built, so changing a stamped rule means starting a new log, and without askers a stamp is as good as the head; a stamped rule may name the one log it is for (`log`, 25 Dec 2026), which refuses the start of one log copied into another where the two names differ and the request or its approval is signed, and not where two logs share a name: then only the head tells, once the first log has gone on, and a name used twice is noticed by nothing; the head that makes a log complete is kept wherever the user puts it; and with the library alone nothing prevents an agent from calling a tool directly, since its own process holds the credentials: the broker (step 8, built 25 Dec 2026, `broker/README.md`) holds them in a program of another user, on Linux, for rules without a check. The second part of step 7 and step 6 are not built.
-- Keeper, built on the word of the owner on 25 Dec 2026 (row 767): `act` checks every file of the log before it runs anything, so a carry record written by hand runs nothing, in Python, TypeScript and Go. Left: an action on a log in several files reads the whole history, and the first of a process checks it (rows 839, 848 and 849: on 20 000 calls 1.3 s in Python, 0.65 s in TypeScript and 0.76 s in Go, each later one under 0.1 s; with 1 000 signed yeses in the log the first action of a Python process takes 3.8 s), so the first one still grows in step with the log; `find`, `pending` and the other writes still take the carry record as it stands; a program that writes `start` itself through `update` is not stopped; a log written anew, every file of it, still checks out unless its requests are signed or its head is kept elsewhere.
+- Keeper, built on the word of the owner on 25 Dec 2026 (row 767): `act` checks every file of the log before it runs anything, so a carry record written by hand runs nothing, in Python, TypeScript and Go. Left: an action on a log in several files reads the whole history, and the first of a process checks it (rows 839, 848 and 849: on 20 000 calls 1.3 s in Python, 0.61 s in TypeScript and 0.70 s in Go, each later one under 0.1 s; with 1 000 signed yeses in the log the first action of a Python process takes 3.8 s), so the first one still grows in step with the log; `find`, `pending` and the other writes still take the carry record as it stands; a program that writes `start` itself through `update` is not stopped; a log written anew, every file of it, still checks out unless its requests are signed or its head is kept elsewhere.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
@@ -326,6 +326,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, TypeScript, Go): Before it runs anything `act` checks every file of the log, and it checked every one again at every action, the stamps of each file three times. [839]
 - chosen (Python, TypeScript, Go): The first action of a process on a log of 20 000 calls (61 files, 158 MB) takes 4.3 s in Python, 4.2 s in TypeScript and 4.8 s in Go, where it took 17, 11 and 13 s. [848]
 - chosen (Python, TypeScript, Go): The first action of a process still grew faster than the log, because each new file named every request finished before it: on a log of 20 000 calls (61 files) the carry records were 122 of the 158 MB. [849]
+- fixed (Python, TypeScript, Go): A writer whose lock was deleted while it worked, and whose log another writer rolled over meanwhile, gave the other's new file the name of the full one. [850]
+- fixed (Python, TypeScript, Go): `find` read the older file a request finished in without asking whether it is the one the log goes on from. [854]
 
 **keeper, checkers**
 - fixed (Go, TypeScript, Python): Some damaged log files were read as whole by one language and refused by the others: bytes that are not UTF-8 and half of a surrogate pair (Go, TypeScript), a second seal of null (Go), a log that is no list and a NaN beside it (Python). [737]
@@ -348,6 +350,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **keeper, toolbox, kept-machine**
 - fixed (Python): With the two fields a cold toolbox call read 2 files instead of 11 and took longer than before: 163 ms against 120 ms with a known key, 430 ms against 231 ms with a new one (10 012 records, limit 1 000). [680]
 - added (Python, TypeScript, Go): Four gaps in the tests, each shown by a planted fault that went through: a failed step counted as a step of a machine (Python and Go; only `scripts/keeper_diff.py` saw it); the stamp of an older file not checked by the TypeScript toolbox; the last step a ... [685]
+- fixed (Python, TypeScript, Go): The result of a call, or the state a machine is in, was taken from an older file after a look at its last stamp alone. [851]
 
 ### Level 4
 
@@ -362,9 +365,13 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 ### Level 5
 
+**kept-machine**
+- fixed (Python, TypeScript, Go): One process with two logs that begin alike took them for one. [852]
+
 **toolbox**
 - fixed (TypeScript, Go): The TypeScript and Go toolbox took a key under which a kept machine of the same asker had already recorded a step for a free key, asked again and ran the call, on a log in one file too. [683]
 - spec corrected (Python, TypeScript, Go): The example at the top of the toolbox in all three languages gave `send_money` three tries. [691]
+- fixed (Python): On a log with a carry record written by hand, a row of its open requests that lacks a name came out of `call`, `story` and `retry` as a `KeyError`, and an older file the gate refuses as a `ValueError`, not as a `ToolboxError`. [853]
 
 **toolbox, kept-machine**
 - added (Python, TypeScript, Go): The toolbox and the kept machine read the whole history from the one file, so on a log in several files they stopped with an error (and would otherwise have run a finished call of the same key a second time). [678]

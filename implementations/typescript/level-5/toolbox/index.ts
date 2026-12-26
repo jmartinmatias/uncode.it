@@ -115,14 +115,6 @@ function keyedIn(links: Chain, who: string, key: string): [string, Data][] {
   return out;
 }
 
-/** The older file with this number, of the log whose newest file is `log`. The file just before
- *  the newest must end at the stamp the carry record names; an older one is read as the keeper's
- *  `find` reads it, by its name and its own head. */
-function fileOf(path: string, log: Chain, number: number): Chain {
-  const before = carried(log)!;
-  return keeper.olderFile(keeper.real(path), number, before.file === number ? before.from : null);
-}
-
 /** The request with this id as one file holds it: { data }, from its request record or from the
  *  carry record that carried it in; null when the file does not hold it. */
 function held(part: Chain, id: string): { data: unknown } | null {
@@ -136,9 +128,9 @@ function held(part: Chain, id: string): { data: unknown } | null {
 
 /** The data a finished request was asked with, read from the file the carry record says it ended
  *  in. Read once for each process: a finished request does not change. */
-function asked(path: string, log: Chain, id: string, number: number): unknown {
+function asked(path: string, log: Chain, id: string, number: number, past: keeper.Past): unknown {
   if (ASKED.has(id)) return ASKED.get(id);
-  const found = held(fileOf(path, log, number), id);
+  const found = held(past.olderFile(log, number), id);
   if (found === null) throw new keeper.KeeperError(`keeper: ${keeper.real(path)}.${number} does not hold the request ${id.slice(0, 12)} the carry record names under a key`);
   ASKED.set(id, found.data);
   return found.data;
@@ -151,7 +143,7 @@ function asked(path: string, log: Chain, id: string, number: number): unknown {
  *  key did not end in an earlier file than an earlier one, which the toolbox never writes: it
  *  asks again under a key only when the request before it has ended. */
 function withKey(path: string, log: Chain, who: string, key: string, past = new keeper.Past(path)): Keyed[] {
-  const out: Keyed[] = past.keyed(log, who, key).map(([id, number]) => [id, asked(path, log, id, number) as Data, number]);
+  const out: Keyed[] = past.keyed(log, who, key).map(([id, number]) => [id, asked(path, log, id, number, past) as Data, number]);
   for (const row of carried(log)?.open ?? []) if (row.who === who && keyOf(row.data) === key) out.push([row.id, row.data as Data, null]);
   for (const [id, data] of keyedIn(log, who, key)) out.push([id, data, null]);
   return out;
@@ -340,7 +332,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
         const past = new keeper.Past(path);
         const ended = key !== null ? past.keyed(log, who, key).find(([one]) => one === id)?.[1] ?? null : past.where(log, id);
         if (ended !== null) { // it ended in an older file, and a carry record says which
-          found = [fileOf(path, log, ended)];
+          found = [past.olderFile(log, ended)];
           number = ended;
         }
       }

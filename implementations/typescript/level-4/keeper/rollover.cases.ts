@@ -57,11 +57,19 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 /** The same value, whatever order the names of an object stand in. */
 const sorted = (x: unknown): unknown => Array.isArray(x) ? x.map(sorted) : typeof x === 'object' && x !== null ? Object.keys(x).sort().map((name) => [name, sorted((x as Record<string, unknown>)[name])]) : x;
 const alike = (a: unknown, b: unknown): boolean => same(sorted(a), sorted(b));
+/** The bytes of a file whose first record is changed so and sealed again; the rest of it, its last stamp too, is as it was. */
+function resealed(data: string, change: (d: Record<string, unknown>) => void): string {
+  const stored = JSON.parse(Buffer.from(data, 'latin1').toString('utf8')) as Record<string, { entry: { detail: Record<string, unknown> }; seal: string }[]>;
+  const link = Object.values(stored)[0][0];
+  change(link.entry.detail);
+  link.seal = build([link.entry])[0].seal;
+  return Buffer.from(JSON.stringify(stored, null, 1) + '\n').toString('latin1');
+}
 const sameFile = (a: string, b: string): boolean => statSync(a).ino === statSync(b).ino && statSync(a).dev === statSync(b).dev;
 const why = (fn: () => unknown): string => { try { fn(); return 'accepted'; } catch (e) { return e instanceof KeeperError ? e.message : 'not a KeeperError: ' + (e as Error).message; } };
 const whats = (log: string, rules: Rules): string => requests(log, rules).map((q) => q.what).join();
 type Machine = { last: string; file: number; steps: number };
-const carryOf = (log: string): { file: number; from: string; records: number; open: RequestInfo[]; ended: gate.EndedRow[]; finished: Record<string, Record<string, string[]>>; slips: string[];
+const carryOf = (log: string): { file: number; from: string; first: string; records: number; open: RequestInfo[]; ended: gate.EndedRow[]; finished: Record<string, Record<string, string[]>>; slips: string[];
   keys: Record<string, Record<string, [string, number][]>>; machines: Record<string, Record<string, Machine>> } =>
   (load(log, true)[0].entry as { detail: ReturnType<typeof carryOf> }).detail;
 /** What a process that dies while the effect runs leaves in the log: the start, and nothing after it. */
@@ -251,7 +259,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const second = names(folder) === 'log.json,log.json.1' && bytes(log + '.1') === full // the old file is the log as it stood, to the byte
       && Object.keys(fresh).join() === 'goes_on,head,limit' && fresh.limit === 6 && fresh.goes_on!.length === 2
       && [carry.who, carry.what, carry.rule, carry.when].join() === `keeper,carry,carry,${when(1)}`
-      && JSON.stringify(carry.detail) === JSON.stringify({ kind: 'carry', file: 1, from: was, records: 6, open: [], ended: first.map((id) => ({ id, who: 'agent:a', rule: 'notes', how: 'done' })) })
+      && JSON.stringify(carry.detail) === JSON.stringify({ kind: 'carry', file: 1, from: was, first: first[0], records: 6, open: [], ended: first.map((id) => ({ id, who: 'agent:a', rule: 'notes', how: 'done' })) })
       && fresh.goes_on![0].prev === GENESIS && fresh.goes_on![1].seal === third && third === fresh.head
       && JSON.stringify(audit(log, RULES)) === OK && whats(log, RULES) === 'note-0,note-1,note-2'
       && requests(log, RULES).map((q) => q.status).join() === 'done,done,allowed';
@@ -880,7 +888,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     for (let n = 0; n < 14; n++) id = request(log, RULES, 'agent:a', 'asked', 'notes', n, when(n)); // no record names another of its file: it can be sealed again
     const good = readFileSync(file);
     must(parts(log).length > 4 && audit(log, RULES).ok, 'the log is not good');
-    for (const change of [(d) => { d.records += 1; }, (d) => { d.from = 'a'.repeat(64); }, (d) => { d.ended = [ended('a'.repeat(64))]; }] as ((d: Detail) => void)[]) {
+    for (const change of [(d) => { d.records += 1; }, (d) => { d.from = 'a'.repeat(64); }, (d) => { d.first = 'a'.repeat(64); }, (d) => { d.ended = [ended('a'.repeat(64))]; }] as ((d: Detail) => void)[]) {
       forge(file, change);
       let ran = 0;
       must(gate.audit(RULES, load(file, true)).ok, 'the changed file is not good by itself');
@@ -897,7 +905,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     // deep as this; a forger can write it, and every stamp with it. The request ends in the second file:
     // the carry record of the third holds nothing of it.
     const carry = (links: Chain, file: number, records: number): Chain => append([], { who: 'keeper', what: 'carry', rule: 'carry', when: when(file),
-      detail: { kind: 'carry', file, from: head(links), records, open: gate.requests(RULES, links).filter((q) => q.status !== 'done'), ended: gate.requests(RULES, links).filter((q) => q.status === 'done').map((q) => ended(q.id)) } });
+      detail: { kind: 'carry', file, from: head(links), first: links[0].seal, records, open: gate.requests(RULES, links).filter((q) => q.status !== 'done'), ended: gate.requests(RULES, links).filter((q) => q.status === 'done').map((q) => ended(q.id)) } });
     return [105, 106, 107].every((deep) => {
       let data: unknown = 1;
       for (let n = 0; n < deep; n++) data = [data];
@@ -1450,6 +1458,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const claims = JSON.parse(JSON.stringify(load(log, true)[0].entry)) as { detail: Record<string, unknown> };
     claims.detail.finished = { notes: { done: (claims.detail.ended as gate.EndedRow[]).map((row) => row.id).sort() } };
     delete claims.detail.ended;
+    delete claims.detail.first;
     Object.assign(claims.detail, { slips: [], keys: {}, machines: {} });
     const links = build([claims]);
     writeFileSync(log, JSON.stringify({ rolled: links, head: head(links) }));
@@ -1496,7 +1505,9 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const look = (): unknown => new Past(log).keyed(newest, 'agent:a', 'first');
     for (const [data, words] of [[null, 'log.json.5 is missing: the log goes on from it'], [good.replace('"who": "agent:a"', '"who": "agent:z"'), 'log.json.5: broken link at its first record'],
       [good.replace('"file": 4', '"file": 3'), 'is not file 5 of the log'], [good.replace('"how": "done"', '"how": "over"'), 'does not end at the stamp the file after it names'],
-      [bytes(`${log}.6`), 'does not end at the stamp the file after it names'], ['', 'log.json.5'], [good.slice(0, good.length / 2), 'log.json.5']] as [string | null, string][]) {
+      [bytes(`${log}.6`), 'does not end at the stamp the file after it names'],
+      // (26 Dec 2026, a second reader) sealed again, it is a good record by itself: but it is not the one file 6 names
+      [resealed(good, (d) => { d.ended = []; }), 'log.json.5 does not start with the record the file after it names'], ['', 'log.json.5'], [good.slice(0, good.length / 2), 'log.json.5']] as [string | null, string][]) {
       if (data === null) unlinkSync(file); else writeFileSync(file, Buffer.from(data, 'latin1'));
       const said = why(look);
       must(said.includes(words), `${said} for ${words}`);
@@ -1506,13 +1517,61 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return true;
   });
 
+  inForms(FORMS, 'back: find tells nothing of a request whose file was cut', () => {
+    // (26 Dec 2026) It read the file and did not ask whether it is the one the log goes on from: one cut before the
+    // end of the request told that the request, done long ago, was still waiting to be carried out.
+    const log = join(dir(), 'log.json');
+    init(log, 4);
+    const first = note(log, 0);
+    for (let n = 1; n < 9; n++) note(log, n);
+    must(find(log, RULES, first).status === 'done', 'it is not done');
+    save(`${log}.1`, load(`${log}.1`).slice(0, 1));
+    return [first, first.slice(0, 8)].every((prefix) => why(() => find(log, RULES, prefix)).includes('log.json.1 does not end at the stamp the file after it names'));
+  });
+
+  test('back: a slip an older file no longer names is not taken a second time', () => {
+    // The file that says the slip was taken is changed and sealed again, the slip handed in once more, and the file put back.
+    const folder = dir(), log = join(folder, 'log.json'), inbox = join(folder, 'in');
+    init(log, 4);
+    submit(inbox, 'agent:a', 'handed in', 'notes', { n: 1 }, when(0));
+    const name = readdirSync(inbox)[0], slip = readFileSync(join(inbox, name));
+    act(log, RULES, ingest(log, RULES, inbox, undefined, when(0)).taken[0].id, () => 1, when(0));
+    for (let n = 1; n < 9; n++) note(log, n);
+    const number = [...Array(parts(log).length - 1).keys()].map((n) => n + 1).find((n) => bytes(`${log}.${n}`).includes('"slip"') && n > 1 && (load(`${log}.${n}`, true)[0].entry as { detail: { ended: gate.EndedRow[] } }).detail.ended.some((row) => 'slip' in row))!;
+    const file = `${log}.${number}`, good = bytes(file), was = bytes(log);
+    writeFileSync(file, Buffer.from(resealed(good, (d) => { d.ended = (d.ended as gate.EndedRow[]).filter((row) => !('slip' in row)); }), 'latin1'));
+    writeFileSync(join(inbox, name), slip);
+    const said = why(() => ingest(log, RULES, inbox, undefined, when(20)));
+    must(said.includes('does not start with the record the file after it names') && bytes(log) === was && readdirSync(inbox).includes(name), said);
+    writeFileSync(file, Buffer.from(good, 'latin1'));
+    return ingest(log, RULES, inbox, undefined, when(20)).known === 1 && bytes(log) === was;
+  });
+
+  for (const seen of [true, false]) test(`back: a writer whose lock was deleted leaves the files of a log another rolled over${seen ? '' : ', also when it does not see that'}`, () => {
+    // Until 26 Dec 2026 it put the other's new file in the place of the full one, said that nothing was written, and
+    // the records of the full file were gone. Not seen: its lock stands there again when it looks.
+    const folder = dir(), log = join(folder, 'log.json');
+    init(log, 6);
+    note(log, 0); note(log, 1);
+    const full = bytes(log);
+    const said = why(() => update(log, (links) => {
+      const lock = readFileSync(`${log}.lock`);
+      unlinkSync(`${log}.lock`);
+      request(log, RULES, 'agent:b', 'other', 'notes', null, when(2));
+      if (!seen) writeFileSync(`${log}.lock`, lock);
+      return gate.request(RULES, links, 'agent:a', 'late', 'notes', when(3));
+    }, undefined, RULES));
+    must(said.includes(seen ? 'was taken from this writer before it saved' : 'was written by another writer while this one was at work; nothing was written'), said);
+    return bytes(`${log}.1`) === full && names(folder) === 'log.json,log.json.1' && audit(log, RULES).ok && whats(log, RULES) === 'note-0,note-1,other';
+  });
+
   test('back: a record of the second form in an older file is refused in words when its finished requests are not well formed', () => {
     const log = join(dir(), 'log.json'), a = 'a'.repeat(64), b = 'b'.repeat(64);
     const look = (finished: unknown): unknown => {
       const of = (detail: object) => ({ who: 'keeper', what: 'carry', rule: 'carry', when: when(0), detail: { kind: 'carry', open: [], ...detail } });
       const old = build([of({ file: 1, from: '0'.repeat(64), records: 3, finished, slips: [], keys: {}, machines: {} })]);
       writeFileSync(`${log}.2`, `${JSON.stringify({ rolled: old, head: head(old) }, null, 1)}\n`);
-      return new Past(log).startsWith(build([of({ file: 2, from: head(old), records: 6, ended: [] })]), a).map((hit) => [hit.id, hit.rule, hit.how]);
+      return new Past(log).startsWith(build([of({ file: 2, from: head(old), first: old[0].seal, records: 6, ended: [] })]), a).map((hit) => [hit.id, hit.rule, hit.how]);
     };
     must(same(look({ notes: { done: [a, b] } }), [[a, 'notes', 'done']]), 'the good one is refused');
     for (const bad of [1.5, [], { notes: 1.5 }, { notes: {} }, { '': { done: [a] } }, { notes: { over: [a] } }, { notes: { done: a } }, { notes: { done: [] } },

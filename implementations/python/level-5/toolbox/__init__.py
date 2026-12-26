@@ -124,12 +124,11 @@ def _keyed(links) -> Dict[tuple, list]:
     return out
 
 
-def _file(path: str, log, number: int, older: Optional[Dict[int, tuple]] = None) -> tuple:
-    """The older file with this number, of the log whose newest file is `log`. The file just
-    before the newest must end at the stamp the carry record names; an older one is read as the
-    keeper's `find` reads it, by its name and its own head."""
+def _carried_open(log) -> List[dict]:
+    """The requests this file carries open. A row that names no request is passed over here, and the
+    gate refuses the log it is in."""
     before = _gate.carried(log)
-    return keeper._older_file(keeper._real(path), number, before["from"] if before["file"] == number else None, older)
+    return [row for row in (before["open"] if before else ()) if isinstance(row.get("id"), str) and "who" in row and "data" in row]
 
 
 def _held(part, rid: str) -> Optional[dict]:
@@ -138,20 +137,19 @@ def _held(part, rid: str) -> Optional[dict]:
     for link in part:
         if link["seal"] == rid and isinstance(link["entry"].get("detail"), dict) and link["entry"]["detail"].get("kind") == "request":
             return {"data": link["entry"]["detail"].get("data")}
-    before = _gate.carried(part)
-    for row in (before["open"] if before else ()):
+    for row in _carried_open(part):
         if row["id"] == rid:
             return {"data": row["data"]}
     return None
 
 
-def _asked(path: str, log, rid: str, number: int, older: Optional[Dict[int, tuple]] = None) -> Any:
+def _asked(path: str, log, rid: str, number: int, seen: "_Seen") -> Any:
     """The data a finished request was asked with, read from the file the carry record says it
     ended in. Read once for each process: a finished request does not change."""
     with _ASKED_LOCK:
         if rid in _ASKED:
             return _ASKED[rid]
-    held = _held(_file(path, log, number, older), rid)
+    held = _held(seen.past.older_file(log, number, seen.older), rid)
     if held is None:
         raise keeper.KeeperError(f"keeper: {keeper._real(path)}.{number} does not hold the request {rid[:12]} the carry record names under a key")
     with _ASKED_LOCK:
@@ -166,9 +164,8 @@ def _with_key(path: str, log, who: str, key: str, seen: _Seen) -> List[tuple]:
     then those asked in the newest file. That is the order they were asked in whenever a later
     request of a key did not end in an earlier file than an earlier one, which the toolbox never
     writes: it asks again under a key only when the request before it has ended."""
-    out = [(rid, _asked(path, log, rid, number, seen.older), number) for rid, number in seen.past.keyed(log, who, key)]
-    before = _gate.carried(log)
-    for row in (before["open"] if before else ()):
+    out = [(rid, _asked(path, log, rid, number, seen), number) for rid, number in seen.past.keyed(log, who, key)]
+    for row in _carried_open(log):
         if row["who"] == who and isinstance(row["data"], dict) and isinstance(row["data"].get("key"), str) and row["data"]["key"] == key:
             out.append((row["id"], row["data"], None))
     out.extend((rid, data, None) for rid, data in _keyed(log).get((who, key), ()))
@@ -494,14 +491,14 @@ class Toolbox:
             if rid not in rows:
                 ended = next((n for found, n in seen.past.keyed(log, self._who, key) if found == rid), None) if key is not None else seen.past.where(log, rid)
                 if ended is not None:  # it ended in an older file, and a carry record says which
-                    files, number = [_file(self._path, log, ended, seen.older)], ended
+                    files, number = [seen.past.older_file(log, ended, seen.older)], ended
             while number > 1 and not told(files[0]):
                 number -= 1
                 files.insert(0, keeper._older_file(real, number, _gate.carried(files[0])["from"], seen.older))
             return files
 
         files = self._guard(read)
-        stories = _stories(self._rules, files, self._who, (seen.log, seen.rows(self._rules)))
+        stories = self._guard(lambda: keeper._gate(lambda: _stories(self._rules, files, self._who, (seen.log, seen.rows(self._rules)))))  # an older file may hold what no log may
         if rid not in stories:
             raise ToolboxError(f"toolbox: no request {rid[:12]} of this toolbox in {self._path}")
         return stories[rid]
@@ -519,7 +516,7 @@ def history(path: str, rules: Dict[str, Any], who: Optional[str] = None) -> List
     whoever reads the log without holding the tools: a reviewer, a report, another program."""
     guard = Toolbox._guard
     files = guard(lambda: keeper.parts(path))  # every file: this is the whole history
-    return list(guard(lambda: _stories(rules, files, who)).values())
+    return list(guard(lambda: keeper._gate(lambda: _stories(rules, files, who))).values())
 
 
 def _stories(rules: Dict[str, Any], files, who: Optional[str] = None, known: Optional[tuple] = None) -> Dict[str, dict]:

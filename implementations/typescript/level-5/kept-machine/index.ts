@@ -67,7 +67,10 @@ type EventData = { machine: string; n: number; event: string; payload: unknown; 
 // older file they name: for where it is, that of its last step; for an event under a key, that of
 // the step recorded under the key.
 type Step = { machine: string; record: KeptEvent }; // machine: the asker and the name, as `at` writes them
-const SEEN = new Map<string, Step | null>(); // the id of a finished request -> the step it is, or null for no step
+// The last stamp of the file it ended in (or the name of the file, where no record tells it) and the id of a
+// finished request -> the step it is, or null for no step. (26 Dec 2026) By the id alone two logs in one
+// process that begin alike were taken for one.
+const SEEN = new Map<string, Step | null>();
 /** Forget what this process has read of older files: what a new process knows. For tests. */
 export const forget = (): void => SEEN.clear();
 
@@ -123,13 +126,10 @@ function stepsIn(links: Chain): Steps {
 /** The step a finished request is, or null when it is no step of a machine: read from the older
  *  file the carry record of `log` says it ended in. Read once for each process: a finished
  *  request does not change. */
-function seen(path: string, log: Chain, id: string, number: number): Step | null {
-  if (!SEEN.has(id)) {
-    const before = carried(log)!;
-    const part = keeper.olderFile(keeper.real(path), number, before.file === number ? before.from : null);
-    SEEN.set(id, stepsIn(part).done.get(id) ?? null);
-  }
-  return copy(SEEN.get(id)!);
+function seen(path: string, log: Chain, id: string, number: number, past: keeper.Past): Step | null {
+  const one = `${id} ${past.stamp(log, number) ?? `${keeper.real(path)}.${number}`}`;
+  if (!SEEN.has(one)) SEEN.set(one, stepsIn(past.olderFile(log, number)).done.get(id) ?? null);
+  return copy(SEEN.get(one)!);
 }
 
 /** A state machine named `name`, owned by `who`, kept in the keeper log at `path`. `rule` names a
@@ -179,7 +179,7 @@ export function keptMachine<C extends Context = Context>(
     if (here) return here;
     const named = past.lastStep(log, who, name);
     if (named === null) return null;
-    const step = seen(path, log, named.last, named.file);
+    const step = seen(path, log, named.last, named.file, past);
     if (step === null || step.machine !== me) {
       throw new keeper.KeeperError(`keeper: ${keeper.real(path)}.${named.file} does not hold the step ${named.last.slice(0, 12)} the carry record names as the last of a machine`);
     }
@@ -190,7 +190,7 @@ export function keptMachine<C extends Context = Context>(
    *  from the newest file. */
   const under = (log: Chain, past: keeper.Past, steps: Steps, key: string): [unknown, unknown] | null => {
     for (const [id, number] of past.keyed(log, who, key)) {
-      const step = seen(path, log, id, number);
+      const step = seen(path, log, id, number, past);
       if (step !== null && step.machine === me) return [step.record.event, step.record.payload];
     }
     return steps.keys.get(at(me, key)) ?? null;

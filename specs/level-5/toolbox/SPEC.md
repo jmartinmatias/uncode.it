@@ -190,7 +190,7 @@ TypeScript and the Go toolbox ("TypeScript" and "In Go" below).
 | What is read | Who reads it | Where it comes from on a rolled log |
 |---|---|---|
 | the requests an asker made with a key: their ids | `ask`, `call`, `retry`, `story(key)`: every call that has a key | the newest file and the carry records from it back: each names, with their keys, the requests that ended in the file before it (`specs/level-4/keeper/SPEC.md`, "The third form"); the newest one's `open` holds the open ones in full, and the newest file's own records the ones asked in it. In a log with carry records of the second form the walk ends at the newest of those, whose `keys` name every finished one with the file it ended in. Until the afternoon of 7 Dec 2026 every older file was read once by each process |
-| of a request of the key that ended in an older file: the tool and the args it was asked with | `ask`, `call`, `retry`, to refuse a key used for another tool or other args, and to ask again | the one older file the carry record names for it, read once by each process and kept by its last stamp; when the request was asked in a file before that one, the files back to it |
+| of a request of the key that ended in an older file: the tool and the args it was asked with | `ask`, `call`, `retry`, to refuse a key used for another tool or other args, and to ask again | the one older file the carry record names for it, read once by each process, every seal of it checked, and kept by the id of the request; when the request was asked in a file before that one, the files back to it |
 | where a request stands | `call`, `retry`, asking again | the newest file: an open request is carried in full. Of a finished one the carry record that names it says how it ended |
 | this toolbox's requests that are waiting, allowed or started | `run_allowed`, `stuck`, `run` | the newest file alone: every open request is in it, in full |
 | of one call: who approved, when it was asked, its args | the story `call` gives back | the request record, or the carried request |
@@ -251,7 +251,8 @@ before, and the story is read afresh.
   morning's change had its expectation changed. The afternoon's change replaced one test of the
   morning, which said a new process reads each older file once: that was the fault.
 - **A missing older file stops every call with a key** since 26 Dec 2026, and not only one that needs what
-  is in it: the walk back cannot go past it.
+  is in it: the walk back cannot go past it. So does one whose first record is not the one the file after
+  it names, and one whose records are used and have not their seals ("the file was changed"; `BUGS.md`, row 851).
 - A carry record that names a wrong file for a key stops the call with the keeper's error, and
   a log rolled over in the first form of the carry record is refused by the keeper, by name.
 - The limit is still off unless someone sets it (`keeper.init(path, limit)`, `keeper.set_limit`).
@@ -290,10 +291,17 @@ the stamp the carry record names).
   order they were asked in for every log the toolbox writes. A log written by hand through the
   keeper, where a later request of a key ended in an earlier file than an earlier one, is read
   in the order of ending: "the newest request of the key" may then differ from a log in one file.
-- **`history()` and `timeline` read every file at every call.** They always read everything.
+- **`history()` and `timeline` read every file at every call.** They always read everything. `timeline` tells
+  what the records say and checks no rule and no seal but the last of each file, as on a log in one file: ask
+  `keeper.audit` first when the log may have been changed.
 - **What a process keeps of the older files is never dropped** while the process lives.
-- **The older files are trusted for an answer**, as the keeper's writers trust them: each must end
-  at the stamp the file after it names, and nothing more is checked. Before a tool runs the keeper's
+- **The older files are not checked whole for an answer.** Each must start and end
+  at the stamps the file after it names, and one whose records are used must have its seals (26 Dec 2026).
+  A carry record of the second form gives the number of the file a request ended in and not its stamp, so
+  such a file has only its own word: one written anew, every seal of it, is believed until the log is
+  checked. Tried on 960 logs made at random, one of the older files of each damaged in six ways (Python): `story`,
+  `history` and the state, context and events of a machine told the truth or refused, but for two answers,
+  both from such a file. Before a tool runs the keeper's
   `act` checks all of them; `keeper.audit` does at any time.
 
 ### Rules proved (7 Dec 2026)
@@ -410,7 +418,7 @@ file it ended in, then the
 rows of its `open` whose data has that key, then the requests asked in the newest file with it;
 what a request that ended in an older file was asked with is read from that
 file, going back one file at a time while that file does not hold the request record, with
-what was read of an older file kept by its last stamp; where a request stands
+what was read of an older file kept by the id of the request, after every seal of the file was checked; where a request stands
 read from the newest file and the carry record that names it; a story read from the file it ended in back
 to the file that holds its start, its request or its denial; `history` and `timeline` over
 every file; the file at the name of the log read

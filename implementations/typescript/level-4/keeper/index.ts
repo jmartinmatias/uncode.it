@@ -15,7 +15,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
 import { repaired, validValue } from '../../level-0/valid-text/index';
-import { Chain, GENESIS, Link, append, head } from '../../level-1/chain/index';
+import { Chain, GENESIS, Link, append, firstBroken, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
 import { make } from '../../level-2/record/index';
 import * as gate from '../../level-3/gate/index';
@@ -269,6 +269,12 @@ function writeTo(file: string, log: Chain, mode?: number, limit?: number | null)
   }
 }
 
+function stillLocked(path: string, lock?: string, token?: string | null): void {
+  if (lock !== undefined && tokenOf(lock) !== token) {
+    throw locked(`keeper: the lock of ${path} was taken from this writer before it saved (it was cleared or deleted while the writer was alive); nothing was written`);
+  }
+}
+
 function write(path: string, log: Chain, lock?: string, token?: string | null, limit?: number | null): void {
   // Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
   // (6 Dec 2026: four things were wrong here. A disk error came out as a bare Error. The new file
@@ -282,9 +288,7 @@ function write(path: string, log: Chain, lock?: string, token?: string | null, l
     let mode: number | undefined;
     try { mode = statSync(path).mode & 0o7777; } catch { mode = undefined; }
     writeTo(tmp, log, mode, limit);
-    if (lock !== undefined && tokenOf(lock) !== token) {
-      throw locked(`keeper: the lock of ${path} was taken from this writer before it saved (it was cleared or deleted while the writer was alive); nothing was written`);
-    }
+    stillLocked(path, lock, token);
     renameSync(tmp, path); // the file is the old log or the new one, never half of each
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* not made, or renamed already */ }
@@ -387,7 +391,7 @@ export const whole = (holder: Record<string, unknown> | unknown[], key: string):
 
 /** A carry record: of the third form, or of the second (OldCarry), which no keeper writes since 26 Dec 2026. */
 interface CarryBase { kind: 'carry'; file: number; from: string; records: number; open: RequestInfo[] }
-interface NewCarry extends CarryBase { ended: gate.EndedRow[] }
+interface NewCarry extends CarryBase { first: string; ended: gate.EndedRow[] }
 interface OldCarry extends CarryBase, gate.CarryState {
   slips: string[];
   keys: Record<string, Record<string, [string, number][]>>;
@@ -407,9 +411,9 @@ function carryOk(d: Record<string, unknown>): boolean {
   if (!(whole(d, 'file') && (d.file as number) >= 1 && gate.isId(d.from) && whole(d, 'records') && (d.records as number) >= (d.file as number)
     && Array.isArray(d.open) && d.open.every(isObject))) return false;
   const has = (name: string): boolean => Object.prototype.hasOwnProperty.call(d, name);
-  if (!gate.namesAll(d)) return gate.endedOk(d.ended) && !has('slips') && !has('keys') && !has('machines');
+  if (!gate.namesAll(d)) return gate.isId(d.first) && gate.endedOk(d.ended) && !has('slips') && !has('keys') && !has('machines');
   const taken = d.slips;
-  return isObject(d.finished) && !has('ended')
+  return isObject(d.finished) && !has('ended') && !has('first')
     && Array.isArray(taken) && taken.every(gate.isId) && taken.every((x, i) => i === 0 || taken[i - 1] < x)
     && keysOk(d.keys, d.file as number) && machinesOk(d.machines, d.file as number);
 }
@@ -572,8 +576,8 @@ function carry(rules: Rules, old: Chain, second = false): Chain {
 export const forTests = { second: (_old: Chain): boolean => false };
 
 /** What the carry record after `old` says. It holds what a call reads from the history and would no
- *  longer find: the number of the file before and its last stamp; how many records all the files before
- *  hold; every open request in full; and `ended`, one row for each request that ended in `old`, in the
+ *  longer find: the number of the file before, its last stamp and the stamp of its first record; how many
+ *  records all the files before hold; every open request in full; and `ended`, one row for each request that ended in `old`, in the
  *  order gate.requests gives them: {id, who, rule, how}, and `key`, `machine` and `slip` for one whose
  *  data is an object with a text `key`, with a text `machine`, or made of a slip. Its time is the time
  *  of the last record before it. It is a function of the rules and of `old` alone, so a checker computes
@@ -602,10 +606,10 @@ function handedOn(rules: Rules, old: Chain, known = false, second = false): { wh
   const last = carriedBy(old);
   const rows = wrap(() => gate.requests(rules, old, known ? 1 : 0));
   const number = (last ? last.file : 0) + 1;
-  const base: CarryBase = { kind: 'carry', file: number, from: head(old), records: (last ? last.records : 0) + old.length, open: rows.filter((row) => OPEN.includes(row.status)) };
+  const base = <T extends object>(first: T): CarryBase & T => ({ kind: 'carry', file: number, from: head(old), ...first, records: (last ? last.records : 0) + old.length, open: rows.filter((row) => OPEN.includes(row.status)) });
   const entry = (detail: Carry): { who: string; what: string; rule: string; when: string; detail: Carry } =>
     ({ who: 'keeper', what: 'carry', rule: 'carry', when: (old[old.length - 1].entry as { when: string }).when, detail });
-  if (!second) return entry({ ...base, ended: rows.filter((row) => !OPEN.includes(row.status)).map(endedRow) });
+  if (!second) return entry({ ...base({ first: old[0].seal }), ended: rows.filter((row) => !OPEN.includes(row.status)).map(endedRow) });
   if (last !== null && !isOld(last)) throw new KeeperError('the carry record names every finished request, and the one of the file before it does not');
   const before = last;
   const state = wrap(() => gate.carryState(rules, old, rows));
@@ -642,7 +646,7 @@ function handedOn(rules: Rules, old: Chain, known = false, second = false): { wh
     }
   }
   const plain = <T>(all: Map<string, Map<string, T>>): Record<string, Record<string, T>> => named([...all].map(([who, by]) => [who, named([...by])]));
-  return entry({ ...base, finished: state.finished, slips: [...taken].sort(), keys: plain(keys), machines: plain(machines) });
+  return entry({ ...base({}), finished: state.finished, slips: [...taken].sort(), keys: plain(keys), machines: plain(machines) });
 }
 
 /** What a carry record says of a request that ended in the file before it. */
@@ -674,12 +678,14 @@ interface Named { id: string; rule: string; how: gate.Status; by: Chain }
 /** What the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
  *  record names what ended in the file before it. So whoever looks for a key, a slip, a machine or a
  *  finished request goes back from the newest file, from one carry record to the one before: that of the
- *  file it names, which must end at the stamp it names. One of the second form names everything before
- *  it, and there the way ends. Of each older file only the start and the last lines are read (firstLink).
- *  What was read is held for as long as the one call lasts, by its stamp.
+ *  file it names, which must end at the stamp it names and start with the record whose stamp it names.
+ *  One of the second form names everything before it, and there the way ends. Of each older file only the
+ *  start and the last lines are read (firstLink). What was read is held for as long as the one call lasts.
  *
- *  A writer believes these records, as it believes the file it loads: each by its own seal, and by the
- *  stamp its file says it ends at. Before anything runs the whole log is checked (wholeLog). */
+ *  So the newest file, which the gate checks whole, stands for every one of these records: a record
+ *  changed in an older file, and sealed again, is not the one named. Without the stamp of the first
+ *  record a writer believed it, and a key it no longer named was asked anew. Before anything runs the
+ *  whole log is checked (wholeLog). */
 export class Past {
   private readonly path: string;
   private readonly held = new Map<string, Link>();
@@ -692,11 +698,22 @@ export class Past {
     while (d !== null) {
       yield { link, d };
       if (isOld(d) || d.file === 1) return;
-      if (!this.held.has(d.from)) this.held.set(d.from, carryOf(real(this.path), d.file, d.from));
-      link = this.held.get(d.from)!;
+      const at = d.from + d.first;
+      if (!this.held.has(at)) this.held.set(at, carryOf(real(this.path), d.file, d.from, d.first));
+      link = this.held.get(at)!;
       d = carriedBy([link]);
     }
   }
+
+  /** The stamp the older file with this number ends at, from the carry record after it; null when the way ends
+   *  before it: at a record of the second form, whose file then has only its own word for it. */
+  stamp(log: Chain, number: number): string | null {
+    for (const { d } of this.links(log)) if (d.file === number) return d.from;
+    return null;
+  }
+
+  /** The older file with this number: olderFile, with the stamp it must end at where one is known. */
+  olderFile(log: Chain, number: number): Chain { return olderFile(real(this.path), number, this.stamp(log, number)); }
 
   /** The finished requests whose id starts with prefix, and the carry record that names each. */
   startsWith(log: Chain, prefix: string): Named[] {
@@ -767,6 +784,13 @@ export class Past {
   }
 }
 
+/** Whether the last lines of an open file, as keepers write them, say that it ends at this stamp. */
+function endsAt(fd: number, stamp: string): boolean {
+  const size = fstatSync(fd).size, tail = Buffer.alloc(Math.min(size, 200));
+  if (readSync(fd, tail, 0, tail.length, size - tail.length) !== tail.length) return false;
+  return /\n "head": "([0-9a-f]{64})"(,\n "limit": [0-9]+)?\n\}\n$/.exec(tail.toString('latin1'))?.[1] === stamp;
+}
+
 /** The carry record file `number` of a log starts with, when the file ends at this stamp: read from the
  *  start and the last lines of the file, without what lies between. A keeper gives every item its own
  *  line, one space further in for each level, so the first record ends at the first line that is two
@@ -776,10 +800,7 @@ function firstLink(file: string, number: number, stamp: string): Link | null {
   let fd: number;
   try { fd = openSync(file, 'r'); } catch { return null; }
   try {
-    const size = fstatSync(fd).size, tail = Buffer.alloc(Math.min(size, 200));
-    if (readSync(fd, tail, 0, tail.length, size - tail.length) !== tail.length) return null;
-    const last = /\n "head": "([0-9a-f]{64})"(,\n "limit": [0-9]+)?\n\}\n$/.exec(tail.toString('latin1'));
-    if (last === null || last[1] !== stamp) return null;
+    if (!endsAt(fd, stamp)) return null;
     let data = Buffer.alloc(0), end = -1;
     while (end < 0) {
       const more = Buffer.alloc(Math.max(2 ** 18, data.length));
@@ -801,12 +822,13 @@ function firstLink(file: string, number: number, stamp: string): Link | null {
   }
 }
 
-/** The carry record file `number` of the log starts with; the file must end at this stamp. While a
- *  roll-over is under way it may still stand at the name of the log: see olderFile. To read a file
- *  is to compare its last stamp; that this record is as it was written is told by its own seal. */
-function carryOf(name: string, number: number, stamp: string): Link {
+/** The carry record file `number` of the log starts with; the file must end at this stamp, and this
+ *  record must have the stamp `first`. While a roll-over is under way the file may still stand at the name
+ *  of the log: see olderFile. */
+function carryOf(name: string, number: number, stamp: string, first: string): Link {
   const file = `${name}.${number}`, link = firstLink(file, number, stamp) ?? firstLink(name, number, stamp) ?? olderFile(name, number, stamp)[0];
   if (link.prev !== GENESIS || link.seal !== head(append([], link.entry))) throw new KeeperError(`keeper: ${file}: broken link at its first record: the carry record was changed`);
+  if (link.seal !== first) throw new KeeperError(`keeper: ${file} does not start with the record the file after it names: it was changed, cut or replaced`);
   const d = carriedBy([link]);
   if (d !== null && isOld(d) && !finishedOk(d.finished)) throw new KeeperError(`keeper: ${file} does not hold a log`);
   return link;
@@ -855,17 +877,33 @@ function staleCopy(file: string, old: Chain): boolean {
   return links.length > 0 && links.length <= old.length && same(links, old.slice(0, links.length));
 }
 
+/** Whether file holds these records: it ends at their last stamp. */
+function holds(file: string, old: Chain): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    return endsAt(fd, head(old)) || same(readFile(file).log, old);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** The first half of a roll-over: give the file of the log a second name, `<log>.<number>`, and
  *  put that name on disk. Nothing is copied: the name is a hard link to the same file, whose
  *  content was synced when it was saved. The name is made under a name of this writer's own first
  *  and renamed into place, so `<log>.<number>` is this file or is not there. After this the log is
- *  still not rolled: no file names `<log>.<number>` as the file before it. */
+ *  still not rolled: no file names `<log>.<number>` as the file before it.
+ *  (26 Dec 2026) What was linked is looked at before it gets the name: a writer whose lock was deleted, while
+ *  another rolled the log over, put that one's new file in the place of the full one, which was gone. */
 function keepOld(path: string, number: number, old: Chain): void {
   const target = `${path}.${number}`;
   const mine = own(`${path}.tmp.`);
   try {
     try {
       linkSync(path, mine);
+      if (!holds(mine, old)) throw new KeeperError(`keeper: ${path} was written by another writer while this one was at work; nothing was written`);
       if (there(target) && !sameFile(target, path) && !staleCopy(target, old)) {
         throw new KeeperError(`keeper: cannot go on from ${path} in a new file: ${target} is in the way and is not an earlier length of this log; move it away`);
       }
@@ -903,8 +941,9 @@ export function parts(path: string): Chain[] {
   return out.reverse();
 }
 
-/** The older file with this number. When the stamp it must end at is known (the file after it
- *  names it), it is checked. While a roll-over is under way (inside the keeper's update, or after
+/** The older file with this number, checked by its seals (26 Dec 2026: only its last one was looked at, so a
+ *  result changed in it was believed). When the stamp it must end at is known (the file after it
+ *  names it), that is asked too. While a roll-over is under way (inside the keeper's update, or after
  *  a kill half way through one) the file before the new one still stands at the name of the log,
  *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
  *  the log is the one. For the toolbox and the kept machine. */
@@ -922,6 +961,8 @@ export function olderFile(real: string, number: number, stamp: string | null): C
     if (stamp === null || head(part) === stamp) {
       const earlier = carriedBy(part);
       if ((earlier ? earlier.file : 0) !== number - 1) throw new KeeperError(`keeper: ${file} is not file ${number} of the log`);
+      const at = firstBroken(part);
+      if (at >= 0) throw new KeeperError(`keeper: ${file}: broken link at record ${at}: the file was changed`);
       return part;
     }
   }
@@ -973,6 +1014,7 @@ function carryFault(rules: Rules, before: Chain, log: Chain): string {
   if (isOld(w) && isOld(g) && !same(w.slips, g.slips)) return 'the carry record does not hold the slips the file before it took';
   if (!same(w.records, g.records)) return 'the carry record does not count the records before it rightly';
   if (!isOld(w) || !isOld(g)) {
+    if ((w as NewCarry).first !== (g as NewCarry).first) return 'the carry record does not name the first record of the file before it';
     const rows = (w as NewCarry).ended, theirs = (g as NewCarry).ended, by = new Map(theirs.map((row) => [row.id, row]));
     const other = rows.find((row) => !same(row, by.get(row.id)));
     if (other !== undefined) return `the carry record alters a finished request of the file before it (${other.id.slice(0, 12)})`;
@@ -1310,6 +1352,7 @@ export function update(path: string, change: (log: Chain) => Chain, waitMs = 500
       }
       if (log.length > 1) {
         keepLinks(log);
+        stillLocked(path, lock, token);
         keepOld(path, carriedBy(fresh)!.file, old);
         write(path, log, lock, token, limit);
         return log;
@@ -1419,13 +1462,14 @@ export function find(path: string, rules: Rules, prefix: string): RequestInfo {
   const q = findIn(rules, log, prefix, new Past(path));
   if (q.who !== null) return q;
   // A carry record of the third form names what ended in the very file before it; one of the second,
-  // what ended there or in any file before that.
+  // what ended there or in any file before that. Each file must be the one the file after it names
+  // (26 Dec 2026: a file cut before the end of a request told that it was still waiting).
   const named = carriedBy(q.by)!;
+  let stamp: string | null = named.from;
   for (let number = named.file; number > (isOld(named) ? 0 : named.file - 1); number--) {
-    const older = `${path}.${number}`;
-    if (!there(older)) throw new KeeperError(`keeper: ${older} is missing: the log goes on from it`);
-    const part = readFile(older).log;
+    const part = olderFile(path, number, stamp);
     for (const row of wrap(() => gate.requests(rules, part))) if (row.id === q.id) return row;
+    stamp = carriedBy(part)?.from ?? null;
   }
   throw new KeeperError(`keeper: the older files of ${path} do not hold the request ${q.id.slice(0, 12)} its carry record names`);
 }

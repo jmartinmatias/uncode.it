@@ -79,18 +79,6 @@ type keyedCall struct {
 	file int
 }
 
-// fileOf is the older file with this number, of the log whose newest file is log. The file just
-// before the newest must end at the stamp the carry record names; an older one is read as the
-// keeper's Find reads it, by its name and its own head.
-func fileOf(path string, log []chain.Link, n int) ([]chain.Link, error) {
-	before := gate.Carried(log)
-	var stamp any
-	if before != nil && number(before["file"]) == n {
-		stamp = before["from"]
-	}
-	return keeper.OlderFile(path, n, stamp, loadFile)
-}
-
 // held is the data of the request with this id as one file holds it: from its request record, or
 // from the carry record that carried it in. false when the file does not hold it.
 func held(part []chain.Link, id string) (any, bool) {
@@ -113,14 +101,14 @@ func held(part []chain.Link, id string) (any, bool) {
 
 // asked is the data a finished request was asked with, read from the file the carry record says
 // it ended in. What it gives is shared: it is read, never changed.
-func asked(path string, log []chain.Link, id string, n int) (any, error) {
+func asked(path string, log []chain.Link, id string, n int, past *keeper.Past) (any, error) {
 	askedMu.Lock()
 	data, known := askedData[id]
 	askedMu.Unlock()
 	if known {
 		return data, nil
 	}
-	part, err := fileOf(path, log, n)
+	part, err := past.OlderFile(log, n, loadFile)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +152,7 @@ func withKey(path string, log []chain.Link, who, key string, past *keeper.Past) 
 	}
 	out := []keyedCall{}
 	for _, e := range ended {
-		data, err := asked(path, log, e.ID, e.File)
+		data, err := asked(path, log, e.ID, e.File, past)
 		if err != nil {
 			return nil, err
 		}
@@ -272,12 +260,13 @@ func filesOf(path string, rules gate.Rules, who, id, key string) ([][]chain.Link
 	}
 	files, n := [][]chain.Link{log}, top
 	if !here {
-		ended, err := endedAt(keeper.NewPast(path), log, who, id, key)
+		past := keeper.NewPast(path)
+		ended, err := endedAt(past, log, who, id, key)
 		if err != nil {
 			return nil, err
 		}
 		if ended > 0 { // it ended in an older file, and a carry record says which
-			part, err := fileOf(path, log, ended)
+			part, err := past.OlderFile(log, ended, loadFile)
 			if err != nil {
 				return nil, err
 			}

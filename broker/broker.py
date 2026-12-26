@@ -290,13 +290,14 @@ def calls_in(path, noted):
     log, unknown = keeper.load(path, rolled=True) if os.path.lexists(path) else (), set()
     before = gate.carried(log)
     if before:
-        for who, key, _, how, n in keeper._Past(path).with_keys(log):
+        past = keeper._Past(path)
+        for who, key, _, how, n in past.with_keys(log):
             if how in ("done", "failed"):
                 began[who, key] = [who, key, "a tool", "in an older file"]
                 if (who, key) not in noted:
                     unknown.add(n)
         for n in sorted(unknown):
-            read(keeper._older_file(keeper._real(path), n, before["from"] if n == before["file"] else None))
+            read(past.older_file(log, n))
     read(log)
     return began, ended
 

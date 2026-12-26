@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -89,7 +90,9 @@ func TestALogOfTheOldFormGoesOnInTheNewOneAndNeverBack(t *testing.T) {
 	for _, row := range d["ended"].([]any) {
 		ids = append(ids, row.(map[string]any)["id"])
 	}
+	sort.Slice(ids, func(a, b int) bool { return ids[a].(string) < ids[b].(string) })
 	delete(d, "ended")
+	delete(d, "first")
 	d["finished"], d["slips"], d["keys"], d["machines"] = map[string]any{"notes": map[string]any{"done": ids}}, []any{}, map[string]any{}, map[string]any{}
 	writeLinks(t, log, "rolled", []any{entry}, nil)
 	rulesFile := filepath.Join(filepath.Dir(log), "rules.json")
@@ -191,6 +194,8 @@ func TestLookingBackIsStoppedByAnOlderFileThatIsMissingChangedOrNotTheOne(t *tes
 		{swap(`"file": 4`, `"file": 3`), "is not file 5 of the log"},
 		{swap(`"how": "done"`, `"how": "over"`), "does not end at the stamp the file after it names"},
 		{bytesOf(t, log+".6"), "does not end at the stamp the file after it names"},
+		// (26 Dec 2026, a second reader) sealed again, it is a good record by itself: but it is not the one file 6 names
+		{resealed(t, good, func(d map[string]any) { d["ended"] = []any{} }), "log.json.5 does not start with the record the file after it names"},
 		{[]byte{}, "log.json.5"},
 		{good[:len(good)/2], "log.json.5"},
 	} {
@@ -202,6 +207,111 @@ func TestLookingBackIsStoppedByAnOlderFileThatIsMissingChangedOrNotTheOne(t *tes
 		refused(t, err, c.words)
 		os.WriteFile(file, good, 0o644)
 		wantFound(t, log, map[string]string{"agent:a/first": at(first, 1)})
+	}
+}
+
+// resealed is the bytes of a file whose first record is changed so and sealed again; the rest of it, its
+// last stamp too, is as it was.
+func resealed(t *testing.T, data []byte, change func(d map[string]any)) []byte {
+	t.Helper()
+	var stored map[string]any
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	link := stored["goes_on"].([]any)[0].(map[string]any)
+	change(link["entry"].(map[string]any)["detail"].(map[string]any))
+	link["seal"] = must(chain.Build([]any{link["entry"]}))(t)[0].Seal
+	return append(must(json.MarshalIndent(stored, "", " "))(t), '\n')
+}
+
+func TestFindTellsNothingOfARequestWhoseFileWasCut(t *testing.T) {
+	inForms(t, testFindTellsNothingOfARequestWhoseFileWasCut)
+}
+
+func testFindTellsNothingOfARequestWhoseFileWasCut(t *testing.T, form string) {
+	// (26 Dec 2026) It read the file and did not ask whether it is the one the log goes on from: one cut before the
+	// end of the request told that the request, done long ago, was still waiting to be carried out.
+	log := rollLog(t, 4)
+	first := note(t, log, 0)
+	for n := 1; n < 9; n++ {
+		note(t, log, n)
+	}
+	if q := must(Find(log, rollRules, first))(t); q.Status != gate.Done {
+		t.Fatal(q)
+	}
+	if err := Save(log+".1", must(Load(log + ".1"))(t)[:1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{first, first[:8]} {
+		_, err := Find(log, rollRules, prefix)
+		refused(t, err, "log.json.1 does not end at the stamp the file after it names")
+	}
+}
+
+func TestASlipAnOlderFileNoLongerNamesIsNotTakenASecondTime(t *testing.T) {
+	// The file that says the slip was taken is changed and sealed again, the slip handed in once more, and the file put back.
+	log, inbox := rollLog(t, 4), filepath.Join(t.TempDir(), "in")
+	must(Submit(inbox, "agent:a", "handed in", "notes", map[string]any{"n": 1}, when(0)))(t)
+	name := filepath.Join(inbox, must(os.ReadDir(inbox))(t)[0].Name())
+	slip := bytesOf(t, name)
+	taken := must(Ingest(log, rollRules, inbox, nil, when(0)))(t).Taken
+	must(Act(log, rollRules, taken[0].ID, func(gate.RequestInfo) (any, error) { return 1, nil }, when(0)))(t)
+	for n := 1; n < 9; n++ {
+		note(t, log, n)
+	}
+	file := ""
+	for n := 2; file == ""; n++ {
+		if name := fmt.Sprintf("%s.%d", log, n); bytes.Contains(bytesOf(t, name), []byte(`"slip": "`+taken[0].Slip)) {
+			file = name
+		}
+	}
+	good, was := bytesOf(t, file), bytesOf(t, log)
+	os.WriteFile(file, resealed(t, good, func(d map[string]any) {
+		kept := []any{}
+		for _, row := range d["ended"].([]any) {
+			if _, has := row.(map[string]any)["slip"]; !has {
+				kept = append(kept, row)
+			}
+		}
+		d["ended"] = kept
+	}), 0o644)
+	os.WriteFile(name, slip, 0o644)
+	_, err := Ingest(log, rollRules, inbox, nil, when(20))
+	refused(t, err, "does not start with the record the file after it names")
+	if !bytes.Equal(bytesOf(t, log), was) || !bytes.Equal(bytesOf(t, name), slip) {
+		t.Fatal("something was written")
+	}
+	os.WriteFile(file, good, 0o644)
+	if known := must(Ingest(log, rollRules, inbox, nil, when(20)))(t).Known; known != 1 || !bytes.Equal(bytesOf(t, log), was) {
+		t.Fatal("it was taken a second time")
+	}
+}
+
+func TestAWriterWhoseLockWasDeletedLeavesTheFilesOfALogAnotherRolledOver(t *testing.T) {
+	// Until 26 Dec 2026 it put the other's new file in the place of the full one, said that nothing was written, and
+	// the records of the full file were gone. Not seen: its lock stands there again when it looks.
+	for seen, words := range map[bool]string{true: "was taken from this writer before it saved", false: "was written by another writer while this one was at work; nothing was written"} {
+		log := rollLog(t, 6)
+		note(t, log, 0)
+		note(t, log, 1)
+		full := bytesOf(t, log)
+		_, err := UpdateWith(log, rollRules, func(links []chain.Link) ([]chain.Link, error) {
+			lock := bytesOf(t, log+".lock")
+			os.Remove(log + ".lock")
+			must(Request(log, rollRules, "agent:b", "other", "notes", nil, when(2)))(t)
+			if !seen {
+				os.WriteFile(log+".lock", lock, 0o644)
+			}
+			return gate.Request(rollRules, links, "agent:a", "late", "notes", when(3), nil)
+		})
+		refused(t, err, words)
+		if !bytes.Equal(bytesOf(t, log+".1"), full) || namesIn(t, filepath.Dir(log)) != "log.json log.json.1" {
+			t.Fatal("the full file is not as it was")
+		}
+		goodAudit(t, log, rollRules)
+		if asked := must(Requests(log, rollRules))(t); len(asked) != 3 || asked[2].What != "other" {
+			t.Fatal(asked)
+		}
 	}
 }
 
@@ -217,7 +327,7 @@ func TestARecordOfTheSecondFormInAnOlderFileIsRefusedInWordsWhenItsFinishedReque
 		if err := writeTo(log+".2", old, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		return NewPast(log).StartsWith(of(map[string]any{"file": 2, "from": chain.Head(old), "records": 6, "ended": []any{}}), a)
+		return NewPast(log).StartsWith(of(map[string]any{"file": 2, "from": chain.Head(old), "first": old[0].Seal, "records": 6, "ended": []any{}}), a)
 	}
 	type m = map[string]any
 	if hits := must(look(m{"notes": m{"done": []any{a, b}}}))(t); len(hits) != 1 || hits[0].ID != a || hits[0].Rule != "notes" || hits[0].How != "done" {

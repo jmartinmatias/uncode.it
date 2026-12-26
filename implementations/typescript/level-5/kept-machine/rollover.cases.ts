@@ -10,7 +10,7 @@
  * this process keeps of the older files; the kill cases use real processes.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as gate from '../../level-3/gate/index';
@@ -305,6 +305,38 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const m = machine(path);
     return m.state() === 'planning' && value(m.send('FINISH', null, 'k', when(50))) === 'done' // the key is new to this machine
       && m.events().map((e) => e.n).join() === '0' && machine(path, 'agent:a', 'other').state() === 'acting';
+  });
+
+  inForms(FORMS, 'roll: a state changed in an older file is not gone on from', () => {
+    // (26 Dec 2026, a second reader) One word of the file the last step is in was changed, its stamps left as they
+    // were: the machine went on from the state it then read, and with the word put back the audit was good.
+    const path = newLog(4);
+    machine(path).send('PROPOSE', null, undefined, when(0));
+    notes(path, 6, 1);
+    const file = `${path}.1`, good = readFileSync(file, 'utf8'), was = readFileSync(path, 'utf8');
+    must(good.split('"state": "acting"').length === 2, 'the state is not there once');
+    writeFileSync(file, good.replace('"state": "acting"', '"state": "planning"'));
+    for (const use of [() => machine(path).state(), () => machine(path).send('PROPOSE', null, undefined, when(20))]) {
+      forget();
+      const said = why(use);
+      must(said.includes('log.json.1: broken link at record 2: the file was changed') && readFileSync(path, 'utf8') === was, said);
+    }
+    writeFileSync(file, good);
+    return machine(path).state() === 'acting';
+  });
+
+  inForms(FORMS, 'roll: two logs that begin alike are two for one process', () => {
+    // (26 Dec 2026, a second reader) The first steps have the same id, for an id is the stamp of what was asked and of
+    // the head of the log: by it alone the second machine was given the context of the first.
+    const seen = [0, 100].map((n) => {
+      const path = newLog(4);
+      const m = keptMachine<N>(path, RULES, 'agent:a', 'counter', { ...COUNTER, context: { n } }, 'free');
+      m.send('TICK', null, undefined, when(0));
+      const id = m.events()[0].id;
+      notes(path, 6, 1);
+      return { id, n: m.context().n };
+    });
+    return seen[0].id === seen[1].id && same(seen.map((one) => one.n), [1, 101]);
   });
 
   test('roll: a carry record that calls another request a step stops the machine', () => {

@@ -115,11 +115,11 @@ func carryOK(d map[string]any, first json.RawMessage) bool {
 	}
 	has := func(name string) bool { _, has := d[name]; return has }
 	if !gate.NamesAll(d) {
-		return gate.EndedOK(d["ended"]) && !has("slips") && !has("keys") && !has("machines")
+		return isStamp(d["first"]) && gate.EndedOK(d["ended"]) && !has("slips") && !has("keys") && !has("machines")
 	}
 	_, e := d["finished"].(map[string]any)
 	slips, f := d["slips"].([]any)
-	if !e || !f || has("ended") {
+	if !e || !f || has("ended") || has("first") {
 		return false
 	}
 	last := ""
@@ -394,8 +394,8 @@ func carry(rules gate.Rules, old []chain.Link, second bool) ([]chain.Link, error
 }
 
 // handedOn is what the carry record after old says. It holds what a call reads from the history and
-// would no longer find: the number of the file before and its last stamp; how many records all the files
-// before hold; every open request in full; and `ended`, one row for each request that ended in old, in
+// would no longer find: the number of the file before, its last stamp and the stamp of its first record;
+// how many records all the files before hold; every open request in full; and `ended`, one row for each request that ended in old, in
 // the order gate.Requests gives them: {id, who, rule, how}, and `key`, `machine` and `slip` for one whose
 // data is an object with a text `key`, with a text `machine`, or made of a slip. Its time is the time of
 // the last record before it. It is a function of the rules and of old alone, so a checker computes it
@@ -446,7 +446,7 @@ func handedOn(rules gate.Rules, old []chain.Link, known, second bool) (map[strin
 				ended = append(ended, endedRow(row))
 			}
 		}
-		detail["open"], detail["ended"] = open, ended
+		detail["open"], detail["ended"], detail["first"] = open, ended, chain.Head(old[:min(1, len(old))])
 		return entry, nil
 	}
 	if before != nil && !gate.NamesAll(before) {
@@ -551,12 +551,14 @@ func endedRow(q gate.RequestInfo) map[string]any {
 // Past is what the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
 // record names what ended in the file before it. So whoever looks for a key, a slip, a machine or a
 // finished request goes back from the newest file, from one carry record to the one before: that of the
-// file it names, which must end at the stamp it names. One of the second form names everything before
-// it, and there the way ends. Of each older file only the start and the last lines are read (firstLink).
-// What was read is held for as long as the one call lasts, by its stamp.
+// file it names, which must end at the stamp it names and start with the record whose stamp it names.
+// One of the second form names everything before it, and there the way ends. Of each older file only the
+// start and the last lines are read (firstLink). What was read is held for as long as the one call lasts.
 //
-// A writer believes these records, as it believes the file it loads: each by its own seal, and by the
-// stamp its file says it ends at. Before anything runs the whole log is checked (wholeLog).
+// So the newest file, which the gate checks whole, stands for every one of these records: a record
+// changed in an older file, and sealed again, is not the one named. Without the stamp of the first
+// record a writer believed it, and a key it no longer named was asked anew. Before anything runs the
+// whole log is checked (wholeLog).
 type Past struct {
 	path string
 	held map[string]chain.Link
@@ -588,14 +590,15 @@ func (p *Past) each(log []chain.Link, look func(link chain.Link, d map[string]an
 	}
 	for link := log[0]; !look(link, d) && !gate.NamesAll(d) && whole(d["file"]) > 1; d = gate.Carried([]chain.Link{link}) {
 		stamp, _ := d["from"].(string)
-		if _, has := p.held[stamp]; !has {
-			older, err := olderCarry(RealPath(p.path), whole(d["file"]), stamp)
+		first, _ := d["first"].(string)
+		if _, has := p.held[stamp+first]; !has {
+			older, err := olderCarry(RealPath(p.path), whole(d["file"]), stamp, first)
 			if err != nil {
 				return err
 			}
-			p.held[stamp] = older
+			p.held[stamp+first] = older
 		}
-		link = p.held[stamp]
+		link = p.held[stamp+first]
 	}
 	return nil
 }
@@ -689,6 +692,31 @@ func (p *Past) Keyed(log []chain.Link, who, key string) ([]EndedAt, error) {
 	return out, err
 }
 
+// Stamp is the stamp the older file with this number ends at, from the carry record after it; "" when the
+// way ends before it: at a record of the second form, whose file then has only its own word for it.
+func (p *Past) Stamp(log []chain.Link, n int) (stamp string, err error) {
+	err = p.each(log, func(_ chain.Link, d map[string]any) bool {
+		if whole(d["file"]) == n {
+			stamp, _ = d["from"].(string)
+		}
+		return stamp != ""
+	})
+	return stamp, err
+}
+
+// OlderFile is the older file with this number: the function of that name, with the stamp it must end at
+// where one is known.
+func (p *Past) OlderFile(log []chain.Link, n int, load func(string) ([]chain.Link, error)) ([]chain.Link, error) {
+	stamp, err := p.Stamp(log, n)
+	if err != nil {
+		return nil, err
+	}
+	if stamp == "" {
+		return OlderFile(p.path, n, nil, load)
+	}
+	return OlderFile(p.path, n, stamp, load)
+}
+
 // Where is the number of the file a finished request ended in; 0 when no record says it: one of the
 // second form says it of a request with a key only (Keyed).
 func (p *Past) Where(log []chain.Link, id string) (file int, err error) {
@@ -746,15 +774,7 @@ func firstLink(file string, number int, stamp string) (link chain.Link, ok bool)
 		return link, false
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return link, false
-	}
-	end := make([]byte, min(200, info.Size()))
-	if _, err := f.ReadAt(end, info.Size()-int64(len(end))); err != nil {
-		return link, false
-	}
-	if _, last, found := bytes.Cut(end, []byte("\n \"head\": \""+stamp+"\"")); !found || !fileEnd.Match(last) {
+	if !endsAt(f, stamp) {
 		return link, false
 	}
 	data := make([]byte, 1<<18)
@@ -793,14 +813,27 @@ func firstLink(file string, number int, stamp string) (link chain.Link, ok bool)
 	return link, ok
 }
 
+// endsAt says whether the last lines of an open file, as keepers write them, say that it ends at this stamp.
+func endsAt(f *os.File, stamp string) bool {
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	end := make([]byte, min(200, info.Size()))
+	if _, err := f.ReadAt(end, info.Size()-int64(len(end))); err != nil {
+		return false
+	}
+	_, last, found := bytes.Cut(end, []byte("\n \"head\": \""+stamp+"\""))
+	return found && fileEnd.Match(last)
+}
+
 // fileEnd is what follows the head of a file, as keepers write it.
 var fileEnd = regexp.MustCompile(`^(,\n "limit": [0-9]+)?\n}\n$`)
 
 // olderCarry is the carry record file `number` of the log at path (the real file) starts with; the file must
-// end at this stamp. While a roll-over is under way it may still stand at the name of the log: see
-// OlderFile. To read a file is to compare its last stamp; that this record is as it was written is told
-// by its own seal.
-func olderCarry(path string, number int, stamp string) (chain.Link, error) {
+// end at this stamp, and this record must have the stamp first. While a roll-over is under way the file
+// may still stand at the name of the log: see OlderFile.
+func olderCarry(path string, number int, stamp, first string) (chain.Link, error) {
 	name := fmt.Sprintf("%s.%d", path, number)
 	link, ok := firstLink(name, number, stamp)
 	if !ok {
@@ -815,6 +848,9 @@ func olderCarry(path string, number int, stamp string) (chain.Link, error) {
 	}
 	if seal, err := chain.SealOf(link.Prev, link.Entry); err != nil || link.Prev != chain.Genesis || link.Seal != seal {
 		return link, fmt.Errorf("keeper: %s: broken link at its first record: the carry record was changed", name)
+	}
+	if link.Seal != first {
+		return link, fmt.Errorf("keeper: %s does not start with the record the file after it names: it was changed, cut or replaced", name)
 	}
 	if d := gate.Carried([]chain.Link{link}); gate.NamesAll(d) && !finishedOK(d["finished"]) {
 		return link, fmt.Errorf("keeper: %s does not hold a log", name)
@@ -838,16 +874,44 @@ func staleCopy(file string, old []chain.Link) bool {
 	return err == nil && len(links) > 0 && len(links) <= len(old) && reflect.DeepEqual(links, old[:len(links)])
 }
 
+// holds says whether file holds these records: it ends at their last stamp.
+func holds(file string, old []chain.Link) bool {
+	f, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if endsAt(f, chain.Head(old)) {
+		return true
+	}
+	links, _, err := readFile(file)
+	return err == nil && reflect.DeepEqual(links, old)
+}
+
+// stillLocked is an error when the lock is no longer this writer's. "" for lock: it wrote without one.
+func stillLocked(path, lock, token string) error {
+	if lock != "" && tokenOf(lock) != token {
+		return &lockedError{fmt.Sprintf("keeper: the lock of %s was taken from this writer before it saved (it was cleared or deleted while the writer was alive); nothing was written", path)}
+	}
+	return nil
+}
+
 // keepOld is the first half of a roll-over: it gives the file of the log a second name,
 // `<log>.<number>`, and puts that name on disk. Nothing is copied: the name is a hard link to the
 // same file, whose content was synced when it was saved. The name is made under a name of this
 // writer's own first and renamed into place, so `<log>.<number>` is this file or is not there.
 // After this the log is still not rolled: no file names `<log>.<number>` as the file before it.
+// (26 Dec 2026) What was linked is looked at before it gets the name: a writer whose lock was deleted, while
+// another rolled the log over, put that one's new file in the place of the full one, which was gone.
 func keepOld(path string, number int, old []chain.Link) error {
 	target := fmt.Sprintf("%s.%d", path, number)
 	mine := own(path + ".tmp.")
 	err := linkFile(path, mine)
 	if err == nil {
+		if !holds(mine, old) {
+			os.Remove(mine)
+			return fmt.Errorf("keeper: %s was written by another writer while this one was at work; nothing was written", path)
+		}
 		if _, there := os.Lstat(target); there == nil && !sameFile(target, path) && !staleCopy(target, old) {
 			os.Remove(mine)
 			return fmt.Errorf("keeper: cannot go on from %s in a new file: %s is in the way and is not an earlier length of this log; move it away", path, target)
@@ -872,7 +936,8 @@ func LoadRolled(path string) ([]chain.Link, error) {
 }
 
 // OlderFile is the older file with this number of the log at path, for the toolbox and the kept
-// machine. When the stamp it must end at is known (the file after it names it), it is checked.
+// machine, checked by its seals (26 Dec 2026: only its last one was looked at, so a result changed in it
+// was believed). When the stamp it must end at is known (the file after it names it), that is asked too.
 // While a roll-over is under way (inside Update, or after a kill half way through one) the file
 // before the new one still stands at the name of the log, and `<log>.<number>` is not there yet or
 // holds an earlier length: then the file at the name of the log is the one. load reads one file:
@@ -898,6 +963,9 @@ func OlderFile(path string, n int, stamp any, load func(string) ([]chain.Link, e
 		if stamp == nil || chain.Head(part) == stamp {
 			if whole(gate.Carried(part)["file"]) != n-1 {
 				return nil, fmt.Errorf("keeper: %s is not file %d of the log", file, n)
+			}
+			if at := chain.FirstBroken(part); at >= 0 {
+				return nil, fmt.Errorf("keeper: %s: broken link at record %d: the file was changed", file, at)
 			}
 			return part, nil
 		}
@@ -1073,6 +1141,9 @@ func carryFault(rules gate.Rules, before, log []chain.Link) string {
 		return "the carry record does not count the records before it rightly"
 	}
 	if !second {
+		if !same(w["first"], g["first"]) {
+			return "the carry record does not name the first record of the file before it"
+		}
 		rows, changed := map[any]any{}, ""
 		eachEnded(g, func(row map[string]any) { rows[row["id"]] = row })
 		eachEnded(w, func(row map[string]any) {

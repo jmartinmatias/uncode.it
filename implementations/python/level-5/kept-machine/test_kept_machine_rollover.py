@@ -364,6 +364,41 @@ def test_a_step_killed_at_each_moment_of_a_roll_over_is_recorded_whole_or_not_at
     assert k.audit(log, FREE)["ok"] and files(log) >= 3
 
 
+def test_a_state_changed_in_an_older_file_is_not_gone_on_from(tmp_path, form):
+    """(26 Dec 2026, a second reader) One word of the file the last step is in was changed, its stamps left as
+    they were: the machine went on from the state it then read, and with the word put back the audit was good."""
+    path = new_log(tmp_path, limit=4)
+    machine(path).send("PROPOSE", at=when(0))
+    notes(path, 6, start=1)
+    with open(path + ".1", encoding="utf-8") as fh:
+        good = fh.read()
+    assert good.count('"state": "acting"') == 1
+    with open(path + ".1", "w", encoding="utf-8") as fh:
+        fh.write(good.replace('"state": "acting"', '"state": "planning"'))
+    cold, was = fresh("kept_machine_roll_changed"), k.load(path, rolled=True)
+    for use in (lambda m: m.state(), lambda m: m.send("PROPOSE", at=when(20))):
+        with pytest.raises(cold.KeptMachineError, match="log.json.1: broken link at record 2: the file was changed"):
+            use(machine(path, mod=cold))
+    assert k.load(path, rolled=True) == was
+    with open(path + ".1", "w", encoding="utf-8") as fh:
+        fh.write(good)
+    assert machine(path, mod=cold).state() == "acting"
+
+
+def test_two_logs_that_begin_alike_are_two_for_one_process(tmp_path, form):
+    """(26 Dec 2026, a second reader) The first steps have the same id, for an id is the stamp of what was asked
+    and of the head of the log: by it alone the second machine was given the context of the first."""
+    seen = []
+    for start in (0, 100):
+        path = new_log(tmp_path, limit=4, name=f"log-{start}.json")
+        m = km.kept_machine(path, RULES, "agent:a", "run", "count", {"count": {"on": {"TICK": {"target": "count", "action": lambda c, p: c.update(n=c["n"] + 1)}}}}, context={"n": start}, rule="free")
+        m.send("TICK", at=when(0))
+        rid = m.events()[0]["id"]
+        notes(path, 6, start=1)
+        seen.append((rid, m.context()))
+    assert seen[0][0] == seen[1][0] and [context for _, context in seen] == [{"n": 1}, {"n": 101}]
+
+
 def test_steps_killed_from_outside_while_the_log_rolls_over_again_and_again(tmp_path):
     import random
     import time

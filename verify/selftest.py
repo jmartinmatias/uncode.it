@@ -336,7 +336,7 @@ def named_logs():
     # the approved request written by hand as what an older file left open: no key is needed for it
     row = dict(gate.requests(ours, gate._chain.build(entries[:2]))[0])
     def by_hand(form, row):
-        name, nothing_ended = {"new": ("goes_on", {"ended": []}), "old": ("rolled", {"finished": {}, "slips": [], "keys": {}, "machines": {}})}[form]
+        name, nothing_ended = {"new": ("goes_on", {"first": copied["log"][0]["seal"], "ended": []}), "old": ("rolled", {"finished": {}, "slips": [], "keys": {}, "machines": {}})}[form]
         carry = {"kind": "carry", "file": 1, "from": copied["head"], "records": 2, "open": [row], **nothing_ended}
         made = resealed([{"who": "keeper", "what": "carry", "rule": "carry", "when": entries[1]["when"], "detail": carry}])
         return {name: made["log"], "head": made["head"]}
@@ -489,13 +489,16 @@ def rolled_cases():
         ("a finished request said to have come from a slip", lambda log: forged(log, lambda d: d["ended"][0].update(slip="a" * 64)), False, "alters a finished request"),
         ("the file before skipped", lambda log: forged(log, lambda d: d.update(file=2)), False, "does not end at the stamp"),
         ("no finished requests at all", lambda log: forged(log, lambda d: d.pop("ended")), False, "does not hold a log"),
+        ("another first record of the file before named", lambda log: forged(log, lambda d: d.update(first="a" * 64)), False, "does not name the first record of the file before it"),
+        ("no first record of the file before named", lambda log: forged(log, lambda d: d.pop("first")), False, "does not hold a log"),
         ("the lists of both forms at once", lambda log: forged(log, lambda d: d.update(finished={}, slips=[], keys={}, machines={})), False, "does not hold a log"),
         ("a finished request with a field more", lambda log: forged(log, lambda d: d["ended"][0].update(what="note 3")), False, "does not hold a log"),
         ("the new form under the name of the old one", lambda log: forged(log, lambda d: None, "rolled"), False, "does not hold a log"),
-        ("the old form after a file of the new one: it would name everything, and nobody could tell what it leaves out", lambda log: forged(log, lambda d: d.update(
+        ("the old form after a file of the new one: it would name everything, and nobody could tell what it leaves out", lambda log: forged(log, lambda d: d.pop("first") and d.update(
             finished={"notes": {"done": [d.pop("ended")[0]["id"]]}}, slips=[], keys={}, machines={}), "rolled"), False, "names every finished request, and the one of the file before it does not"),
     ]
     of_the_old_form = [
+        ("the first record of the file before named, which is of the new form", lambda log: forged(log, lambda d: d.update(first="a" * 64)), False, "does not hold a log"),
         ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False, "claims a finished request"),
         ("a finished request left out", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].pop(0)), False, "leaves out a finished request"),
         ("the waiting wire called done", lambda log: forged(log, lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})), False, "claims a finished request"),

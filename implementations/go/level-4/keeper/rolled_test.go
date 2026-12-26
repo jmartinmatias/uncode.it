@@ -216,7 +216,7 @@ func TestALogThatPassesItsLimitGoesOnInANewFile(t *testing.T) {
 	link := rolled[0].(map[string]any)
 	entry := link["entry"].(map[string]any)
 	want := map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": when(1), "detail": map[string]any{
-		"kind": "carry", "file": 1.0, "from": head, "records": 6.0, "open": []any{}, "ended": ended}}
+		"kind": "carry", "file": 1.0, "from": head, "first": ended[0].(map[string]any)["id"], "records": 6.0, "open": []any{}, "ended": ended}}
 	if !reflect.DeepEqual(entry, want) {
 		t.Fatalf("the carry record:\n%v\nwant\n%v", entry, want)
 	}

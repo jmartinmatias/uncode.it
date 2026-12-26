@@ -15,7 +15,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { head, type Chain } from '../../level-1/chain/index';
+import { build, head, type Chain } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
 import { FORMS, countReads, dieAt, forge, namesRead, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
@@ -311,6 +311,44 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     // less, by where in its newest file each log stood)
     if (!Object.values(seen).every(([fresh, old]) => fresh <= 8 && old <= 6)) throw new Error(JSON.stringify(seen));
     return true;
+  });
+
+  await test('roll: a key an older file no longer names is not asked anew', async () => {
+    // (26 Dec 2026, a second reader) The carry record that names the key is changed and sealed again, the call made,
+    // and the file put back. The call was refused before it ran, but a new request under the key had been written:
+    // the next call ran the tool a second time, and the audit had nothing to say.
+    const path = newLog(6), ran: unknown[] = [];
+    const box = boxWith(path, ran);
+    await box.call('note', 'first', 'first', when(0));
+    await fill(box, 9, 1);
+    must(files(path) > 4, 'too few files');
+    const file = `${path}.2`, good = readFileSync(file), was = readFileSync(path, 'utf8');
+    const stored = JSON.parse(good.toString('utf8')) as { goes_on: { entry: { detail: { ended: { key?: string }[] } }; seal: string }[] }, link = stored.goes_on[0];
+    link.entry.detail.ended = link.entry.detail.ended.filter((row) => row.key !== 'first');
+    link.seal = build([link.entry])[0].seal;
+    writeFileSync(file, JSON.stringify(stored, null, 1) + '\n');
+    for (const use of [() => boxWith(path, ran).call('note', 'first', 'first', when(20)), () => boxWith(path, ran).ask('note', 'first', 'first', when(20))]) {
+      forget();
+      const said = await why(use);
+      must(said.includes('log.json.2 does not start with the record the file after it names') && readFileSync(path, 'utf8') === was, said);
+    }
+    writeFileSync(file, good);
+    return same((await boxWith(path, ran).call('note', 'first', 'first', when(21))).result, { did: 'first' }) && ran.filter((a) => a === 'first').length === 1;
+  });
+
+  await inForms(FORMS, 'roll: a result changed in an older file is not handed back', async () => {
+    const path = newLog(6), ran: unknown[] = []; // the last stamp of the file is as it was: only its own seals tell
+    const box = boxWith(path, ran);
+    await box.call('note', 'first', 'first', when(0));
+    await fill(box, 9, 1);
+    const file = `${path}.1`, good = readFileSync(file, 'utf8');
+    writeFileSync(file, good.replace('"did": "first"', '"did": "nothing of the kind"'));
+    must(readFileSync(file, 'utf8') !== good, 'nothing was changed');
+    forget();
+    const said = await why(() => boxWith(path, ran).call('note', 'first', 'first', when(20)));
+    must(said.includes('log.json.1: broken link at record 2: the file was changed'), said);
+    writeFileSync(file, good);
+    return same((await boxWith(path, ran).call('note', 'first', 'first', when(21))).result, { did: 'first' }) && ran.filter((a) => a === 'first').length === 1;
   });
 
   await test('roll: an older file that was cut is refused at a call of a key that ended in it', async () => {

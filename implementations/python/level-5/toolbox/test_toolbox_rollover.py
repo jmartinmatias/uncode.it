@@ -5,6 +5,7 @@ The rules these follow are proved in Lean on a model (`toolbox_roll_*` in
 proofs/lean/Uncode/Level5.lean); the code is tested against them here.
 """
 import importlib.util
+import json
 import os
 import signal
 import subprocess
@@ -394,6 +395,77 @@ def test_an_older_file_that_was_changed_is_refused_at_a_call_of_a_key_that_ended
     with pytest.raises((cold.ToolboxError, cold.keeper.KeeperError), match="does not end at the stamp the file after it names"):
         box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(11))
     assert ran.count("first") == 1
+
+
+def _changed(path, change):
+    """Change the records of a file with `change`, which is given what is stored; its stamps stay unless it makes them anew."""
+    with open(path, encoding="utf-8") as fh:
+        good = fh.read()
+    stored = json.loads(good)
+    change(next(iter(stored.values())))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(stored, ensure_ascii=False, indent=1) + "\n")
+    return good
+
+
+def _put_back(path, good):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(good)
+
+
+def test_a_key_an_older_file_no_longer_names_is_not_asked_anew(tmp_path):
+    """(26 Dec 2026, a second reader) The carry record that names the key is changed and sealed again, the
+    call made, and the file put back. The call was refused before it ran, but a new request under the key
+    had been written: the next call ran the tool a second time, and the audit had nothing to say."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    box.call("note", "first", key="first", at=when(0))
+    fill(path, box, 9, start=1)
+    assert files(path) > 4
+
+    def forget_it(links):
+        links[0]["entry"]["detail"]["ended"] = [row for row in links[0]["entry"]["detail"]["ended"] if row.get("key") != "first"]
+        links[0]["seal"] = t._chain._seal(links[0]["prev"], links[0]["entry"])
+
+    good, was = _changed(path + ".2", forget_it), k.load(path, rolled=True)
+    cold = fresh("toolbox_roll_unnamed_key")
+    for call in (lambda b: b.call("note", "first", key="first", at=when(20)), lambda b: b.ask("note", "first", key="first", at=when(20))):
+        with pytest.raises(cold.ToolboxError, match="log.json.2 does not start with the record the file after it names"):
+            call(box_with(path, ran, mod=cold))
+    assert k.load(path, rolled=True) == was
+    _put_back(path + ".2", good)
+    assert box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(21))["result"] == {"did": "first"} and ran.count("first") == 1
+
+
+def test_a_result_changed_in_an_older_file_is_not_handed_back(tmp_path, form):
+    """The last stamp of the file is as it was: only its own seals tell. (26 Dec 2026)"""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    box.call("note", "first", key="first", at=when(0))
+    fill(path, box, 9, start=1)
+    done = next(i for i, link in enumerate(k.load(path + ".1", rolled=True)) if link["entry"]["detail"]["kind"] == "done")
+    good = _changed(path + ".1", lambda links: links[done]["entry"]["detail"].update(result={"did": "nothing of the kind"}))
+    cold = fresh("toolbox_roll_changed_result")
+    with pytest.raises(cold.ToolboxError, match=f"log.json.1: broken link at record {done}: the file was changed"):
+        box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(20))
+    _put_back(path + ".1", good)
+    assert box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(21))["result"] == {"did": "first"} and ran.count("first") == 1
+
+
+@pytest.mark.parametrize("change", [lambda row: row.pop("who"), lambda row: row.pop("id"), lambda row: row.pop("data"), lambda row: row.pop("when"), lambda row: row.update(status="done")])
+def test_an_open_request_that_is_not_well_formed_is_refused_as_a_toolbox_error(tmp_path, change):
+    """(26 Dec 2026, a second reader) A row of the carry record with a word less came out as a KeyError,
+    and one the gate refuses, in an older file, as the ValueError of the gate."""
+    path = new_log(tmp_path, limit=3)
+    box = box_with(path, [])
+    box.call("pay", 1, key="k", at=when(0))
+    fill(path, box, 1, start=1)
+    kit.forge(t._chain, path, lambda d: change(d["open"][0]))
+    cold = fresh("toolbox_roll_open_row")
+    again = box_with(path, [], mod=cold)
+    for use in (lambda: again.call("pay", 1, key="k", at=when(9)), lambda: again.story("k"), lambda: again.retry("k", at=when(9)), lambda: again.history()):
+        with pytest.raises(cold.ToolboxError):
+            use()
 
 
 def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path, monkeypatch):

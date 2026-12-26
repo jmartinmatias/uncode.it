@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 962 definitions and 1585 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 963 definitions and 1586 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1938,7 +1938,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 173 definitions, 189 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 174 definitions, 190 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -2010,6 +2010,7 @@ Definitions:
 - `rCarries`: The carry records of a log, the newest first: `n` is the number of the file before `rest`.
 - `RBoth`: What the reading of the files, each from its own carry, and the reading of the whole history have in common at the end of the file `n`.
 - `rKeyStep`: What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.
+- `rWayBack`: First records, the newest first, each naming the seal of the one that follows.
 - `rFits`: The file with the number `n` is accepted from its own carry and gives the carry `c`.
 - `rOnward`: The files from the number `n` on, the oldest first.
 - `rEarned`: What a history holds for each request the gate read from it: the record that asked for it, and when its rule wants approvals and it got past waiting without being denied, that many of them, by different people, none the asker, each a record of this history.
@@ -2081,6 +2082,7 @@ Theorems:
 - `keeper_roll_walk_back_gathers_the_same_list`: What the walk back gathers of the finished requests is the very list a carry record of the second form held: that of the newest carry record of the second form (`old` are the files before it; none, when no record has that form), and then what each later file ended, with its number.
 - `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
 - `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
+- `keeper_roll_the_newest_carry_pins_every_carry`: The newest file stands for the way back.
 - `keeper_roll_a_check_that_remembers_is_the_check`: The check from the oldest file on that keeps in hand the carry the file before gives, compares it with the one the next file starts with and reads the file from the one in hand, and that asks nothing again of a file it knows, says yes exactly when the check of every file does: provided that each file it knows did fit, under the same number.
 - `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
 - `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.

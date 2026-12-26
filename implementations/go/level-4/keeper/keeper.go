@@ -386,8 +386,8 @@ func write(path string, log []chain.Link, lock, token string, limit *int) error 
 		mode = &m
 	}
 	err := writeTo(tmp, log, mode, limit)
-	if err == nil && lock != "" && tokenOf(lock) != token {
-		err = &lockedError{fmt.Sprintf("keeper: the lock of %s was taken from this writer before it saved (it was cleared or deleted while the writer was alive); nothing was written", path)}
+	if err == nil {
+		err = stillLocked(path, lock, token)
 	}
 	if err == nil {
 		err = renameFile(tmp, path) // the file is the old log or the new one, never half of each
@@ -1096,6 +1096,9 @@ func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), 
 			if err := keepLinks(log); err != nil {
 				return nil, err
 			}
+			if err := stillLocked(path, lock, token); err != nil {
+				return nil, err
+			}
 			if err := keepOld(path, whole(gate.Carried(fresh)["file"]), old); err != nil {
 				return nil, err
 			}
@@ -1265,17 +1268,14 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 		return q, err
 	}
 	// A carry record of the third form names what ended in the very file before it; one of the second,
-	// what ended there or in any file before that.
-	last := whole(named["file"])
+	// what ended there or in any file before that. Each file must be the one the file after it names
+	// (26 Dec 2026: a file cut before the end of a request told that it was still waiting).
+	last, stamp := whole(named["file"]), named["from"]
 	if gate.NamesAll(named) {
 		last = 1
 	}
 	for number := whole(named["file"]); number >= last; number-- {
-		name := fmt.Sprintf("%s.%d", path, number)
-		if _, err := os.Lstat(name); err != nil {
-			return gate.RequestInfo{}, fmt.Errorf("keeper: %s is missing: the log goes on from it", name)
-		}
-		part, _, err := readFile(name)
+		part, err := OlderFile(path, number, stamp, LoadRolled)
 		if err != nil {
 			return gate.RequestInfo{}, err
 		}
@@ -1288,6 +1288,7 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 				return row, nil
 			}
 		}
+		stamp = gate.Carried(part)["from"]
 	}
 	return gate.RequestInfo{}, fmt.Errorf("keeper: the older files of %s do not hold the request %s its carry record names", path, q.ID[:12])
 }

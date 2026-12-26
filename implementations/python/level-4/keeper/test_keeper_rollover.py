@@ -94,7 +94,7 @@ def test_a_log_that_passes_its_limit_goes_on_in_a_new_file(tmp_path):
     assert sorted(new) == ["goes_on", "head", "limit"] and new["limit"] == 6 and len(new["goes_on"]) == 2
     carry = new["goes_on"][0]["entry"]
     assert (carry["who"], carry["what"], carry["rule"], carry["when"]) == ("keeper", "carry", "carry", when(1))
-    assert carry["detail"] == {"kind": "carry", "file": 1, "from": head, "records": 6, "open": [],
+    assert carry["detail"] == {"kind": "carry", "file": 1, "from": head, "first": first[0], "records": 6, "open": [],
                                "ended": [{"id": rid, "who": "agent:a", "rule": "notes", "how": "done"} for rid in first]}
     assert new["goes_on"][0]["prev"] == chain.GENESIS and new["goes_on"][1]["seal"] == third == new["head"]
     assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
@@ -1636,8 +1636,8 @@ def test_a_log_of_the_old_form_goes_on_in_the_new_one_and_never_back(tmp_path, m
     parts = k.parts(log)
     number = gate.carried(parts[-1])["file"]
     claims = copy.deepcopy(parts[-1][0]["entry"])
-    claims["detail"].pop("ended")
-    claims["detail"].update(finished={"notes": {"done": [row["id"] for row in gate.carried(parts[-1])["ended"]]}}, slips=[], keys={}, machines={})
+    del claims["detail"]["ended"], claims["detail"]["first"]
+    claims["detail"].update(finished={"notes": {"done": sorted(row["id"] for row in gate.carried(parts[-1])["ended"])}}, slips=[], keys={}, machines={})
     links = chain.build([claims])
     with open(log, "w", encoding="utf-8") as fh:
         json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
@@ -1680,7 +1680,7 @@ def test_looking_back_finds_the_same_in_a_file_that_was_laid_out_by_another_hand
     stored["goes_on"][0]["entry"]["detail"]["open"][:] = [dict(_open_row("€" * 90001))]
     links = chain.build([link["entry"] for link in stored["goes_on"]])
     os.remove(log + ".5")
-    k._write_to(log + ".5", links, 5)
+    k._write_to(log + ".5", links)
     assert k._first_link(log + ".5", 5, chain.head(links)) == links[0]
 
 
@@ -1712,8 +1712,88 @@ def test_looking_back_is_stopped_by_an_older_file_that_is_missing_changed_or_not
     refused(good.replace(b'"file": 4', b'"file": 3', 1), "is not file 5 of the log")
     refused(good.replace(b'"how": "done"', b'"how": "over"', 1), "does not end at the stamp the file after it names")
     refused(_bytes(log + ".6"), "does not end at the stamp the file after it names")
+    # (26 Dec 2026, a second reader) sealed again, it is a good record by itself: but it is not the one file 6 names
+    d = json.loads(good)["goes_on"][0]["entry"]
+    d["detail"]["ended"] = []
+    refused(_resealed(good, d), "log.json.5 does not start with the record the file after it names")
     refused(b"", "log.json.5")
     refused(good[: len(good) // 2], "log.json.5")
+
+
+def _resealed(data, entry):
+    """The bytes of a file whose first record says this instead, sealed again; the rest of it, its last stamp too, is as it was."""
+    stored = json.loads(data)
+    link = next(iter(stored.values()))[0]
+    link.update(entry=entry, seal=chain._seal(link["prev"], entry))
+    return (json.dumps(stored, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+
+
+@pytest.mark.parametrize("form", kit.FORMS)
+def test_find_tells_nothing_of_a_request_whose_file_was_cut(tmp_path, monkeypatch, form):
+    # (26 Dec 2026) It read the file and did not ask whether it is the one the log goes on from: one cut before the
+    # end of the request told that the request, done long ago, was still waiting to be carried out.
+    kit.write_form(monkeypatch, k, form)
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=4)
+    first = _note(log, 0)
+    for n in range(1, 9):
+        _note(log, n)
+    good = k.load(log + ".1")
+    assert k.find(log, RULES, first)["status"] == "done"
+    k.save(log + ".1", good[:1], None)
+    for prefix in (first, first[:8]):
+        with pytest.raises(k.KeeperError, match="log.json.1 does not end at the stamp the file after it names"):
+            k.find(log, RULES, prefix)
+
+
+def test_a_slip_an_older_file_no_longer_names_is_not_taken_a_second_time(tmp_path):
+    # The file that says the slip was taken is changed and sealed again, the slip handed in once more, and the file put
+    # back. Until 26 Dec 2026, on a log of the third form, the slip was then taken twice and the audit had nothing to say.
+    log, inbox, rules = str(tmp_path / "log.json"), str(tmp_path / "in"), {"notes": {"approval": False}}
+    k.init(log, limit=4)
+    k.submit(inbox, "agent:a", "handed in", "notes", {"n": 1}, at=when(0))
+    (name,), slip = os.listdir(inbox), _bytes(os.path.join(inbox, os.listdir(inbox)[0]))
+    rid = k.ingest(log, rules, inbox, at=when(0))["taken"][0]["id"]
+    k.act(log, rules, rid, lambda q: 1, at=when(0))
+    for n in range(1, 9):
+        _note(log, n)
+    number = next(d["file"] for d in k._Past(log).details(k.load(log, rolled=True)) if any("slip" in row for row in d["ended"])) + 1
+    good = _bytes(f"{log}.{number}")
+    entry = json.loads(good)["goes_on"][0]["entry"]
+    entry["detail"]["ended"] = [row for row in entry["detail"]["ended"] if "slip" not in row]
+    with open(f"{log}.{number}", "wb") as fh:
+        fh.write(_resealed(good, entry))
+    was = _bytes(log)
+    with open(os.path.join(inbox, name), "wb") as fh:
+        fh.write(slip)
+    with pytest.raises(k.KeeperError, match="does not start with the record the file after it names"):
+        k.ingest(log, rules, inbox, at=when(20))
+    assert _bytes(log) == was and name in os.listdir(inbox)
+    with open(f"{log}.{number}", "wb") as fh:
+        fh.write(good)
+    assert k.ingest(log, rules, inbox, at=when(20))["known"] == 1 and _bytes(log) == was
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_writer_whose_lock_was_deleted_leaves_the_files_of_a_log_another_rolled_over(tmp_path, monkeypatch, seen):
+    # Until 26 Dec 2026 it put the other's new file in the place of the full one, said that nothing was written, and
+    # the records of the full file were gone. seen: it finds that its lock is gone; not seen: the lock goes after it looked.
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=6)
+    first = [_note(log, 0), _note(log, 1)]
+    full = _bytes(log)
+    if not seen:
+        monkeypatch.setattr(k, "_still_locked", lambda *a: None)
+
+    def change(links):
+        os.remove(log + ".lock")
+        k.request(log, RULES, "agent:b", "other", "notes", at=when(2))
+        return gate.request(RULES, links, "agent:a", "late", "notes", when(3))
+
+    with pytest.raises(k.KeeperError, match="was taken from this writer before it saved" if seen else "was written by another writer while this one was at work; nothing was written"):
+        k.update(log, change, rules=RULES)
+    assert _bytes(log + ".1") == full and _names(tmp_path) == ["log.json", "log.json.1"]
+    assert k.audit(log, RULES)["ok"] and [q["what"] for q in k.requests(log, RULES)] == ["note-0", "note-1", "other"] and first
 
 
 def _over_an_old_record(log, **changed):
@@ -1726,7 +1806,7 @@ def _over_an_old_record(log, **changed):
     if os.path.exists(f"{log}.2"):
         os.remove(f"{log}.2")
     k._write_to(f"{log}.2", links)
-    return chain.build([of(**{"file": 2, "from": chain.head(links), "records": 6, "ended": []})])
+    return chain.build([of(**{"file": 2, "from": chain.head(links), "first": links[0]["seal"], "records": 6, "ended": []})])
 
 
 def test_a_record_of_the_second_form_in_an_older_file_is_refused_in_words_when_its_finished_requests_are_not_well_formed(tmp_path):
