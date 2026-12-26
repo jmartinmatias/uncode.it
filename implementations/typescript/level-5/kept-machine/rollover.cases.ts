@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import * as gate from '../../level-3/gate/index';
 import type { Context, MachineConfig } from '../../level-3/state-machine/state-machine';
 import * as keeper from '../../level-4/keeper/index';
-import { countReads, dieAt, forge, namesRead, when, words } from '../../level-4/keeper/rollover.kit';
+import { FORMS, countReads, dieAt, forge, namesRead, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
 import { keptMachine, forget, KeptMachineError, type KeptMachine, type Rules } from './index';
 
 const FREE: Rules = { free: { approval: false } } as unknown as Rules;
@@ -82,8 +82,12 @@ function notes(path: string, count: number, start = 0): void {
 const files = (path: string): number => keeper.parts(path).length;
 const size = (path: string): number => keeper.parts(path).reduce((sum, part) => sum + part.length, 0);
 const plain = (events: object[]): object[] => events.map((e) => Object.fromEntries(Object.entries(e).filter(([name]) => name !== 'id')));
-type Carry = { file: number; keys: Record<string, Record<string, [string, number][]>>; machines: Record<string, Record<string, { last: string; file: number; steps: number }>> };
-const carryOf = (path: string): Carry => gate.carried(keeper.load(path, true)) as unknown as Carry;
+type Machines = Record<string, Record<string, { last: string; file: number; steps: number }>>;
+/** What the older files hold of agent:a: the finished requests under a key, and the steps of a machine. */
+const older = (path: string): { keyed: (key: string) => [string, number][]; last: (name: string) => { last: string; file: number } | null; steps: (name: string) => number } => {
+  const past = new keeper.Past(path), newest = keeper.load(path, true);
+  return { keyed: (key) => past.keyed(newest, 'agent:a', key), last: (name) => past.lastStep(newest, 'agent:a', name), steps: (name) => past.steps(newest, 'agent:a', name) };
+};
 
 /** Every read of a file of the log while `use` runs. */
 function counting<T>(path: string, use: () => T): { got: T; read: [string, number][] } {
@@ -129,12 +133,21 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   const test = (name: string, fn: () => boolean): void => {
     try { say(name, fn()); } catch (e) { say(name, false, (e as Error).message); }
   };
+  /** The case, for logs whose carry records are of each of these forms: see rollover.kit. */
+  const inForms = (forms: readonly Form[], name: string, fn: (form: Form) => boolean): void => {
+    for (const form of forms) {
+      test(form === 'new' ? name : `${name} (${form === 'old' ? 'a log of the old form' : 'a log begun in the old form'})`, () => {
+        writeForm(form);
+        try { return fn(form); } finally { writeForm('new'); }
+      });
+    }
+  };
   const report = async (name: string, fn: () => Promise<boolean>): Promise<void> => {
     try { say(name, await fn()); } catch (e) { say(name, false, (e as Error).message); }
   };
 
   // ---- where it was (kept_roll_walk_back_finds_the_last_record, kept_roll_step_is_the_step_on_the_whole_log) ----
-  test('roll: a machine whose last step is two files back is where it was after a restart', () => {
+  inForms(FORMS, 'roll: a machine whose last step is two files back is where it was after a restart', () => {
     const path = newLog();
     const m = machine(path);
     must(isOk(m.send('PROPOSE', null, null, when(0))) && isOk(m.send('FAIL', null, null, when(1))) && isOk(m.send('NEXT', { note: 'x' }, null, when(2))), 'the three steps');
@@ -172,7 +185,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   });
 
   // ---- a key ----
-  test('roll: an event recorded under a key in the first file is not sent again in the third', () => {
+  inForms(FORMS, 'roll: an event recorded under a key in the first file is not sent again in the third', () => {
     const path = newLog();
     const m = machine(path);
     must(value(m.send('PROPOSE', null, 'go', when(0))) === 'acting' && value(m.send('NEXT', 1, 'next', when(1))) === 'planning', 'the two steps');
@@ -200,7 +213,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
 
   // ---- the same answers as on one file ----
   for (const limit of [2, 3, 4, 5, 7]) {
-    test(`roll: every event is answered on a rolled log as on a log in one file (a limit of ${limit})`, () => {
+    inForms(FORMS, `roll: every event is answered on a rolled log as on a log in one file (a limit of ${limit})`, () => {
       const folder = mkdtempSync(join(tmpdir(), 'kept-roll-'));
       const one = newLog(null, 'one.json', folder), rolled = newLog(limit, 'rolled.json', folder);
       const want = aLife(one), got = aLife(rolled);
@@ -219,7 +232,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   });
 
   // ---- what a call reads ----
-  test('roll: a step reads the newest file and no more however long the history', () => {
+  inForms(FORMS, 'roll: a step reads the newest file and no more however long the history', () => {
     // Counted, not timed: once this process has read the older files, a step with a key and a
     // look at the state read the newest file once each and no older file.
     const seen: Record<string, number> = {};
@@ -244,11 +257,11 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return true;
   });
 
-  test('roll: the first look and the first step of a new process read at most the older files the carry record names', () => {
-    // Counted from a cold start, at 20 files. The carry record names, for each machine, its last
-    // step and the file that step is in, and counts its steps; and under each key the finished
-    // requests and their files. So a new process reads the newest file, the one older file of the
-    // last step, and for an old key the one older file of that key.
+  inForms(FORMS, 'roll: the first look and the first step of a new process read at most the older files the carry record names', () => {
+    // Counted from a cold start, at 20 files. The carry records name every step with its machine, its
+    // key and the file it was done in. So a new process reads the newest file, the one older file of the
+    // last step, and for an old key the one older file of that key. (Of the others it reads the carry
+    // record they start with: the keeper's cases of looking back count that.)
     const path = newLog(6);
     const m = machine(path);
     must(isOk(m.send('PROPOSE', null, 'first', when(0))), 'the first step');
@@ -256,9 +269,9 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     for (; files(path) < 9; n++) notes(path, 1, n);
     must(isOk(m.send('FAIL', null, 'second', when(n))), 'the second step');
     while (files(path) < 20) notes(path, 1, ++n);
-    const carry = carryOf(path), held = carry.machines['agent:a'].run, keys = carry.keys['agent:a'];
+    const past = older(path), held = past.last('run')!;
     must(files(path) === 20 && size(path) > 110, 'the log is not in 20 files');
-    must(held.steps === 2 && held.file >= 8 && held.file <= 10 && keys.first[0][1] === 1 && same(keys.second, [[held.last, held.file]]), `the carry record: ${JSON.stringify([held, keys.first, keys.second])}`);
+    must(past.steps('run') === 2 && held.file >= 8 && held.file <= 10 && past.keyed('first')[0][1] === 1 && same(past.keyed('second'), [[held.last, held.file]]), `the carry records: ${JSON.stringify(held)}`);
     const last = `log.json.${held.file}`, first = 'log.json.1';
     const cold = <T>(use: (m: KeptMachine<C>) => T, name = 'run'): [T, string] => {
       forget();
@@ -279,36 +292,49 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && why(() => machine(path).send('OK', null, 'second', when(903))).includes("the key 'second' was already used for a different event") && keeper.audit(path, RULES).ok;
   });
 
-  test("roll: a key of a tool call and of another machine is not this machine's", () => {
-    // The carry record names every finished request of an asker under a key, whatever it is: a
+  inForms(FORMS, "roll: a key of a tool call and of another machine is not this machine's", () => {
+    // The carry records name every finished request of an asker under a key, whatever it is: a
     // tool call, a step of another machine. A machine takes for its own only its own steps.
     const path = newLog(6);
     const id = keeper.request(path, RULES, 'agent:a', 'note', 'free', { tool: 'note', args: 1, key: 'k' }, when(0));
     must(keeper.act(path, RULES, id, () => 1, when(0)).ok, 'the tool call');
     must(isOk(machine(path, 'agent:a', 'other').send('PROPOSE', null, 'k', when(1))), 'the step of the other machine');
     notes(path, 6, 2);
-    must(files(path) >= 3 && carryOf(path).keys['agent:a'].k.length === 2, 'the carry record does not name the two under the key');
+    must(files(path) >= 3 && older(path).keyed('k').length === 2, 'the carry record does not name the two under the key');
     forget();
     const m = machine(path);
     return m.state() === 'planning' && value(m.send('FINISH', null, 'k', when(50))) === 'done' // the key is new to this machine
       && m.events().map((e) => e.n).join() === '0' && machine(path, 'agent:a', 'other').state() === 'acting';
   });
 
-  test('roll: a carry record that names a wrong last step stops the machine', () => {
+  test('roll: a carry record that calls another request a step stops the machine', () => {
     // The kept machine believes the carry record, as every writer does; `audit` does not.
+    const path = newLog(6);
+    must(isOk(machine(path).send('PROPOSE', null, null, when(0))), 'the step');
+    notes(path, 6, 1);
+    must(files(path) >= 3, 'the log did not roll over');
+    forge(path, (d) => { const rows = d.ended as object[]; Object.assign(rows[rows.length - 1], { who: 'agent:a', machine: 'run' }); });
+    forget();
+    const verdict = keeper.audit(path, RULES);
+    return [() => machine(path).state(), () => machine(path).send('FAIL', null, null, when(60))].every((use) => /does not hold the step .* the carry record names as the last of a machine/.test(why(use)))
+      && verdict.ok === false && verdict.reason.includes('alters a finished request of the file before it');
+  });
+
+  inForms(['old'], 'roll: a carry record that names a wrong last step stops the machine', () => {
+    // The same for one of the old form, which names the last step of every machine.
     const path = newLog(6);
     must(isOk(machine(path).send('PROPOSE', null, null, when(0))), 'the step');
     notes(path, 6, 1);
     const note = keeper.requests(path, RULES)[1].id;
     must(files(path) >= 3, 'the log did not roll over');
-    forge(path, (d) => { (d.machines as Carry['machines'])['agent:a'].run.last = note; });
+    forge(path, (d) => { (d.machines as Machines)['agent:a'].run.last = note; });
     forget();
     const said = why(() => machine(path).state()), verdict = keeper.audit(path, RULES);
     return /does not hold the step .* the carry record names as the last of a machine/.test(said)
       && verdict.ok === false && verdict.reason.includes('names a last step of a machine that is not its last');
   });
 
-  test('roll: a carry record that names a step of another machine as the last stops the machine', () => {
+  inForms(['old'], 'roll: a carry record that names a step of another machine as the last stops the machine', () => {
     // The file the carry record names holds the request, done, but it is a step of the machine
     // "other" of the same owner: this machine does not take the state of another for its own.
     const path = newLog(6);
@@ -316,15 +342,15 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     must(isOk(machine(path, 'agent:a', 'other').send('PROPOSE', null, null, when(1))), 'the step of the other machine');
     const other = machine(path, 'agent:a', 'other').events()[0].id;
     notes(path, 6, 2);
-    const held = carryOf(path).machines['agent:a'];
-    must(files(path) >= 3 && held.other.last === other && held.other.file === held.run.file, 'the two steps are not in one older file');
-    forge(path, (d) => { (d.machines as Carry['machines'])['agent:a'].run.last = other; });
+    const past = older(path);
+    must(files(path) >= 3 && past.last('other')!.last === other && past.last('other')!.file === past.last('run')!.file, 'the two steps are not in one older file');
+    forge(path, (d) => { (d.machines as Machines)['agent:a'].run.last = other; });
     forget();
     return /does not hold the step .* the carry record names as the last of a machine/.test(why(() => machine(path).state()))
       && why(() => machine(path).send('FAIL', null, null, when(60))).includes('does not hold the step');
   });
 
-  test('roll: a log rolled over in the first form of the carry record is refused', () => {
+  inForms(['old'], 'roll: a log rolled over in the first form of the carry record is refused', () => {
     const path = newLog(6);
     const m = machine(path);
     must(isOk(m.send('PROPOSE', null, null, when(0))), 'the step');

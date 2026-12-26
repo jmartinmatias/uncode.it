@@ -397,16 +397,60 @@ func Carried(log []chain.Link) map[string]any {
 	return detail
 }
 
+// NamesAll says whether this carry record is of the second form, which names every finished request
+// of all the files before it. One of the third form (26 Dec 2026) names those that ended in the file
+// before.
+func NamesAll(carry map[string]any) bool {
+	_, has := carry["finished"]
+	return has
+}
+
+// EndedOK says whether `ended`, of a carry record of the third form, is well formed. A row says of a
+// request that ended in the file before its id, who, rule and how, and where it has them the key, the
+// machine and the slip it was asked with.
+func EndedOK(ended any) bool {
+	rows, isList := ended.([]any)
+	if !isList {
+		return false
+	}
+	for _, item := range rows {
+		row, isRow := item.(map[string]any)
+		if !isRow {
+			return false
+		}
+		known := 0
+		for _, name := range [...]string{"id", "who", "rule", "how", "key", "machine", "slip"} {
+			item, has := row[name]
+			text, isText := item.(string)
+			switch {
+			case !has && (name == "key" || name == "machine" || name == "slip"):
+				continue
+			case !isText, text == "" && (name == "who" || name == "rule"),
+				(name == "id" || name == "slip") && !isID(item), name == "how" && !isEnded(text):
+				return false
+			}
+			known++
+		}
+		if known != len(row) {
+			return false
+		}
+	}
+	return true
+}
+
 // seed takes the state from a carry record and returns why it is refused, or "". `open` holds
-// every request that is waiting, allowed or started, in full, oldest first. `finished` holds, by
-// rule and by how it ended, the ids of the others in text order: of a finished request the gate
-// reads only its rule and that it is finished. known: the caller has checked this record, so its
-// finished ids are not looked at one by one.
+// every request that is waiting, allowed or started, in full, oldest first. `ended` holds those that
+// ended in the file before, in the order Requests gives them; of a finished request the gate reads
+// only its rule and that it is finished. The second form has `finished` in its place: by rule and by
+// how it ended, the ids of all of them in text order. known: the caller has checked this record, so
+// its finished requests are not looked at one by one.
 func seed(state map[string]*req, r record.Record, rules Rules, known bool) string {
 	d, _ := r.Detail.(map[string]any)
 	rows, isList := d["open"].([]any)
+	all := NamesAll(d)
 	finished, isMap := d["finished"].(map[string]any)
-	if r.Who != "keeper" || r.What != "carry" || r.Rule != "carry" || !isList || !isMap {
+	if _, both := d["ended"]; r.Who != "keeper" || r.What != "carry" || r.Rule != "carry" || !isList ||
+		(all && (!isMap || both)) || (!all && !known && !EndedOK(d["ended"])) {
 		return badCarry
 	}
 	for _, item := range rows {
@@ -471,6 +515,20 @@ func seed(state map[string]*req, r record.Record, rules Rules, known bool) strin
 		}
 		state[id] = q
 	}
+	if !all {
+		ended, _ := d["ended"].([]any)
+		for _, item := range ended {
+			row, _ := item.(map[string]any)
+			id, _ := row["id"].(string)
+			if _, known := state[id]; known {
+				return badCarry
+			}
+			rule, _ := row["rule"].(string)
+			how, _ := row["how"].(string)
+			state[id] = &req{rule: rule, status: how, ended: true}
+		}
+		return ""
+	}
 	for rule, item := range finished {
 		by, isMap := item.(map[string]any)
 		if rule == "" || !isMap || len(by) == 0 {
@@ -502,10 +560,12 @@ func seed(state map[string]*req, r record.Record, rules Rules, known bool) strin
 	return ""
 }
 
-// CarryState is what a carry record written after this log holds of the gate's state:
-// {open, finished}, as plain data. It is a function of the rules and the log alone, so whoever
+// CarryState is what a carry record of the second form, written after this log, holds of the gate's
+// state: {open, finished}, as plain data. No keeper writes that form since 26 Dec 2026; the logs that
+// have it are checked. It is a function of the rules and the log alone, so whoever
 // checks a log in several files computes it again from the file before and compares. The log may
-// itself start with a carry record. have is what Requests gives for this very log, from a caller
+// itself start with a carry record of this form: one of the third form does not name every finished
+// request, and is refused here. have is what Requests gives for this very log, from a caller
 // that has it: the log is then not checked again.
 func CarryState(rules Rules, log []chain.Link, have ...[]RequestInfo) (map[string]any, error) {
 	var rows []RequestInfo
@@ -525,6 +585,9 @@ func CarryState(rules Rules, log []chain.Link, have ...[]RequestInfo) (map[strin
 		ended[rule][how] = append(ended[rule][how], id)
 	}
 	if before := Carried(log); before != nil {
+		if !NamesAll(before) {
+			return nil, errors.New("gate: the carry record this log starts with does not name every finished request")
+		}
 		finished, _ := before["finished"].(map[string]any)
 		for rule, item := range finished {
 			by, _ := item.(map[string]any)

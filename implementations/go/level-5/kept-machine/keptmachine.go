@@ -122,7 +122,7 @@ func (m *Machine) machineAt(last *Event) (*statemachine.Machine[string, string, 
 }
 
 // now is the machine where the log says it is. Of a log in several files the newest is read, and
-// the one older file its carry record names for this machine's last step.
+// the one older file a carry record names for this machine's last step.
 func (m *Machine) now() (*statemachine.Machine[string, string, Context], error) {
 	log, err := loadFile(m.path)
 	if err != nil {
@@ -132,7 +132,7 @@ func (m *Machine) now() (*statemachine.Machine[string, string, Context], error) 
 	if err != nil {
 		return nil, err
 	}
-	last, err := m.last(log, steps)
+	last, err := m.last(log, steps, keeper.NewPast(m.path))
 	if err != nil {
 		return nil, err
 	}
@@ -232,12 +232,13 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 	if key != "" {
 		keyValue = key
 	}
+	past := keeper.NewPast(m.path)
 	_, err = keeper.UpdateWith(m.path, m.rules, func(log []chain.Link) ([]chain.Link, error) {
 		steps, err := stepsOf(log)
 		if err != nil {
 			return nil, err
 		}
-		last, err := m.last(log, steps)
+		last, err := m.last(log, steps, past)
 		if err != nil {
 			return nil, err
 		}
@@ -246,7 +247,7 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 			return nil, err
 		}
 		if key != "" {
-			was, err := m.under(log, steps, key)
+			was, err := m.under(log, steps, key, past)
 			if err != nil {
 				return nil, err
 			}
@@ -268,7 +269,10 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 			return nil, errors.New("kept-machine: the payload and the context must be plain data")
 		}
 		when := keeper.Now(log, at...)
-		_, _, n, _ := m.carried(log) // the steps the files before hold, and those done in this one
+		n, err := past.Steps(log, m.who, m.name) // the steps the files before hold, and those done in this one
+		if err != nil {
+			return nil, err
+		}
 		n += steps.count[name{m.who, m.name}]
 		data := map[string]any{"machine": m.name, "n": n, "event": event, "payload": payload, "key": keyValue}
 		sig, err := keeper.SignRequest(log, m.who, "event", m.rule, when, data, m.secret, m.rules)

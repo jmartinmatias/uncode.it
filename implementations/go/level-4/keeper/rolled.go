@@ -4,20 +4,24 @@ package keeper
 // rules are proved in Lean on a model, `keeper_roll_*` in proofs/lean/Uncode/Level4.lean, and this
 // code is tested against them). A log whose file names a limit goes on in a new file once the file
 // holds that many records. The old file becomes <log>.<n>; the new file starts with a carry
-// record and keeps its links under "rolled". The steps of a roll-over and what a kill leaves at
-// each of them are in specs/level-neg2/STORAGE.md, "A log that goes on in a new file".
+// record and keeps its links under "goes_on" (until 26 Dec 2026 "rolled"). The steps of a roll-over
+// and what a kill leaves at each of them are in specs/level-neg2/STORAGE.md, "A log that goes on in
+// a new file".
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -77,6 +81,17 @@ func writtenWhole(x any) (int64, bool) {
 	return n, err == nil
 }
 
+// nameFor is the name the records of a file stand under, by the carry record it starts with.
+func nameFor(carry map[string]any) string {
+	switch {
+	case carry == nil:
+		return "log"
+	case gate.NamesAll(carry):
+		return "rolled"
+	}
+	return "goes_on"
+}
+
 // carryOK says whether the detail of a carry record has the keeper's own fields; the gate judges
 // the rest. first is the record as it is written in the file.
 func carryOK(d map[string]any, first json.RawMessage) bool {
@@ -90,15 +105,22 @@ func carryOK(d map[string]any, first json.RawMessage) bool {
 	file, a := writtenWhole(written["file"])
 	records, b := writtenWhole(written["records"])
 	rows, c := d["open"].([]any)
-	_, e := d["finished"].(map[string]any)
-	slips, f := d["slips"].([]any)
-	if !a || !b || !c || !e || !f || file < 1 || records < file || !isStamp(d["from"]) {
+	if !a || !b || !c || file < 1 || records < file || !isStamp(d["from"]) {
 		return false
 	}
 	for _, row := range rows {
 		if _, isRow := row.(map[string]any); !isRow {
 			return false
 		}
+	}
+	has := func(name string) bool { _, has := d[name]; return has }
+	if !gate.NamesAll(d) {
+		return gate.EndedOK(d["ended"]) && !has("slips") && !has("keys") && !has("machines")
+	}
+	_, e := d["finished"].(map[string]any)
+	slips, f := d["slips"].([]any)
+	if !e || !f || has("ended") {
+		return false
 	}
 	last := ""
 	for _, x := range slips {
@@ -115,6 +137,34 @@ func carryOK(d map[string]any, first json.RawMessage) bool {
 func fileOK(x any, top int64) (int64, bool) {
 	n, isWhole := writtenWhole(x)
 	return n, isWhole && n >= 1 && n <= top
+}
+
+// finishedOK says whether this is {rule: {how: [ids in text order]}} with no empty part. The gate asks
+// it of the file it is given; of the carry record of an older file, which the gate is not given, the
+// walk back asks it (olderCarry).
+func finishedOK(finished any) bool {
+	rules, ok := finished.(map[string]any)
+	for rule, item := range rules {
+		by, isMap := item.(map[string]any)
+		if rule == "" || !isMap || len(by) == 0 {
+			return false
+		}
+		for how, item := range by {
+			ids, isList := item.([]any)
+			if (how != gate.Done && how != gate.Failed && how != gate.Denied) || !isList || len(ids) == 0 {
+				return false
+			}
+			last := ""
+			for _, item := range ids {
+				id, _ := item.(string)
+				if !isStamp(item) || id <= last {
+					return false
+				}
+				last = id
+			}
+		}
+	}
+	return ok
 }
 
 // keysOK: {who: {key: [[id, file], ...]}}: no empty part, and the files of one key never go down.
@@ -183,7 +233,7 @@ const FirstForm = `starts with a carry record of the first form, without "keys" 
 func firstForm(d map[string]any) bool {
 	_, keys := d["keys"]
 	_, machines := d["machines"]
-	return !keys && !machines
+	return gate.NamesAll(d) && !keys && !machines
 }
 
 // saysCarry says whether a record as it is written in a file is this carry record, and one the file may
@@ -321,9 +371,17 @@ func slipMade(who, what, rule, data any) string {
 	return id
 }
 
-// carry is the file that goes on from old, before anything is added to it: one carry record.
-func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
-	e, err := handedOn(rules, old, false)
+// ForTests is for the tests, and for nothing else. Second says of a file that is full whether the carry
+// record after it is written in the form keepers wrote until 26 Dec 2026, so that the logs that have it
+// go on being tested.
+var ForTests struct {
+	Second func(old []chain.Link) bool
+}
+
+// carry is the file that goes on from old, before anything is added to it: one carry record. second: in
+// the second form, to compare one that a log has.
+func carry(rules gate.Rules, old []chain.Link, second bool) ([]chain.Link, error) {
+	e, err := handedOn(rules, old, false, second)
 	if err != nil {
 		return nil, err
 	}
@@ -335,15 +393,21 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 	return chain.Append(chain.Empty(), r.Value())
 }
 
-// handedOn is what the carry record after old says. It holds what a call reads from the history and would no longer find: the number of the file before
-// and its last stamp; how many records all the files before hold; every open request in full; of
-// every finished request its id, under its rule and how it ended; and the ids of the slips whose
-// requests are finished. Its time is the time of the last record before it. It is a function of
-// the rules and of old alone, so a checker computes it again and compares.
+// handedOn is what the carry record after old says. It holds what a call reads from the history and
+// would no longer find: the number of the file before and its last stamp; how many records all the files
+// before hold; every open request in full; and `ended`, one row for each request that ended in old, in
+// the order gate.Requests gives them: {id, who, rule, how}, and `key`, `machine` and `slip` for one whose
+// data is an object with a text `key`, with a text `machine`, or made of a slip. Its time is the time of
+// the last record before it. It is a function of the rules and of old alone, so a checker computes it
+// again and compares. What ended in the files before old stands in the carry record old starts with,
+// and so on back to the first: see Past.
 //
-// (7 Dec 2026, the same day) Two more fields, so that the toolbox and the kept machine of level 5
-// read the newest file and at most one older file, where they read every older file once:
+// (26 Dec 2026) That is the third form. The second named every finished request of all the files before,
+// so on a log of 20 000 calls the carry records were 122 of its 158 MB, each file's as long as the
+// history. second: the record in that form, for a log that has it:
 //
+//	finished  {rule: {how: [ids in text order]}};
+//	slips     the ids of the slips whose requests are finished, in text order;
 //	keys      {who: {key: [[id, file], ...]}}: the finished requests whose data is an object with
 //	          a text `key`, under who asked and that key, each with the number of the file it
 //	          ended in, in the order they ended;
@@ -355,7 +419,7 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 // in the order gate.Requests gives them: those carried into old first, then those asked in it.
 //
 // known: the carry record old starts with is one this function gave, not one read from a file.
-func handedOn(rules gate.Rules, old []chain.Link, known bool) (map[string]any, error) {
+func handedOn(rules gate.Rules, old []chain.Link, known, second bool) (map[string]any, error) {
 	checked := 0
 	if known {
 		checked = 1
@@ -364,14 +428,37 @@ func handedOn(rules gate.Rules, old []chain.Link, known bool) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
+	when := ""
+	if len(old) > 0 {
+		last, _ := old[len(old)-1].Entry.(map[string]any)
+		when, _ = last["when"].(string)
+	}
+	before := gate.Carried(old)
+	number := float64(whole(before["file"]) + 1)
+	detail := map[string]any{"kind": "carry", "file": number, "from": chain.Head(old), "records": float64(whole(before["records"]) + len(old))}
+	entry := map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": when, "detail": detail}
+	if !second {
+		open, ended := []any{}, []any{}
+		for _, row := range rows {
+			if isOpen(row) {
+				open = append(open, row.Value())
+			} else {
+				ended = append(ended, endedRow(row))
+			}
+		}
+		detail["open"], detail["ended"] = open, ended
+		return entry, nil
+	}
+	if before != nil && !gate.NamesAll(before) {
+		return nil, errors.New("the carry record names every finished request, and the one of the file before it does not")
+	}
 	state, err := gate.CarryState(rules, old, rows)
 	if err != nil {
 		return nil, err
 	}
-	file, records, taken := 0, 0, map[string]bool{}
+	taken := map[string]bool{}
 	keys, machines := map[string]any{}, map[string]any{}
-	if before := gate.Carried(old); before != nil {
-		file, records = whole(before["file"]), whole(before["records"])
+	if before != nil {
 		slips, _ := before["slips"].([]any)
 		for _, x := range slips {
 			if id, isText := x.(string); isText {
@@ -399,7 +486,6 @@ func handedOn(rules gate.Rules, old []chain.Link, known bool) (map[string]any, e
 			machines[who] = mine
 		}
 	}
-	number := float64(file + 1)
 	under := func(all map[string]any, who string) map[string]any {
 		by, _ := all[who].(map[string]any)
 		if by == nil {
@@ -409,7 +495,7 @@ func handedOn(rules gate.Rules, old []chain.Link, known bool) (map[string]any, e
 		return by
 	}
 	for _, row := range rows {
-		if row.Status == gate.Waiting || row.Status == gate.Allowed || row.Status == gate.Started {
+		if isOpen(row) {
 			continue
 		}
 		if id := slipMade(row.Who, row.What, row.Rule, row.Data); id != "" {
@@ -439,14 +525,301 @@ func handedOn(rules gate.Rules, old []chain.Link, known bool) (map[string]any, e
 	for i, id := range ids {
 		slips[i] = id
 	}
-	when := ""
-	if len(old) > 0 {
-		last, _ := old[len(old)-1].Entry.(map[string]any)
-		when, _ = last["when"].(string)
+	detail["open"], detail["finished"], detail["slips"], detail["keys"], detail["machines"] = state["open"], state["finished"], slips, keys, machines
+	return entry, nil
+}
+
+func isOpen(q gate.RequestInfo) bool {
+	return q.Status == gate.Waiting || q.Status == gate.Allowed || q.Status == gate.Started
+}
+
+// endedRow is what a carry record says of a request that ended in the file before it.
+func endedRow(q gate.RequestInfo) map[string]any {
+	out := map[string]any{"id": q.ID, "who": q.Who, "rule": q.Rule, "how": q.Status}
+	data, _ := q.Data.(map[string]any)
+	for _, name := range [...]string{"key", "machine"} {
+		if text, isText := data[name].(string); isText {
+			out[name] = text
+		}
 	}
-	detail := map[string]any{"kind": "carry", "file": number, "from": chain.Head(old), "records": float64(records + len(old)),
-		"open": state["open"], "finished": state["finished"], "slips": slips, "keys": keys, "machines": machines}
-	return map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": when, "detail": detail}, nil
+	if id := slipMade(q.Who, q.What, q.Rule, q.Data); id != "" {
+		out["slip"] = id
+	}
+	return out
+}
+
+// Past is what the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
+// record names what ended in the file before it. So whoever looks for a key, a slip, a machine or a
+// finished request goes back from the newest file, from one carry record to the one before: that of the
+// file it names, which must end at the stamp it names. One of the second form names everything before
+// it, and there the way ends. Of each older file only the start and the last lines are read (firstLink).
+// What was read is held for as long as the one call lasts, by its stamp.
+//
+// A writer believes these records, as it believes the file it loads: each by its own seal, and by the
+// stamp its file says it ends at. Before anything runs the whole log is checked (wholeLog).
+type Past struct {
+	path string
+	held map[string]chain.Link
+}
+
+// NewPast is the Past of the log at path, with nothing read yet.
+func NewPast(path string) *Past {
+	return &Past{path, map[string]chain.Link{}}
+}
+
+// Ended is a finished request as a carry record names it: its id, its rule, how it ended and that record.
+type Ended struct {
+	ID, Rule, How string
+	By            chain.Link
+}
+
+// EndedAt is a finished request and the number of the file it ended in.
+type EndedAt struct {
+	ID   string
+	File int
+}
+
+// each hands look the carry records of the log whose newest file is log, newest first, each with its
+// detail, until look says it has seen enough.
+func (p *Past) each(log []chain.Link, look func(link chain.Link, d map[string]any) (enough bool)) error {
+	d := gate.Carried(log)
+	if d == nil {
+		return nil
+	}
+	for link := log[0]; !look(link, d) && !gate.NamesAll(d) && whole(d["file"]) > 1; d = gate.Carried([]chain.Link{link}) {
+		stamp, _ := d["from"].(string)
+		if _, has := p.held[stamp]; !has {
+			older, err := olderCarry(RealPath(p.path), whole(d["file"]), stamp)
+			if err != nil {
+				return err
+			}
+			p.held[stamp] = older
+		}
+		link = p.held[stamp]
+	}
+	return nil
+}
+
+// eachEnded hands look the rows of `ended` of a carry record of the third form.
+func eachEnded(d map[string]any, look func(row map[string]any)) {
+	rows, _ := d["ended"].([]any)
+	for _, item := range rows {
+		if row, isRow := item.(map[string]any); isRow {
+			look(row)
+		}
+	}
+}
+
+// heldOf is what a field of a carry record of the second form holds of this asker by this name.
+func heldOf(d map[string]any, field, who, name string) any {
+	all, _ := d[field].(map[string]any)
+	by, _ := all[who].(map[string]any)
+	return by[name]
+}
+
+// StartsWith gives the finished requests whose id starts with prefix.
+func (p *Past) StartsWith(log []chain.Link, prefix string) ([]Ended, error) {
+	var hits []Ended
+	err := p.each(log, func(link chain.Link, d map[string]any) bool {
+		eachEnded(d, func(row map[string]any) {
+			if id, _ := row["id"].(string); strings.HasPrefix(id, prefix) {
+				rule, _ := row["rule"].(string)
+				how, _ := row["how"].(string)
+				hits = append(hits, Ended{id, rule, how, link})
+			}
+		})
+		finished, _ := d["finished"].(map[string]any)
+		for rule, item := range finished {
+			by, _ := item.(map[string]any)
+			for how, item := range by {
+				ids, _ := item.([]any) // in text order
+				for i := textAt(ids, prefix); i < len(ids); i++ {
+					id, _ := ids[i].(string)
+					if !strings.HasPrefix(id, prefix) {
+						break
+					}
+					hits = append(hits, Ended{id, rule, how, link})
+				}
+			}
+		}
+		return false
+	})
+	return hits, err
+}
+
+// textAt is the place of the first of these texts, which stand in text order, that is not before s.
+func textAt(texts []any, s string) int {
+	return sort.Search(len(texts), func(i int) bool { text, _ := texts[i].(string); return text >= s })
+}
+
+// took says whether a finished request was made of this slip.
+func (p *Past) took(log []chain.Link, slip string) (found bool, err error) {
+	err = p.each(log, func(_ chain.Link, d map[string]any) bool {
+		eachEnded(d, func(row map[string]any) { found = found || row["slip"] == slip })
+		taken, _ := d["slips"].([]any)
+		at := textAt(taken, slip)
+		found = found || at < len(taken) && taken[at] == slip
+		return found
+	})
+	return found, err
+}
+
+// Keyed gives the finished requests who asked with this key, each with the file it ended in, in the
+// order they ended.
+func (p *Past) Keyed(log []chain.Link, who, key string) ([]EndedAt, error) {
+	var out []EndedAt
+	err := p.each(log, func(_ chain.Link, d map[string]any) bool {
+		var part []EndedAt
+		eachEnded(d, func(row map[string]any) {
+			if row["key"] == key && row["who"] == who {
+				id, _ := row["id"].(string)
+				part = append(part, EndedAt{id, whole(d["file"])})
+			}
+		})
+		pairs, _ := heldOf(d, "keys", who, key).([]any)
+		for _, item := range pairs {
+			if pair, _ := item.([]any); len(pair) == 2 {
+				id, _ := pair[0].(string)
+				part = append(part, EndedAt{id, whole(pair[1])})
+			}
+		}
+		out = append(part, out...)
+		return false
+	})
+	return out, err
+}
+
+// Where is the number of the file a finished request ended in; 0 when no record says it: one of the
+// second form says it of a request with a key only (Keyed).
+func (p *Past) Where(log []chain.Link, id string) (file int, err error) {
+	err = p.each(log, func(_ chain.Link, d map[string]any) bool {
+		eachEnded(d, func(row map[string]any) {
+			if row["id"] == id {
+				file = whole(d["file"])
+			}
+		})
+		return file > 0
+	})
+	return file, err
+}
+
+// steps hands look the steps done of a machine, from the newest carry record back: the last one that
+// record names, with the file it was done in, and how many it stands for.
+func (p *Past) steps(log []chain.Link, who, name string, look func(last EndedAt, count int) (enough bool)) error {
+	return p.each(log, func(_ chain.Link, d map[string]any) bool {
+		last, count := EndedAt{}, 0
+		eachEnded(d, func(row map[string]any) {
+			if row["machine"] == name && row["who"] == who && row["how"] == gate.Done {
+				id, _ := row["id"].(string)
+				last, count = EndedAt{id, whole(d["file"])}, count+1
+			}
+		})
+		if m, held := heldOf(d, "machines", who, name).(map[string]any); held {
+			id, _ := m["last"].(string)
+			last, count = EndedAt{id, whole(m["file"])}, whole(m["steps"])
+		}
+		return count > 0 && look(last, count)
+	})
+}
+
+// LastStep is the last step done of a machine in the files before the newest, and the file it was done
+// in: 0 when there is none.
+func (p *Past) LastStep(log []chain.Link, who, name string) (found EndedAt, err error) {
+	err = p.steps(log, who, name, func(last EndedAt, _ int) bool { found = last; return true })
+	return found, err
+}
+
+// Steps is how many steps of a machine were done in the files before the newest.
+func (p *Past) Steps(log []chain.Link, who, name string) (all int, err error) {
+	err = p.steps(log, who, name, func(_ EndedAt, count int) bool { all += count; return false })
+	return all, err
+}
+
+// firstLink is the carry record file `number` of a log starts with, when the file ends at this stamp: read
+// from the start and the last lines of the file, without what lies between. A keeper gives every item its
+// own line, one space further in for each level, so the first record ends at the first line that is two
+// spaces and a brace. false for a file that is laid out in another way or is not the one asked for: the
+// caller then reads all of it.
+func firstLink(file string, number int, stamp string) (link chain.Link, ok bool) {
+	f, err := os.Open(file)
+	if err != nil {
+		return link, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return link, false
+	}
+	end := make([]byte, min(200, info.Size()))
+	if _, err := f.ReadAt(end, info.Size()-int64(len(end))); err != nil {
+		return link, false
+	}
+	if _, last, found := bytes.Cut(end, []byte("\n \"head\": \""+stamp+"\"")); !found || !fileEnd.Match(last) {
+		return link, false
+	}
+	data := make([]byte, 1<<18)
+	n, _ := io.ReadFull(f, data)
+	data = data[:n]
+	name, first := "", 0 // the name the records stand under, and where the first of them does
+	for _, one := range [...]string{"rolled", "goes_on"} {
+		if start := "{\n \"" + one + "\": [\n  "; bytes.HasPrefix(data, []byte(start+"{")) {
+			name, first = one, len(start)
+		}
+	}
+	if name == "" {
+		return link, false
+	}
+	to := bytes.Index(data, []byte("\n  }"))
+	for ; to < 0; to = bytes.Index(data, []byte("\n  }")) {
+		more := make([]byte, len(data))
+		n, _ := io.ReadFull(f, more)
+		if n == 0 {
+			return link, false
+		}
+		data = append(data, more[:n]...)
+	}
+	text := data[first : to+4]
+	if !utf8.Valid(text) {
+		return link, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(text))
+	link, written, _, ok := nextLink(dec, true, true, nil)
+	if !ok {
+		return link, false
+	}
+	_, err = dec.Token()
+	d := gate.Carried([]chain.Link{link})
+	ok = err == io.EOF && d != nil && nameFor(d) == name && carryOK(d, written) && whole(d["file"]) == number-1 && unkept(link.Entry, linkDepth-1) == ""
+	return link, ok
+}
+
+// fileEnd is what follows the head of a file, as keepers write it.
+var fileEnd = regexp.MustCompile(`^(,\n "limit": [0-9]+)?\n}\n$`)
+
+// olderCarry is the carry record file `number` of the log at path (the real file) starts with; the file must
+// end at this stamp. While a roll-over is under way it may still stand at the name of the log: see
+// OlderFile. To read a file is to compare its last stamp; that this record is as it was written is told
+// by its own seal.
+func olderCarry(path string, number int, stamp string) (chain.Link, error) {
+	name := fmt.Sprintf("%s.%d", path, number)
+	link, ok := firstLink(name, number, stamp)
+	if !ok {
+		link, ok = firstLink(path, number, stamp)
+	}
+	if !ok {
+		part, err := OlderFile(path, number, stamp, LoadRolled)
+		if err != nil {
+			return link, err
+		}
+		link = part[0]
+	}
+	if seal, err := chain.SealOf(link.Prev, link.Entry); err != nil || link.Prev != chain.Genesis || link.Seal != seal {
+		return link, fmt.Errorf("keeper: %s: broken link at its first record: the carry record was changed", name)
+	}
+	if d := gate.Carried([]chain.Link{link}); gate.NamesAll(d) && !finishedOK(d["finished"]) {
+		return link, fmt.Errorf("keeper: %s does not hold a log", name)
+	}
+	return link, nil
 }
 
 func sameFile(a, b string) bool {
@@ -606,7 +979,8 @@ func same(a, b any) bool {
 // carryFault says what is wrong with the carry record log starts with, given the file before it,
 // or "". The carry record is not believed: it is computed again from the file before and compared.
 func carryFault(rules gate.Rules, before, log []chain.Link) string {
-	fresh, err := carry(rules, before)
+	second := gate.NamesAll(gate.Carried(log))
+	fresh, err := carry(rules, before, second)
 	if err != nil {
 		return err.Error()
 	}
@@ -620,6 +994,12 @@ func carryFault(rules gate.Rules, before, log []chain.Link) string {
 	type ending [3]string // rule, how it ended, id
 	ended := func(d map[string]any) map[ending]bool {
 		out := map[ending]bool{}
+		eachEnded(d, func(row map[string]any) {
+			id, _ := row["id"].(string)
+			rule, _ := row["rule"].(string)
+			how, _ := row["how"].(string)
+			out[ending{rule, how, id}] = true
+		})
 		finished, _ := d["finished"].(map[string]any)
 		for rule, item := range finished {
 			by, _ := item.(map[string]any)
@@ -686,11 +1066,27 @@ func carryFault(rules gate.Rules, before, log []chain.Link) string {
 	if !reflect.DeepEqual(wids, gids) {
 		return "the carry record does not hold the open requests in their order"
 	}
-	if !same(w["slips"], g["slips"]) {
+	if second && !same(w["slips"], g["slips"]) {
 		return "the carry record does not hold the slips the file before it took"
 	}
 	if !same(w["records"], g["records"]) {
 		return "the carry record does not count the records before it rightly"
+	}
+	if !second {
+		rows, changed := map[any]any{}, ""
+		eachEnded(g, func(row map[string]any) { rows[row["id"]] = row })
+		eachEnded(w, func(row map[string]any) {
+			if id, _ := row["id"].(string); changed == "" && !same(rows[id], row) {
+				changed = fmt.Sprintf("the carry record alters a finished request of the file before it (%s)", short(id))
+			}
+		})
+		if changed == "" && !same(w["ended"], g["ended"]) {
+			changed = "the carry record does not hold the finished requests in their order"
+		}
+		if changed != "" {
+			return changed
+		}
+		return "the carry record is not the one the file before it gives"
 	}
 	if !same(w["keys"], g["keys"]) {
 		// each request named under a key, with the file it is said to have ended in (the smallest, when it is named twice)

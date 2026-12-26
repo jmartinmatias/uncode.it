@@ -1,7 +1,7 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, ruleStamp, stampFor, carried, carryState, Rules } from './index';
+import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, ruleStamp, stampFor, carried, carryState, namesAll, Rules } from './index';
 import { hash } from '../../level-0/hash/index';
 import { publicKey, sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
@@ -659,6 +659,45 @@ test('a carry record the caller worked out is taken as it is, and the rest is ch
     && JSON.stringify(requests(RULES, log, 1)) === JSON.stringify(requests(RULES, log))
     && [changed, unknown].every((wrong) => why(() => requests(RULES, wrong, 1)).startsWith('gate: ') && why(() => requests(RULES, wrong, 1)) === why(() => requests(RULES, wrong)));
 });
+
+// ---- the third form of the carry record (26 Dec 2026; SPEC.md, "The third form") ----
+{
+  const OVER = ['denied', 'done', 'failed'];
+  const endedRows = (log: Chain) => requests(RULES, log).filter((q) => OVER.includes(q.status)).map((q) => ({ id: q.id, who: q.who, rule: q.rule, how: q.status as string }));
+  /** A new file that goes on from log: its carry record alone, in the form a keeper writes. */
+  const after = (log: Chain, change: object = {}): Chain => {
+    const d: Record<string, unknown> = { kind: 'carry', open: requests(RULES, log).filter((q) => !OVER.includes(q.status)), ended: endedRows(log), ...change };
+    return add([], make('keeper', 'carry', 'carry', T, Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined))));
+  };
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+  test('a log goes on from a carry record that names what ended in the file before', () => {
+    const first = after(A6), ids = [SMALL, BIG, OPENED];
+    const calls: ((l: Chain, id: string) => unknown)[] = [(l, id) => start(RULES, l, id, T), (l, id) => done(RULES, l, id, T), (l, id) => fail(RULES, l, id, T, 'x'),
+      (l, id) => approve(RULES, l, 'person:ana', id, T), (l, id) => deny(RULES, l, 'person:ana', id, T), (l, id) => checked(RULES, l, 'person:ana', id, T, true)];
+    // The next file names what ended in this one. What ended two files back is no request this gate knows,
+    // and is refused all the same: the keeper finds the older carry record that names it.
+    const next = done(RULES, start(RULES, approve(RULES, first, 'person:ana', OPENED, T), OPENED, T), OPENED, T), third = after(next);
+    return is(audit(RULES, first), -1, '') && !namesAll(carried(first)!) && same(requests(RULES, first).map((q) => q.id), [OPENED])
+      && same(ids.map((id) => status(RULES, first, id)), ['done', 'done', 'waiting']) && same(ids.map((id) => status(RULES, A6, id)), ['done', 'done', 'waiting'])
+      && calls.every((call) => [SMALL, BIG].every((id) => why(() => call(first, id)).startsWith('gate: ') && why(() => call(first, id)) === why(() => call(A6, id))))
+      && same(endedRows(next).map((q) => q.id), [OPENED]) && why(() => start(RULES, third, OPENED, T)) === 'gate: not allowed'
+      && status(RULES, third, BIG) === 'unknown' && why(() => start(RULES, third, BIG, T)) === 'gate: no such request'
+      // the list of the older form cannot be made from a log that does not have it
+      && why(() => carryState(RULES, next)) === 'gate: the carry record this log starts with does not name every finished request';
+  });
+
+  test('the ended rows of a carry record have their shape', () => {
+    const [first, second] = endedRows(A6), refused = (ended: unknown, more: object = {}): boolean => is(audit(RULES, after(A6, { ended, ...more })), 0, 'carry record is not well formed');
+    const odd: unknown[] = [['id', 'abc'], ['id', 7], ['id', OPENED], ['who', ''], ['who', null], ['rule', ''], ['how', 'started'], ['how', 'lost'], ['key', 1], ['machine', null], ['slip', 'abc'], ['extra', 'x']]
+      .map(([name, value]) => ({ ...first, [name as string]: value }));
+    for (const name of Object.keys(first)) odd.push(Object.fromEntries(Object.entries(first).filter(([k]) => k !== name)));
+    return [[], [first], [{ ...first, key: 'k1' }], [{ ...first, key: '', machine: 'run', slip: BIG }, second]].every((ended) => is(audit(RULES, after(A6, { ended })), -1, ''))
+      && [...odd, null, 7, SMALL, [SMALL]].every((row) => refused([row])) && [[first, first], undefined, null, {}, 'x'].every((ended) => refused(ended))
+      // a record is of one form
+      && refused(endedRows(A6), { finished: carryState(RULES, A6).finished }) && is(audit(RULES, after(A6, { ended: undefined, finished: carryState(RULES, A6).finished })), -1, '');
+  });
+}
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

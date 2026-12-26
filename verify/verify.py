@@ -49,6 +49,14 @@ def last_kept(files, stamps):
     return max(places[stamp] for _, stamp in stamps), ""
 
 
+NAMES = ("log", "rolled", "goes_on")
+
+
+def records(stored):
+    """The records of a file, under the name that file has them; None when it has none of the three."""
+    return next((stored[name] for name in NAMES if name in stored), None)
+
+
 def uncovered(path):
     """Why the file holds words that no stamp covers, or "". (25 Dec 2026: a remark put beside a sealed
     record, or a second "entry" in front of the real one, was read past, and the log was verified
@@ -65,9 +73,9 @@ def uncovered(path):
             stored = json.load(fh, object_pairs_hook=once)
     except KeyError:
         return f"{name} gives a name twice in one object, so two readers can read two logs in it"
-    if set(stored) - {"log", "rolled", "head", "limit"}:
+    if set(stored) - {*NAMES, "head", "limit"}:
         return f"{name} holds a field beside the log that no stamp covers"
-    for at, link in enumerate(stored.get("log", stored.get("rolled"))):
+    for at, link in enumerate(records(stored)):
         if set(link) - {"entry", "prev", "seal"}:
             return f"{name}: record {at} holds a field that no stamp covers"
     return ""
@@ -84,13 +92,13 @@ def main(argv):
         with open(argv[0], encoding="utf-8") as fh:
             stored = json.load(fh)
         # A log may be in several files (7 Dec 2026): the file given is the newest, its records are
-        # under "rolled", its first record says how many records the older files hold, and the
-        # older files stand beside it as <log>.1, <log>.2 and so on. The keeper's audit reads them
-        # all and computes every carry record again from the file before it.
-        links = stored.get("log", stored.get("rolled", []))
+        # under "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the
+        # older files hold, and the older files stand beside it as <log>.1, <log>.2 and so on. The
+        # keeper's audit reads them all and computes every carry record again from the file before it.
+        links = records(stored) or []
         out["records"], out["head"] = len(links), str(stored.get("head", ""))
         keeper = brick(4, "keeper")
-        carry = keeper.gate.carried(links) if "rolled" in stored else None
+        carry = None if "log" in stored else keeper.gate.carried(links)
         if carry is not None:
             out["records"] += carry.get("records", 0) if type(carry.get("records")) is int else 0
             out["files"] = carry.get("file", 0) + 1 if type(carry.get("file")) is int else 0

@@ -263,8 +263,8 @@ def calls_in(path, noted):
     """The calls in a log, by asker and key, each as [who, key, tool, when]: those that began, and
     those of them that a tool ended, and not a person's word or a tool that could not begin. Read
     from the records as they are, and not judged: a rule that only an older file used may be gone.
-    The newest file names every call that ended in an older one, and the file. That one is read
-    only for calls that `noted` lacks: all of them together grow with the square of the log."""
+    The carry records name every call that ended in an older file, and the file. That one is read
+    only for calls that `noted` lacks."""
     asked, began, ended = {}, {}, {}
 
     def read(log):
@@ -290,9 +290,8 @@ def calls_in(path, noted):
     log, unknown = keeper.load(path, rolled=True) if os.path.lexists(path) else (), set()
     before = gate.carried(log)
     if before:
-        how = {rid: how for by in before["finished"].values() for how, ids in by.items() for rid in ids}
-        for who, key, rid, n in ((who, key, *call) for who, by in before["keys"].items() for key, calls in by.items() for call in calls):
-            if how.get(rid) in ("done", "failed"):
+        for who, key, _, how, n in keeper._Past(path).with_keys(log):
+            if how in ("done", "failed"):
                 began[who, key] = [who, key, "a tool", "in an older file"]
                 if (who, key) not in noted:
                     unknown.add(n)
@@ -630,8 +629,9 @@ class Broker:
         for q in reversed(rows):
             if q["who"] == who and isinstance(q["data"], dict) and q["data"].get("key") == key:
                 return q["status"]
-        before = box._ended_in(log, who, key)
-        return box._standing(self.s.RULES, log, before[-1][0], rows) if before else None
+        past = keeper._Past(self.s.LOG)
+        before = past.keyed(log, who, key)
+        return box._standing(log, before[-1][0], rows, past) if before else None
 
     def known(self, who, key):
         """Whether the agent has a call with this very key. A story is also found by the start of an
@@ -696,7 +696,7 @@ class Broker:
                 return fh.read()
         newest = text(real)
         links = json.loads(newest)
-        before = gate.carried(links.get("log", links.get("rolled")))
+        before = gate.carried(next(links[name] for name in ("log", "rolled", "goes_on") if name in links))
         files = {f"log.json.{n}": text(f"{real}.{n}") for n in range(1, (before["file"] if before else 0) + 1)}
         return {"files": dict(files, **{"log.json": newest}), "rules": self.s.RULES}
 

@@ -702,58 +702,6 @@ theorem toolbox_roll_call_answers_as_on_the_whole_history (tool : TTool) (tag : 
   obtain ⟨T, hT, hr⟩ := toolbox_roll_reads_as_the_whole_history tag k files t h
   exact ⟨T, hT, by rw [hr]⟩
 
-/-- A finished request stays as it ended, whatever is recorded after it. -/
-theorem xStep_final (s t : RState) (r : RRec) (id : Nat) (q : RReq) (hq : s id = some q)
-    (hf : rFinal q.status = true) (h : rStep s r = .ok t) : t id = some q := by
-  have ev : ∀ r : RRec, rEvent s r = .ok t → t id = some q := by
-    intro r h
-    simp only [rEvent] at h
-    cases hr : s (rId r) with
-    | none => rw [hr] at h; cases h
-    | some q0 =>
-      rw [hr] at h
-      dsimp only at h
-      cases ho : rOn q0 r with
-      | error e => rw [ho] at h; cases h
-      | ok q1 =>
-        rw [ho] at h
-        cases h
-        by_cases hid : rId r = id
-        · rw [hid, hq] at hr
-          cases hr
-          obtain ⟨e, h1, _⟩ := rOn_final q r hf
-          rw [h1] at ho
-          cases ho
-        · simp [rPut, Ne.symm hid, hq]
-  cases r with
-  | ask j who needs =>
-    simp only [rStep] at h
-    cases hj : s j with
-    | some _ => rw [hj] at h; cases h
-    | none =>
-      rw [hj] at h
-      cases h
-      have : id ≠ j := by intro e; rw [e, hj] at hq; cases hq
-      simp [rPut, this, hq]
-  | approve j a => exact ev _ h
-  | deny j a => exact ev _ h
-  | start j a => exact ev _ h
-  | done j a => exact ev _ h
-  | fail j a => exact ev _ h
-
-theorem xReplay_final (rs : List RRec) : ∀ (s t : RState) (id : Nat) (q : RReq), s id = some q →
-    rFinal q.status = true → rReplay s rs = .ok t → t id = some q := by
-  induction rs with
-  | nil => intro s t id q hq _ h; simp only [rReplay, Except.ok.injEq] at h; rw [← h]; exact hq
-  | cons r rs ih =>
-    intro s t id q hq hf h
-    simp only [rReplay] at h
-    cases hs : rStep s r with
-    | error e => rw [hs] at h; cases h
-    | ok s1 =>
-      rw [hs] at h
-      exact ih s1 t id q (xStep_final s s1 r id q hq hf hs) hf h
-
 /-- A call finished before a roll-over is not run again after it. `s` is the state at the
 roll-over, in which the request `id` ended as done; `new` is the file after it, accepted from
 what the carry record holds. Then the newest file still says done, and holds no start of that
@@ -766,7 +714,7 @@ theorem toolbox_roll_finished_call_is_not_run_again (new : List RRec) (s t : RSt
   have hc : (rForget s) id = some (rForgetReq q) := by simp [rForget, hq]
   have hs : (rForgetReq q).status = .done := by simp [rForgetReq, hd, rFinal]
   refine ⟨?_, rReplay_no_restart new (rForget s) t id (rForgetReq q) hc (by rw [hs]; rfl) hn⟩
-  have := xReplay_final new (rForget s) t id (rForgetReq q) hc (by rw [hs]; rfl) hn
+  have := rReplay_final new (rForget s) t id (rForgetReq q) hc (by rw [hs]; rfl) hn
   simp [xStatus, this, hs]
 
 /-- And the toolbox, reading a key whose newest request is finished, asks nothing and tries
@@ -783,9 +731,10 @@ theorem toolbox_call_on_a_finished_key_runs_nothing (tool : TTool) (now : Bool) 
 
 /-- The older files are needed, or what the carry record holds of them: read from the request
 records of the newest file alone, a key whose call is in an older file has no request, and a
-call with that key would file a second one. (Since the second form of the carry record the
-newest file is enough, because its carry record names that call: see
-`toolbox_roll_carry_finds_the_requests_of_a_key` below.) -/
+call with that key would file a second one. (A carry record of
+the second form names that call, so with one the newest file is enough: see
+`toolbox_roll_carry_finds_the_requests_of_a_key` below. Those of the third form name it together: see
+`toolbox_roll_walk_back_finds_the_requests_of_a_key`.) -/
 theorem toolbox_roll_needs_the_older_files (tool : TTool) :
     ∃ (old new : List RRec) (k : Nat), xIds id k (old ++ new) ≠ [] ∧ xIds id k new = [] ∧
       tAskKey tool ((xIds id k new).map (fun _ => TSt.done)) = [tFresh tool] :=
@@ -868,6 +817,42 @@ theorem toolbox_roll_finished_call_is_found_in_the_carry (files : List (List RRe
   have := (keeper_roll_carry_names_the_finished_requests files S id h).mpr ⟨q, hq, hf⟩
   obtain ⟨⟨j, n⟩, hm, rfl⟩ := List.mem_map.mp this
   exact ⟨n, hm, keeper_roll_carry_names_the_file_it_ended_in files j n hm⟩
+
+/-! The keys without the long carry record (26 Dec 2026, third form). A carry record now names what ended
+in the file before it, so the requests of a key that finished earlier are gathered by walking back
+through the carry records (Level 4, `keeper_roll_walk_back_gathers_the_same_list`). -/
+
+/-- What the toolbox finds for a key by walking back is what it finds in the whole history. `before` are
+the older files but the last, `last` that one, and the newest file starts from the carry record after it:
+the open requests that record holds, and `new`. A request is found for the key exactly when it was asked
+under that key somewhere in the whole history. -/
+theorem toolbox_roll_walk_back_finds_the_requests_of_a_key (tag : Nat → Nat) (k : Nat) (before : List (List RRec))
+    (last new : List RRec) (S0 S : RState) (id : Nat) (h0 : rReplay rEmpty before.flatten = .ok S0) (h : rReplay S0 last = .ok S) :
+    xFound tag k (((before ++ [last]).zipIdx 1).flatMap (fun f => (f.1.filterMap rEnds).map (fun id => (id, f.2)))) (rKeep false S0 S) new id ↔
+      id ∈ xIds tag k ((before ++ [last]).flatten ++ new) := by
+  have hS : rReplay rEmpty (before ++ [last]).flatten = .ok S := by
+    rw [List.flatten_append, rReplay_append, h0]; simpa using h
+  have gathered := keeper_roll_walk_back_gathers_the_same_list [] (before ++ [last])
+  simp only [rFacts, List.nil_append, List.length_nil, Nat.zero_add] at gathered
+  have opened : (∃ q, rKeep false S0 S id = some q ∧ rFinal q.status = false) ↔ ∃ q, (rForget S) id = some q ∧ rFinal q.status = false := by
+    by_cases ho : rOver S0 id = true
+    · obtain ⟨q, hq, hf⟩ := rOver_some S0 id ho
+      have := rReplay_final last S0 S id q hq hf h
+      simp [rKeep, ho, rForget, this, rForgetReq_status, hf]
+    · simp [rKeep, ho]
+  rw [gathered, ← toolbox_roll_carry_finds_the_requests_of_a_key tag k (before ++ [last]) new S id hS]
+  simp only [xFound, opened]
+
+/-- And each request found stands where it stands in the whole history: read from the newest file, or for
+one that finished earlier from the carry record that names it. -/
+theorem toolbox_roll_walk_back_says_where_each_request_stands {H F : Type} (headOf : RFile H F → H) (step : F → Nat → List RRec → F)
+    (all : Nat → Bool) (init : F) (older : List (RFile H F)) (newest : RFile H F) (hm : ∀ n, all (n + 1) = true → all n = true)
+    (hu : ∀ n, all n = false → ((rWhole (older ++ [newest])).filterMap rAsks).Nodup)
+    (h : rChecks headOf step all init (older ++ [newest])) :
+    ∃ t T, rReplay (rStart newest) newest.recs = .ok t ∧ rReplay rEmpty (rWhole (older ++ [newest])) = .ok T ∧
+      ∀ id, xStatus (rSees t (rCarries all 1 [] (older ++ [newest]).tail)) id = xStatus T id := by
+  obtain ⟨t, T, h1, h2, h3⟩ := keeper_roll_walk_back_sees_the_whole_history headOf step all init older newest hm hu h
+  exact ⟨t, T, h1, h2, fun id => xStatus_alike _ _ h3 id⟩
 
 end toolbox
 
@@ -1124,6 +1109,49 @@ theorem kept_roll_carry_knows_the_keys (files : List (List Nat)) (carried newest
     simp [List.mem_flatten]
   refine ⟨hiff, fun h => kept_roll_key_in_an_older_file_is_once _ key ?_⟩
   exact List.mem_flatten.mp (hiff.mp h)
+
+/-! The machine without the long carry record (26 Dec 2026, third form). A carry record now names what
+ended in the file before it, the steps of a machine among them. Walking back through the carry records,
+the first that names a step of the machine gives the file of its last step, and the steps they name are
+counted. -/
+
+/-- What the walk gathers, from the carry records given newest first, each with what its own file gave:
+the first number of a file, and the sum of the steps. -/
+def kmGather : List (Option Nat × Nat) → Option Nat × Nat
+  | [] => (none, 0)
+  | c :: older => (c.1.or (kmGather older).1, (kmGather older).2 + c.2)
+
+/-- What the walk gathers is what a carry record of the second form held: that of the newest record of the
+second form (`c`, after the files `old`), and then what each later file gave alone. So a machine read by
+walking back is read as before: `kept_roll_carry_finds_the_last_record`,
+`kept_roll_carry_step_is_the_step_on_the_whole_log` and `kept_roll_carry_counts_the_steps` hold of it. -/
+theorem kept_roll_walk_back_gathers_what_the_carry_held (old later : List (List (σ × κ))) :
+    kmGather (((later.zipIdx (old.length + 1)).map (fun f => kmCarry (none, 0) f.2 f.1)).reverse ++ [kmCarries (none, 0) 1 old]) =
+      kmCarries (none, 0) 1 (old ++ later) := by
+  have one : ∀ (c : Option Nat × Nat) (n : Nat) (f : List (σ × κ)),
+      ((kmCarry (none, 0) n f).1.or c.1, c.2 + (kmCarry (none, 0) n f).2) = kmCarry c n f := by
+    intro c n f; cases f <;> simp [kmCarry]
+  have snoc : ∀ (xs : List (List (σ × κ))) (c : Option Nat × Nat) (n : Nat) (f : List (σ × κ)),
+      kmCarries c n (xs ++ [f]) = kmCarry (kmCarries c n xs) (n + xs.length) f := by
+    intro xs
+    induction xs with
+    | nil => intro c n f; rfl
+    | cons x xs ih => intro c n f; simp only [List.cons_append, kmCarries, ih, List.length_cons]; congr 1; omega
+  have go : ∀ (rev : List (List (σ × κ))),
+      kmGather (((rev.reverse.zipIdx (old.length + 1)).map (fun f => kmCarry (none, 0) f.2 f.1)).reverse ++ [kmCarries (none, 0) 1 old]) =
+        kmCarries (none, 0) 1 (old ++ rev.reverse) := by
+    intro rev
+    induction rev with
+    | nil => simp [kmGather]
+    | cons f rest ih =>
+      rw [List.reverse_cons, List.zipIdx_append, List.map_append, List.reverse_append]
+      simp only [List.zipIdx_singleton, List.map_cons, List.map_nil, List.reverse_singleton, List.cons_append, kmGather]
+      rw [← List.append_assoc, snoc, one]
+      congr 1
+      simp only [List.length_append, List.length_reverse]
+      omega
+  have := go later.reverse
+  rwa [List.reverse_reverse] at this
 
 end keptMachine
 

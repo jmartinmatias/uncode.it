@@ -2,7 +2,7 @@
 // With "limits" (7 Dec 2026) the cases are run by the kept machine alone, on a log that goes on in a new
 // file after that many records, as run_python_roll does there: another writer's finished request before
 // every second event, every third event under a key and sent twice, and each case ends with
-// "|ok/<roll-overs>" when the log checks out and the carry record holds the machine.
+// "|ok/<roll-overs>" when the log checks out and the walk back through the carry records finds the machine.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateMachine, type MachineConfig } from '../implementations/typescript/level-3/state-machine/state-machine';
@@ -29,8 +29,8 @@ const config = (): MachineConfig<C> => ({
 const { work, cases, limits } = JSON.parse(readFileSync(0, 'utf8')) as { work: string; cases: string[][]; limits?: number[] };
 const RULES = { free: { approval: false } } as keeper.Rules;
 
-/** Whether the carry record of the newest file counts the steps of the machine m of agent:a rightly
- *  and names a last step that is done in the file it names; and whether a kept machine that has
+/** Whether the walk back through the carry records counts the steps of the machine m of agent:a rightly
+ *  and finds a last step that is done in the file named; and whether a kept machine that has
  *  read nothing yet stands where this one stands. */
 function carryHolds(path: string, state: string, n: number, steps: number): boolean {
   forget();
@@ -40,10 +40,9 @@ function carryHolds(path: string, state: string, n: number, steps: number): bool
   const done = (log: keeper.RequestInfo[] | undefined): string[] => (log ?? []).filter((q) => q.who === 'agent:a' && q.status === 'done'
     && typeof q.data === 'object' && q.data !== null && (q.data as { machine?: unknown }).machine === 'm').map((q) => q.id);
   const rows = parts.map((log) => gate.requests(RULES, log)), newest = rows[rows.length - 1];
-  const carry = gate.carried(parts[parts.length - 1]) as { machines?: Record<string, Record<string, { last: string; file: number; steps: number }>> } | null;
-  const m = carry?.machines?.['agent:a']?.m;
-  if (m === undefined) return done(newest).length === steps && !rows.slice(0, -1).some((log) => done(log).length > 0);
-  return m.steps + done(newest).length === steps && done(rows[m.file - 1]).includes(m.last) && !rows.slice(m.file, -1).some((log) => done(log).length > 0);
+  const past = new keeper.Past(path), m = past.lastStep(parts[parts.length - 1], 'agent:a', 'm'), before = past.steps(parts[parts.length - 1], 'agent:a', 'm');
+  if (m === null) return before === 0 && done(newest).length === steps && !rows.slice(0, -1).some((log) => done(log).length > 0);
+  return before + done(newest).length === steps && done(rows[m.file - 1]).includes(m.last) && !rows.slice(m.file, -1).some((log) => done(log).length > 0);
 }
 
 if (limits) {

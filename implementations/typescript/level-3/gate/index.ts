@@ -227,9 +227,14 @@ export const isId = (x: unknown): x is string => typeof x === 'string' && HEX64.
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const isName = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
 
-/** What a carry record holds of the gate's state. The keeper adds fields of its own. */
+/** What a carry record of the second form holds of the gate's state. The keeper adds fields of its own. */
 export interface CarryState { open: RequestInfo[]; finished: Record<string, Record<string, string[]>> }
-export type Carried = CarryState & Record<string, unknown>;
+/** (26 Dec 2026) What a carry record of the third form says of a request that ended in the file before:
+ *  id, who, rule and how, and where it has them the key, the machine and the slip it was asked with. */
+export interface EndedRow { id: string; who: string; rule: string; how: Status; key?: string; machine?: string; slip?: string }
+export type Carried = { open: RequestInfo[] } & Record<string, unknown>;
+const ENDED_ROW = ['id', 'who', 'rule', 'how'];
+const ENDED_MORE = ['key', 'machine', 'slip'];
 
 /** The detail of the carry record a log starts with, or null when it starts with none. */
 export function carried(log: Chain): Carried | null {
@@ -239,15 +244,29 @@ export function carried(log: Chain): Carried | null {
   return isObject(detail) && detail.kind === 'carry' ? (detail as Carried) : null;
 }
 
+/** Whether this carry record is of the second form, which names every finished request of all the files
+ *  before it. One of the third form (26 Dec 2026) names those that ended in the file before. */
+export const namesAll = (carry: Record<string, unknown>): boolean => Object.prototype.hasOwnProperty.call(carry, 'finished');
+
+/** Whether `ended`, of a carry record of the third form, is well formed. */
+export const endedOk = (ended: unknown): ended is EndedRow[] => Array.isArray(ended) && ended.every((row) => {
+  if (!isObject(row)) return false;
+  const names = Object.keys(row);
+  return ENDED_ROW.every((name) => names.includes(name)) && names.every((name) => typeof row[name] === 'string' && (ENDED_ROW.includes(name) || ENDED_MORE.includes(name)))
+    && isId(row.id) && isName(row.who) && isName(row.rule) && ENDED.includes(row.how as string) && (row.slip === undefined || isId(row.slip));
+});
+
 /** Take the state from a carry record. Returns the reason it is refused, or ''.
  *  `open` holds every request that is waiting, allowed or started, in full, oldest first.
- *  `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
- *  finished request the gate reads only its rule and that it is finished.
- *  known: the caller has checked this record, so its finished ids are not looked at one by one. */
+ *  `ended` holds those that ended in the file before, in the order `requests` gives them; of a
+ *  finished request the gate reads only its rule and that it is finished. The second form has
+ *  `finished` in its place: by rule and by how it ended, the ids of all of them in text order.
+ *  known: the caller has checked this record, so its finished requests are not looked at one by one. */
 function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): string {
-  const d = r.detail as { open?: unknown; finished?: unknown };
-  const rows = d.open, ended = d.finished;
-  if (r.who !== 'keeper' || r.what !== 'carry' || r.rule !== 'carry' || !Array.isArray(rows) || !isObject(ended)) return BAD_CARRY;
+  const d = r.detail as Record<string, unknown>;
+  const rows = d.open, all = namesAll(d), ended = all ? d.finished : d.ended;
+  if (r.who !== 'keeper' || r.what !== 'carry' || r.rule !== 'carry' || !Array.isArray(rows)
+    || !(all ? isObject(ended) && !Object.prototype.hasOwnProperty.call(d, 'ended') : known || endedOk(ended))) return BAD_CARRY;
   for (const row of rows) {
     if (!isObject(row) || Object.keys(row).filter((k) => k !== 'stamp').sort().join() !== ROW || !isId(row.id) || state.has(row.id)) return BAD_CARRY;
     if (!isName(row.who) || !isName(row.what) || !isName(row.rule) || !isWhen(row.when)) return BAD_CARRY;
@@ -266,7 +285,14 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
     else if (rule !== null && rule.stamped === true) return 'no rule stamp';
     state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked });
   }
-  for (const [rule, by] of Object.entries(ended)) {
+  if (!all) {
+    for (const row of ended as EndedRow[]) {
+      if (state.has(row.id)) return BAD_CARRY;
+      state.set(row.id, { who: null, rule: row.rule, status: row.how, approved: [], checked: null });
+    }
+    return '';
+  }
+  for (const [rule, by] of Object.entries(ended as Record<string, unknown>)) {
     if (!rule || !isObject(by) || Object.keys(by).length === 0) return BAD_CARRY;
     for (const [how, ids] of Object.entries(by)) {
       if (known) {
@@ -286,15 +312,18 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
   return '';
 }
 
-/** What a carry record written after this log holds of the gate's state: { open, finished }.
+/** What a carry record of the second form, written after this log, holds of the gate's state:
+ *  { open, finished }. No keeper writes that form since 26 Dec 2026; the logs that have it are checked.
  *  It is a function of the rules and the log alone, so whoever checks a log in several files
- *  computes it again from the file before and compares. The log may itself start with a carry.
+ *  computes it again from the file before and compares. The log may itself start with a carry, of
+ *  this form: one of the third form does not name every finished request, and is refused here.
  *  rows: what `requests` gives for this very log, from a caller that has it: the log is then not checked again. */
 export function carryState(rules: Rules, log: Chain, rows: RequestInfo[] = requests(rules, log)): CarryState {
   const before = carried(log);
+  if (before !== null && !namesAll(before)) throw new Error('gate: the carry record this log starts with does not name every finished request');
   // Kept in the order the names first came, as the Python gate keeps them: the files are the same.
   const ended = new Map<string, Map<string, string[]>>();
-  for (const [rule, by] of Object.entries(before ? before.finished : {})) {
+  for (const [rule, by] of Object.entries((before?.finished ?? {}) as CarryState['finished'])) {
     ended.set(rule, new Map(Object.entries(by).map(([how, ids]) => [how, [...ids]])));
   }
   for (const row of rows) {
@@ -380,8 +409,8 @@ export const deny = (rules: Rules, log: Chain, who: string, id: string, when: st
 
 function own(rules: Rules, log: Chain, id: string, when: string, what: string, detail: Record<string, unknown>): Chain {
   const { state, q } = find(rules, log, id);
-  // A request that finished in an older file: the carry record holds its rule and how it ended,
-  // not who asked. It is refused as it would be with the whole history in one file.
+  // A request that finished in an older file: the gate takes from the carry record its rule and how
+  // it ended, not who asked. It is refused as it would be with the whole history in one file.
   if (q.who === null) throw new Error('gate: ' + (detail.kind === 'failure' ? 'not started' : 'not allowed'));
   return put(rules, log, state, make(q.who, what, q.rule, when, detail));
 }
@@ -432,4 +461,4 @@ export function requests(rules: Rules, log: Chain, known = 0): RequestInfo[] {
   return out;
 }
 
-export default { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, ruleStamp, stampFor, carried, carryState };
+export default { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, requestMessage, ruleStamp, stampFor, carried, carryState, namesAll, endedOk };

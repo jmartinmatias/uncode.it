@@ -61,9 +61,9 @@ func keptConfig() keptmachine.Config {
 // rolled runs the kept machine on logs that roll over (a case with a limit). Before every second
 // event another writer adds a finished request (three records), and the machine is made again
 // from the files, as after a restart. Every third event is sent under a key, and sent twice. A
-// row ends with "|ok/<roll-overs>" when the log checks out and the carry record of the newest
-// file counts the steps of the machine rightly and names a last step that is done in the file it
-// names, with no step in a file after that one but the newest; "|BAD/..." otherwise.
+// row ends with "|ok/<roll-overs>" when the log checks out and the walk back through the carry
+// records counts the steps of the machine rightly and finds a last step that is done in the file
+// named, with no step in a file after that one but the newest; "|BAD/..." otherwise.
 func rolled(work string, cases [][]string, limits []int) [][]string {
 	rules := gate.Rules{"free": {}}
 	must := func(err error) {
@@ -140,25 +140,19 @@ func carryHolds(path string, rules gate.Rules, steps int) bool {
 		return ids
 	}
 	newest := parts[len(parts)-1]
-	var m map[string]any
-	if carry := gate.Carried(newest); carry != nil {
-		machines, _ := carry["machines"].(map[string]any)
-		by, _ := machines["agent:a"].(map[string]any)
-		m, _ = by["m"].(map[string]any)
-	}
-	from := 0
-	if m != nil {
-		count, _ := m["steps"].(float64)
-		file, _ := m["file"].(float64)
-		last, _ := m["last"].(string)
-		if int(file) < 1 || int(file) > len(parts)-1 || int(count)+len(done(newest)) != steps || !done(parts[int(file)-1])[last] {
-			return false
-		}
-		from = int(file)
-	} else if len(done(newest)) != steps {
+	past := keeper.NewPast(path)
+	last, err := past.LastStep(newest, "agent:a", "m")
+	if err != nil {
 		return false
 	}
-	for _, log := range parts[from : len(parts)-1] {
+	before, err := past.Steps(newest, "agent:a", "m")
+	if err != nil || before+len(done(newest)) != steps || last.File > len(parts)-1 {
+		return false
+	}
+	if last.File > 0 && !done(parts[last.File-1])[last.ID] {
+		return false
+	}
+	for _, log := range parts[last.File : len(parts)-1] {
 		if len(done(log)) > 0 {
 			return false
 		}

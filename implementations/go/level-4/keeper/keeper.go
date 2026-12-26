@@ -308,7 +308,14 @@ type stored struct {
 	Limit *int         `json:"limit,omitempty"`
 }
 
-// storedRolled is a file that goes on from an older one: the same links under another name.
+// storedGoesOn is a file that goes on from an older one: the same links under another name.
+type storedGoesOn struct {
+	GoesOn []storedLink `json:"goes_on"`
+	Head   *string      `json:"head"`
+	Limit  *int         `json:"limit,omitempty"`
+}
+
+// storedRolled is one whose carry record is of the form keepers wrote until 26 Dec 2026.
 type storedRolled struct {
 	Rolled []storedLink `json:"rolled"`
 	Head   *string      `json:"head"`
@@ -327,12 +334,16 @@ func writeTo(file string, log []chain.Link, mode *os.FileMode, limit *int) error
 		links[i] = storedLink{l.Entry, l.Prev, l.Seal}
 	}
 	head := chain.Head(log)
-	// A file that goes on from an older one keeps its records under "rolled", not "log": a keeper
+	// A file that goes on from an older one keeps its records under another name than "log": a keeper
 	// from before 7 Dec 2026 finds no "log" in it and refuses the file ("cannot read a log from
 	// ..."), where it would otherwise have taken the carry record for a bad record and refused
-	// good slips for it.
+	// good slips for it. (26 Dec 2026) And that name tells the form of the carry record, for a keeper
+	// that knows only the second.
 	var out any = stored{links, &head, limit}
-	if gate.Carried(log) != nil {
+	switch nameFor(gate.Carried(log)) {
+	case "goes_on":
+		out = storedGoesOn{links, &head, limit}
+	case "rolled":
 		out = storedRolled{links, &head, limit}
 	}
 	data, err := json.MarshalIndent(out, "", " ")
@@ -486,8 +497,8 @@ func halfPair(data []byte) bool {
 
 // readFile reads one file of a log and checks it against its recorded head: the links, and the
 // limit it names or nil. The first file of a log is {"log": [...], "head"}; a file that goes on
-// from an older one is {"rolled": [...], "head"} and starts with a carry record. Either may name a
-// "limit".
+// from an older one is {"goes_on": [...], "head"} and starts with a carry record; {"rolled": [...],
+// "head"} is what keepers wrote until 26 Dec 2026. Each may name a "limit".
 func readFile(path string) ([]chain.Link, *int, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -497,10 +508,77 @@ func readFile(path string) ([]chain.Link, *int, error) {
 	return log, limit, err
 }
 
-// linksOf is readFile, of the bytes that were read from path. given is the carry record the file before
-// this one gives, worked out by the caller, or nil. A file that starts with that very record has it as
-// its first link, and it is not looked through again: isGiven says so.
-func linksOf(path string, data []byte, given *chain.Link) (log []chain.Link, isGiven bool, limit *int, err error) {
+// opens says whether the next sign of the text is this one, and takes it.
+func opens(dec *json.Decoder, want json.Delim) bool {
+	tok, err := dec.Token()
+	got, isDelim := tok.(json.Delim)
+	return err == nil && isDelim && got == want
+}
+
+// nextName takes the name that comes next in an object.
+func nextName(dec *json.Decoder) (string, bool) {
+	tok, err := dec.Token()
+	s, isText := tok.(string)
+	return s, err == nil && isText
+}
+
+// nextLink reads the next link of a file. first: it is the first of the file, and written is its record
+// as it stands in the file, for the numbers of a carry record. torn: half of a pair of \u escapes stands
+// somewhere in the file, so each record is looked through for it. isGiven: the link is given, the carry
+// record the caller worked out. false when it is not a link.
+func nextLink(dec *json.Decoder, first, torn bool, given *chain.Link) (l chain.Link, written json.RawMessage, isGiven, ok bool) {
+	if !opens(dec, '{') {
+		return l, nil, false, false
+	}
+	for dec.More() {
+		key, isName := nextName(dec)
+		if !isName {
+			return l, nil, false, false
+		}
+		var skipped json.RawMessage
+		into := any(&skipped)
+		switch key {
+		case "entry":
+			l.Entry = nil
+			into = &l.Entry
+		case "prev":
+			l.Prev = "" // a name said twice counts as it stands last, also when that is null
+			into = &l.Prev
+		case "seal":
+			l.Seal = ""
+			into = &l.Seal
+		}
+		asWritten := key == "entry" && (first || torn)
+		if asWritten {
+			into = &skipped
+		}
+		if dec.Decode(into) != nil {
+			return l, nil, false, false
+		}
+		if !asWritten {
+			continue
+		}
+		if halfPair(skipped) {
+			return l, nil, false, false
+		}
+		if first {
+			written, isGiven = skipped, given != nil && saysCarry(skipped, given.Entry)
+		}
+		if first && isGiven {
+			l.Entry = given.Entry
+		} else if json.Unmarshal(skipped, &l.Entry) != nil {
+			return l, nil, false, false
+		}
+	}
+	isGiven = isGiven && l.Prev == given.Prev && l.Seal == given.Seal
+	return l, written, isGiven, opens(dec, '}')
+}
+
+// linksOf is readFile, of the bytes that were read from path. gives is the carry record the file before
+// this one gives, worked out by the caller, in the second form (true) or the third (false), or nil. A
+// file that starts with that very record has it as its first link, and it is not looked through again:
+// isGiven says so.
+func linksOf(path string, data []byte, gives func(second bool) *chain.Link) (log []chain.Link, isGiven bool, limit *int, err error) {
 	fail := func(err error) ([]chain.Link, bool, *int, error) { return nil, false, nil, err }
 	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
 	// (24 Dec 2026) Bytes that are not text are not JSON text. Go's reader puts U+FFFD in their place, as
@@ -513,93 +591,44 @@ func linksOf(path string, data []byte, given *chain.Link) (log []chain.Link, isG
 	// The file is read name by name, so that only the exact names count; what the names hold is
 	// decoded as before.
 	dec := json.NewDecoder(bytes.NewReader(data))
-	opens := func(want json.Delim) bool {
-		tok, err := dec.Token()
-		got, isDelim := tok.(json.Delim)
-		return err == nil && isDelim && got == want
-	}
-	name := func() (string, bool) {
-		tok, err := dec.Token()
-		s, isText := tok.(string)
-		return s, err == nil && isText
-	}
 	var head *string
 	var first json.RawMessage // the first record as it is written, for the numbers of a carry record
-	hasLog, hasRolled := false, false
-	if !opens('{') {
+	names := map[string]bool{}
+	if !opens(dec, '{') {
 		return fail(bad)
 	}
 	for dec.More() {
-		key, ok := name()
+		key, ok := nextName(dec)
 		if !ok {
 			return fail(bad)
 		}
 		switch key {
-		case "log", "rolled":
-			hasLog, hasRolled = hasLog || key == "log", hasRolled || key == "rolled"
-			if !opens('[') {
+		case "log", "rolled", "goes_on":
+			names[key] = true
+			if !opens(dec, '[') {
 				return fail(bad)
 			}
 			log, isGiven = []chain.Link{}, false
 			for dec.More() {
-				var l chain.Link
-				if !opens('{') {
-					return fail(bad)
+				var given *chain.Link
+				if len(log) == 0 && key != "log" && gives != nil {
+					given = gives(key == "rolled")
 				}
-				for dec.More() {
-					key, ok := name()
-					if !ok {
-						return fail(bad)
-					}
-					var skipped json.RawMessage
-					into := any(&skipped)
-					switch key {
-					case "entry":
-						l.Entry = nil
-						into = &l.Entry
-					case "prev":
-						l.Prev = "" // a name said twice counts as it stands last, also when that is null
-						into = &l.Prev
-					case "seal":
-						l.Seal = ""
-						into = &l.Seal
-					}
-					asWritten := key == "entry" && (len(log) == 0 || torn)
-					if asWritten {
-						into = &skipped
-					}
-					if dec.Decode(into) != nil {
-						return fail(bad)
-					}
-					if asWritten && halfPair(skipped) {
-						return fail(bad)
-					}
-					if asWritten && len(log) == 0 {
-						isGiven = given != nil && saysCarry(skipped, given.Entry)
-					}
-					if asWritten && len(log) == 0 && isGiven {
-						l.Entry = given.Entry
-					} else if asWritten && json.Unmarshal(skipped, &l.Entry) != nil {
-						return fail(bad)
-					}
-					if asWritten && len(log) == 0 {
-						first = skipped
-					}
-				}
-				if !opens('}') {
+				l, written, itIs, ok := nextLink(dec, len(log) == 0, torn, given)
+				if !ok {
 					return fail(bad)
 				}
 				if len(log) == 0 {
-					isGiven = isGiven && l.Prev == given.Prev && l.Seal == given.Seal
+					first, isGiven = written, itIs
 				}
-				if len(log) == 0 && isGiven {
+				if itIs {
 					// looked through by saysCarry
 				} else if reason := unkept(l.Entry, linkDepth-1); reason != "" {
 					return fail(fmt.Errorf("keeper: %s: record %d: %s", path, len(log), reason))
 				}
 				log = append(log, l)
 			}
-			if !opens(']') {
+			if !opens(dec, ']') {
 				return fail(bad)
 			}
 		case "head":
@@ -627,7 +656,7 @@ func linksOf(path string, data []byte, given *chain.Link) (log []chain.Link, isG
 			}
 		}
 	}
-	if !opens('}') || log == nil || head == nil || hasLog == hasRolled {
+	if !opens(dec, '}') || log == nil || head == nil || len(names) != 1 {
 		return fail(bad)
 	}
 	if _, err := dec.Token(); err != io.EOF { // something stands after the log
@@ -637,12 +666,12 @@ func linksOf(path string, data []byte, given *chain.Link) (log []chain.Link, isG
 		return fail(fmt.Errorf("keeper: %s: the log was cut or its head changed", path))
 	}
 	before := gate.Carried(log)
-	if hasRolled && before != nil && firstForm(before) {
+	if names["rolled"] && before != nil && firstForm(before) {
 		// (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over by
 		// the form of that morning was never in a release: it is refused, by name.
 		return fail(fmt.Errorf("keeper: %s %s", path, FirstForm))
 	}
-	if hasRolled != (before != nil) || (before != nil && !isGiven && !carryOK(before, first)) {
+	if !names[nameFor(before)] || (before != nil && !isGiven && !carryOK(before, first)) {
 		return fail(fmt.Errorf("keeper: %s does not hold a log", path))
 	}
 	return log, isGiven, limit, nil
@@ -1052,7 +1081,7 @@ func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), 
 		// The file is full. The change is tried on the file that would go on from it. Only when
 		// it adds a record is anything rolled: first the old file gets its name and that name is
 		// put on disk, then the new file takes the name of the log in one rename.
-		fresh, err := carry(rules, old)
+		fresh, err := carry(rules, old, ForTests.Second != nil && ForTests.Second(old))
 		if err != nil {
 			return nil, err
 		}
@@ -1158,39 +1187,36 @@ func Pending(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
 	return out, err
 }
 
-func findIn(rules gate.Rules, log []chain.Link, prefix string) (gate.RequestInfo, error) {
-	q, _, err := findWhere(rules, log, prefix)
+// findIn is findWhere, for a caller that needs no more of a request that finished in an older file than
+// what refuses it by name.
+func findIn(rules gate.Rules, log []chain.Link, prefix string, past *Past) (gate.RequestInfo, error) {
+	q, _, err := findWhere(rules, log, prefix, past)
 	return q, err
 }
 
-// findWhere is the one request in this file whose id starts with prefix. A request that finished
-// in an older file is in the carry record by its id, its rule and how it ended, and is given with
-// those and nothing else (who, what, when and data are empty), and true: enough to refuse it by name.
-func findWhere(rules gate.Rules, log []chain.Link, prefix string) (gate.RequestInfo, bool, error) {
+// findWhere is the one request of the log whose id starts with prefix; log is its newest file. A request
+// that finished in an older file is found in a carry record (past) by its id, its rule and how it ended,
+// and is given with those and nothing else (who, what, when and data are empty), and with the detail of
+// that record: enough to refuse it by name. Without past (nil) only this file is looked in.
+func findWhere(rules gate.Rules, log []chain.Link, prefix string, past *Past) (gate.RequestInfo, map[string]any, error) {
 	all, err := gate.Requests(rules, log)
 	if err != nil {
-		return gate.RequestInfo{}, false, err
+		return gate.RequestInfo{}, nil, err
 	}
-	hits, older := []gate.RequestInfo{}, 0
+	hits := []gate.RequestInfo{}
 	for _, q := range all {
 		if len(prefix) >= 6 && strings.HasPrefix(q.ID, prefix) {
 			hits = append(hits, q)
 		}
 	}
-	if before := gate.Carried(log); before != nil && len(prefix) >= 6 {
-		finished, _ := before["finished"].(map[string]any)
-		for rule, item := range finished {
-			by, _ := item.(map[string]any)
-			for how, item := range by {
-				ids, _ := item.([]any) // in text order
-				for i := sort.Search(len(ids), func(i int) bool { id, _ := ids[i].(string); return id >= prefix }); i < len(ids); i++ {
-					id, _ := ids[i].(string)
-					if !strings.HasPrefix(id, prefix) {
-						break
-					}
-					hits, older = append(hits, gate.RequestInfo{ID: id, Rule: rule, Status: how, Approvals: []string{}}), older+1
-				}
-			}
+	var by map[string]any
+	if len(prefix) >= 6 && past != nil && !(len(hits) > 0 && len(prefix) == 64) { // a whole id is one request's
+		older, err := past.StartsWith(log, prefix)
+		if err != nil {
+			return gate.RequestInfo{}, nil, err
+		}
+		for _, e := range older {
+			hits, by = append(hits, gate.RequestInfo{ID: e.ID, Rule: e.Rule, Status: e.How, Approvals: []string{}}), gate.Carried([]chain.Link{e.By})
 		}
 	}
 	if len(hits) != 1 {
@@ -1198,9 +1224,32 @@ func findWhere(rules gate.Rules, log []chain.Link, prefix string) (gate.RequestI
 		if len(hits) > 1 {
 			n = "more than one"
 		}
-		return gate.RequestInfo{}, false, fmt.Errorf("keeper: %s request starts with %q (give at least 6 characters)", n, prefix)
+		return gate.RequestInfo{}, nil, fmt.Errorf("keeper: %s request starts with %q (give at least 6 characters)", n, prefix)
 	}
-	return hits[0], older == 1, nil
+	return hits[0], by, nil
+}
+
+// judges is the log whose gate is asked for a change of this request: log, the newest file, when that
+// holds it; for one that finished in an older file, the carry record that names it, as a log of its own.
+// The gate refuses every change of a finished request, and there it knows it and says why in the words it
+// has for it in a log that is whole in one file.
+func judges(log []chain.Link, id string, past *Past) ([]chain.Link, error) {
+	for _, l := range log {
+		if l.Seal == id {
+			return log, nil
+		}
+	}
+	rows, _ := gate.Carried(log)["open"].([]any)
+	for _, item := range rows {
+		if row, _ := item.(map[string]any); row["id"] == id {
+			return log, nil
+		}
+	}
+	older, err := past.StartsWith(log, id)
+	if err != nil || len(older) == 0 {
+		return log, err
+	}
+	return []chain.Link{older[0].By}, nil
 }
 
 // Find returns the one request whose id starts with prefix (at least 6 characters). For a request
@@ -1211,11 +1260,17 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 		return gate.RequestInfo{}, err
 	}
 	path = RealPath(path)
-	q, older, err := findWhere(rules, log, prefix)
-	if err != nil || !older {
+	q, named, err := findWhere(rules, log, prefix, NewPast(path))
+	if err != nil || named == nil {
 		return q, err
 	}
-	for number := whole(gate.Carried(log)["file"]); number >= 1; number-- {
+	// A carry record of the third form names what ended in the very file before it; one of the second,
+	// what ended there or in any file before that.
+	last := whole(named["file"])
+	if gate.NamesAll(named) {
+		last = 1
+	}
+	for number := whole(named["file"]); number >= last; number-- {
 		name := fmt.Sprintf("%s.%d", path, number)
 		if _, err := os.Lstat(name); err != nil {
 			return gate.RequestInfo{}, fmt.Errorf("keeper: %s is missing: the log goes on from it", name)
@@ -1265,9 +1320,82 @@ var checkedFiles = struct {
 
 type fileKey struct{ rules, data [sha256.Size]byte }
 
-// fileSeals are the seal of the carry record a file starts with ("" for the first file) and the seal of
-// the one it gives.
-type fileSeals struct{ starts, gives string }
+// fileSeals are the seal of the carry record a file starts with ("" for the first file), whether that
+// is of the second form, and the seals of the carry records it gives, by their form ("" for one that was
+// not worked out).
+type fileSeals struct {
+	starts string
+	second bool
+	gives  [2]string
+}
+
+// formAt is the place of a form of the carry record: the third, which keepers write, and the second.
+func formAt(second bool) int {
+	if second {
+		return 1
+	}
+	return 0
+}
+
+// olderPart is an older file in the hand of allCheckOut: read this time (log), or known by its bytes.
+type olderPart struct {
+	rules gate.Rules
+	file  string
+	data  []byte
+	key   fileKey
+	log   []chain.Link   // nil when the file is known and was not read
+	known bool           // log starts with a carry record worked out here, not one read from the file
+	given [2]*chain.Link // the carry records it gives, by their form, when they were worked out here
+	seals fileSeals
+}
+
+// read reads the file. before is the file before it, when that is in hand.
+func (p *olderPart) read(before *olderPart) (err error) {
+	var gives func(bool) *chain.Link
+	if before != nil {
+		gives = before.give
+	}
+	if p.log, p.known, _, err = linksOf(p.file, p.data, gives); err == nil {
+		p.seals.starts, p.seals.second = carrySeal(p.log), gate.NamesAll(gate.Carried(p.log))
+	}
+	return err
+}
+
+// give is the carry record the next file must start with, worked out; nil when this file was not read,
+// or gives none. The gate has judged every record of the file by then, so the file is known from here on.
+func (p *olderPart) give(second bool) *chain.Link {
+	at := formAt(second)
+	if p.given[at] == nil && p.log != nil {
+		entry, err := handedOn(p.rules, p.log, p.known, second)
+		if err != nil {
+			return nil
+		}
+		next, err := chain.Append(chain.Empty(), entry)
+		if err != nil {
+			return nil
+		}
+		p.given[at], p.seals.gives[at] = &next[0], next[0].Seal
+		checkedFiles.Lock()
+		if len(checkedFiles.seals) >= 1<<16 {
+			checkedFiles.seals = map[fileKey]fileSeals{}
+		}
+		checkedFiles.seals[p.key] = p.seals
+		checkedFiles.Unlock()
+	}
+	return p.given[at]
+}
+
+// seal is the seal of the carry record of this form the file gives; "" when it gives none.
+func (p *olderPart) seal(second bool) string {
+	at := formAt(second)
+	if p.seals.gives[at] == "" {
+		if p.log == nil && p.read(nil) != nil { // known, but the file after it was of the other form when it was checked
+			return ""
+		}
+		p.give(second)
+	}
+	return p.seals.gives[at]
+}
 
 // copyRules gives rules that share nothing with the ones it is handed.
 func copyRules(rules gate.Rules) gate.Rules {
@@ -1284,18 +1412,18 @@ func copyRules(rules gate.Rules) gate.Rules {
 // carry record the newest starts with; "" for every other log: audited then says what is wrong, if
 // anything is.
 //
-// From the oldest file on, with one file in hand at a time. A file checks out when the gate accepts it
-// from its own carry record; the log does when each file starts with the carry record the file before it
-// gives, by its seal: that covers its number, its last stamp and all it hands on.
+// From the oldest file on, with a file and the one before it in hand. A file checks out when the gate
+// accepts it from its own carry record; the log does when each file starts with the carry record the file
+// before it gives, by its seal: that covers its number, its last stamp and all it hands on.
 //
-// A carry record names every request before it, so on a long log they are most of what the files hold.
-// Each is worked out here, from the file before, and sealed once. The file that follows must start with
+// Each carry record is worked out here, from the file before, and sealed once. The file that follows must start with
 // that very record: it is compared with it (linksOf), and what is read after that is the one worked out,
 // not the one in the file. (25 Dec 2026, evening: each was sealed twice and looked through six times
 // more; the first action on a log of 20 000 calls took 15 seconds.)
 //
-// What a file gives depends on the rules and on its bytes alone. checkedFiles holds, by those two, the
-// seals of the carry record each file that checked out starts with and of the one it gives. So a file is
+// What a file gives depends on the rules and on its bytes alone, and on the form the next file has.
+// checkedFiles holds, by the first two, the seals of the carry record each file that checked out starts
+// with and, by the form, of the one it gives. So a file is
 // read every time, and checked again only when one of the two is another. anew: every file is checked
 // again, for Audit, which believes nothing. The files are judged by a copy of the rules, the one the key
 // is made of: another goroutine may change the caller's meanwhile. (25 Dec 2026: every action checked
@@ -1310,51 +1438,31 @@ func allCheckOut(path string, rules gate.Rules, anew bool) string {
 		return ""
 	}
 	law := sha256.Sum256([]byte(fmt.Sprintf("%#v", rules)))
-	seal := ""            // of the carry record the file before gives
-	var given *chain.Link // and that record, when it was just worked out
+	var before *olderPart // the file before
 	for number := 1; number <= whole(gate.Carried(log)["file"]); number++ {
 		file := fmt.Sprintf("%s.%d", path, number)
 		data, err := os.ReadFile(file)
 		if err != nil {
 			return ""
 		}
-		key := fileKey{law, sha256.Sum256(data)}
+		part := &olderPart{rules: rules, file: file, data: data, key: fileKey{law, sha256.Sum256(data)}}
 		checkedFiles.Lock()
-		seals, known := checkedFiles.seals[key]
+		seals, known := checkedFiles.seals[part.key]
 		checkedFiles.Unlock()
-		if anew || !known {
-			part, isGiven, _, err := linksOf(file, data, given)
-			if err != nil {
-				return ""
-			}
-			entry, err := handedOn(rules, part, isGiven)
-			if err != nil {
-				return ""
-			}
-			next, err := chain.Append(chain.Empty(), entry)
-			if err != nil {
-				return ""
-			}
-			given = &next[0]
-			seals = fileSeals{carrySeal(part), given.Seal}
-			checkedFiles.Lock()
-			if len(checkedFiles.seals) >= 1<<16 {
-				checkedFiles.seals = map[fileKey]fileSeals{}
-			}
-			checkedFiles.seals[key] = seals
-			checkedFiles.Unlock()
-		} else {
-			given = nil
-		}
-		if seals.starts != seal {
+		if known && !anew {
+			part.seals = seals
+		} else if part.read(before) != nil {
 			return ""
 		}
-		seal = seals.gives
+		if before == nil && part.seals.starts != "" || before != nil && (part.seals.starts == "" || part.seals.starts != before.seal(part.seals.second)) {
+			return ""
+		}
+		before = part
 	}
-	if carrySeal(log) != seal {
+	if before == nil || carrySeal(log) != before.seal(gate.NamesAll(gate.Carried(log))) {
 		return ""
 	}
-	return seal
+	return carrySeal(log)
 }
 
 // audited gives what Audit says, and the newest file it read (nil when the files could not be read).
@@ -1500,11 +1608,13 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 	if kind != "approve" && kind != "deny" {
 		return gate.RequestInfo{}, errors.New(`keeper: an answer is "approve" or "deny"`)
 	}
+	past, id := NewPast(path), ""
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		q, err := findIn(rules, log, prefix)
+		q, err := findIn(rules, log, prefix, past)
 		if err != nil {
 			return nil, err
 		}
+		id = q.ID
 		when, word, sig := Now(log, at...), "approval", []string{}
 		if kind == "deny" {
 			word = "denial"
@@ -1516,6 +1626,9 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 			}
 			sig = []string{s}
 		}
+		if log, err = judges(log, q.ID, past); err != nil {
+			return nil, err
+		}
 		if kind == "approve" {
 			return gate.Approve(rules, log, who, q.ID, when, sig...)
 		}
@@ -1524,7 +1637,7 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, prefix)
+	return findIn(rules, log, id, nil)
 }
 
 // Check runs a request's check and records what was seen: run gets the request and returns
@@ -1539,6 +1652,7 @@ func Check(path string, rules gate.Rules, prefix, who string, run func(gate.Requ
 	if evidence, err = Plain(evidence); err != nil {
 		return gate.RequestInfo{}, err
 	}
+	past := NewPast(path)
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		when, sig := Now(log, at...), []string{}
 		if secret != "" {
@@ -1548,12 +1662,16 @@ func Check(path string, rules gate.Rules, prefix, who string, run func(gate.Requ
 			}
 			sig = []string{s}
 		}
+		log, err := judges(log, q.ID, past)
+		if err != nil {
+			return nil, err
+		}
 		return gate.Checked(rules, log, who, q.ID, when, passed, evidence, sig...)
 	})
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, prefix)
+	return findIn(rules, log, q.ID, nil)
 }
 
 // Outcome is what Act reports: the result of the effect, or why it failed.
@@ -1642,8 +1760,9 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	if err != nil {
 		return Outcome{}, err
 	}
+	past := NewPast(path)
 	_, err = UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		found, err := findIn(rules, log, prefix)
+		found, err := findIn(rules, log, prefix, past)
 		if err != nil {
 			return nil, err
 		}
@@ -1746,11 +1865,13 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 			return gate.RequestInfo{}, err
 		}
 	}
+	past, id := NewPast(path), ""
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		q, err := findIn(rules, log, prefix)
+		q, err := findIn(rules, log, prefix, past)
 		if err != nil {
 			return nil, err
 		}
+		id = q.ID
 		if q.Status != gate.Started {
 			return nil, fmt.Errorf("keeper: that request is %s; only a started one with no outcome is resolved", q.Status)
 		}
@@ -1765,7 +1886,7 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, prefix)
+	return findIn(rules, log, id, nil)
 }
 
 // Slip is a request written by a party that does not hold the log.
@@ -1938,28 +2059,21 @@ type Taken struct{ Slip, ID string }
 // Refusal names the file a refused slip was renamed to, and why.
 type Refusal struct{ File, Reason string }
 
-// hasSlip says whether the log holds the request Ingest made of this slip: a request whose data
+// hasSlip says whether the log whose newest file is log holds the request Ingest made of this slip: a request whose data
 // is {slip, asked_at, payload} and which, put back together as a slip, has this very id.
 // (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a request
 // could make somebody else's slip vanish as "known" before it was ever taken.)
-// (7 Dec 2026) In a file that goes on from an older one, the carry record says which slips the
-// older files took: by id for a request that is finished, and in the open request itself.
-func hasSlip(log []chain.Link, id string) bool {
-	before := gate.Carried(log)
-	if before != nil {
-		taken, _ := before["slips"].([]any) // in text order
-		at := sort.Search(len(taken), func(i int) bool { s, _ := taken[i].(string); return s >= id })
-		if at < len(taken) && taken[at] == id {
-			return true
-		}
+// (7 Dec 2026) In a file that goes on from an older one, the carry records say which slips the
+// older files took: by id for a request that is finished (past), and in the open request itself.
+func hasSlip(log []chain.Link, id string, past *Past) (bool, error) {
+	if before := gate.Carried(log); before != nil {
 		rows, _ := before["open"].([]any)
 		for _, item := range rows {
 			row, _ := item.(map[string]any)
 			if data, _ := row["data"].(map[string]any); data["slip"] == id && slipMade(row["who"], row["what"], row["rule"], row["data"]) == id {
-				return true
+				return true, nil
 			}
 		}
-		log = log[1:]
 	}
 	for _, l := range log {
 		e, _ := l.Entry.(map[string]any)
@@ -1969,10 +2083,10 @@ func hasSlip(log []chain.Link, id string) bool {
 			continue
 		}
 		if slipMade(e["who"], e["what"], e["rule"], d["data"]) == id {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return past.took(log, id)
 }
 
 // Ingest takes every slip in the inbox into the log, one request each, and removes its file.
@@ -1981,7 +2095,7 @@ func hasSlip(log []chain.Link, id string) bool {
 // accept may return a reason to refuse a slip (pass nil to accept all; an empty text takes the
 // slip); a refused slip is renamed <name>.refused.json with the reason inside.
 func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) string, at ...string) (IngestReport, error) {
-	report := IngestReport{}
+	report, past := IngestReport{}, NewPast(path)
 	for _, item := range Slips(inbox) {
 		reason := item.Problem
 		if reason == "" {
@@ -1989,7 +2103,11 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 			if err != nil {
 				return report, err
 			}
-			if hasSlip(log, item.ID) { // it came round again: drop it quietly, before judging it
+			there, err := hasSlip(log, item.ID, past)
+			if err != nil {
+				return report, err
+			}
+			if there { // it came round again: drop it quietly, before judging it
 				// (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder
 				// sync failed, the error was returned once; the next Ingest found the slip here and
 				// removed it, and nothing had ever synced the folder: a power cut could take the
@@ -2019,8 +2137,8 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 			took, refusal := false, ""
 			log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 				took = false
-				if hasSlip(log, item.ID) { // asked again inside the lock: another keeper may have taken it in the meantime
-					return log, nil
+				if there, err := hasSlip(log, item.ID, past); err != nil || there { // asked again inside the lock: another keeper may have taken it in the meantime
+					return log, err
 				}
 				took = true
 				data := map[string]any{"slip": item.ID, "asked_at": item.Slip.AskedAt, "payload": item.Slip.Data}

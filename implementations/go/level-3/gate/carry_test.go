@@ -3,7 +3,9 @@ package gate
 // A log that starts with a carry record (specs/level-3/gate/SPEC.md; 7 Dec 2026). The keeper of
 // level 4 may go on in a new file; the first record of that file says what the gate had read from
 // the files before it. The rules are proved in Lean on a model (`keeper_roll_*`); this code is
-// tested against them, with the keeper's own tests on real files.
+// tested against them, with the keeper's own tests on real files. The record has two forms: the older
+// one names every finished request of every file before it, the one of 26 Dec 2026 those that ended in
+// the file before. What the gate answers is the same for both, on what they name.
 
 import (
 	"fmt"
@@ -15,8 +17,26 @@ import (
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-2/record"
 )
 
+// ended is `ended` of a carry record after this log: what ended in it, in the order Requests gives it.
+func ended(t *testing.T, log []chain.Link) []any {
+	t.Helper()
+	out := []any{}
+	for _, q := range must2(t)(Requests(rules, log)) {
+		if isEnded(q.Status) {
+			out = append(out, map[string]any{"id": q.ID, "who": q.Who, "rule": q.Rule, "how": q.Status})
+		}
+	}
+	return out
+}
+
+func inForms(t *testing.T, test func(t *testing.T, form string)) {
+	for _, form := range []string{"new", "old"} {
+		t.Run(form, func(t *testing.T) { test(t, form) })
+	}
+}
+
 // carried is a history with one request in each state, and the log that goes on from it.
-func carriedLogs(t *testing.T) (whole, fresh []chain.Link, ids map[string]string) {
+func carriedLogs(t *testing.T, form string) (whole, fresh []chain.Link, ids map[string]string) {
 	t.Helper()
 	m, at := must(t), 0
 	when := func() string { at++; return fmt.Sprintf("2026-12-07T10:00:%02dZ", at) }
@@ -41,7 +61,12 @@ func carriedLogs(t *testing.T) (whole, fresh []chain.Link, ids map[string]string
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := record.Make("keeper", "carry", "carry", when(), map[string]any{"kind": "carry", "open": state["open"], "finished": state["finished"]})
+	d := map[string]any{"kind": "carry", "open": state["open"], "finished": state["finished"]}
+	if form == "new" {
+		delete(d, "finished")
+		d["ended"] = ended(t, whole)
+	}
+	r, err := record.Make("keeper", "carry", "carry", when(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,15 +75,23 @@ func carriedLogs(t *testing.T) (whole, fresh []chain.Link, ids map[string]string
 }
 
 func TestTheStateIsTakenFromACarryRecordThatStandsFirst(t *testing.T) {
-	whole, fresh, ids := carriedLogs(t)
+	inForms(t, testTheStateIsTakenFromACarryRecordThatStandsFirst)
+}
+
+func testTheStateIsTakenFromACarryRecordThatStandsFirst(t *testing.T, form string) {
+	whole, fresh, ids := carriedLogs(t, form)
 	if c := Audit(rules, fresh); !c.Ok {
 		t.Fatalf("%+v", c)
 	}
 	detail := Carried(fresh)
 	want := map[string]any{"refunds-under-50": map[string]any{"done": []any{ids["done"]}, "failed": []any{ids["failed"]}},
 		"refunds-over-50": map[string]any{"denied": []any{ids["denied"]}}}
-	if !reflect.DeepEqual(detail["finished"], want) || Carried(whole) != nil || Carried(nil) != nil {
+	if form == "old" && !reflect.DeepEqual(detail["finished"], want) || NamesAll(detail) != (form == "old") || Carried(whole) != nil || Carried(nil) != nil {
 		t.Fatalf("%v", detail["finished"])
+	}
+	if rows := []any{map[string]any{"id": ids["done"], "who": bot, "rule": "refunds-under-50", "how": Done}, map[string]any{"id": ids["failed"], "who": bot, "rule": "refunds-under-50", "how": Failed},
+		map[string]any{"id": ids["denied"], "who": bot, "rule": "refunds-over-50", "how": Denied}}; form == "new" && !reflect.DeepEqual(detail["ended"], rows) {
+		t.Fatalf("%v", detail["ended"])
 	}
 	for name, id := range ids {
 		a, _ := Status(rules, whole, id)
@@ -77,6 +110,16 @@ func TestTheStateIsTakenFromACarryRecordThatStandsFirst(t *testing.T) {
 	}
 	// a carry record written after the new file holds what the first one held, and what was added
 	next := must(t)(Finish(rules, fresh, ids["started"], "2026-12-07T11:00:00Z"))
+	if form == "new" { // of this file alone: what ended in the one before is named by its own carry record
+		if rows := ended(t, next); len(rows) != 1 || rows[0].(map[string]any)["id"] != ids["started"] {
+			t.Fatal(rows)
+		}
+		// and the list of the older form cannot be made from it
+		if _, err := CarryState(rules, next); fmt.Sprint(err) != "gate: the carry record this log starts with does not name every finished request" {
+			t.Fatal(err)
+		}
+		return
+	}
 	state, _ := CarryState(rules, next)
 	if got := state["finished"].(map[string]any)["refunds-under-50"].(map[string]any)["done"].([]any); len(got) != 2 || got[0].(string) >= got[1].(string) || len(state["open"].([]any)) != 2 {
 		t.Fatalf("%v", state)
@@ -96,7 +139,11 @@ func must2(t *testing.T) func([]RequestInfo, error) []RequestInfo {
 // keeper_roll_carry_reads_as_the_whole_history: every call is answered after the carry record as
 // it is with the whole history in one log: accepted, or refused with the same reason.
 func TestEveryCallIsAnsweredAfterACarryRecordAsWithTheWholeHistory(t *testing.T) {
-	whole, fresh, ids := carriedLogs(t)
+	inForms(t, testEveryCallIsAnsweredAfterACarryRecordAsWithTheWholeHistory)
+}
+
+func testEveryCallIsAnsweredAfterACarryRecordAsWithTheWholeHistory(t *testing.T, form string) {
+	whole, fresh, ids := carriedLogs(t, form)
 	const late = "2026-12-07T12:00:00Z"
 	raw := func(log []chain.Link, who, kind, ref string) string { // a record written past the gate's own functions
 		_, q, _ := find(rules, log, ref)
@@ -140,7 +187,11 @@ func TestEveryCallIsAnsweredAfterACarryRecordAsWithTheWholeHistory(t *testing.T)
 }
 
 func TestACarryRecordIsRefusedAnywhereButFirstAndWhenItIsNotWellFormed(t *testing.T) {
-	_, fresh, ids := carriedLogs(t)
+	inForms(t, testACarryRecordIsRefusedAnywhereButFirstAndWhenItIsNotWellFormed)
+}
+
+func testACarryRecordIsRefusedAnywhereButFirstAndWhenItIsNotWellFormed(t *testing.T, form string) {
+	_, fresh, ids := carriedLogs(t, form)
 	entry := fresh[0].Entry.(map[string]any)
 	again := map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": "2026-12-07T13:00:00Z", "detail": entry["detail"]}
 	twice, _ := chain.Append(fresh, again)
@@ -159,10 +210,43 @@ func TestACarryRecordIsRefusedAnywhereButFirstAndWhenItIsNotWellFormed(t *testin
 	if c := audit("keeper", func(map[string]any) {}); !c.Ok {
 		t.Fatalf("%+v", c)
 	}
+	row := func(id, how string, more ...any) map[string]any {
+		out := map[string]any{"id": id, "who": bot, "rule": "refunds-under-50", "how": how}
+		for i := 0; i < len(more); i += 2 {
+			if out[more[i].(string)] = more[i+1]; more[i+1] == nil {
+				delete(out, more[i].(string))
+			}
+		}
+		return out
+	}
+	with := func(rows ...any) record.Check {
+		return audit("keeper", func(d map[string]any) { delete(d, "finished"); d["ended"] = rows })
+	}
+	for name, c := range map[string]record.Check{
+		"ended and finished": audit("keeper", func(d map[string]any) { d["finished"], d["ended"] = map[string]any{}, []any{} }),
+		"ended is no list":   audit("keeper", func(d map[string]any) { delete(d, "finished"); d["ended"] = map[string]any{} }),
+		"ended and open":     with(row(ids["waiting"], Done)),
+		"ended twice":        with(row(ids["done"], Done), row(ids["done"], Done)),
+		"a row is a text":    with("row"),
+		"it did not end":     with(row(ids["done"], Started)),
+		"no id":              with(row("k1", Done)),
+		"nobody":             with(row(ids["done"], Done, "who", "")),
+		"no rule":            with(row(ids["done"], Done, "rule", nil)),
+		"a key of 7":         with(row(ids["done"], Done, "key", 7)),
+		"a slip of no id":    with(row(ids["done"], Done, "slip", "mine")),
+		"a name too many":    with(row(ids["done"], Done, "what", "x")),
+	} {
+		if c.Ok || c.At != 0 || c.Reason != "carry record is not well formed" {
+			t.Fatalf("%s: %+v", name, c)
+		}
+	}
+	if c := with(row(ids["done"], Done, "key", "k", "machine", "m", "slip", ids["failed"])); !c.Ok {
+		t.Fatalf("%+v", c)
+	}
 	for name, c := range map[string]record.Check{
 		"written by another": audit("agent:a", func(map[string]any) {}),
 		"no open":            audit("keeper", func(d map[string]any) { delete(d, "open") }),
-		"no finished":        audit("keeper", func(d map[string]any) { delete(d, "finished") }),
+		"no finished":        audit("keeper", func(d map[string]any) { delete(d, "finished"); delete(d, "ended") }),
 		"finished and open": audit("keeper", func(d map[string]any) {
 			d["finished"] = map[string]any{"x": map[string]any{"done": []any{ids["waiting"]}}}
 		}),
@@ -183,7 +267,11 @@ func TestACarryRecordIsRefusedAnywhereButFirstAndWhenItIsNotWellFormed(t *testin
 
 // 25 Dec 2026: the keeper works out the carry record a file must start with, compares, and hands on its own.
 func TestACarryRecordTheCallerWorkedOutIsTakenAsItIsAndTheRestIsChecked(t *testing.T) {
-	_, fresh, ids := carriedLogs(t)
+	inForms(t, testACarryRecordTheCallerWorkedOutIsTakenAsItIsAndTheRestIsChecked)
+}
+
+func testACarryRecordTheCallerWorkedOutIsTakenAsItIsAndTheRestIsChecked(t *testing.T, form string) {
+	_, fresh, ids := carriedLogs(t, form)
 	m, at := must(t), "2026-12-07T11:00:00Z"
 	log := m(Request(rules, m(Approve(rules, fresh, "person:ana", ids["waiting"], at)), bot, "w", "refunds-under-50", at, nil))
 	all, err := Requests(rules, log)

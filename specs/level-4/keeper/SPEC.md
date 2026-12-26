@@ -35,7 +35,7 @@ audit(path, rules)                 → { ok, at, reason }
 
 Where:
   the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
-  it may name a limit, and a file that goes on from another has "rolled" where this has "log": see "A log in several files"
+  it may name a limit, and a file that goes on from another has "goes_on" where this has "log": see "A log in several files"
   rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys",
     "check", "checkers", "askers", "stamped", "log" } }, each field as the gate SPEC names it
 ```
@@ -240,8 +240,9 @@ The newest file has the name of the log. The older files stand beside it: `<log>
 first, `<log>.2` the second, and so on. An older file is never written again and never removed.
 
 - The first file is what it always was: `{"log": [...], "head"}`.
-- A file that goes on from another is `{"rolled": [...], "head"}`: the same list of links under
-  another name, because of older keepers (see below). Its first record is a carry record.
+- A file that goes on from another is `{"goes_on": [...], "head"}`: the same list of links under
+  another name, because of older keepers (see below). Its first record is a carry record. A file
+  written from 7 to 25 Dec 2026 has `rolled` for `goes_on`, and its carry record is of the second form.
 - Each file is a whole chain of its own: its first link starts from the fixed starting value,
   and its `head` is its last stamp. Each is saved whole, by the four steps of every save.
 
@@ -256,42 +257,71 @@ not run backwards across files. Its detail:
   "from": "<64 hex>",             the last stamp of that file: the link
   "records": 2000,                how many records the files before this one hold, carry records included
   "open": [ { id, who, what, rule, when, data, status, approvals, checked, stamp? }, ... ],
-  "finished": { "<rule>": { "done": [ids], "failed": [ids], "denied": [ids] } },
-  "slips": [ids],
-  "keys": { "<who>": { "<key>": [ ["<id>", 1], ["<id>", 2] ] } },
-  "machines": { "<who>": { "<machine>": { "last": "<id>", "file": 2, "steps": 2 } } } }
+  "ended": [ { id, who, rule, how, key?, machine?, slip? }, ... ] }
 ```
 
-`keys` and `machines` were added the same day (see "The keys and the machines" below). One whole
+`open` is every request that is waiting, allowed or started, in full. `ended` is one row for each
+request that ended (done, failed or denied) in the file before this one, and in no older file. One whole
 example, the carry record of the third file of a log where `agent:a` called a tool twice with a
-key and made two steps of the machine `run`:
+key, the second time in file 2, and made two steps of the machine `run` in file 2:
 
 ```
 {"kind":"carry","file":2,"from":"<64 hex>","records":14,"open":[],
- "finished":{"notes":{"done":["<id>","<id>","<id>","<id>"]}},"slips":[],
- "keys":{"agent:a":{"k1":[["<id>",1]],"k2":[["<id>",2]]}},
- "machines":{"agent:a":{"run":{"last":"<id>","file":2,"steps":2}}}}
+ "ended":[{"id":"<id>","who":"agent:a","rule":"notes","how":"done","key":"k2"},
+          {"id":"<id>","who":"agent:a","rule":"notes","how":"done","machine":"run"},
+          {"id":"<id>","who":"agent:a","rule":"notes","how":"done","machine":"run"}]}
 ```
+
+This is the third form (26 Dec 2026). The first and the second are below ("The keys and the machines"),
+and why there is a third is in "The third form".
 
 What it holds was settled by listing everything a call reads from the log:
 
-| What a call reads from the log | Who reads it | In the carry record |
+| What a call reads from the log | Who reads it | In the carry records |
 |---|---|---|
 | of each request: who asked, its rule, its status, who approved, the last check | the gate, for every record it judges | `open`, in full, for a request that is waiting, allowed or started |
 | of each request: what, when, data | `find`, `requests`, `pending`; the request handed to the effect of `act` and to the check of `check` | `open`, in full |
-| of a finished request (done, failed, denied): that it exists, its rule, how it ended | the gate, to refuse a record that names it, with the reason | `finished`: the id, under its rule and its ending, ids in text order |
+| of a finished request (done, failed, denied): that it exists, its rule, how it ended | the gate, to refuse a record that names it, with the reason | `ended`, of the carry record after the file it ended in: `id`, `rule`, `how` |
 | the time of the last record | `now`, and the record brick ("time goes backwards") | the time of the carry record |
 | the last stamp | every new stamp; the id of a request | `from`, sealed into the first stamp of the new file |
-| which slips were taken | `ingest`, so that a slip that comes round again is not taken twice | `slips`: the ids of the slips whose requests are finished, in text order; a slip whose request is open is in `open` |
+| which slips were taken | `ingest`, so that a slip that comes round again is not taken twice | `slip` of its row in `ended`; a slip whose request is open is in `open` |
 | how many records there are | the `audit` command | `records` |
-| which finished requests were asked with a key, and where each ended | the toolbox and the kept machine of level 5, for a call or an event that names a key | `keys`: under who asked and the key, the id and the number of the file it ended in. The result itself stays in that file |
-| the last step of a machine, and how many steps it made | the kept machine of level 5 | `machines`: under who asked and the name of the machine, the id of the last step, the number of the file it is in, and the count. The state and the context stay in that file |
+| which finished requests were asked with a key, and where each ended | the toolbox and the kept machine of level 5, for a call or an event that names a key | `who` and `key` of its row in `ended`; the file is the `file` of that carry record. The result itself stays in that file |
+| the last step of a machine, and how many steps it made | the kept machine of level 5 | `who` and `machine` of the rows in `ended` that are done: the last of them in the newest carry record that has one, and how many there are in all. The state and the context stay in that file |
 
 The carry record is a function of the rules and of the file before it, and of nothing else: the
 same file and rules give the same carry record, to the stamp. That is what lets a checker
 compute it again.
 
+How `ended` is computed, in the three languages, from the rules and the file before (`old`): the requests
+of `old` are taken as `gate.requests(rules, old)` gives them, those carried open into `old` first, in the
+order of its carry record, then those asked in `old`, in the order they were asked. Each that is finished
+gives a row, in that order: `id`, `who`, `rule`, and `how` it ended. When its `data` is an object, the row
+has `key` when `data.key` is a text, `machine` when `data.machine` is a text, and `slip` when the request
+was made of a slip (`ingest`).
+
+It is well formed only when: `ended` is a list of rows with exactly these names; `id` and `slip` are 64
+hex characters; `who` and `rule` are texts that are not empty, `key` and `machine` texts; `how` is `done`,
+`failed` or `denied`; no id stands twice, in `ended` or in `open`; and it has none of the fields of the
+second form. A file whose carry record is not well formed, or whose records stand under the name of the
+other form, is not read: "keeper: <path> does not hold a log".
+
 ### The keys and the machines (7 Dec 2026, Python, Go and TypeScript)
+**This is the second form.** Keepers wrote it from 7 to 25 Dec 2026, no release did, and every keeper and
+checker still reads it, in files whose records stand under `rolled`. In place of `ended` it has four
+fields that name every finished request of all the files before:
+
+```
+  "finished": { "<rule>": { "done": [ids], "failed": [ids], "denied": [ids] } },
+  "slips": [ids],
+  "keys": { "<who>": { "<key>": [ ["<id>", 1], ["<id>", 2] ] } },
+  "machines": { "<who>": { "<machine>": { "last": "<id>", "file": 2, "steps": 2 } } }
+```
+
+`finished` holds the ids in text order, under the rule and the ending; `slips` the ids of the slips whose
+requests are finished, in text order. The rest of this section was written for that form, and what it
+says is still so of the files that have it.
+
 Until this change the toolbox and the kept machine of level 5 read every older file once in each
 process, to find the calls of a key and the steps of a machine. With these two fields the first
 call of a process reads the newest file and at most the older file a field names (see their
@@ -392,6 +422,85 @@ the newest file once in a call and not at each read, which changes how the keepe
 toolbox read and was not in this task; or a carry record that does not hold every finished
 request of the whole history, which is another format than the one asked for.
 
+### The third form (26 Dec 2026)
+A carry record of the second form names every finished request there ever was, so it is as long as the
+history, and the files together grow with its square. On a log of 20 000 calls (61 files) the carry
+records were 122 of the 158 MB, and the first action of a process, which checks every file, took over
+4 s (`BUGS.md`, rows 848 and 849). The third form names only what ended in the file before it. The same
+log is 31 MB, and what a first action costs grows in step with the history and no faster.
+
+**Walking back.** What the newest carry record does not name, an older one does. So whoever needs a
+finished request goes from the newest file to the carry record of the file before it, and so on, down to
+the first file. A carry record of the second form names everything before it, and there the way ends.
+
+- Who walks: the toolbox and the kept machine, for a key, for the last step of a machine and for how many
+  steps it made; `ingest`, for a slip; `find`, unless it is given the whole id of a request in the newest file; and a
+  `start`, a `done`, an answer or a `resolve` on such a request, to say why it is refused. A plain
+  `request`, an answer to an open request and `pending` read the newest file alone.
+- Of each older file only the start, with its first record, and the last 200 bytes, with its last stamp, are
+  read. The stamp must be the one the carry record after it names, and the first record must have its own
+  seal: otherwise `keeper: <log>.<n>: broken link at its first record: the carry record was changed`. A file that
+  is laid out in another way than keepers write it is read whole. What was read is held for that one call.
+  Of a carry record of the second form found on the way the shape of `finished` is asked too, which for the
+  newest file the gate asks: otherwise "does not hold a log".
+- **An older file that is missing now stops a call with a key**, an `ingest`, and a `find` that has to go
+  past it, also when the file has nothing to do with the key; with the second form the newest file told.
+  `act` has refused it since 25 Dec 2026.
+- The words of a refusal are those of a log in one file: the gate is asked with the carry record that names
+  the request, as a log of its own. A program that hands the gate the newest file alone, without the
+  keeper, is told "no such request" of one that ended more than one file back. It is refused either way.
+
+**The name `goes_on`.** A keeper that knows only the second form finds none of the names it reads and
+refuses the file whole ("cannot read a log from ..."), as the keeper of 0.1 refused `rolled`. It writes
+nothing. So change every program that writes, acts on or checks a log before one of them rolls it over.
+
+**Logs that have the second form go on.** Their files are never written again, and are read and checked as
+before, each carry record computed in the form it has. A roll-over always writes the third form, so
+such a log has the second form up to a file and the third after it, never the other way round: a carry record of
+the second form cannot be computed from a file of the third ("the carry record names every finished
+request, and the one of the file before it does not"). The files it already has cost what they did.
+
+What it costs, one `act`, limit 1 000, logs of finished calls that each have a key; the median, with the
+smallest and the largest in brackets, of 5 processes (3 on the longest log):
+
+| The log | | Python | TypeScript | Go |
+|---|---|---|---|---|
+| 5 000 calls: 16 files, 7 MB | the first of a process | 0.34 s (0.28 to 0.36) | 0.21 s (0.19 to 0.23) | 0.20 s (0.19 to 0.23) |
+| | each later one | 0.03 s | 0.02 s | 0.03 s |
+| 20 000 calls: 61 files, 31 MB | the first of a process | 1.3 s (1.2 to 1.3) | 0.65 s (0.60 to 0.72) | 0.76 s (0.72 to 0.82) |
+| | each later one | 0.08 s | 0.06 s | 0.07 s |
+| 60 000 calls: 182 files, 94 MB | the first of a process | 3.6 s (3.4 to 3.8) | 1.7 s (1.7 to 1.8) | 2.2 s (2.1 to 2.2) |
+| | each later one | 0.11 s | 0.12 s | 0.14 s |
+
+In the second form (the table under "A carry record is worked out once") the log of 20 000 calls took 4.2
+to 4.8 s for a first action and 0.7 to 1.0 s for a later one, that of 5 000 calls 0.5 to 0.6 s and 0.15 to
+0.21 s. The memory in hand on the longest log is 25 MB in Python, 16 MB in Go and 192 MB in TypeScript.
+
+The walk is what a call with a key now pays for. In Python on the log of 20 000 calls: asking with a new
+key 0.15 s (0.42 s in the second form), a later whole call with a new key 0.24 s (1.6 s), a call whose key
+finished in file 1 0.16 s (0.28 s), a step of a machine 0.17 s (0.68 s). On the log of 60 000 calls: 0.4,
+0.5, 0.4 and 0.4 s. These grow with the number of files.
+
+**What is still so.** The first action of a process checks every file there is, so it still takes longer
+as the log grows, in step with it. To make it independent of the length, something must be believed that
+was not checked by this process: what an earlier process checked, kept on disk, or a stamp signed by
+somebody. Neither is built.
+
+**What was chosen** (class B): a row holds who asked, because a key and a machine belong to an asker; the
+rows are in the order of the gate, so nothing is sorted; `records`, `from`, `file` and `open` stay as they
+were; the walk is made anew by each call and nothing of it is kept between calls.
+
+What it was tried on: 1 680 logs in several files of the third form, some begun in the second, damaged in up
+to two places (a value changed and sealed again, a careful forgery, the other form or the other name put in
+its place, files swapped, cut or gone). The three keepers took and refused the same logs, but for five
+with a name written twice in one object, which Go refuses and the other two read by the last one, as before.
+In each language the check that remembers agreed with the full one, and every log that was taken was read
+again by a program that shares no code with them: each `ended`, each `open`, and all that the walk back
+finds were what the records of the files say.
+
+Rust and lunna have no file keeper. Their gates read a carry record of either form and refuse one that is
+not well formed. Their models of the keeper walk back as Lean's does.
+
 ### What one call reads (7 Dec 2026, evening; Python)
 The first of those two was then built, as far as the keeper, the toolbox and the kept machine
 reach. Nothing in a file changed: not one byte of the format.
@@ -417,6 +526,8 @@ nothing in between. Counted in the tests (`test_keeper_reads.py`, `test_toolbox_
 | kept machine `send`, `state`, `context`, `can` | 1, and an older file at most once | 1; 2 where `send` met a full file; an older file twice when the last step and the step under the key lie in it |
 
 A `.1` beside a log in one file, which is not a part of it, costs `audit` one read more and `act` two.
+Since 26 Dec 2026 a call that needs a finished request of an older file also reads the start and the last
+lines of the older files, back to the one that names it, or of all of them when none does ("The third form").
 
 **How, and what was chosen.**
 - **No cache.** Nothing that was read is kept after the call, but for one thing: which older files
@@ -545,7 +656,9 @@ earlier"). The keeper itself reads neither: it is the one being checked.
 ### Reading
 - `pending` reads the newest file alone: every open request is in it.
 - `requests` reads every file and gives every request, oldest first, each as it stands at the end.
-- `find` reads the newest file, and the older ones only for a request that finished in one of them.
+- `find` reads the newest file, and an older one only for a request that finished in it. To know that, and
+  that no other request starts with the same characters, it walks back through the carry records ("The third
+  form"), unless it is given a whole id that the newest file holds.
 - `audit` reads every file (see "Checking").
 - `parts(path)` gives every file, oldest first, each as `load` gives a log.
 - `load(path)` gives a log that is whole in one file, as it always did. It refuses a file that
@@ -559,7 +672,8 @@ earlier"). The keeper itself reads neither: it is the one being checked.
 ### A keeper from before this change
 A file that goes on from another has no `log`. The keeper of 0.1 asks the file for `log` and
 `head`, finds no `log`, and refuses the file whole: "cannot read a log from ...". It writes
-nothing and takes no slip. This is why the name is `rolled`: with the
+nothing and takes no slip. This is why the name was `rolled`, and is `goes_on` since 26 Dec 2026, so
+that a keeper that knows the second form alone refuses the third in the same way: with the
 links under `log`, an older keeper would have read the file, taken the carry record for a record
 that is not the gate's, and its `ingest` would have refused every good slip for it, with a note.
 The older files, and a log that names a limit and has not rolled over yet, are read by every
@@ -586,14 +700,16 @@ morning; both read such a log since, so no test holds it now.)
 | a file does not end at the stamp the carry record after it names | `<log>.<n> does not end at the stamp the file after it names: it was changed, cut or replaced` |
 | the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
 
-- then compare the carry record, and its `keys` and `machines`, with the ones computed, and say
-  which is wrong, in these words, the same in Python, Go and TypeScript, each followed by
-  " (in <file>)":
+- then compare the carry record with the one computed, in the form the file has, and say what is
+  wrong, in these words, the same in Python, Go and TypeScript, each followed by " (in <file>)". The
+  rows on keys and machines are for the second form; in the third they are in the row of the request:
 
 | What is wrong | The words |
 |---|---|
 | a carry record that is not first in its file | `not a gate record` |
 | the count of the records before is wrong | `the carry record does not count the records before it rightly` |
+| (third form) who asked, the key, the machine or the slip of a request in `ended` is not what the file before shows | `the carry record alters a finished request of the file before it (<id, 12 characters>)` |
+| (third form) the rows of `ended` stand in another order | `the carry record does not hold the finished requests in their order` |
 | a request named under a key that the files before do not show as finished with a key | `the carry record names under a key a request the files before it do not show (<id, 12 characters>)` |
 | a finished request asked with a key is not named | `the carry record leaves out a request asked with a key (<id>)` |
 | a request named with another file than the one it ended in | `the carry record names another file than the one a request ended in (<id>: <named> for <right>)` |
@@ -731,7 +847,8 @@ hand on the longer log is 71 MB in Python and Go and 254 MB in TypeScript.
 
 What is left of a first action grows with the bytes of the files, and those grow with the square of the
 history, since every carry record names every finished request again. Only another form of the carry
-record would change that ("What it does not do", below). What is left at a later one is mostly the newest
+record would change that: it has one since 26 Dec 2026, and these figures hold for files of the second
+form ("The third form", above). What is left at a later one is mostly the newest
 file, whose carry record is about 4 MB on the longer log: it is read three times, and checked four times
 in Python and Go and five in TypeScript. The older files cost their reading and one SHA-256 over their
 bytes.
@@ -757,12 +874,11 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
 
 ### What it does not do
 - **It is not on by default** (above).
-- **The carry record grows with the finished requests.** It holds 64 characters for each, so
-  the cost of a call still grows with the history, about a twentieth as fast as before
-  (measured: 68 bytes in the carry record for each finished call, where a log in one file holds about 1 300 bytes for its three records; at 100 000 records the carry record would be about 2.3 MB). A carry record that held only the ids
-  of the file before it, with a walk back through the older files for an id it does not know,
-  would not grow; it was not built, because every refusal of an unknown id would then read every
-  file.
+- **A call with a key still grows with the history**, by the start and the last lines of each older file
+  ("The third form"). Until 26 Dec 2026 the carry record itself grew: it named every finished request,
+  and a walk back was not built, because every refusal of an unknown id would read every file. It is
+  built now, and such a refusal does read the start of every file: a few thousandths of a second each.
+- **The first action of a process checks every file** ("The third form", "What is still so").
 - **The older files are trusted by a writer** once the newest file holds; `audit` reads them, and
   `act` before it runs anything ("Before anything runs", above). So a request, an answer or a
   `resolve` on a log with a carry record written by hand is written, and `find` and `pending` tell
@@ -810,28 +926,48 @@ this section since phase 2. Go has it too (`rolled.go`).
      stands first under `finished` in a file TypeScript writes, and where it first came in one
      Python writes. The stamps are the same and each keeper reads and checks the other's file;
      the order of those names in the file differs. The same was already true of such names in `data`.
-     Since the second form it is also true of an asker, a key or a machine named so: of the keys
+     In the second form it is also true of an asker, a key or a machine named so (in the third
+     they are values, not names, and the files are the same to the byte): of the keys
      `"b"` and `"7"`, asked in that order, Python writes `b` first and TypeScript `7` (tested:
      the files differ in that order alone, the stamps are the same, both checkers accept both).
   2. The sentence of the refusal names the call of the language: `load(path, true)`.
 - The TypeScript toolbox and kept machine (level 5) read and write a log in several files since
   the second form (their SPECs, "TypeScript" under "A log in several files"). For them the
   keeper now also gives `real(path)`, the file a log path stands for; it was there before and
-  was not given out.
+  was not given out. Since 26 Dec 2026 it gives `Past`, the walk back of one call; so does Go (`NewPast`).
 - Not ported: the command (`init --limit`), which only Python has.
 
-### Rules proved (7 Dec 2026)
+### Rules proved (7 Dec 2026; for the third form 26 Dec 2026)
 Proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`); the code is
 tested against these rules, not proved. The model: requests are numbers; the gate keeps for each
 who asked, how many approvals its rule wants, its status and who approved; a carry record is
-that state with who asked and who approved forgotten for each finished request. The model has no
+that state with who asked and who approved forgotten for each finished request, and in the third form
+without the requests that had ended before the file began (`rKeep`). A keeper is the newest file's state and
+the carry records of the log, and it walks back through them (`rSees`). The model has no
 checks, no signatures, no lists of approvers, no slips and no disk.
 
 - **What is read from a carry record and the file after it is what is read from the whole
   history**: the same refusal at the same record with the same reason, or the same state, as far
   as any call reads it (`keeper_roll_carry_reads_as_the_whole_history`).
 - **At most once across files**: the old history and the new file together hold at most one
-  start of any request (`keeper_roll_starts_at_most_once`).
+  start of any request (`keeper_roll_starts_at_most_once`). And files that check out one at a time hold,
+  all together, at most one, whatever the form of their carry records
+  (`keeper_roll_checked_files_start_at_most_once`): leaving the requests that ended earlier out of a
+  carry record lets no effect go a second time.
+- **The walk back sees the whole history** (26 Dec 2026). What a keeper sees of a log that checks out,
+  the newest file and then the carry records from the newest back, is the state of the whole history, as
+  far as any call reads it: for logs of the second form, of the third, and of the one and then the other
+  (`keeper_roll_walk_back_sees_the_whole_history`). So a keeper that opens such a log and goes on, at any
+  limit, answers every call as one that holds the whole history in one file
+  (`keeper_roll_an_opened_log_answers_as_the_whole_history`).
+- **What a carry record of the third form names** (26 Dec 2026) is exactly what the file before it ended
+  (`keeper_roll_carry_names_what_ended_in_the_file_before`): as many requests as that file ended, however
+  long the history. And what the walk gathers, file by file, is the very list a carry record of the second
+  form held (`keeper_roll_walk_back_gathers_the_same_list`), so what is proved of that list is proved of it.
+- One thing is assumed of a log with a carry record of the third form: no two records of the whole
+  history ask for a request of the same number. In the code the number is the seal of the record, so two
+  would be a collision. A carry record of the third form does not name the older requests, so a check of the
+  files one at a time would not see it.
 - **Checking file by file is checking the whole history.** Reading each file from its own carry
   record, with each carry record the one the file before gives, accepts exactly the files that
   tell one true history: each carry record what the whole history up to there gives, and the
@@ -863,6 +999,7 @@ checks, no signatures, no lists of approvers, no slips and no disk.
   limit of at least 2 **a file stays within its limit** (`keeper_roll_file_stays_within_the_limit`).
 - **The finished ids are needed for the answers**: without them a call on a finished request
   would be told "no such request" where it is told "not allowed" (`keeper_roll_needs_the_finished_keys`).
+  That is why a keeper walks back for them.
 
 The model is also written in Rust and in lunna (7 Dec 2026; `implementations/rust/level-4/src/keeper.rs`
 and `implementations/lunna/level-4/keeper.lunna`), name for name with Lean: the gate on numbers
@@ -873,7 +1010,8 @@ which replays the whole history). Each has one test or law for every theorem abo
 name, tested against the rules; carry records forged in seven ways are refused by both
 readings. They touch no file, so the hard link, the folder sync and the kill moments are not in
 them, nor are checks, signatures and slips. `scripts/keeper_diff.py` runs their `r_write` on the
-rolled cases beside Lean's `rWrite`.
+rolled cases beside Lean's `rWrite`. Both have the third form and the walk back since 26 Dec 2026
+(`r_keep`, `r_back`, `r_sees`), and their tests and laws read logs of either form and of both.
 
 Both models have the facts of the second form too (7 Dec 2026), name for name with Lean: a
 carry is the last stamp, the state and the facts; `r_facts` reads the facts from the first file
@@ -895,7 +1033,8 @@ for that, and say the same of a carry with facts as they said of one without:
 and the facts; the files check exactly when each carry holds the facts the files before imply).
 For the keys themselves, where a fact is a request with the number of a file:
 - **The carry record names exactly the requests that are finished in the whole history**
-  (`keeper_roll_carry_names_the_finished_requests`).
+  (`keeper_roll_carry_names_the_finished_requests`): in the second form the one record, in the third all of
+  them together, which is the same list.
 - **The file it names is the file the request ended in**: a record of that file ends it
   (`keeper_roll_carry_names_the_file_it_ended_in`).
 
@@ -917,9 +1056,15 @@ definition as well as by a test. Three went through every test: a change that ad
 rolled a full file over, the numbers of the files were not compared, and the gate took a carry
 record that names a request twice. A test was added for each, and each is caught now.
 
+**The third form against the definition (26 Dec 2026).** The comparison now asks the walk back of each
+keeper, in Python, TypeScript and Go, for the requests of every key, for the last step of every machine and
+for the count of its steps, and reads which requests the newest carry record itself names; the definition
+says all of it (`Uncode.L4.rFacts rKeyStep`, `rSees`, `rKeep`), and so do the Rust and lunna models. 200
+cases, 4 278 records, 635 roll-overs: all the same, in the five languages.
+
 **The keys and the machines against the definition (7 Dec 2026).** In the cases of a log in
 several files every request is now asked with a key and as a step of a machine, and the
-comparison reads the last carry record of the Python keeper and of the Go keeper: it must name
+comparison read (until 26 Dec 2026) the last carry record of the Python keeper and of the Go keeper: it had to name
 under `keys` exactly the requests the definition says ended before the newest file, each with
 the file the definition says (`Uncode.L4.rFacts rKeyStep`), and under `machines` the file of
 the last request done and the count of those done, as counted from the records the definition

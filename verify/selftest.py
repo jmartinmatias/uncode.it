@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "specs", "level-4", "keeper")
@@ -334,12 +335,11 @@ def named_logs():
 
     # the approved request written by hand as what an older file left open: no key is needed for it
     row = dict(gate.requests(ours, gate._chain.build(entries[:2]))[0])
-    carry = {"kind": "carry", "file": 1, "from": copied["head"], "records": 2, "open": [row], "finished": {}, "slips": [], "keys": {}, "machines": {}}
-    carried = resealed([{"who": "keeper", "what": "carry", "rule": "carry", "when": entries[1]["when"], "detail": carry}])
-    carried = {"rolled": carried["log"], "head": carried["head"]}
-    moved_row = {**carry, "open": [{**row, "stamp": gate.rule_stamp(theirs["money"])}]}
-    by_hand = resealed([{"who": "keeper", "what": "carry", "rule": "carry", "when": entries[1]["when"], "detail": moved_row}])
-    by_hand = {"rolled": by_hand["log"], "head": by_hand["head"]}
+    def by_hand(form, row):
+        name, nothing_ended = {"new": ("goes_on", {"ended": []}), "old": ("rolled", {"finished": {}, "slips": [], "keys": {}, "machines": {}})}[form]
+        carry = {"kind": "carry", "file": 1, "from": copied["head"], "records": 2, "open": [row], **nothing_ended}
+        made = resealed([{"who": "keeper", "what": "carry", "rule": "carry", "when": entries[1]["when"], "detail": carry}])
+        return {name: made["log"], "head": made["head"]}
 
     def moved(d):
         d["detail"].update(stamp=gate.rule_stamp(theirs["money"]))
@@ -359,8 +359,9 @@ def named_logs():
     run("named logs: a name that is an empty text", good, named(""), False, why="not well formed")
     run("named logs: a name that is not valid text", good, named("payments-2026\ud800"), False, why="not well formed")
     run("named logs: the copy under the other log's rules, with the first log's name in Log", copied, named("payments-2027", Log="payments-2026"), False, why="not well formed")
-    run("named logs: the approved request in a new log of another name as a carry record written by hand", carried, theirs, False, why="is missing: the log goes on from it")
-    run("named logs: the same with the other log's stamp written in", by_hand, theirs, False, why="is missing: the log goes on from it")
+    for form in ("new", "old"):
+        run(f"named logs: the approved request in a new log of another name as a carry record of the {form} form written by hand", by_hand(form, row), theirs, False, why="is missing: the log goes on from it")
+        run(f"named logs: the same with the other log's stamp written in, {form} form", by_hand(form, {**row, "stamp": gate.rule_stamp(theirs["money"])}), theirs, False, why="is missing: the log goes on from it")
     # the known limit: under the same name a copy of the start of a log is that log cut short, and only a
     # pinned head tells, once the log has gone on past the copy
     run("named logs: the first request and its approval in a new log of the same name: accepted without a pinned head (the known limit)", copied, ours, True, says='the rules are for the log "payments-2026"')
@@ -374,7 +375,9 @@ named_logs()
 # ---- a log in several files (7 Dec 2026) ----
 # The checkers of the other languages, one by one, beside the Python one: each must accept the good
 # log with the same records, files and last stamp, and refuse each forgery with the reason the
-# Python checker gives. To add a checker, add its command here.
+# Python checker gives. To add a checker, add its command here. (26 Dec 2026) A carry record names what
+# ended in the file before it ("goes_on"); one from before that day names everything that ever ended
+# ("rolled"), and is still read: the cases are asked of a log in each form.
 ROLLED_CHECKERS = {
     "typescript": (["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT, lambda: shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))),
     "go": (["go", "run", "."], os.path.join(ROOT, "verify", "go"), lambda: shutil.which("go")),
@@ -383,11 +386,13 @@ ROLLED_CHECKERS = {
 
 def rolled_cases():
     keeper = brick(4, "keeper")
+    in_new_form = keeper._carry
     rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
 
     held = {"approval": True, "approvers": ["person:ana"], "stamped": True}
 
-    def make(tmp, stamped=False):
+    def make(tmp, form, stamped=False):
+        keeper._carry = in_new_form if form == "new" else lambda rules, old, second=False: in_new_form(rules, old, True)
         log = os.path.join(tmp, "log.json")
         keeper.init(log, limit=4)
         if stamped:  # a waiting request under a stamped rule, carried from file to file with its stamp
@@ -397,8 +402,9 @@ def rolled_cases():
             rules.pop("held", None)
         keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
         # three finished requests, each in a file of its own: tool calls asked with a key (1 and 3) and
-        # a step of a machine (2). The newest file holds the carry record, which names the three, and
-        # one request that refers to nothing, so that a forger can rewrite the carry record and seal
+        # a step of a machine (2). The newest file holds the carry record, which names the last of the
+        # three, or in the old form all of them, and one request that refers to nothing, so that a
+        # forger can rewrite the carry record and seal
         # the file again. (7 Dec 2026: before, the newest file held a finished request, and every
         # forgery here was refused because sealing again changed the id that request went by, with
         # "no such request", not for what was forged. The words are now asked for.)
@@ -411,20 +417,21 @@ def rolled_cases():
             json.dump(rules, fh)
         return log
 
-    def forged(log, change):
+    def forged(log, change, name=None):
         with open(log) as fh:
             stored = json.load(fh)
-        entries = [link["entry"] for link in stored["rolled"]]
+        was = "rolled" if "rolled" in stored else "goes_on"
+        entries = [link["entry"] for link in stored[was]]
         change(entries[0]["detail"])
         links = chain.build(entries)
         with open(log, "w") as fh:
-            json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
+            json.dump({name or was: list(links), "head": chain.head(links)}, fh)
 
     def old_file_changed(number, change):
         def edit(log):
             with open(f"{log}.{number}") as fh:
                 stored = json.load(fh)
-            change(stored.get("log") or stored["rolled"])
+            change(stored.get("log") or stored.get("rolled") or stored["goes_on"])
             with open(f"{log}.{number}", "w") as fh:
                 json.dump(stored, fh)
         return edit
@@ -445,23 +452,22 @@ def rolled_cases():
                 fh.write(fresh)
         return change
 
+    def older_id(log):  # the request that ended in the first file
+        with open(log + ".2") as fh:
+            return json.load(fh)["goes_on"][0]["entry"]["detail"]["ended"][0]["id"]
+
     def steps_made_two(d):  # a second machine of the same asker, so that the first is not the only one judged
         d["machines"]["agent:a"]["run"].update(steps=2)
 
-    cases = [
+    def ended_row(d, **more):  # what the new form says of a request that ended in the file before
+        return {"id": "f" * 64, "who": "agent:a", "rule": "notes", "how": "done", **more}
+
+    both = [
         ("a log in several files is accepted", lambda log: None, True),
         ("the count of a carry record written 8.0, which seals as 8", count_respelled, False, "does not hold a log"),
-        ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False, "claims a finished request"),
-        ("a finished request left out", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].pop(0)), False, "leaves out a finished request"),
-        ("the waiting wire called done", lambda log: forged(log, lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})), False, "claims a finished request"),
         ("the waiting wire made allowed", lambda log: forged(log, lambda d: d["open"][0].update(status="allowed")), False, "alters an open request"),
-        ("a slip claimed as taken", lambda log: forged(log, lambda d: d["slips"].append("a" * 64)), False, "does not hold the slips"),
         ("the count of records changed", lambda log: forged(log, lambda d: d.update(records=d["records"] + 1)), False, "does not count the records"),
         ("another stamp named for the file before", lambda log: forged(log, lambda d: d.update({"from": "c" * 64})), False, "does not end at the stamp"),
-        # the number of the file before made one less: the last call of the key is then said to be in a
-        # file no carry record can name; with that put right too, the link fails
-        ("the file before skipped", lambda log: forged(log, lambda d: d.update(file=2)), False, "does not hold a log"),
-        ("the file before skipped, and the file of the key's last call with it", lambda log: forged(log, lambda d: (d.update(file=2), d["keys"]["agent:a"]["k"][1].__setitem__(1, 2))), False, "does not end at the stamp"),
         ("an open request dropped from a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"].clear()), False, "drops an open request"),
         ("the amount of an open request changed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"][0]["data"].update(amount=9)), False, "alters an open request"),
         ("an older file removed", lambda log: os.remove(log + ".2"), False, "is missing"),
@@ -469,6 +475,35 @@ def rolled_cases():
         ("an amount changed in an older file", old_file_changed(1, lambda links: links[0]["entry"]["detail"]["data"].update(amount=9)), False, "broken link"),
         ("a remark put beside a record of an older file", old_file_changed(1, lambda links: links[0].update(note="agreed")), False, "log.json.1: record 0 holds a field that no stamp covers"),
         ("a name changed in an older file that itself starts with a carry record", old_file_changed(2, lambda links: links[1]["entry"].update(what="wire 999")), False, "broken link"),
+    ]
+    of_the_new_form = [
+        ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["ended"].append(ended_row(d))), False, "claims a finished request"),
+        ("a finished request left out", lambda log: forged(log, lambda d: d["ended"].pop(0)), False, "leaves out a finished request"),
+        ("a finished request of an older file named again", lambda log: forged(log, lambda d: d["ended"].insert(0, ended_row(d, id=older_id(log), key="k"))), False, "claims a finished request"),
+        ("the waiting wire called done", lambda log: forged(log, lambda d: d["ended"].append(ended_row(d, id=d["open"].pop(0)["id"], rule="wires"))), False, "claims a finished request"),
+        ("a finished request called failed", lambda log: forged(log, lambda d: d["ended"][0].update(how="failed")), False, "claims a finished request"),
+        ("a finished request under another key", lambda log: forged(log, lambda d: d["ended"][0].update(key="other")), False, "alters a finished request"),
+        ("a finished request without its key", lambda log: forged(log, lambda d: d["ended"][0].pop("key")), False, "alters a finished request"),
+        ("a finished request of another asker", lambda log: forged(log, lambda d: d["ended"][0].update(who="agent:z")), False, "alters a finished request"),
+        ("a finished request made a step of a machine", lambda log: forged(log, lambda d: d["ended"][0].update(machine="run")), False, "alters a finished request"),
+        ("a finished request said to have come from a slip", lambda log: forged(log, lambda d: d["ended"][0].update(slip="a" * 64)), False, "alters a finished request"),
+        ("the file before skipped", lambda log: forged(log, lambda d: d.update(file=2)), False, "does not end at the stamp"),
+        ("no finished requests at all", lambda log: forged(log, lambda d: d.pop("ended")), False, "does not hold a log"),
+        ("the lists of both forms at once", lambda log: forged(log, lambda d: d.update(finished={}, slips=[], keys={}, machines={})), False, "does not hold a log"),
+        ("a finished request with a field more", lambda log: forged(log, lambda d: d["ended"][0].update(what="note 3")), False, "does not hold a log"),
+        ("the new form under the name of the old one", lambda log: forged(log, lambda d: None, "rolled"), False, "does not hold a log"),
+        ("the old form after a file of the new one: it would name everything, and nobody could tell what it leaves out", lambda log: forged(log, lambda d: d.update(
+            finished={"notes": {"done": [d.pop("ended")[0]["id"]]}}, slips=[], keys={}, machines={}), "rolled"), False, "names every finished request, and the one of the file before it does not"),
+    ]
+    of_the_old_form = [
+        ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False, "claims a finished request"),
+        ("a finished request left out", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].pop(0)), False, "leaves out a finished request"),
+        ("the waiting wire called done", lambda log: forged(log, lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})), False, "claims a finished request"),
+        ("a slip claimed as taken", lambda log: forged(log, lambda d: d["slips"].append("a" * 64)), False, "does not hold the slips"),
+        # the number of the file before made one less: the last call of the key is then said to be in a
+        # file no carry record can name; with that put right too, the link fails
+        ("the file before skipped", lambda log: forged(log, lambda d: d.update(file=2)), False, "does not hold a log"),
+        ("the file before skipped, and the file of the key's last call with it", lambda log: forged(log, lambda d: (d.update(file=2), d["keys"]["agent:a"]["k"][1].__setitem__(1, 2))), False, "does not end at the stamp"),
         # the keys and the machines of the carry record (7 Dec 2026)
         ("a call of a key moved to another file", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2)), False, "names another file than the one a request ended in"),
         ("a key dropped", lambda log: forged(log, lambda d: d["keys"].clear()), False, "leaves out a request asked with a key"),
@@ -486,6 +521,7 @@ def rolled_cases():
         ("the file of a call under a key written 1.0, which seals as 1", respelled(r'(\n\s+"[0-9a-f]{64}",\s+)1(\s+\])', r'\g<1>1.0\2'), False, "does not hold a log"),
         ("the steps of a machine written 1e0, which seals as 1", respelled(r'"steps": 1\b', '"steps": 1e0'), False, "does not hold a log"),
         ("the file of a machine written 2.0, which seals as 2", respelled(r'("last": "[0-9a-f]{64}",\s+"file": 2)\b', r'\1.0'), False, "does not hold a log"),
+        ("the old form under the name of the new one", lambda log: forged(log, lambda d: None, "goes_on"), False, "does not hold a log"),
     ]
     # a carried request keeps the stamp of its rule (24 Dec 2026)
     def held_row(d):
@@ -507,22 +543,29 @@ def rolled_cases():
             checkers[lang] = (cmd, cwd)
         else:
             print(f"skip several files, {lang}: it cannot run here")
-    for case in cases + stamped_cases:
-        name, change, expect_ok, *why = case
-        got = {}
-        with tempfile.TemporaryDirectory() as tmp:
-            log = make(tmp, stamped=case in stamped_cases)
-            change(log)
-            for lang, (cmd, cwd) in checkers.items():
-                r = subprocess.run(cmd + [log, os.path.join(tmp, "rules.json")], cwd=cwd, capture_output=True, text=True)
-                lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
-                got[lang] = dict(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]}, exit=r.returncode)
-        py = got.pop("python")
-        right = py["ok"] is expect_ok and py["exit"] == (0 if expect_ok else 1) and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
-        for lang, other in got.items():
-            good = right and all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at", "exit"))
-            results.append(good)
-            print(("ok   " if good else "FAIL ") + f"several files: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
+    def told(folder, lang):
+        cmd, cwd = checkers[lang]
+        r = subprocess.run(cmd + [os.path.join(folder, "log.json"), os.path.join(folder, "rules.json")], cwd=cwd, capture_output=True, text=True)
+        lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
+        return dict(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]}, exit=r.returncode)
+
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(os.cpu_count()) as pool:
+        asked = []
+        for form, cases in (("new", both + of_the_new_form), ("old", both + of_the_old_form)):
+            for case in cases + stamped_cases:
+                folder = os.path.join(tmp, str(len(asked)))
+                os.mkdir(folder)
+                case[1](make(folder, form, stamped=case in stamped_cases))
+                asked.append((form, case, {lang: pool.submit(told, folder, lang) for lang in checkers}))
+        for form, (name, _, expect_ok, *why), got in asked:
+            got = {lang: one.result() for lang, one in got.items()}
+            py = got.pop("python")
+            right = py["ok"] is expect_ok and py["exit"] == (0 if expect_ok else 1) and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
+            for lang, other in got.items():
+                good = right and all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at", "exit"))
+                results.append(good)
+                print(("ok   " if good else "FAIL ") + f"several files, {form} form: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
+    keeper._carry = in_new_form
 
 
 rolled_cases()

@@ -311,6 +311,14 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
 // a carry record: what the gate had read from all the files before it. The gate takes its state
 // from that record and replays the rest of the file as before. A carry record anywhere else in a
 // log is refused like any record that is not the gate's.
+//
+// (26 Dec 2026) The third form of the carry record names, beside the open requests, those that
+// ended in the file before it, in `ended`: rows of { id, who, rule, how } and, where a request has
+// them, its `key`, its `machine` and the `slip` it was made of. The second form named every finished
+// request of all the files before, in `finished`, so that each file was as long as the history. A log
+// with records of the second form is read as before. A request that ended two files back or more is
+// one the gate no longer knows from the newest file alone: the file keepers look it up in the carry
+// records of the older files (SPEC.md of the keeper, "The third form").
 const BAD_CARRY: &str = "carry record is not well formed";
 
 // The second form of the carry record (7 Dec 2026, the same day; SPEC.md, "The keys and the
@@ -322,6 +330,9 @@ const BAD_CARRY: &str = "carry record is not well formed";
 /// Why a carry record without `keys` and `machines` is refused: the words of the Python keeper.
 pub const FIRST_FORM: &str =
     "starts with a carry record of the first form, without \"keys\" and \"machines\": no released keeper wrote that form, and this keeper does not read it";
+
+/// Why `carry_state` cannot go on from a carry record of the third form.
+const NOT_ALL: &str = "gate: the carry record this log starts with does not name every finished request";
 
 fn as_id(x: &Value) -> Option<&str> {
     match x {
@@ -342,6 +353,34 @@ pub fn carried(log: &[Link]) -> Option<&BTreeMap<String, Value>> {
     let Value::Object(entry) = &log.first()?.entry else { return None };
     match entry.get("detail") {
         Some(Value::Object(d)) if matches!(d.get("kind"), Some(Value::Str(k)) if k == "carry") => Some(d),
+        _ => None,
+    }
+}
+
+/// Whether this carry record is of the second form, which names every finished request of all the
+/// files before it. One of the third form names those that ended in the file before.
+pub fn names_all(carry: &BTreeMap<String, Value>) -> bool {
+    carry.contains_key("finished")
+}
+
+/// One row of `ended`, of a carry record of the third form: the id of the request, its rule and how
+/// it ended. None when the row is not of its shape.
+fn ended_row(row: &Value) -> Option<(&str, &str, Status)> {
+    let Value::Object(m) = row else { return None };
+    let known = |k: &str| matches!(k, "id" | "who" | "rule" | "how" | "key" | "machine" | "slip");
+    if !m.iter().all(|(k, v)| known(k) && matches!(v, Value::Str(_))) || (m.contains_key("slip") && m.get("slip").and_then(as_id).is_none()) {
+        return None;
+    }
+    let (_, rule, how) = (text(m.get("who"))?, text(m.get("rule"))?, ended_as(text(m.get("how"))?)?);
+    Some((as_id(m.get("id")?)?, rule, how))
+}
+
+/// How a finished request ended, from its name.
+fn ended_as(how: &str) -> Option<Status> {
+    match how {
+        "denied" => Some(Status::Denied),
+        "done" => Some(Status::Done),
+        "failed" => Some(Status::Failed),
         _ => None,
     }
 }
@@ -434,24 +473,28 @@ fn row_stamp(row: &Value) -> Option<&Value> {
 
 /// Take the state from a carry record. Returns the reason it is refused, or "".
 /// `open` holds every request that is waiting, allowed or started, in full, oldest first.
-/// `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
-/// finished request the gate reads only its rule and that it is finished.
-/// `keys` and `machines` (the second form) must have their shape; the gate reads nothing from
-/// them. A carry record with neither is the first form and is refused by that name, before
-/// anything else is asked of it, as the Python keeper does when it reads the file.
+/// `ended` holds those that ended in the file before: of a finished request the gate reads only
+/// its rule and that it is finished.
+/// The second form has `finished` in its place: by rule and by how it ended, the ids of all of them
+/// in text order. Its `keys` and `machines` must have their shape; the gate reads nothing from
+/// them. A carry record with `finished` and neither of the two is the first form and is refused by
+/// that name, before anything else is asked of it, as the Python keeper does when it reads the file.
 fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
     let Value::Object(d) = &r.detail else { return BAD_CARRY };
-    if !d.contains_key("keys") && !d.contains_key("machines") {
+    if names_all(d) && !d.contains_key("keys") && !d.contains_key("machines") {
         return FIRST_FORM;
     }
-    let (Some(Value::List(rows)), Some(Value::Object(ended))) = (d.get("open"), d.get("finished")) else { return BAD_CARRY };
+    let Some(Value::List(rows)) = d.get("open") else { return BAD_CARRY };
     if (r.who.as_str(), r.what.as_str(), r.rule.as_str()) != ("keeper", "carry", "carry") {
         return BAD_CARRY;
     }
     let Some(top) = whole(d.get("file"), f64::INFINITY) else { return BAD_CARRY };
-    if !keys_ok(d.get("keys"), top) || !machines_ok(d.get("machines"), top) {
-        return BAD_CARRY;
-    }
+    let ended: Option<Vec<_>> = match (d.get("finished"), d.get("ended")) {
+        (Some(Value::Object(_)), None) if keys_ok(d.get("keys"), top) && machines_ok(d.get("machines"), top) => Some(Vec::new()),
+        (None, Some(Value::List(rows))) if !["slips", "keys", "machines"].iter().any(|&k| d.contains_key(k)) => rows.iter().map(ended_row).collect(),
+        _ => None,
+    };
+    let Some(ended) = ended else { return BAD_CARRY };
     for row in rows {
         let Some((id, q)) = open_row(row) else { return BAD_CARRY };
         if state.contains_key(id) {
@@ -469,18 +512,20 @@ fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
         }
         state.insert(id.to_string(), q);
     }
-    for (rule, by) in ended {
+    let past = |rule: &str, status| Req { who: None, rule: rule.to_string(), status, approved: Vec::new(), checked: None };
+    for (id, rule, how) in ended {
+        if state.insert(id.to_string(), past(rule, how)).is_some() {
+            return BAD_CARRY;
+        }
+    }
+    let Some(Value::Object(finished)) = d.get("finished") else { return "" };
+    for (rule, by) in finished {
         let Value::Object(by) = by else { return BAD_CARRY };
         if rule.is_empty() || by.is_empty() {
             return BAD_CARRY;
         }
         for (how, ids) in by {
-            let status = match how.as_str() {
-                "denied" => Status::Denied,
-                "done" => Status::Done,
-                "failed" => Status::Failed,
-                _ => return BAD_CARRY,
-            };
+            let Some(status) = ended_as(how) else { return BAD_CARRY };
             let Value::List(ids) = ids else { return BAD_CARRY };
             let mut last = "";
             for id in ids {
@@ -488,7 +533,7 @@ fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
                 if id <= last || state.contains_key(id) {
                     return BAD_CARRY;
                 }
-                state.insert(id.to_string(), Req { who: None, rule: rule.clone(), status, approved: Vec::new(), checked: None });
+                state.insert(id.to_string(), past(rule, status));
                 last = id;
             }
             if ids.is_empty() {
@@ -499,11 +544,16 @@ fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
     ""
 }
 
-/// What a carry record written after this log holds of the gate's state: `{ open, finished }`.
-/// It is a function of the rules and the log alone, so whoever checks a log in several files
-/// computes it again from the file before and compares. The log may itself start with a carry.
+/// What a carry record of the second form, written after this log, holds of the gate's state:
+/// `{ open, finished }`. No keeper writes that form since 26 Dec 2026; the logs that have it are
+/// checked. An error for a log that starts with one of the third form. It is a function of the
+/// rules and the log alone, so whoever checks a log in several files computes it again from the
+/// file before and compares. The log may itself start with a carry record of the second form.
 pub fn carry_state(rules: &Rules, log: &[Link]) -> Result<Value, String> {
     let rows = requests(rules, log)?;
+    if carried(log).is_some_and(|d| !names_all(d)) {
+        return Err(NOT_ALL.to_string());
+    }
     let mut ended: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
     if let Some(Value::Object(before)) = carried(log).and_then(|d| d.get("finished")) {
         for (rule, by) in before {
@@ -661,8 +711,8 @@ fn own(rules: &Rules, log: &[Link], id: &str, when: &str, kind: &str, what: &str
     if let (Value::Object(m), Some((key, value))) = (&mut d, extra) {
         m.insert(key.to_string(), value);
     }
-    // A request that finished in an older file: the carry record holds its rule and how it
-    // ended, not who asked. It is refused as it would be with the whole history in one file.
+    // A request that finished in an older file: the gate takes from the carry record its rule and
+    // how it ended, not who asked. It is refused as it would be with the whole history in one file.
     let Some(who) = &q.who else { return Err(format!("gate: {}", if kind == "failure" { "not started" } else { "not allowed" })) };
     let r = record::make(who, what, &q.rule, when, d)?;
     put(rules, log, state, r)
@@ -1079,22 +1129,37 @@ mod tests {
     fn obj(pairs: &[(&str, Value)]) -> Value {
         Value::Object(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
     }
-    /// A carry record as the keeper writes it after `old`, alone in a new log: the second form,
-    /// with `keys` and `machines`, both empty here because no request of these stories has a key.
-    fn carry_after(r: &Rules, old: &[Link], when: &str) -> Vec<Link> {
-        let Value::Object(mut d) = carry_state(r, old).unwrap() else { panic!("an object") };
+    /// What a carry record of the third form says of the requests that ended in `old`, in the order
+    /// `requests` gives them. (No request of these stories has a key, a machine or a slip.)
+    fn ended_in(r: &Rules, old: &[Link]) -> Value {
+        let ended = requests(r, old).unwrap().into_iter().filter(|q| ended_as(q.status.name()).is_some());
+        Value::List(ended.map(|q| obj(&[("id", Value::Str(q.id)), ("who", Value::Str(q.who)), ("rule", Value::Str(q.rule)), ("how", Value::Str(q.status.name().into()))])).collect())
+    }
+    /// A carry record as the keeper writes it after `old`, alone in a new log: the third form, or
+    /// with `second` the one before it, with `keys` and `machines`, both empty here because no
+    /// request of these stories has a key.
+    fn carry_after(r: &Rules, old: &[Link], when: &str, second: bool) -> Vec<Link> {
+        let mut d = BTreeMap::from([("open".to_string(), Value::List(requests(r, old).unwrap().iter().filter(|q| ended_as(q.status.name()).is_none()).map(|q| q.value()).collect()))]);
+        if second {
+            let Value::Object(state) = carry_state(r, old).unwrap() else { panic!("an object") };
+            d = state;
+            d.insert("slips".into(), Value::List(vec![]));
+            d.insert("keys".into(), Value::Object(BTreeMap::new()));
+            d.insert("machines".into(), Value::Object(BTreeMap::new()));
+        } else {
+            d.insert("ended".into(), ended_in(r, old));
+        }
         d.insert("kind".into(), Value::Str("carry".into()));
-        d.insert("file".into(), Value::Number(1.0));
+        let file = |c: &BTreeMap<String, Value>, key: &str| if let Some(Value::Number(n)) = c.get(key) { *n } else { panic!("a number") };
+        d.insert("file".into(), Value::Number(carried(old).map_or(0.0, |c| file(c, "file")) + 1.0));
         d.insert("from".into(), Value::Str(chain::head(old)));
-        d.insert("records".into(), Value::Number(old.len() as f64));
-        d.insert("slips".into(), Value::List(vec![]));
-        d.insert("keys".into(), Value::Object(BTreeMap::new()));
-        d.insert("machines".into(), Value::Object(BTreeMap::new()));
+        d.insert("records".into(), Value::Number(carried(old).map_or(0.0, |c| file(c, "records")) + old.len() as f64));
         record::add(&[], &record::make("keeper", "carry", "carry", when, Value::Object(d)).unwrap()).unwrap()
     }
     /// An old file with one request done, one waiting for a second approval, one denied, one
-    /// started and one failed; its ids; and the new file, which holds the carry record alone.
-    fn rolled() -> (Vec<Link>, [String; 5], Vec<Link>) {
+    /// started and one failed; its ids; and the new file, which holds the carry record alone,
+    /// in the third form or, with `second`, in the one before it.
+    fn rolled(second: bool) -> (Vec<Link>, [String; 5], Vec<Link>) {
         let r = carry_rules();
         let bot = "agent:pay-1";
         let n = |x: f64| obj(&[("n", Value::Number(x))]);
@@ -1114,14 +1179,24 @@ mod tests {
         let r5 = chain::head(&log);
         log = start(&r, &log, &r5, &at(9)).unwrap();
         log = fail(&r, &log, &r5, &at(10), "x").unwrap();
-        let new = carry_after(&r, &log, &at(10));
+        let new = carry_after(&r, &log, &at(10), second);
         (log, [r1, r2, r3, r4, r5], new)
     }
 
     #[test]
     fn a_carry_record_is_the_one_the_python_gate_writes() {
         let r = carry_rules();
-        let (old, ids, new) = rolled();
+        // the third form
+        let (old, _, new) = rolled(false);
+        assert_eq!(chain::head(&new), "11f27d664cef41420f066589d0dbcdb69a27e51c94a5e40310f7c66d7c00991c");
+        assert!(!names_all(carried(&new).unwrap()));
+        assert_eq!(uncode_level0::hash::hash(&ended_in(&r, &old)).unwrap(), "8c1e5d5b906992e91aeb61537e49516dae829d21390f3d7a5e8a4f5492816ca0");
+        let plain = Value::List(requests(&r, &new).unwrap().iter().map(|q| q.value()).collect());
+        assert_eq!(uncode_level0::hash::hash(&plain).unwrap(), "2c4a5ae4e61f7dd9d9d5a28d2188e56589e4e57d7cfc731f618911548a4b1f47");
+        assert_eq!(carry_state(&r, &new).unwrap_err(), "gate: the carry record this log starts with does not name every finished request");
+        // the second
+        let (old, ids, new) = rolled(true);
+        assert!(names_all(carried(&new).unwrap()));
         assert_eq!(chain::head(&old), "d68b15672d47901ac00c6556e30bd19f2683cd5c717563b63d2c4562c8fc8e35");
         assert_eq!(uncode_level0::hash::hash(&carry_state(&r, &old).unwrap()).unwrap(), "fafba4862701aa11d8a65b5966609742b2cd08893534cfc5871aa3483718c98a");
         assert_eq!(chain::head(&new), "97e542bfc22b4cc5b68e5e0158769f814a4ff03e6969d714340968ab58101dfe");
@@ -1136,8 +1211,14 @@ mod tests {
 
     #[test]
     fn a_log_seeded_from_a_carry_answers_as_the_whole_history() {
+        for second in [false, true] {
+            answers_as_the_whole_history(second);
+        }
+    }
+
+    fn answers_as_the_whole_history(second: bool) {
         let r = carry_rules();
-        let (old, ids, new) = rolled();
+        let (old, ids, new) = rolled(second);
         let [r1, r2, r3, r4, r5] = &ids;
         assert!(audit(&r, &new).ok);
         // keeper_roll_carry_reads_as_the_whole_history: where each request stands, from either
@@ -1173,21 +1254,32 @@ mod tests {
         assert_eq!(status(&r, &n, r2), Ok(Status::Allowed));
         n = done(&r, &n, r2, &at(12)).unwrap();
         n = done(&r, &n, r4, &at(13)).unwrap();
-        assert_eq!(chain::head(&n), "1a104d0a14440196fd0c847fdaf4d89c210f04b219493d5a05e0c6cdfe620096");
+        assert_eq!(chain::head(&n), if second { "1a104d0a14440196fd0c847fdaf4d89c210f04b219493d5a05e0c6cdfe620096" } else { "ec903e9dc639f30658008471b792f8cfa520b53763710c6d7e73ba700fdf002c" });
         assert!(audit(&r, &n).ok && requests(&r, &n).unwrap().iter().all(|q| q.status == Status::Done));
-        // the next carry holds the finished ids of both files (keeper_roll_needs_the_finished_keys)
-        let next = carry_state(&r, &n).unwrap();
-        assert_eq!(uncode_level0::hash::hash(&next).unwrap(), "8def0442fbdedf34f78faedbd403bc5a71bc9862da03ebd4d719acec850a0503");
-        let third = carry_after(&r, &n, &at(13));
-        assert_eq!(why(start(&r, &third, r1, &at(14))), "gate: not allowed");
+        // the next carry names what ended in the file before it, and in the second form what ended
+        // in either file (keeper_roll_needs_the_finished_keys)
+        let third = carry_after(&r, &n, &at(13), second);
         assert_eq!(why(start(&r, &third, r2, &at(14))), "gate: not allowed");
-        assert_eq!(status(&r, &third, r5), Ok(Status::Failed));
+        assert_eq!(why(start(&r, &third, r4, &at(14))), "gate: not allowed");
+        if second {
+            let next = carry_state(&r, &n).unwrap();
+            assert_eq!(uncode_level0::hash::hash(&next).unwrap(), "8def0442fbdedf34f78faedbd403bc5a71bc9862da03ebd4d719acec850a0503");
+            assert_eq!(chain::head(&third), "f69049471e10b801bac3b276ba1b5634488bfefdd4bb485ae7fde74656ede2de");
+            assert_eq!(why(start(&r, &third, r1, &at(14))), "gate: not allowed");
+            assert_eq!(status(&r, &third, r5), Ok(Status::Failed));
+        } else {
+            // What ended two files back is not in the newest file: the call is refused all the same,
+            // as no request the gate knows. A file keeper reads the older carry record that names it.
+            assert_eq!(chain::head(&third), "d4941193f10c88b6c71fd4d28bd8c729dd0ed2e6c70ed74035558d237a93956e");
+            assert_eq!(why(start(&r, &third, r1, &at(14))), "gate: no such request");
+            assert_eq!(status(&r, &third, r5), Ok(Status::Unknown));
+        }
     }
 
     #[test]
     fn a_carry_record_that_is_not_well_formed_or_not_first_is_refused() {
         let r = carry_rules();
-        let (old, ids, new) = rolled();
+        let (old, ids, new) = rolled(true);
         let entry = Record::from_value(&new[0].entry).unwrap();
         // anywhere but first it is not a gate record
         let late = record::add(&new, &record::make("keeper", "carry", "carry", &at(11), entry.detail.clone()).unwrap()).unwrap();
@@ -1225,7 +1317,9 @@ mod tests {
         type Change<'a> = Box<dyn Fn(&mut BTreeMap<String, Value>) + 'a>;
         let changes: Vec<(&str, Change)> = vec![
             ("open is not a list", Box::new(|d| drop(d.insert("open".into(), Value::Nothing)))),
-            ("finished is not an object", Box::new(|d| drop(d.remove("finished")))),
+            ("no finished", Box::new(|d| drop(d.remove("finished")))),
+            ("finished is not an object", Box::new(|d| drop(d.insert("finished".into(), Value::List(vec![]))))),
+            ("finished and ended", Box::new(|d| drop(d.insert("ended".into(), Value::List(vec![]))))),
             ("an open request twice", Box::new(|d| { let mut all = rows(d); all.push(all[0].clone()); d.insert("open".into(), Value::List(all)); })),
             ("an open request that is done", Box::new(|d| row_with(d, "status", Some(s("done"))))),
             ("a row with a field too many", Box::new(|d| row_with(d, "extra", Some(Value::Nothing)))),
@@ -1252,13 +1346,78 @@ mod tests {
         assert!(forged("keeper", &|d| ended(d, "free", "done", vec![s(&"0".repeat(64)), s(&ids[0])])).0.ok); // the same two ids in text order too
     }
 
+    // ---- the third form of the carry record: `ended` (26 Dec 2026) ----
+
+    #[test]
+    fn the_ended_rows_of_a_carry_record_have_their_shape() {
+        let s = |x: &str| Value::Str(x.to_string());
+        let good = carry_in(false, &|_| {});
+        assert_eq!((good.0.ok, good.1.as_str()), (true, "gate: not allowed"));
+        // the first row of `ended` with a field set, or taken away
+        let row = |key: &'static str, v: Option<Value>| {
+            move |d: &mut BTreeMap<String, Value>| {
+                let Some(Value::List(rows)) = d.get_mut("ended") else { panic!("ended") };
+                let Value::Object(m) = &mut rows[0] else { panic!("a row") };
+                match &v {
+                    Some(v) => m.insert(key.into(), v.clone()),
+                    None => m.remove(key),
+                };
+            }
+        };
+        let id = "e".repeat(64);
+        // what a request was asked with may stand beside it, and an empty key is a key
+        for (key, v) in [("key", s("k1")), ("key", s("")), ("machine", s("run")), ("slip", s(&id)), ("id", s(&id))] {
+            assert!(carry_in(false, &row(key, Some(v))).0.ok, "{key}");
+        }
+        assert!(carry_in(false, &|d| drop(d.insert("ended".into(), Value::List(vec![])))).0.ok);
+        type Change<'a> = Box<dyn Fn(&mut BTreeMap<String, Value>) + 'a>;
+        let changes: Vec<(&str, Change)> = vec![
+            ("no ended", Box::new(|d| drop(d.remove("ended")))),
+            ("ended is not a list", Box::new(|d| drop(d.insert("ended".into(), obj(&[]))))),
+            ("a row that is no object", Box::new(|d| drop(d.insert("ended".into(), Value::List(vec![s(&id)]))))),
+            ("a request that ended twice", Box::new(|d| if let Some(Value::List(rows)) = d.get_mut("ended") { rows.push(rows[0].clone()) })),
+            ("a request that ended and is open", Box::new(|d| {
+                let Some(Value::List(open)) = d.get("open") else { panic!("open") };
+                let Value::Object(first) = &open[0] else { panic!("a row") };
+                let id = first["id"].clone();
+                row("id", Some(id))(d)
+            })),
+            ("a row without its id", Box::new(row("id", None))),
+            ("an id that is none", Box::new(row("id", Some(s("abc"))))),
+            ("a row without who asked", Box::new(row("who", None))),
+            ("a row with no asker", Box::new(row("who", Some(s(""))))),
+            ("a row without its rule", Box::new(row("rule", None))),
+            ("a row with an empty rule", Box::new(row("rule", Some(s(""))))),
+            ("a row without how it ended", Box::new(row("how", None))),
+            ("an ending that is none", Box::new(row("how", Some(s("started"))))),
+            ("a key that is no text", Box::new(row("key", Some(Value::Number(1.0))))),
+            ("a machine that is no text", Box::new(row("machine", Some(Value::Nothing)))),
+            ("a slip that is no id", Box::new(row("slip", Some(s("abc"))))),
+            ("a field that has no place", Box::new(row("extra", Some(s("x"))))),
+            ("the slips of the second form", Box::new(|d| drop(d.insert("slips".into(), Value::List(vec![]))))),
+            ("the keys of the second form", Box::new(|d| drop(d.insert("keys".into(), obj(&[]))))),
+            ("the machines of the second form", Box::new(|d| drop(d.insert("machines".into(), obj(&[]))))),
+            ("no number of the file before", Box::new(|d| drop(d.remove("file")))),
+            ("the file before with the number 0", Box::new(|d| drop(d.insert("file".into(), Value::Number(0.0))))),
+            ("open is not a list", Box::new(|d| drop(d.insert("open".into(), Value::Nothing)))),
+        ];
+        for (name, change) in &changes {
+            let (check, call) = carry_in(false, change.as_ref());
+            assert_eq!(check, found(0, BAD_CARRY), "{name}");
+            assert_eq!(call, "gate: the log does not check out", "{name}");
+        }
+    }
+
     // ---- the second form of the carry record: `keys` and `machines` (7 Dec 2026) ----
 
     /// The carry record of `rolled()` with its detail changed, alone in a log: what audit says
     /// of it and what a call on it is told.
     fn carry_with(change: &dyn Fn(&mut BTreeMap<String, Value>)) -> (Check, String) {
+        carry_in(true, change)
+    }
+    fn carry_in(second: bool, change: &dyn Fn(&mut BTreeMap<String, Value>)) -> (Check, String) {
         let r = carry_rules();
-        let (_, ids, new) = rolled();
+        let (_, ids, new) = rolled(second);
         let Value::Object(mut d) = Record::from_value(&new[0].entry).unwrap().detail else { panic!("an object") };
         change(&mut d);
         let log = record::add(&[], &record::make("keeper", "carry", "carry", &at(10), Value::Object(d)).unwrap()).unwrap();
@@ -1911,11 +2070,11 @@ mod tests {
     }
 
     /// The carry record after a stamped request and a free one, its open rows changed by `change`.
-    fn stamped_carry(change: &dyn Fn(&mut Vec<Value>)) -> Vec<Link> {
+    fn stamped_carry(second: bool, change: &dyn Fn(&mut Vec<Value>)) -> Vec<Link> {
         let r = stamp_rules(money());
         let log = request(&r, &[], ASKER, "pay", "money", D0, n(1.0)).unwrap();
         let log = request(&r, &log, ASKER, "look", "free", D0, Value::Nothing).unwrap();
-        let next = carry_after(&r, &log, D1);
+        let next = carry_after(&r, &log, D1, second);
         let Value::Object(mut d) = first_detail(&next) else { panic!("a detail") };
         if let Some(Value::List(open)) = d.get_mut("open") {
             change(open);
@@ -1932,17 +2091,19 @@ mod tests {
 
     #[test]
     fn a_carried_request_keeps_the_stamp_of_its_rule() {
-        let r = stamp_rules(money());
-        let next = stamped_carry(&|_| {});
-        let rows = requests(&r, &next).unwrap();
-        assert!(audit(&r, &next).ok && rows[0].stamp == Some(rule_stamp(&money())) && rows[1].stamp.is_none());
-        // the new file alone is refused under a changed rule
-        let other = stamp_rules(Rule { approvers: vec![ANA.into(), "person:eve".into()], ..money() });
-        assert_eq!(audit(&other, &next), found(0, "rule does not match its stamp"));
-        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], None))), found(0, "no rule stamp"));
-        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Nothing)))), found(0, "carry record is not well formed"));
-        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[0], Some(Value::Number(7.0))))), found(0, "rule does not match its stamp"));
-        assert_eq!(audit(&r, &stamped_carry(&|open| set(&mut open[1], Some(Value::Str(rule_stamp(&money())))))), found(0, "rule does not match its stamp"));
+        for second in [false, true] {
+            let r = stamp_rules(money());
+            let next = stamped_carry(second, &|_| {});
+            let rows = requests(&r, &next).unwrap();
+            assert!(audit(&r, &next).ok && rows[0].stamp == Some(rule_stamp(&money())) && rows[1].stamp.is_none());
+            // the new file alone is refused under a changed rule
+            let other = stamp_rules(Rule { approvers: vec![ANA.into(), "person:eve".into()], ..money() });
+            assert_eq!(audit(&other, &next), found(0, "rule does not match its stamp"));
+            assert_eq!(audit(&r, &stamped_carry(second, &|open| set(&mut open[0], None))), found(0, "no rule stamp"));
+            assert_eq!(audit(&r, &stamped_carry(second, &|open| set(&mut open[0], Some(Value::Nothing)))), found(0, "carry record is not well formed"));
+            assert_eq!(audit(&r, &stamped_carry(second, &|open| set(&mut open[0], Some(Value::Number(7.0))))), found(0, "rule does not match its stamp"));
+            assert_eq!(audit(&r, &stamped_carry(second, &|open| set(&mut open[1], Some(Value::Str(rule_stamp(&money())))))), found(0, "rule does not match its stamp"));
+        }
     }
 
     // 24 Dec 2026, found by comparing the stamps of 400 odd rules in Python and TypeScript: a

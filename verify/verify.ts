@@ -56,8 +56,8 @@ function uncovered(path: string): string {
     }
   }
   const other = (x: object, known: string[]): boolean => Object.keys(x).some((field) => !known.includes(field));
-  if (other(stored, ['log', 'rolled', 'head', 'limit'])) return `${name} holds a field beside the log that no stamp covers`;
-  const at = (stored.log ?? stored.rolled).findIndex((link) => other(link, ['entry', 'prev', 'seal']));
+  if (other(stored, ['log', 'rolled', 'goes_on', 'head', 'limit'])) return `${name} holds a field beside the log that no stamp covers`;
+  const at = (stored.log ?? stored.rolled ?? stored.goes_on).findIndex((link) => other(link, ['entry', 'prev', 'seal']));
   return at < 0 ? '' : `${name}: record ${at} holds a field that no stamp covers`;
 }
 
@@ -67,13 +67,13 @@ function check(logPath: string, rulesPath: string, keptPath?: string): boolean {
     const rules = JSON.parse(readFileSync(rulesPath, 'utf8'));
     const stored = parse(readFileSync(logPath, 'utf8')) as Record<string, unknown>; // parse: a count written 2.0 is not a count
     // A log may be in several files (7 Dec 2026): the file given is the newest, its records are under
-    // "rolled", its first record says how many records the older files hold, and the older files
-    // stand beside it as <log>.1, <log>.2 and so on. The keeper's audit reads them all and computes
-    // every carry record again from the file before it.
-    const links = Array.isArray(stored.log) ? stored.log : Array.isArray(stored.rolled) ? stored.rolled : [];
+    // "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the older files
+    // hold, and the older files stand beside it as <log>.1, <log>.2 and so on. The keeper's audit
+    // reads them all and computes every carry record again from the file before it.
+    const links = [stored.log, stored.rolled, stored.goes_on].find(Array.isArray) ?? [];
     out.records = links.length;
     out.head = String(stored.head ?? '');
-    const carry = 'rolled' in stored ? carried(links) : null;
+    const carry = 'log' in stored ? null : carried(links);
     if (carry !== null) {
       out.records = links.length + (whole(carry, 'records') ? (carry.records as number) : 0);
       out.files = whole(carry, 'file') ? (carry.file as number) + 1 : 0;

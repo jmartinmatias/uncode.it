@@ -5,16 +5,17 @@
  * load and save with the head checked, one writer at a time, the clock, and the pattern for
  * acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
  * The file is the same in every language: {"log": [...], "head": "..."}. It may name a "limit",
- * and a file that goes on from an older one has "rolled" where this has "log" (7 Dec 2026).
+ * and a file that goes on from an older one has "goes_on" where this has "log" (26 Dec 2026; until
+ * then "rolled").
  */
-import { closeSync, existsSync, fchmodSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
 import { repaired, validValue } from '../../level-0/valid-text/index';
-import { Chain, Link, append, head } from '../../level-1/chain/index';
+import { Chain, GENESIS, Link, append, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
 import { make } from '../../level-2/record/index';
 import * as gate from '../../level-3/gate/index';
@@ -253,8 +254,10 @@ function writeTo(file: string, log: Chain, mode?: number, limit?: number | null)
   // A file that goes on from an older one keeps its records under "rolled", not "log": a keeper
   // from before 7 Dec 2026 finds no "log" in it and refuses the file ("cannot read a log from
   // ..."), where it would otherwise have taken the carry record for a bad record and refused good
-  // slips for it.
-  const stored: Record<string, unknown> = { [gate.carried(log) !== null ? 'rolled' : 'log']: log, head: head(log) };
+  // slips for it. For the same reason a file whose carry record is of the third form keeps them under
+  // "goes_on" (26 Dec 2026): a keeper from before would have taken a key that was used three files ago
+  // for a new one.
+  const stored: Record<string, unknown> = { [nameFor(carriedBy(log))]: log, head: head(log) };
   if (limit !== undefined && limit !== null) stored.limit = limit;
   const fd = openSync(file, 'wx'); // a new file, never through a link
   try {
@@ -382,20 +385,31 @@ export const whole = (holder: Record<string, unknown> | unknown[], key: string):
   return typeof n === 'number' && Number.isInteger(n) && !notWhole.get(holder)?.has(key);
 };
 
-/** What the keeper adds to the gate's part of a carry record. */
-interface Carry extends gate.CarryState {
-  kind: 'carry'; file: number; from: string; records: number; slips: string[];
+/** A carry record: of the third form, or of the second (OldCarry), which no keeper writes since 26 Dec 2026. */
+interface CarryBase { kind: 'carry'; file: number; from: string; records: number; open: RequestInfo[] }
+interface NewCarry extends CarryBase { ended: gate.EndedRow[] }
+interface OldCarry extends CarryBase, gate.CarryState {
+  slips: string[];
   keys: Record<string, Record<string, [string, number][]>>;
   machines: Record<string, Record<string, Machine>>;
 }
+type Carry = NewCarry | OldCarry;
+const isOld = (d: Carry): d is OldCarry => gate.namesAll(d as unknown as Record<string, unknown>);
 /** A machine in a carry record: the id of its last step, the number of the file it is in, how many steps. */
 interface Machine { last: string; file: number; steps: number }
 
+/** The names the records of a file may stand under, and the one they stand under by the carry record it starts with. */
+const NAMES = ['log', 'rolled', 'goes_on'];
+const nameFor = (carry: Carry | null): string => (carry === null ? 'log' : isOld(carry) ? 'rolled' : 'goes_on');
+
 /** Whether the detail of a carry record has the keeper's own fields; the gate judges the rest. */
 function carryOk(d: Record<string, unknown>): boolean {
+  if (!(whole(d, 'file') && (d.file as number) >= 1 && gate.isId(d.from) && whole(d, 'records') && (d.records as number) >= (d.file as number)
+    && Array.isArray(d.open) && d.open.every(isObject))) return false;
+  const has = (name: string): boolean => Object.prototype.hasOwnProperty.call(d, name);
+  if (!gate.namesAll(d)) return gate.endedOk(d.ended) && !has('slips') && !has('keys') && !has('machines');
   const taken = d.slips;
-  return whole(d, 'file') && (d.file as number) >= 1 && gate.isId(d.from) && whole(d, 'records') && (d.records as number) >= (d.file as number)
-    && Array.isArray(d.open) && d.open.every(isObject) && isObject(d.finished)
+  return isObject(d.finished) && !has('ended')
     && Array.isArray(taken) && taken.every(gate.isId) && taken.every((x, i) => i === 0 || taken[i - 1] < x)
     && keysOk(d.keys, d.file as number) && machinesOk(d.machines, d.file as number);
 }
@@ -403,6 +417,12 @@ function carryOk(d: Record<string, unknown>): boolean {
 /** Whether holder[key] is the number of a file before the one a carry record with `file` = top starts. */
 const fileOk = (holder: Record<string, unknown> | unknown[], key: string, top: number): boolean =>
   whole(holder, key) && ((holder as Record<string, number>)[key]) >= 1 && ((holder as Record<string, number>)[key]) <= top;
+
+/** {rule: {how: [ids in text order]}}: no empty part. The gate asks this of the file it is given; of the
+ *  carry record of an older file, which the gate is not given, the walk back asks it (carryOf). */
+const finishedOk = (finished: unknown): boolean => isObject(finished) && Object.entries(finished).every(([rule, by]) => rule !== ''
+  && isObject(by) && Object.keys(by).length > 0 && Object.entries(by).every(([how, ids]) => ['done', 'failed', 'denied'].includes(how)
+    && Array.isArray(ids) && ids.length > 0 && ids.every(gate.isId) && ids.every((x, i) => i === 0 || ids[i - 1] < x)));
 
 /** {who: {key: [[id, file], ...]}}: no empty part, and the files of one key never go down. */
 function keysOk(keys: unknown, top: number): boolean {
@@ -439,7 +459,8 @@ const carriedBy = (log: Chain): Carry | null => gate.carried(log) as Carry | nul
 
 /** One file of a log, checked against its recorded head: the links, and the limit it names or null.
  *  The first file of a log is {"log": [...], "head"}; a file that goes on from an older one is
- *  {"rolled": [...], "head"} and starts with a carry record. Either may name a "limit". */
+ *  {"goes_on": [...], "head"} and starts with a carry record; {"rolled": [...], "head"} is what
+ *  keepers wrote until 26 Dec 2026. Each may name a "limit". */
 function readFile(path: string): { log: Chain; limit: number | null } {
   return linksOf(path, bytesOf(path));
 }
@@ -452,18 +473,20 @@ function bytesOf(path: string): Buffer {
   }
 }
 
-/** readFile, of the bytes that were read from path. given: the carry record the file before this one
- *  gives, worked out by the caller. A file that starts with that very record has it as its first link,
- *  `given` itself, and it is not looked through again. */
-function linksOf(path: string, data: Buffer, given: Link | null = null): { log: Chain; limit: number | null } {
-  let log: Chain, stored: string, rolled: boolean, limit: number | null;
+/** readFile, of the bytes that were read from path. gives: the carry record the file before this one
+ *  gives, worked out by the caller, in the second form (true) or the third (false), or null. A file
+ *  that starts with that very record has it as its first link, the one worked out, and it is not
+ *  looked through again. */
+function linksOf(path: string, data: Buffer, gives: ((old: boolean) => Link | null) | null = null): { log: Chain; limit: number | null } {
+  let log: Chain, stored: string, name: string, limit: number | null;
   try {
     // (24 Dec 2026) bytes that are not text are refused, not read as U+FFFD: the other keepers refuse them
     const got: unknown = parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
     if (!isObject(got)) throw new Error('shape');
-    rolled = Object.prototype.hasOwnProperty.call(got, 'rolled');
-    if (rolled === Object.prototype.hasOwnProperty.call(got, 'log')) throw new Error('shape');
-    const links = got[rolled ? 'rolled' : 'log'];
+    const under = NAMES.filter((one) => Object.prototype.hasOwnProperty.call(got, one));
+    if (under.length !== 1) throw new Error('shape');
+    [name] = under;
+    const links = got[name];
     if (!Array.isArray(links) || typeof got.head !== 'string') throw new Error('shape');
     if (got.limit !== undefined && got.limit !== null && !(limitOk(got.limit) && whole(got, 'limit'))) throw new Error('limit');
     log = links;
@@ -472,6 +495,7 @@ function linksOf(path: string, data: Buffer, given: Link | null = null): { log: 
   } catch {
     throw new KeeperError(`keeper: cannot read a log from ${path}`);
   }
+  const given = gives !== null && name !== 'log' ? gives(name === 'rolled') : null;
   const known = given !== null && log.length > 0 && isGiven(log[0], given);
   if (known) log = [given, ...log.slice(1)];
   for (let at = known ? 1 : 0; at < log.length; at++) {
@@ -486,11 +510,11 @@ function linksOf(path: string, data: Buffer, given: Link | null = null): { log: 
   }
   if (actual !== stored) throw new KeeperError(`keeper: ${path}: the log was cut or its head changed`);
   const before = gate.carried(log);
-  const has = (name: string): boolean => Object.prototype.hasOwnProperty.call(before, name);
+  const has = (field: string): boolean => Object.prototype.hasOwnProperty.call(before, field);
   // (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over by
   // the form of that morning was never in a release: it is refused, by name.
-  if (rolled && before !== null && !has('keys') && !has('machines')) throw new KeeperError(`keeper: ${path} ${FIRST_FORM}`);
-  if (rolled !== (before !== null) || (before !== null && !known && !carryOk(before))) throw new KeeperError(`keeper: ${path} does not hold a log`);
+  if (name === 'rolled' && before !== null && gate.namesAll(before) && !has('keys') && !has('machines')) throw new KeeperError(`keeper: ${path} ${FIRST_FORM}`);
+  if (name !== nameFor(carriedBy(log)) || (before !== null && !known && !carryOk(before))) throw new KeeperError(`keeper: ${path} does not hold a log`);
   return { log, limit };
 }
 
@@ -500,8 +524,8 @@ function isGiven(link: unknown, given: Link): boolean {
   if (!alike(link, given)) return false;
   const d = (link as { entry: { detail: Carry } }).entry.detail;
   return whole(d as unknown as Record<string, unknown>, 'file') && whole(d as unknown as Record<string, unknown>, 'records')
-    && Object.values(d.keys).every((by) => Object.values(by).every((ended) => ended.every((pair) => whole(pair, '1'))))
-    && Object.values(d.machines).every((by) => Object.values(by).every((m) => whole(m as unknown as Record<string, unknown>, 'file') && whole(m as unknown as Record<string, unknown>, 'steps')))
+    && (!isOld(d) || (Object.values(d.keys).every((by) => Object.values(by).every((ended) => ended.every((pair) => whole(pair, '1'))))
+      && Object.values(d.machines).every((by) => Object.values(by).every((m) => whole(m as unknown as Record<string, unknown>, 'file') && whole(m as unknown as Record<string, unknown>, 'steps')))))
     && unkept({ entry: { detail: { open: d.open } } }, LINK_DEPTH) === null;
 }
 
@@ -536,21 +560,32 @@ function slipMade(who: unknown, what: unknown, rule: unknown, data: unknown): st
   }
 }
 
-/** The file that goes on from `old`, before anything is added to it: one carry record. */
-function carry(rules: Rules, old: Chain): Chain {
-  const e = handedOn(rules, old);
+/** The file that goes on from `old`, before anything is added to it: one carry record.
+ *  second: in the second form, to compare one that a log has. */
+function carry(rules: Rules, old: Chain, second = false): Chain {
+  const e = handedOn(rules, old, false, second);
   return append([], wrap(() => make(e.who, e.what, e.rule, e.when, e.detail)));
 }
 
-/** What the carry record after `old` says. It holds what a call reads from the history and would no longer find: the number of the file
- *  before and its last stamp; how many records all the files before hold; every open request in
- *  full; of every finished request its id, under its rule and how it ended; and the ids of the
- *  slips whose requests are finished. Its time is the time of the last record before it. It is a
- *  function of the rules and of `old` alone, so a checker computes it again and compares.
+/** For the tests, and for nothing else: whether the file that goes on from `old` is written as it was
+ *  before 26 Dec 2026, in the second form. */
+export const forTests = { second: (_old: Chain): boolean => false };
+
+/** What the carry record after `old` says. It holds what a call reads from the history and would no
+ *  longer find: the number of the file before and its last stamp; how many records all the files before
+ *  hold; every open request in full; and `ended`, one row for each request that ended in `old`, in the
+ *  order gate.requests gives them: {id, who, rule, how}, and `key`, `machine` and `slip` for one whose
+ *  data is an object with a text `key`, with a text `machine`, or made of a slip. Its time is the time
+ *  of the last record before it. It is a function of the rules and of `old` alone, so a checker computes
+ *  it again and compares. What ended in the files before `old` stands in the carry record `old` starts
+ *  with, and so on back to the first: see Past.
  *  The names stand in the order the Python keeper writes them: the files are the same.
  *
- *  (7 Dec 2026, the same day) Two more fields, so that the toolbox and the kept machine of level 5
- *  read the newest file and at most one older file, where they read every older file once:
+ *  (26 Dec 2026) That is the third form. The second named every finished request of all the files
+ *  before, so on a log of 20 000 calls the carry records were 122 of its 158 MB, each file's as long as
+ *  the history. second: the record in that form, for a log that has it:
+ *    finished  {rule: {how: [ids in text order]}};
+ *    slips     the ids of the slips whose requests are finished, in text order;
  *    keys      {who: {key: [[id, file], ...]}}: the finished requests whose data is an object
  *              with a text `key`, under who asked and that key, each with the number of the file
  *              it ended in, in the order they ended;
@@ -563,11 +598,17 @@ function carry(rules: Rules, old: Chain): Chain {
  *  object ("__proto__") is a name like any other.
  *
  *  known: the carry record `old` starts with is one this function gave, not one read from a file. */
-function handedOn(rules: Rules, old: Chain, known = false): { who: string; what: string; rule: string; when: string; detail: Carry } {
-  const before = carriedBy(old);
+function handedOn(rules: Rules, old: Chain, known = false, second = false): { who: string; what: string; rule: string; when: string; detail: Carry } {
+  const last = carriedBy(old);
   const rows = wrap(() => gate.requests(rules, old, known ? 1 : 0));
+  const number = (last ? last.file : 0) + 1;
+  const base: CarryBase = { kind: 'carry', file: number, from: head(old), records: (last ? last.records : 0) + old.length, open: rows.filter((row) => OPEN.includes(row.status)) };
+  const entry = (detail: Carry): { who: string; what: string; rule: string; when: string; detail: Carry } =>
+    ({ who: 'keeper', what: 'carry', rule: 'carry', when: (old[old.length - 1].entry as { when: string }).when, detail });
+  if (!second) return entry({ ...base, ended: rows.filter((row) => !OPEN.includes(row.status)).map(endedRow) });
+  if (last !== null && !isOld(last)) throw new KeeperError('the carry record names every finished request, and the one of the file before it does not');
+  const before = last;
   const state = wrap(() => gate.carryState(rules, old, rows));
-  const number = (before ? before.file : 0) + 1;
   const taken = new Set<string>(before ? before.slips : []);
   const under = <T>(by: Record<string, Record<string, T>> | undefined, copy: (x: T) => T): Map<string, Map<string, T>> =>
     new Map(Object.entries(by ?? {}).map(([who, names]) => [who, new Map(Object.entries(names).map(([name, x]) => [name, copy(x)]))]));
@@ -601,10 +642,174 @@ function handedOn(rules: Rules, old: Chain, known = false): { who: string; what:
     }
   }
   const plain = <T>(all: Map<string, Map<string, T>>): Record<string, Record<string, T>> => named([...all].map(([who, by]) => [who, named([...by])]));
-  const detail: Carry = { kind: 'carry', file: number, from: head(old),
-    records: (before ? before.records : 0) + old.length, open: state.open, finished: state.finished, slips: [...taken].sort(),
-    keys: plain(keys), machines: plain(machines) };
-  return { who: 'keeper', what: 'carry', rule: 'carry', when: (old[old.length - 1].entry as { when: string }).when, detail };
+  return entry({ ...base, finished: state.finished, slips: [...taken].sort(), keys: plain(keys), machines: plain(machines) });
+}
+
+/** What a carry record says of a request that ended in the file before it. */
+function endedRow(row: RequestInfo): gate.EndedRow {
+  const out: gate.EndedRow = { id: row.id, who: row.who, rule: row.rule, how: row.status }, data = row.data;
+  if (!isObject(data)) return out;
+  for (const name of ['key', 'machine'] as const) {
+    const value = Object.prototype.hasOwnProperty.call(data, name) ? data[name] : undefined;
+    if (typeof value === 'string') out[name] = value;
+  }
+  const slip = slipMade(row.who, row.what, row.rule, data);
+  if (slip !== null) out.slip = slip;
+  return out;
+}
+
+/** The place of the first item of a list in text order that is not before `x`. */
+function placeOf(list: string[], x: string): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] < x) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+/** A finished request a carry record names, and that record as a log of its own. */
+interface Named { id: string; rule: string; how: gate.Status; by: Chain }
+
+/** What the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
+ *  record names what ended in the file before it. So whoever looks for a key, a slip, a machine or a
+ *  finished request goes back from the newest file, from one carry record to the one before: that of the
+ *  file it names, which must end at the stamp it names. One of the second form names everything before
+ *  it, and there the way ends. Of each older file only the start and the last lines are read (firstLink).
+ *  What was read is held for as long as the one call lasts, by its stamp.
+ *
+ *  A writer believes these records, as it believes the file it loads: each by its own seal, and by the
+ *  stamp its file says it ends at. Before anything runs the whole log is checked (wholeLog). */
+export class Past {
+  private readonly path: string;
+  private readonly held = new Map<string, Link>();
+
+  constructor(path: string) { this.path = path; }
+
+  /** The carry records of the log whose newest file is `log`, newest first. */
+  private* links(log: Chain): Generator<{ link: Link; d: Carry }> {
+    let d = carriedBy(log), link = log[0];
+    while (d !== null) {
+      yield { link, d };
+      if (isOld(d) || d.file === 1) return;
+      if (!this.held.has(d.from)) this.held.set(d.from, carryOf(real(this.path), d.file, d.from));
+      link = this.held.get(d.from)!;
+      d = carriedBy([link]);
+    }
+  }
+
+  /** The finished requests whose id starts with prefix, and the carry record that names each. */
+  startsWith(log: Chain, prefix: string): Named[] {
+    const hits: Named[] = [];
+    for (const { link, d } of this.links(log)) {
+      if (!isOld(d)) {
+        for (const row of d.ended) if (row.id.startsWith(prefix)) hits.push({ id: row.id, rule: row.rule, how: row.how, by: [link] });
+        continue;
+      }
+      for (const [rule, by] of Object.entries(d.finished)) {
+        for (const [how, ids] of Object.entries(by)) {
+          for (let at = placeOf(ids, prefix); at < ids.length && ids[at].startsWith(prefix); at++) hits.push({ id: ids[at], rule, how: how as gate.Status, by: [link] });
+        }
+      }
+    }
+    return hits;
+  }
+
+  /** Whether a finished request was made of this slip. */
+  took(log: Chain, id: string): boolean {
+    for (const { d } of this.links(log)) if (isOld(d) ? d.slips[placeOf(d.slips, id)] === id : d.ended.some((row) => row.slip === id)) return true;
+    return false;
+  }
+
+  /** The finished requests `who` asked with this key, each with the file it ended in, in the order they ended. */
+  keyed(log: Chain, who: string, key: string): [string, number][] {
+    const own = <T>(all: Record<string, T>, name: string): T | undefined => (Object.prototype.hasOwnProperty.call(all, name) ? all[name] : undefined);
+    const out: [string, number][][] = [];
+    for (const { d } of this.links(log)) {
+      out.push(isOld(d) ? own(own(d.keys, who) ?? {}, key) ?? []
+        : d.ended.filter((row) => row.who === who && row.key === key).map((row): [string, number] => [row.id, d.file]));
+    }
+    return out.reverse().flat();
+  }
+
+  /** The number of the file a finished request ended in; null when no record says it: one of the second
+   *  form says it of a request with a key only (keyed). */
+  where(log: Chain, id: string): number | null {
+    for (const { d } of this.links(log)) if (!isOld(d) && d.ended.some((row) => row.id === id)) return d.file;
+    return null;
+  }
+
+  /** The steps done of a machine, from the newest carry record back: the last one that record names, the
+   *  file it was done in, how many it stands for. */
+  private* machine(log: Chain, who: string, name: string): Generator<Machine> {
+    for (const { d } of this.links(log)) {
+      if (isOld(d)) {
+        const by = Object.prototype.hasOwnProperty.call(d.machines, who) ? d.machines[who] : {};
+        if (Object.prototype.hasOwnProperty.call(by, name)) yield by[name];
+        continue;
+      }
+      const steps = d.ended.filter((row) => row.machine === name && row.who === who && row.how === 'done');
+      if (steps.length) yield { last: steps[steps.length - 1].id, file: d.file, steps: steps.length };
+    }
+  }
+
+  /** The last step done of a machine: its id and the number of the file it was done in, or null. */
+  lastStep(log: Chain, who: string, name: string): { last: string; file: number } | null {
+    for (const { last, file } of this.machine(log, who, name)) return { last, file };
+    return null;
+  }
+
+  /** How many steps of a machine were done in the files before the newest. */
+  steps(log: Chain, who: string, name: string): number {
+    let count = 0;
+    for (const { steps } of this.machine(log, who, name)) count += steps;
+    return count;
+  }
+}
+
+/** The carry record file `number` of a log starts with, when the file ends at this stamp: read from the
+ *  start and the last lines of the file, without what lies between. A keeper gives every item its own
+ *  line, one space further in for each level, so the first record ends at the first line that is two
+ *  spaces and a brace. null for a file that is laid out in another way or is not the one asked for: the
+ *  caller then reads all of it. */
+function firstLink(file: string, number: number, stamp: string): Link | null {
+  let fd: number;
+  try { fd = openSync(file, 'r'); } catch { return null; }
+  try {
+    const size = fstatSync(fd).size, tail = Buffer.alloc(Math.min(size, 200));
+    if (readSync(fd, tail, 0, tail.length, size - tail.length) !== tail.length) return null;
+    const last = /\n "head": "([0-9a-f]{64})"(,\n "limit": [0-9]+)?\n\}\n$/.exec(tail.toString('latin1'));
+    if (last === null || last[1] !== stamp) return null;
+    let data = Buffer.alloc(0), end = -1;
+    while (end < 0) {
+      const more = Buffer.alloc(Math.max(2 ** 18, data.length));
+      const got = readSync(fd, more, 0, more.length, data.length);
+      if (got === 0) return null;
+      data = Buffer.concat([data, more.subarray(0, got)]);
+      end = data.indexOf('\n  }');
+    }
+    const name = NAMES.find((one) => data.subarray(0, 32).toString('latin1').startsWith(`{\n "${one}": [\n  {`));
+    if (name === undefined) return null;
+    const link = parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data.subarray(data.indexOf('  {'), end + 4))) as Link;
+    const d = carriedBy([link]);
+    if (d === null || nameFor(d) !== name || !carryOk(d as unknown as Record<string, unknown>) || d.file !== number - 1 || unkept(link, LINK_DEPTH) !== null) return null;
+    return link;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The carry record file `number` of the log starts with; the file must end at this stamp. While a
+ *  roll-over is under way it may still stand at the name of the log: see olderFile. To read a file
+ *  is to compare its last stamp; that this record is as it was written is told by its own seal. */
+function carryOf(name: string, number: number, stamp: string): Link {
+  const file = `${name}.${number}`, link = firstLink(file, number, stamp) ?? firstLink(name, number, stamp) ?? olderFile(name, number, stamp)[0];
+  if (link.prev !== GENESIS || link.seal !== head(append([], link.entry))) throw new KeeperError(`keeper: ${file}: broken link at its first record: the carry record was changed`);
+  const d = carriedBy([link]);
+  if (d !== null && isOld(d) && !finishedOk(d.finished)) throw new KeeperError(`keeper: ${file} does not hold a log`);
+  return link;
 }
 
 /** An object of these names, each a name of its own ("__proto__" too, which a plain assignment would lose). */
@@ -738,11 +943,12 @@ function byText(a: string, b: string): number {
 /** What is wrong with the carry record `log` starts with, given the file before it, or ''.
  *  The carry record is not believed: it is computed again from the file before and compared. */
 function carryFault(rules: Rules, before: Chain, log: Chain): string {
-  const want = carry(rules, before)[0].entry as { detail: Carry }, got = log[0].entry as { detail: Carry };
+  const g = carriedBy(log)!, want = carry(rules, before, isOld(g))[0].entry as { detail: Carry }, got = log[0].entry;
   if (same(want, got)) return '';
-  const w = want.detail, g = got.detail;
+  const w = want.detail;
   type Row = [string, string, string];
   const ended = (d: Carry): Map<string, Row> => {
+    if (!isOld(d)) return new Map(d.ended.map((row) => [JSON.stringify([row.rule, row.how, row.id]), [row.rule, row.how, row.id]]));
     const out = new Map<string, Row>();
     for (const [rule, by] of Object.entries(d.finished)) {
       for (const [how, ids] of Object.entries(by)) for (const id of ids) out.set(JSON.stringify([rule, how, id]), [rule, how, id]);
@@ -764,11 +970,18 @@ function carryFault(rules: Rules, before: Chain, log: Chain): string {
     if (!wo.has(id)) return `the carry record holds an open request the file before it does not (${id.slice(0, 12)})`;
   }
   if (w.open.map((row) => row.id).join() !== g.open.map((row) => row.id).join()) return 'the carry record does not hold the open requests in their order';
-  if (!same(w.slips, g.slips)) return 'the carry record does not hold the slips the file before it took';
+  if (isOld(w) && isOld(g) && !same(w.slips, g.slips)) return 'the carry record does not hold the slips the file before it took';
   if (!same(w.records, g.records)) return 'the carry record does not count the records before it rightly';
+  if (!isOld(w) || !isOld(g)) {
+    const rows = (w as NewCarry).ended, theirs = (g as NewCarry).ended, by = new Map(theirs.map((row) => [row.id, row]));
+    const other = rows.find((row) => !same(row, by.get(row.id)));
+    if (other !== undefined) return `the carry record alters a finished request of the file before it (${other.id.slice(0, 12)})`;
+    if (!same(rows, theirs)) return 'the carry record does not hold the finished requests in their order';
+    return 'the carry record is not the one the file before it gives';
+  }
   if (!same(w.keys, g.keys)) {
     // each request named under a key, with the file it is said to have ended in (the smallest, when it is named twice)
-    const keyed = (d: Carry): Map<string, number> => {
+    const keyed = (d: OldCarry): Map<string, number> => {
       const out = new Map<string, number>();
       for (const by of Object.values(d.keys)) {
         for (const pairs of Object.values(by)) for (const [id, number] of pairs) out.set(id, Math.min(out.get(id) ?? number, number));
@@ -787,7 +1000,7 @@ function carryFault(rules: Rules, before: Chain, log: Chain): string {
   }
   if (!same(w.machines, g.machines)) {
     type At = [string, string, Machine];
-    const moved = (d: Carry): At[] =>
+    const moved = (d: OldCarry): At[] =>
       Object.entries(d.machines).flatMap(([who, by]) => Object.entries(by).map(([name, m]): At => [who, name, m])).sort((a, b) => byText(a[0], b[0]) || byText(a[1], b[1]));
     const wm = moved(w), gm = moved(g);
     const find = (all: At[], at: At): Machine | undefined => all.find((x) => x[0] === at[0] && x[1] === at[1])?.[2];
@@ -1090,7 +1303,7 @@ export function update(path: string, change: (log: Chain) => Chain, waitMs = 500
       // The file is full. The change is tried on the file that would go on from it. Only when it
       // adds a record is anything rolled: first the old file gets its name and that name is put
       // on disk, then the new file takes the name of the log in one rename.
-      const fresh = carry(rules, old);
+      const fresh = carry(rules, old, forTests.second(old));
       log = wrap(() => change(fresh));
       if (!Array.isArray(log) || log.length < 1 || !(log[0] === fresh[0] || same(log[0], fresh[0]))) {
         throw new KeeperError('keeper: a change may only add records to a log that goes on in a new file');
@@ -1165,29 +1378,29 @@ export function pending(path: string, rules: Rules): RequestInfo[] {
   return wrap(() => gate.requests(rules, log)).filter((q) => OPEN.includes(q.status));
 }
 
-/** A request that finished in an older file of the log, as the carry record tells it: its id, its
- *  rule and how it ended, and nothing else. */
-type Ended = Omit<RequestInfo, 'who' | 'what' | 'when'> & { who: null; what: null; when: null };
+/** A request that finished in an older file of the log, as a carry record tells it: its id, its rule and
+ *  how it ended, with that record as a log of its own (`by`), and nothing else. */
+type Ended = Omit<RequestInfo, 'who' | 'what' | 'when'> & { who: null; what: null; when: null; by: Chain };
 
-/** The one request in this file whose id starts with prefix. A request that finished in an older
- *  file is in the carry record by its id, its rule and how it ended, and is given with those and
- *  nothing else (who, what, when and data are null): enough to refuse it by name. */
-function findIn(rules: Rules, log: Chain, prefix: string): RequestInfo | Ended {
+/** The log whose gate is asked for a change of this request: `log`, the newest file, when that holds it;
+ *  for one that finished in an older file, the carry record that names it, as a log of its own. The gate
+ *  refuses every change of a finished request, and there it knows it and says why in the words it has for
+ *  it in a log that is whole in one file. */
+function judges(log: Chain, id: string, past: Past): Chain {
+  if (log.some((link) => link.seal === id) || carriedBy(log)?.open.some((row) => row.id === id)) return log;
+  return past.startsWith(log, id)[0]?.by ?? log;
+}
+
+/** The one request of the log whose id starts with prefix; `log` is its newest file. A request that
+ *  finished in an older file is found in a carry record (`past`) by its id, its rule and how it ended,
+ *  and is given with those and nothing else (who, what, when and data are null): enough to refuse it by
+ *  name. Without `past` only this file is looked in. */
+function findIn(rules: Rules, log: Chain, prefix: string, past: Past | null = null): RequestInfo | Ended {
   const known = typeof prefix === 'string' && prefix.length >= 6;
   const hits: (RequestInfo | Ended)[] = wrap(() => gate.requests(rules, log)).filter((q) => known && q.id.startsWith(prefix));
-  const before = carriedBy(log);
-  if (known && before !== null) {
-    for (const [rule, by] of Object.entries(before.finished)) {
-      for (const [how, ids] of Object.entries(by)) {
-        let lo = 0, hi = ids.length; // the ids stand in text order: the first that is not before the prefix
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (ids[mid] < prefix) lo = mid + 1; else hi = mid;
-        }
-        for (; lo < ids.length && ids[lo].startsWith(prefix); lo++) {
-          hits.push({ id: ids[lo], who: null, what: null, rule, when: null, data: null, status: how as gate.Status, approvals: [], checked: null });
-        }
-      }
+  if (known && past !== null && !(hits.length && prefix.length === 64)) { // a whole id is one request's
+    for (const { id, rule, how, by } of past.startsWith(log, prefix)) {
+      hits.push({ id, who: null, what: null, rule, when: null, data: null, status: how, approvals: [], checked: null, by });
     }
   }
   if (hits.length !== 1) throw new KeeperError(`keeper: ${hits.length ? 'more than one' : 'no'} request starts with ${JSON.stringify(prefix)} (give at least 6 characters)`);
@@ -1203,9 +1416,12 @@ const found = (rules: Rules, log: Chain, prefix: string): RequestInfo => findIn(
 export function find(path: string, rules: Rules, prefix: string): RequestInfo {
   const log = readFile(path).log;
   path = real(path);
-  const q = findIn(rules, log, prefix);
+  const q = findIn(rules, log, prefix, new Past(path));
   if (q.who !== null) return q;
-  for (let number = carriedBy(log)!.file; number > 0; number--) {
+  // A carry record of the third form names what ended in the very file before it; one of the second,
+  // what ended there or in any file before that.
+  const named = carriedBy(q.by)!;
+  for (let number = named.file; number > (isOld(named) ? 0 : named.file - 1); number--) {
     const older = `${path}.${number}`;
     if (!there(older)) throw new KeeperError(`keeper: ${older} is missing: the log goes on from it`);
     const part = readFile(older).log;
@@ -1224,7 +1440,51 @@ export function audit(path: string, rules: Rules): gate.Audit {
 }
 
 /** The older files that checked out while this process ran, for its next action: see allCheckOut. */
-const CHECKED = new Map<string, [starts: string | null, gives: string]>();
+const CHECKED = new Map<string, Kept>();
+/** The seal of the carry record a file starts with (null for the first file), whether that is of the
+ *  second form, and the seals of the carry records the file gives, by whether they are of the second. */
+interface Kept { starts: string | null; old: boolean; gives: Map<boolean, string> }
+
+/** An older file in the hand of allCheckOut: read this time, or known by its bytes (`kept`). The gate has
+ *  judged every record of the file by the time `kept` holds a carry record it gives. */
+class Checked {
+  readonly kept: Kept;
+  private log: Chain | null = null;
+  private known = false;
+  private readonly given = new Map<boolean, Link>();
+
+  constructor(private readonly rules: Rules, private readonly file: string, private readonly data: Buffer, before: Checked | null, kept: Kept | undefined) {
+    if (kept === undefined) {
+      const log = this.read(before), carry = carriedBy(log);
+      kept = { starts: carrySeal(log), old: carry !== null && isOld(carry), gives: new Map() };
+    }
+    this.kept = kept;
+  }
+
+  private read(before: Checked | null): Chain {
+    this.log = linksOf(this.file, this.data, before && ((old) => before.gives(old))).log;
+    this.known = before !== null && [...before.given.values()].includes(this.log[0]);
+    return this.log;
+  }
+
+  /** The carry record the next file must start with, worked out; null when this file was not read. */
+  gives(old: boolean): Link | null {
+    if (!this.given.has(old) && this.log !== null) {
+      const link = append([], handedOn(this.rules, this.log, this.known, old))[0];
+      this.given.set(old, link);
+      this.kept.gives.set(old, link.seal);
+    }
+    return this.given.get(old) ?? null;
+  }
+
+  seal(old: boolean): string {
+    if (!this.kept.gives.has(old)) {
+      if (this.log === null) this.read(null); // known, but the file after it was of the other form when it was checked
+      this.gives(old);
+    }
+    return this.kept.gives.get(old)!;
+  }
+}
 
 /** Rules as a text that tells them from any others. Throws for what is not plain data. (The hash of
  *  level 0 will not do: it reads half a character as U+FFFD and 2n as 2, and the gate does not, so two
@@ -1247,19 +1507,18 @@ function exactly(value: unknown): string {
 /** For a log in several files that checks out, every file of it: the seal of the carry record the
  *  newest starts with. null for every other log; `audited` then says what is wrong, if anything is.
  *
- *  From the oldest file on, with one file in hand at a time. A file checks out when the gate accepts it
- *  from its own carry record; the log does when each file starts with the carry record the file before it
- *  gives, by its seal: that covers its number, its last stamp and all it hands on.
+ *  From the oldest file on, with a file and the one before it in hand. A file checks out when the gate
+ *  accepts it from its own carry record; the log does when each file starts with the carry record the
+ *  file before it gives, by its seal: that covers its number, its last stamp and all it hands on.
  *
- *  A carry record names every request before it, so on a long log they are most of what the files hold.
- *  Each is worked out here, from the file before, and sealed once. The file that follows must start with
- *  that very record: it is compared with it (`linksOf`), and what is read after that is the one worked
- *  out, not the one in the file. (25 Dec 2026, evening: each was sealed twice and looked through four
- *  times more; the first action on a log of 20 000 calls took 13 seconds.)
+ *  Each carry record is worked out here, from the file before, and sealed once. The file that follows
+ *  must start with that very record: it is compared with it (`linksOf`), and what is read after that is
+ *  the one worked out, not the one in the file.
  *
- *  What a file gives depends on the rules and on its bytes alone. CHECKED holds, by those two, the seal of
- *  the carry record each file that checked out starts with (null for the first file) and the seal of the
- *  one it gives. So a file is read every time, and checked again only when one of the two is another.
+ *  What a file gives depends on the rules and on its bytes alone, and on the form the next file has.
+ *  CHECKED holds, by the first two, the seal of the carry record each file that checked out starts with
+ *  (null for the first file) and, by the form, the seal of the one it gives. So a file is read every
+ *  time, and checked again only when one of the two is another.
  *  anew: every file is checked again, for audit, which believes nothing. Rules that are not plain data
  *  are not remembered. (25 Dec 2026: every action checked every file again, 27 seconds on a log of
  *  20 000 calls.) */
@@ -1268,23 +1527,19 @@ function allCheckOut(name: string, rules: Rules, anew = false): string | null {
   try {
     const law = createHash('sha256').update(exactly(rules)).digest('hex'), log = readFile(name).log;
     gate.requests(rules, log);
-    const newest = carrySeal(log), last = carriedBy(log)?.file ?? 0;
-    let seal: string | null = null; // of the carry record the file before gives
-    let given: Link | null = null; // and that record, when it was just worked out
-    for (let number = 1; number <= last; number++) {
+    const newest = carriedBy(log);
+    if (newest === null) return null;
+    let before: Checked | null = null; // the file before
+    for (let number = 1; number <= newest.file; number++) {
       const file = `${name}.${number}`, data = bytesOf(file);
       const key = `${law} ${createHash('sha256').update(data).digest('hex')}`;
-      let seals = anew ? undefined : CHECKED.get(key);
-      if (seals === undefined) {
-        const part: Chain = linksOf(file, data, given).log;
-        given = append([], handedOn(rules, part, part[0] === given))[0];
-        if (CHECKED.size >= 2 ** 16) CHECKED.clear();
-        CHECKED.set(key, seals = [carrySeal(part), given.seal]);
-      } else given = null;
-      if (seals[0] !== seal) return null;
-      seal = seals[1];
+      const part: Checked = new Checked(rules, file, data, before, anew ? undefined : CHECKED.get(key));
+      if (part.kept.starts !== (before === null ? null : before.seal(part.kept.old))) return null;
+      if (CHECKED.size >= 2 ** 16) CHECKED.clear();
+      CHECKED.set(key, part.kept);
+      before = part;
     }
-    return newest === seal ? newest : null;
+    return log[0].seal === before!.seal(isOld(newest)) ? log[0].seal : null;
   } catch {
     return null;
   }
@@ -1373,8 +1628,11 @@ export const request = (path: string, rules: Rules, who: string, what: string, r
 
 /** Approve or deny. With a secret key the answer is signed. */
 export function answer(path: string, rules: Rules, kind: 'approve' | 'deny', prefix: string, who: string, secret?: string, at?: string): RequestInfo {
+  const past = new Past(path);
+  let id = '';
   const log = update(path, (log) => {
-    const q = findIn(rules, log, prefix), when = now(log, at);
+    const q = findIn(rules, log, prefix, past), when = now(log, at);
+    id = q.id;
     let sig: string | undefined;
     if (secret !== undefined) {
       try {
@@ -1383,9 +1641,9 @@ export function answer(path: string, rules: Rules, kind: 'approve' | 'deny', pre
         throw new KeeperError('keeper: that is not a signing key');
       }
     }
-    return (kind === 'approve' ? gate.approve : gate.deny)(rules, log, who, q.id, when, sig);
+    return (kind === 'approve' ? gate.approve : gate.deny)(rules, judges(log, q.id, past), who, q.id, when, sig);
   }, undefined, rules);
-  return found(rules, log, prefix);
+  return found(rules, log, id);
 }
 
 /** Run a request's check and record what was seen: run gets the request and returns [passed, evidence].
@@ -1395,6 +1653,7 @@ export function check(path: string, rules: Rules, prefix: string, who: string, r
   const [seen, shown] = run(q);
   const passed = seen === true;
   const evidence = plain(shown ?? null);
+  const past = new Past(path);
   const log = update(path, (log) => {
     const when = now(log, at);
     let sig: string | undefined;
@@ -1405,9 +1664,9 @@ export function check(path: string, rules: Rules, prefix: string, who: string, r
         throw new KeeperError('keeper: that is not a signing key');
       }
     }
-    return gate.checked(rules, log, who, q.id, when, passed, evidence, sig);
+    return gate.checked(rules, judges(log, q.id, past), who, q.id, when, passed, evidence, sig);
   }, undefined, rules);
-  return found(rules, log, prefix);
+  return found(rules, log, q.id);
 }
 
 /** What an effect that failed said, as text a record can hold: a lone surrogate is read as U+FFFD,
@@ -1449,11 +1708,12 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   let marker = '';
   let marked: string | null = null;
   const unmark = (): void => { if (marked) { release(marker, marked); marked = null; } };
-  const stillWhole = wholeLog(path, rules);
-  let started: Chain;
+  const stillWhole = wholeLog(path, rules), past = new Past(path);
+  let started: Chain, id = '';
   try {
     started = update(path, (log) => {
-      const q = findIn(rules, log, prefix);
+      const q = findIn(rules, log, prefix, past);
+      id = q.id;
       if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
       if (q.status !== 'allowed') throw new KeeperError(`keeper: that request is ${q.status}, not allowed`);
       stillWhole(log);
@@ -1470,7 +1730,7 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
     if (inPlaceTrouble.has(e as object)) throw inPlace(`${(e as Error).message}. The effect was not run and the request stays started: resolve it`);
     throw e;
   }
-  const q = found(rules, started, prefix);
+  const q = found(rules, started, id);
   // How many tries: a whole number, at least 1. Anything else is one try.
   const asked = tries?.attempts;
   const limit = typeof asked === 'number' && Number.isFinite(asked) && asked >= 1 ? Math.floor(asked) : 1;
@@ -1586,14 +1846,17 @@ export function resolve(path: string, rules: Rules, prefix: string, who: string,
   const { done, failed } = how as { done?: unknown; failed?: string };
   if ((done ?? null) === null === ((failed ?? null) === null)) throw new KeeperError('keeper: say how it ended: done (what you found) or failed (why)');
   const found_ = plain(done ?? null);
+  const past = new Past(path);
+  let id = '';
   const log = update(path, (log) => {
-    const q = findIn(rules, log, prefix);
+    const q = findIn(rules, log, prefix, past);
+    id = q.id;
     if (q.status !== 'started') throw new KeeperError(`keeper: that request is ${q.status}; only a started one with no outcome is resolved`);
     if (q.who === who) throw new KeeperError('keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world');
     return (failed ?? null) === null ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: found_ }])
       : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${failed}`);
   }, undefined, rules);
-  return found(rules, log, prefix);
+  return found(rules, log, id);
 }
 
 // ---- slips: asking from a machine that does not hold the log ----
@@ -1680,22 +1943,15 @@ const remove = (file: string): void => {
   }
 };
 
-/** Whether the log holds the request ingest made of this slip: a request whose data is
+/** Whether the log whose newest file is `log` holds the request ingest made of this slip: a request whose data is
  *  {slip, asked_at, payload} and which, put back together as a slip, has this very id.
  *  (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a request
  *  could make somebody else's slip vanish as "known" before it was ever taken.)
- *  (7 Dec 2026) In a file that goes on from an older one, the carry record says which slips the
- *  older files took: by id for a request that is finished, and in the open request itself. */
-function hasSlip(log: Chain, id: string): boolean {
+ *  (7 Dec 2026) In a file that goes on from an older one, the carry records say which slips the older
+ *  files took: by id for a request that is finished (`past`), and in the open request itself. */
+function hasSlip(log: Chain, id: string, past: Past): boolean {
   const before = carriedBy(log);
   if (before !== null) {
-    const taken = before.slips;
-    let lo = 0, hi = taken.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (taken[mid] < id) lo = mid + 1; else hi = mid;
-    }
-    if (taken[lo] === id) return true;
     for (const row of before.open) {
       const data = row.data;
       if (isObject(data) && data.slip === id && slipMade(row.who, row.what, row.rule, data) === id) return true;
@@ -1705,7 +1961,7 @@ function hasSlip(log: Chain, id: string): boolean {
     const e = l.entry as { who?: unknown; what?: unknown; rule?: unknown; detail?: { kind?: string; data?: unknown } };
     const d = e?.detail?.data;
     return e?.detail?.kind === 'request' && isObject(d) && d.slip === id && slipMade(e.who, e.what, e.rule, d) === id;
-  });
+  }) || past.took(log, id);
 }
 
 /** What accept said: a text that is not empty is the reason to refuse the slip; false refuses it
@@ -1724,8 +1980,9 @@ function verdict(answer: unknown): string | null {
  *  may return a reason to refuse one; a refused slip is renamed <name>.refused.json. */
 export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip: Slip) => string | null | undefined | false, at?: string): IngestReport {
   const report: IngestReport = { taken: [], refused: [], known: 0 };
+  const past = new Past(path);
   for (const item of slips(inbox)) {
-    if ('slip' in item && hasSlip(newest(path), item.id)) { // it came round again: drop it quietly, before judging it
+    if ('slip' in item && hasSlip(newest(path), item.id, past)) { // it came round again: drop it quietly, before judging it
       // (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder sync
       // failed, the error was thrown once; the next ingest found the slip here and removed it,
       // and nothing had ever synced the folder: a power cut could take the request with its slip
@@ -1748,7 +2005,7 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
       try {
         const log = update(path, (log) => {
           // Asked again inside the lock: another keeper may have taken it in the meantime.
-          if (hasSlip(log, id)) return log;
+          if (hasSlip(log, id, past)) return log;
           took = true;
           try {
             return gate.request(rules, log, slip.who, slip.what, slip.rule, now(log, at), { slip: id, asked_at: slip.asked_at, payload: slip.data });

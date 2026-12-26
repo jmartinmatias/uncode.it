@@ -6,7 +6,7 @@
 // A case with a "limit" (7 Dec 2026) is run on a log that goes on in a new file after that many
 // records, as run_python does with rolled=True in scripts/toolbox_diff.py: another asker's finished
 // call is written before every event, and the case ends with "|ok/<roll-overs>" when the log checks
-// out and the carry record names the calls of the key.
+// out and the walk back through the carry records finds the calls of the key.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +24,7 @@ const die = async (path: string, c: Case, now: boolean, limit: number): Promise<
   if (child.status !== 7) throw new Error(`the dying call did not die as planned: ${child.status} ${child.stderr}`);
 };
 
-/** Whether the carry record of the newest file names, under agent:a and the key k, exactly the
+/** Whether the walk back through the carry records finds, for agent:a and the key k, exactly the
  *  calls of that key that ended before the newest file, each with a file its last record is in;
  *  and whether a toolbox that has read nothing yet tells the same calls as this one. */
 function keysHold(path: string): boolean {
@@ -33,11 +33,10 @@ function keysHold(path: string): boolean {
   forget();
   if (keyed(path).map((s) => `${s.id}:${s.status}`).join() !== told) return false;
   const parts = keeper.parts(path);
-  const carry = gate.carried(parts[parts.length - 1]) as { keys?: Record<string, Record<string, [string, number][]>> } | null;
-  const named = carry?.keys?.['agent:a']?.k ?? [];
+  const named = new keeper.Past(path).keyed(parts[parts.length - 1], 'agent:a', 'k');
   const here = new Set(gate.requests(rules, parts[parts.length - 1]).filter((q) => ended.includes(q.status)).map((q) => q.id));
   const want = keyed(path).filter((s) => ended.includes(s.status) && !here.has(s.id)).map((s) => s.id).sort().join();
-  if ([...new Set(named.map(([id]) => id))].sort().join() !== want) return false;
+  if (named.map(([id]) => id).sort().join() !== want) return false;
   // the file named holds the record that ended the call
   return named.every(([id, number]) => gate.requests(rules, parts[number - 1]).some((q) => q.id === id && ended.includes(q.status)));
 }

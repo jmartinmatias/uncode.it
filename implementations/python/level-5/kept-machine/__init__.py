@@ -42,13 +42,14 @@ class KeptMachineError(Exception):
 
 
 # ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
-# A keeper's log may go on in a new file. The newest file starts with a carry record, and a step
-# of a machine is a finished request, of which the carry record holds no result. It holds instead,
-# for each asker and machine, the id of its last step, the number of the file that step was done
-# in and how many steps there are; and under each asker and key the finished requests asked with
-# it, each with the file it ended in. So a machine is read from the newest file, and from at most
-# the one older file the carry record names: for where it is, that of its last step; for an
-# event under a key, that of the step recorded under the key.
+# A keeper's log may go on in a new file. That file starts with a carry record, and a step of a
+# machine is a finished request, of which the carry record holds no result. It holds instead, of
+# each request that ended in the file before it, its id, who asked, the machine and the key (26 Dec
+# 2026; in a log from before that day, for each machine its last step and how many there are, and
+# under each key every request of any file before). So a machine is read from the newest file, from
+# the carry records the older ones start with (the keeper's _Past), and whole from at most the one
+# older file they name: for where it is, that of its last step; for an event under a key, that of
+# the step recorded under the key.
 _SEEN: Dict[str, Any] = {}  # the id of a finished request -> the step it is ((who, machine), its record), or None for no step
 _SEEN_LOCK = threading.Lock()
 
@@ -151,35 +152,30 @@ class KeptMachine:
                             "key": d.get("key"), "when": q["when"], "state": snap.get("state"), "context": snap.get("context")})
         return out
 
-    def _carried(self, log) -> Optional[dict]:
-        """What the carry record of the newest file holds of this machine: {last, file, steps}, or None."""
-        before = _gate.carried(log)
-        return before["machines"].get(self._who, {}).get(self._name) if before else None
-
-    def _last(self, log, steps: Optional[dict] = None, older: Optional[Dict[int, tuple]] = None) -> Optional[dict]:
+    def _last(self, log, past, steps: Optional[dict] = None, older: Optional[Dict[int, tuple]] = None) -> Optional[dict]:
         """The last recorded event of this machine, or None: the last step done in the newest
-        file `log`, or else the one the carry record names, read from the one older file it is in."""
+        file `log`, or else the last one a carry record names, read from the one older file it is in."""
         _gate.requests(self._rules, log)  # the file must check out before anything is read from it
         me = (self._who, self._name)
         steps = steps if steps is not None else _steps(log)
         if me in steps["last"]:
             return steps["last"][me]
-        held = self._carried(log)
+        held = past.last_step(log, self._who, self._name)
         if held is None:
             return None
-        step = _seen(self._path, log, held["last"], held["file"], older)
+        rid, number = held
+        step = _seen(self._path, log, rid, number, older)
         if step is None or step[0] != me:
-            raise keeper.KeeperError(f"keeper: {keeper._real(self._path)}.{held['file']} does not hold the step {held['last'][:12]} "
+            raise keeper.KeeperError(f"keeper: {keeper._real(self._path)}.{number} does not hold the step {rid[:12]} "
                                      f"the carry record names as the last of a machine")
         return step[1]
 
-    def _under(self, log, steps: dict, key: str, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
+    def _under(self, log, steps: dict, key: str, past, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
         """The first event of this machine recorded under the key, (event, payload), or None: from
-        the older files the carry record names under the key, one for each request it names, and
+        the older files the carry records name under the key, one for each request they name, and
         then from the newest file."""
         me = (self._who, self._name)
-        before = _gate.carried(log)
-        for rid, number in (before["keys"].get(self._who, {}).get(key, ()) if before else ()):
+        for rid, number in past.keyed(log, self._who, key):
             step = _seen(self._path, log, rid, number, older)
             if step is not None and step[0] == me:
                 return (step[1]["event"], step[1]["payload"])
@@ -194,7 +190,7 @@ class KeptMachine:
             raise KeptMachineError(f"kept-machine: the log holds a state this table does not have: {err}")
 
     def _now(self):
-        return self._machine(self._guard(lambda: self._last(keeper.load(self._path, rolled=True))))
+        return self._machine(self._guard(lambda: self._last(keeper.load(self._path, rolled=True), keeper._Past(self._path))))
 
     def state(self) -> str:
         return self._now().state()
@@ -226,13 +222,14 @@ class KeptMachine:
             raise KeptMachineError("kept-machine: a key is a text that is not empty")
         out: List[Any] = []
         older: Dict[int, tuple] = {}  # the older files this one call has read: none is read twice
+        past = keeper._Past(self._path)
 
         def change(log):
             steps = _steps(log)
-            machine = self._machine(self._last(log, steps, older))
+            machine = self._machine(self._last(log, past, steps, older))
             me = (self._who, self._name)
             if key is not None:
-                was = self._under(log, steps, key, older)
+                was = self._under(log, steps, key, past, older)
                 if was is not None:
                     # compared as the seals see them, as the TypeScript and Go ones do (24 Dec 2026: a
                     # tuple comes back from the log as a list, so the same call made again was refused)
@@ -244,7 +241,7 @@ class KeptMachine:
             if not result:
                 out.append(result)
                 return log
-            data = {"machine": self._name, "n": ((self._carried(log) or {}).get("steps", 0)) + steps["count"].get(me, 0), "event": event, "payload": payload, "key": key}
+            data = {"machine": self._name, "n": past.steps(log, self._who, self._name) + steps["count"].get(me, 0), "event": event, "payload": payload, "key": key}
             snapshot = {"state": machine.state(), "context": machine.context()}
             try:
                 when = keeper.now(log, at)

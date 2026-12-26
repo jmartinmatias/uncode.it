@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { head, type Chain } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
-import { countReads, dieAt, forge, namesRead, when, words } from '../../level-4/keeper/rollover.kit';
+import { FORMS, countReads, dieAt, forge, namesRead, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
 import { toolbox, history, timeline, forget, ToolboxError, type Rules, type Story, type Tool, type Toolbox } from './index';
 
 const FREE: Rules = { free: { approval: false } } as unknown as Rules;
@@ -96,8 +96,8 @@ const size = (path: string): number => keeper.parts(path).reduce((sum, part) => 
 const plain = (story: object): object => Object.fromEntries(Object.entries(story).filter(([name]) => name !== 'id'));
 /** What a process that dies while the tool runs leaves in the log: the start, and nothing after it. */
 const leaveStarted = (path: string, id: string, n: number): void => { keeper.update(path, (log) => gate.start(RULES, log, id, when(n)), undefined, RULES); };
-const carryOf = (path: string): { file: number; keys: Record<string, Record<string, [string, number][]>> } =>
-  gate.carried(keeper.load(path, true)) as unknown as ReturnType<typeof carryOf>;
+/** The finished requests of agent:a under this key in the older files: [[id, file], ...]. */
+const keyed = (path: string, key: string): [string, number][] => new keeper.Past(path).keyed(keeper.load(path, true), 'agent:a', key);
 
 /** Every read of a file of the log while `use` runs. */
 async function counting<T>(path: string, use: () => T | Promise<T>): Promise<{ got: T; read: [string, number][] }> {
@@ -149,8 +149,18 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     if (ok) passed++; else failed++;
   };
 
+  /** The case, for logs whose carry records are of each of these forms: see rollover.kit. */
+  const inForms = async (forms: readonly Form[], name: string, fn: (form: Form) => boolean | Promise<boolean>): Promise<void> => {
+    for (const form of forms) {
+      await test(form === 'new' ? name : `${name} (${form === 'old' ? 'a log of the old form' : 'a log begun in the old form'})`, async () => {
+        writeForm(form);
+        try { return await fn(form); } finally { writeForm('new'); }
+      });
+    }
+  };
+
   // ---- a keyed call finished before a roll-over is not run again (toolbox_roll_finished_call_is_not_run_again) ----
-  await test('roll: a keyed call finished in the first file and called again in the third runs nothing', async () => {
+  await inForms(FORMS, 'roll: a keyed call finished in the first file and called again in the third runs nothing', async () => {
     const path = newLog(), ran: unknown[] = [];
     const box = boxWith(path, ran);
     const first = await box.call('note', { n: 'once' }, 'k', when(0));
@@ -186,7 +196,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
 
   // ---- the same answers as on one file (toolbox_roll_call_answers_as_on_the_whole_history) ----
   for (const limit of [2, 3, 4, 5, 7]) {
-    await test(`roll: every call is answered on a rolled log as on a log in one file (a limit of ${limit})`, async () => {
+    await inForms(FORMS, `roll: every call is answered on a rolled log as on a log in one file (a limit of ${limit})`, async () => {
       const folder = mkdtempSync(join(tmpdir(), 'toolbox-roll-'));
       const one = newLog(null, 'one.json', folder), rolled = newLog(limit, 'rolled.json', folder);
       const want = await aLife(one), got = await aLife(rolled);
@@ -312,8 +322,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     await box.call('note', 'first', 'first', when(0));
     await fill(box, 1, 1);
     await box.call('note', 'later', 'later', when(10));
-    const carry = carryOf(path);
-    must(files(path) === 2 && carry.file === 1 && carry.keys['agent:a'].first[0][1] === 1, 'the call of the key did not end in the file before the newest');
+    must(files(path) === 2 && keyed(path, 'first')[0][1] === 1, 'the call of the key did not end in the file before the newest');
     const stored = JSON.parse(readFileSync(path + '.1', 'utf8')) as { log: Chain; head: string };
     stored.log = stored.log.slice(0, -1);
     stored.head = head(stored.log);
@@ -324,10 +333,11 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return said.includes('does not end at the stamp the file after it names') && same(ran.filter((a) => a === 'first'), ['first']);
   });
 
-  await test('roll: the first look of a new process reads the newest file and at most one older file', async () => {
-    // Counted from a cold start, at 20 files. The carry record names every finished call under
-    // its key with the file it ended in, so a new process reads the newest file, and for a key
-    // whose call ended in an older file that one file.
+  await inForms(FORMS, 'roll: the first look of a new process reads the newest file and at most one older file', async () => {
+    // Counted from a cold start, at 20 files. The carry records name every finished call with its key
+    // and the file it ended in, so a new process reads the newest file, and for a key whose call ended
+    // in an older file that one file. (Of the others it reads the carry record they start with: the
+    // keeper's cases of looking back count that.)
     const path = newLog(6), ran: unknown[] = [];
     const box = boxWith(path, ran);
     const first = await box.call('note', 'first', 'first', when(0));
@@ -335,7 +345,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     for (; files(path) < 9; n++) await fill(box, 1, n);
     const middle = await box.call('note', 'middle', 'middle', when(n));
     while (files(path) < 20) await fill(box, 1, ++n);
-    const where = carryOf(path).keys['agent:a'];
+    const where: Record<string, [string, number][]> = { first: keyed(path, 'first'), middle: keyed(path, 'middle') };
     must(files(path) === 20 && size(path) > 110, 'the log is not in 20 files');
     must(same(where.first, [[first.id, 1]]) && where.middle[0][0] === middle.id && where.middle[0][1] >= 8 && where.middle[0][1] <= 10, `the carry record: ${JSON.stringify([where.first, where.middle])}`);
     for (const [key, told] of [['first', first], ['middle', middle]] as [string, Story][]) {
@@ -355,7 +365,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && keeper.audit(path, RULES).ok;
   });
 
-  await test('roll: a call started in one file and ended in a later one is told whole to a new process', async () => {
+  await inForms(FORMS, 'roll: a call started in one file and ended in a later one is told whole to a new process', async () => {
     const path = newLog(), ran: unknown[] = [];
     const tools = { pay: { fn: (args: unknown) => { ran.push(args); return args; }, rule: 'free' } };
     const id = toolbox(path, RULES, 'agent:a', tools).ask('pay', 7, 'p', when(0));
@@ -364,7 +374,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const started = files(path);
     keeper.resolve(path, RULES, toolbox(path, RULES, 'agent:a', tools).story('p').id, 'person:ana', { done: 'the money left' }, when(41));
     await fill(boxWith(path, []), 6, 50);
-    const ended = carryOf(path).keys['agent:a'].p[0][1];
+    const ended = keyed(path, 'p')[0][1];
     must(1 < started && started <= ended && ended < files(path) - 2, `started in file ${started}, ended in ${ended} of ${files(path)}`);
     forget();
     const { got: story, read } = await counting(path, () => toolbox(path, RULES, 'agent:a', tools).call('pay', 7, 'p', when(90)));
@@ -374,7 +384,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && ran.length === 0 && namesRead(read) === want;
   });
 
-  await test('roll: a key a machine step was recorded under is refused for a call on a rolled log as on one file', async () => {
+  await inForms(FORMS, 'roll: a key a machine step was recorded under is refused for a call on a rolled log as on one file', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'toolbox-roll-'));
     for (const [name, limit] of [['one.json', null], ['rolled.json', 4]] as [string, number | null][]) {
       const path = newLog(limit, name, folder);
@@ -389,9 +399,20 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return files(join(folder, 'one.json')) === 1 && files(join(folder, 'rolled.json')) >= 3;
   });
 
-  await test('roll: a carry record that names the wrong file for a key stops the call', async () => {
-    // The toolbox believes the carry record, as every writer does; `audit` does not. A carry
-    // record that names a file which does not hold the request is found at the first call.
+  await test('roll: a carry record that names a request its file does not hold stops the call', async () => {
+    // The toolbox believes the carry record, as every writer does; `audit` does not. One that names
+    // under a key a request which the file before it does not hold is found at the first call.
+    const path = newLog(6), ran: unknown[] = [];
+    await fill(boxWith(path, ran), 5, 1);
+    must(files(path) >= 3, 'the log did not roll over');
+    forge(path, (d) => { (d.ended as object[]).push({ id: 'f'.repeat(64), who: 'agent:a', rule: 'free', how: 'done', key: 'k' }); });
+    forget();
+    const said = await why(() => boxWith(path, ran).call('note', 1, 'k', when(60)));
+    return /does not hold the request .* the carry record names under a key/.test(said) && ran.length === 5 && !keeper.audit(path, RULES).ok;
+  });
+
+  await inForms(['old'], 'roll: a carry record that names the wrong file for a key stops the call', async () => {
+    // The same for one of the old form, which names the file of every key.
     const path = newLog(6), ran: unknown[] = [];
     const box = boxWith(path, ran);
     await box.call('note', 1, 'k', when(0));
@@ -420,7 +441,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return times(ran, 1) === 0;
   });
 
-  await test('roll: a log rolled over in the first form of the carry record is refused', async () => {
+  await inForms(['old'], 'roll: a log rolled over in the first form of the carry record is refused', async () => {
     const path = newLog(6), ran: unknown[] = [];
     const box = boxWith(path, ran);
     await fill(box, 4);

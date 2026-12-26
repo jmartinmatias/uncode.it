@@ -457,3 +457,54 @@ def test_a_carry_record_the_caller_worked_out_is_taken_as_it_is_and_the_rest_is_
     not_allowed = chain.append(log, record.make(BOT, "start", "refunds-under-50", T, {"kind": "start", "ref": "0" * 64}))
     for wrong in (changed, not_allowed):
         assert why(lambda: g.requests(RULES, wrong, 1)) == why(lambda: g.requests(RULES, wrong))
+
+
+# ---- the third form of the carry record (26 Dec 2026; SPEC.md, "The third form") ----
+A6 = g.request(RULES, A5, BOT, "close account 7", "delete-account", "2026-11-22T10:05:02Z")
+OPENED = chain.head(A6)
+
+
+def ended_rows(log):
+    return [{"id": q["id"], "who": q["who"], "rule": q["rule"], "how": q["status"]} for q in g.requests(RULES, log) if q["status"] in ("denied", "done", "failed")]
+
+
+def after(log, **change):
+    """A new file that goes on from log: its carry record alone, in the form a keeper writes."""
+    d = {"kind": "carry", "open": [q for q in g.requests(RULES, log) if q["status"] not in ("denied", "done", "failed")], "ended": ended_rows(log), **change}
+    return record.add((), record.make("keeper", "carry", "carry", T, {k: v for k, v in d.items() if v is not None}))
+
+
+def test_a_log_goes_on_from_a_carry_record_that_names_what_ended_in_the_file_before():
+    new = after(A6)
+    assert g.audit(RULES, new) == OK and not g.names_all(g.carried(new)) and [q["id"] for q in g.requests(RULES, new)] == [OPENED]
+    assert [g.status(RULES, new, rid) for rid in (SMALL, BIG, OPENED)] == [g.status(RULES, A6, rid) for rid in (SMALL, BIG, OPENED)] == ["done", "done", "waiting"]
+    calls = [lambda l, rid: g.start(RULES, l, rid, T), lambda l, rid: g.done(RULES, l, rid, T), lambda l, rid: g.fail(RULES, l, rid, T, "x"),
+             lambda l, rid: g.approve(RULES, l, "person:ana", rid, T), lambda l, rid: g.deny(RULES, l, "person:ana", rid, T), lambda l, rid: g.checked(RULES, l, "person:ana", rid, T, True)]
+    for call in calls:
+        for rid in (SMALL, BIG):
+            assert why(lambda: call(new, rid)) == why(lambda: call(A6, rid))
+    # The next file names what ended in this one. What ended two files back is no request this gate knows,
+    # and is refused all the same: the keeper finds the older carry record that names it.
+    new = g.done(RULES, g.start(RULES, g.approve(RULES, new, "person:ana", OPENED, T), OPENED, T), OPENED, T)
+    third = after(new)
+    assert [q["id"] for q in ended_rows(new)] == [OPENED] and why(lambda: g.start(RULES, third, OPENED, T)) == "gate: not allowed"
+    assert g.status(RULES, third, BIG) == "unknown" and why(lambda: g.start(RULES, third, BIG, T)) == "gate: no such request"
+    # the list of the older form cannot be made from a log that does not have it
+    assert why(lambda: g.carry_state(RULES, new)) == "gate: the carry record this log starts with does not name every finished request"
+
+
+def test_the_ended_rows_of_a_carry_record_have_their_shape():
+    first, second = ended_rows(A6)
+    not_well_formed = {"ok": False, "at": 0, "reason": "carry record is not well formed"}
+    for fine in ([], [first], [{**first, "key": "k1"}], [{**first, "key": "", "machine": "run", "slip": BIG}, second]):
+        assert g.audit(RULES, after(A6, ended=fine)) == OK, fine
+    odd = [{**first, name: value} for name, value in (("id", "abc"), ("id", 7), ("id", OPENED), ("who", ""), ("who", None), ("rule", ""), ("how", "started"),
+                                                      ("how", "lost"), ("key", 1), ("machine", None), ("slip", "abc"), ("extra", "x"))]
+    odd += [{k: v for k, v in first.items() if k != name} for name in first] + [None, 7, SMALL, [SMALL]]
+    for row in odd:
+        assert g.audit(RULES, after(A6, ended=[row])) == not_well_formed, row
+    for ended in ([first, first], None, {}, "x"):
+        assert g.audit(RULES, after(A6, ended=ended)) == not_well_formed, ended
+    # a record is of one form
+    assert g.audit(RULES, after(A6, **g.carry_state(RULES, A6))) == not_well_formed
+    assert g.audit(RULES, after(A6, finished=g.carry_state(RULES, A6)["finished"], ended=None)) == OK

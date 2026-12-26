@@ -2,14 +2,14 @@ package keptmachine
 
 // A log in several files (7 Dec 2026; specs/level-5/kept-machine/SPEC.md, "A log in several
 // files"; the rules are proved in Lean on a model, `kept_roll_*` in proofs/lean/Uncode/Level5.lean,
-// and this code is tested against them). A keeper's log may go on in a new file. The newest file
-// starts with a carry record, and a step of a machine is a finished request, of which the carry
-// record holds no result. It holds instead, for each asker and machine, the id of its last step,
-// the number of the file that step was done in and how many steps there are; and under each asker
-// and key the finished requests asked with it, each with the file it ended in. So a machine is
-// read from the newest file, and from at most the one older file the carry record names: for
-// where it is, that of its last step; for an event under a key, that of the step recorded under
-// the key.
+// and this code is tested against them). A keeper's log may go on in a new file. That file starts
+// with a carry record, and a step of a machine is a finished request, of which the carry record holds
+// no result. It holds instead, of each request that ended in the file before it, its id, who asked,
+// the machine and the key (26 Dec 2026; in a log from before that day, for each machine its last step
+// and how many there are, and under each key every request of any file before). So a machine is read
+// from the newest file, from the carry records the older ones start with (keeper.Past), and whole from
+// at most the one older file they name: for where it is, that of its last step; for an event under a
+// key, that of the step recorded under the key.
 
 import (
 	"fmt"
@@ -192,26 +192,9 @@ func seen(path string, log []chain.Link, id string, n int) (*step, error) {
 	return &own, nil
 }
 
-// carried is what the carry record of the newest file holds of this machine: the id of its last
-// step, the file that step is in and how many steps there are. false when it names none.
-func (m *Machine) carried(log []chain.Link) (last string, file, steps int, has bool) {
-	before := gate.Carried(log)
-	if before == nil {
-		return "", 0, 0, false
-	}
-	machines, _ := before["machines"].(map[string]any)
-	by, _ := machines[m.who].(map[string]any)
-	held, isMap := by[m.name].(map[string]any)
-	if !isMap {
-		return "", 0, 0, false
-	}
-	last, _ = held["last"].(string)
-	return last, number(held["file"]), number(held["steps"]), true
-}
-
 // last is the last recorded event of this machine, or nil: the last step done in the newest file
-// log, or else the one the carry record names, read from the one older file it is in.
-func (m *Machine) last(log []chain.Link, steps fileSteps) (*Event, error) {
+// log, or else the last one a carry record names, read from the one older file it is in.
+func (m *Machine) last(log []chain.Link, steps fileSteps, past *keeper.Past) (*Event, error) {
 	if _, err := gate.Requests(m.rules, log); err != nil { // the file must check out before anything is read from it
 		return nil, err
 	}
@@ -219,43 +202,37 @@ func (m *Machine) last(log []chain.Link, steps fileSteps) (*Event, error) {
 	if e, has := steps.last[me]; has {
 		return &e, nil
 	}
-	id, file, _, has := m.carried(log)
-	if !has {
-		return nil, nil
+	held, err := past.LastStep(log, m.who, m.name)
+	if err != nil || held.File == 0 {
+		return nil, err
 	}
-	s, err := seen(m.path, log, id, file)
+	s, err := seen(m.path, log, held.ID, held.File)
 	if err != nil {
 		return nil, err
 	}
 	if s == nil || s.of != me {
-		return nil, fmt.Errorf("keeper: %s.%d does not hold the step %s the carry record names as the last of a machine", keeper.RealPath(m.path), file, short(id))
+		return nil, fmt.Errorf("keeper: %s.%d does not hold the step %s the carry record names as the last of a machine", keeper.RealPath(m.path), held.File, short(held.ID))
 	}
 	return &s.ev, nil
 }
 
 // under is the first event of this machine recorded under the key, or nil: from the older files
-// the carry record names under the key, one for each request it names, and then from the newest
+// the carry records name under the key, one for each request they name, and then from the newest
 // file. A request of that key that is a tool call, or a step of another machine of the same
 // asker, is read and passed over.
-func (m *Machine) under(log []chain.Link, steps fileSteps, key string) (*sent, error) {
+func (m *Machine) under(log []chain.Link, steps fileSteps, key string, past *keeper.Past) (*sent, error) {
 	me := name{m.who, m.name}
-	if before := gate.Carried(log); before != nil {
-		keys, _ := before["keys"].(map[string]any)
-		by, _ := keys[m.who].(map[string]any)
-		pairs, _ := by[key].([]any)
-		for _, item := range pairs {
-			pair, _ := item.([]any)
-			if len(pair) != 2 {
-				continue
-			}
-			id, _ := pair[0].(string)
-			s, err := seen(m.path, log, id, number(pair[1]))
-			if err != nil {
-				return nil, err
-			}
-			if s != nil && s.of == me {
-				return &sent{s.ev.Event, s.ev.Payload}, nil
-			}
+	ended, err := past.Keyed(log, m.who, key)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range ended {
+		s, err := seen(m.path, log, e.ID, e.File)
+		if err != nil {
+			return nil, err
+		}
+		if s != nil && s.of == me {
+			return &sent{s.ev.Event, s.ev.Payload}, nil
 		}
 	}
 	if was, has := steps.keys[keyOf{me, key}]; has {

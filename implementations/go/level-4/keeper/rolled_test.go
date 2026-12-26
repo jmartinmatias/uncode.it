@@ -72,6 +72,42 @@ func rollLog(t *testing.T, limit ...int) string {
 	return p
 }
 
+// The forms of the carry record. Until 26 Dec 2026 it named every finished request of every file before it
+// ("rolled"); since then, those that ended in the one file before it ("goes_on"). Logs of both forms are
+// read, and one of the first kind goes on in the second.
+var forms = []string{"new", "old", "old and new"}
+
+// writeForm: from here to the end of the test this keeper rolls over in the form named; "old and new": the
+// second and the third file of a log in the old one, the files after them in the new one.
+func writeForm(t *testing.T, form string) {
+	t.Helper()
+	ForTests.Second = func(old []chain.Link) bool {
+		return form == "old" || form == "old and new" && whole(gate.Carried(old)["file"]) < 2
+	}
+	t.Cleanup(func() { ForTests.Second = nil })
+}
+
+// inForms runs a test on logs of each form, or of these only.
+func inForms(t *testing.T, test func(t *testing.T, form string), only ...string) {
+	t.Helper()
+	if len(only) == 0 {
+		only = forms
+	}
+	for _, form := range only {
+		t.Run(form, func(t *testing.T) { writeForm(t, form); test(t, form) })
+	}
+}
+
+// nameIn is the name the records of a file stand under.
+func nameIn(stored map[string]any) string {
+	for _, name := range []string{"log", "rolled", "goes_on"} {
+		if _, has := stored[name]; has {
+			return name
+		}
+	}
+	return ""
+}
+
 func bytesOf(t *testing.T, file string) []byte {
 	t.Helper()
 	return must(os.ReadFile(file))(t)
@@ -160,8 +196,10 @@ func TestALogThatPassesItsLimitGoesOnInANewFile(t *testing.T) {
 	if got := string(bytesOf(t, log)); got != "{\n \"log\": [],\n \"head\": \""+chain.Genesis+"\",\n \"limit\": 6\n}\n" {
 		t.Fatalf("a new log with a limit is written as %q", got)
 	}
-	first := []any{note(t, log, 0), note(t, log, 1)} // six records: the file is full
-	sort.Slice(first, func(i, j int) bool { return first[i].(string) < first[j].(string) })
+	ended := []any{}
+	for n := range 2 { // six records: the file is full
+		ended = append(ended, map[string]any{"id": note(t, log, n), "who": "agent:a", "rule": "notes", "how": "done"})
+	}
 	if namesIn(t, dir) != "log.json" || len(storedOf(t, log)["log"].([]any)) != 6 {
 		t.Fatal("the log rolled before it was full")
 	}
@@ -171,15 +209,14 @@ func TestALogThatPassesItsLimitGoesOnInANewFile(t *testing.T) {
 		t.Fatal("the old file is not the log as it stood, to the byte")
 	}
 	fresh := storedOf(t, log)
-	rolled, _ := fresh["rolled"].([]any)
+	rolled, _ := fresh["goes_on"].([]any)
 	if _, has := fresh["log"]; has || len(fresh) != 3 || fresh["limit"] != 6.0 || len(rolled) != 2 {
 		t.Fatalf("the new file: %v", fresh)
 	}
 	link := rolled[0].(map[string]any)
 	entry := link["entry"].(map[string]any)
 	want := map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": when(1), "detail": map[string]any{
-		"kind": "carry", "file": 1.0, "from": head, "records": 6.0, "open": []any{}, "slips": []any{},
-		"finished": map[string]any{"notes": map[string]any{"done": first}}, "keys": map[string]any{}, "machines": map[string]any{}}}
+		"kind": "carry", "file": 1.0, "from": head, "records": 6.0, "open": []any{}, "ended": ended}}
 	if !reflect.DeepEqual(entry, want) {
 		t.Fatalf("the carry record:\n%v\nwant\n%v", entry, want)
 	}
@@ -240,6 +277,10 @@ func TestARequestInARolledLogReadsTheNewestFileAlone(t *testing.T) {
 }
 
 func TestARequestFinishedInTheFirstFileIsNotDoneTwiceInTheThird(t *testing.T) {
+	inForms(t, testARequestFinishedInTheFirstFileIsNotDoneTwiceInTheThird)
+}
+
+func testARequestFinishedInTheFirstFileIsNotDoneTwiceInTheThird(t *testing.T, form string) {
 	dir := t.TempDir()
 	log, twin := filepath.Join(dir, "log.json"), filepath.Join(dir, "twin.json")
 	if err := errors.Join(Init(log, 4), Init(twin)); err != nil {
@@ -281,14 +322,10 @@ func TestARequestFinishedInTheFirstFileIsNotDoneTwiceInTheThird(t *testing.T) {
 		{"act failed", func(p string) error { _, err := Act(p, rollRules, failed[p], again); return err }},
 		{"resolve", func(p string) error { _, err := Resolve(p, rollRules, ids[p], "person:ops", "seen", ""); return err }},
 		{"approve", func(p string) error { _, err := Answer(p, rollRules, "approve", ids[p], "person:ana", ""); return err }},
-		{"start", func(p string) error {
-			return write(p, func(l []chain.Link) ([]chain.Link, error) { return gate.Start(rollRules, l, ids[p], when(99)) })
-		}},
-		{"done", func(p string) error {
-			return write(p, func(l []chain.Link) ([]chain.Link, error) { return gate.Finish(rollRules, l, ids[p], when(99)) })
-		}},
-		{"fail", func(p string) error {
-			return write(p, func(l []chain.Link) ([]chain.Link, error) { return gate.Fail(rollRules, l, ids[p], when(99), "x") })
+		{"deny failed", func(p string) error { _, err := Answer(p, rollRules, "deny", failed[p], "person:ana", ""); return err }},
+		{"check", func(p string) error {
+			_, err := Check(p, rollRules, ids[p], "person:ana", func(gate.RequestInfo) (bool, any) { return true, nil }, "")
+			return err
 		}},
 	}
 	told := map[string]string{}
@@ -303,11 +340,17 @@ func TestARequestFinishedInTheFirstFileIsNotDoneTwiceInTheThird(t *testing.T) {
 		t.Fatal("something ran again:", ran)
 	}
 	for name, want := range map[string]string{"act": "keeper: that request is done, not allowed", "act failed": "keeper: that request is failed, not allowed",
-		"approve": "gate: no approval needed", "fail": "gate: not started", "start": "gate: not allowed", "done": "gate: not allowed"} {
+		"approve": "gate: no approval needed", "check": "gate: no check needed"} {
 		if told[name] != want {
 			t.Fatalf("%s: %q, want %q", name, told[name], want)
 		}
 	}
+	// the gate by itself, asked with the newest file and nothing else, refuses as well: it knows of what
+	// ended in the file before, and since 26 Dec 2026 not of what ended before that
+	want := map[string]string{"new": "gate: no such request", "old": "gate: not allowed", "old and new": "gate: no"}[form]
+	refused(t, write(log, func(l []chain.Link) ([]chain.Link, error) { return gate.Start(rollRules, l, ids[log], when(99)) }), want)
+	refused(t, write(log, func(l []chain.Link) ([]chain.Link, error) { return gate.Finish(rollRules, l, ids[log], when(99)) }), want)
+	refused(t, write(log, func(l []chain.Link) ([]chain.Link, error) { return gate.Fail(rollRules, l, ids[log], when(99), "x") }), "gate: no")
 	// the request is still found, whole, from the older file
 	found := must(Find(log, rollRules, ids[log][:8]))(t)
 	one := must(Find(twin, rollRules, ids[twin]))(t)
@@ -318,6 +361,10 @@ func TestARequestFinishedInTheFirstFileIsNotDoneTwiceInTheThird(t *testing.T) {
 }
 
 func TestAnApprovalPendingAcrossARollOverStillWorks(t *testing.T) {
+	inForms(t, testAnApprovalPendingAcrossARollOverStillWorks)
+}
+
+func testAnApprovalPendingAcrossARollOverStillWorks(t *testing.T, form string) {
 	log := rollLog(t, 5)
 	wire := ask(t, log, "wire 100", "wires", map[string]any{"amount": 100}, 0)
 	pair := ask(t, log, "needs two", "two", nil, 1)
@@ -342,7 +389,7 @@ func TestAnApprovalPendingAcrossARollOverStillWorks(t *testing.T) {
 	if strings.Join(got, "|") != "true false false waiting []|false true false waiting [person:bo]|false false true started []" {
 		t.Fatal(got)
 	}
-	if !reflect.DeepEqual(rows[0].(map[string]any)["data"], map[string]any{"amount": 100.0}) || len(carry["finished"].(map[string]any)) != 0 {
+	if !reflect.DeepEqual(rows[0].(map[string]any)["data"], map[string]any{"amount": 100.0}) || (form == "new" && len(carry["ended"].([]any)) != 0) || (form != "new" && len(carry["finished"].(map[string]any)) != 0) {
 		t.Fatal(carry)
 	}
 	if open := must(Pending(log, rollRules))(t); len(open) != 3 || open[0].ID != wire || open[1].ID != pair || open[2].ID != stuck {
@@ -406,6 +453,10 @@ func TestAnOpenRequestThatNamesASlipDoesNotStandForItInTheNextFile(t *testing.T)
 }
 
 func TestASlipTakenInAnOldFileIsNotTakenTwice(t *testing.T) {
+	inForms(t, testASlipTakenInAnOldFileIsNotTakenTwice)
+}
+
+func testASlipTakenInAnOldFileIsNotTakenTwice(t *testing.T, form string) {
 	log := rollLog(t, 4)
 	dir := filepath.Dir(log)
 	inbox, again := filepath.Join(dir, "inbox"), filepath.Join(dir, "copy")
@@ -434,7 +485,11 @@ func TestASlipTakenInAnOldFileIsNotTakenTwice(t *testing.T) {
 	}
 	carry := carryOf(t, log)
 	rows := carry["open"].([]any)
-	if !reflect.DeepEqual(carry["slips"], []any{doneSlip}) || len(rows) != 1 || rows[0].(map[string]any)["data"].(map[string]any)["slip"] != openSlip {
+	if (form == "old" && !reflect.DeepEqual(carry["slips"], []any{doneSlip})) || len(rows) != 1 || rows[0].(map[string]any)["data"].(map[string]any)["slip"] != openSlip {
+		t.Fatal(carry)
+	}
+	newest := must(LoadRolled(log))(t)
+	if !must(NewPast(log).took(newest, doneSlip))(t) || must(NewPast(log).took(newest, openSlip))(t) || form != "old" && strings.Contains(fmt.Sprint(carry["ended"]), doneSlip) { // it ended further back
 		t.Fatal(carry)
 	}
 	before := bytesOf(t, log)
@@ -452,6 +507,10 @@ func TestASlipTakenInAnOldFileIsNotTakenTwice(t *testing.T) {
 // rolls every 3 records and on one that never rolls. Every answer, every refusal and every list of
 // requests must be the same, request for request (the ids differ: an id is a stamp).
 func TestAKeeperThatRollsAnswersEveryCallAsAKeeperWithOneFile(t *testing.T) {
+	inForms(t, testAKeeperThatRollsAnswersEveryCallAsAKeeperWithOneFile)
+}
+
+func testAKeeperThatRollsAnswersEveryCallAsAKeeperWithOneFile(t *testing.T, form string) {
 	dir := t.TempDir()
 	paths := map[string]string{"rolls": filepath.Join(dir, "rolls.json"), "one": filepath.Join(dir, "one.json")}
 	if err := errors.Join(Init(paths["rolls"], 3), Init(paths["one"])); err != nil {
@@ -736,30 +795,38 @@ func TestALogWithNoLimitIsWrittenAsItAlwaysWas(t *testing.T) {
 // What a keeper from before this change does: it asks the file for "log" and "head". A file that
 // goes on from another has no "log". And the same links under the old name are not a log.
 func TestAFileThatGoesOnFromAnotherHasNoLogAndIsNoLogUnderThatName(t *testing.T) {
+	inForms(t, testAFileThatGoesOnFromAnotherHasNoLogAndIsNoLogUnderThatName, "new", "old")
+}
+
+func testAFileThatGoesOnFromAnotherHasNoLogAndIsNoLogUnderThatName(t *testing.T, form string) {
 	log := rollLog(t, 3)
 	note(t, log, 0)
 	note(t, log, 1)
 	stored := storedOf(t, log)
-	if _, has := stored["log"]; has || stored["rolled"] == nil {
-		t.Fatal(stored)
+	own, first := "rolled", storedOf(t, log+".1")
+	if form == "new" {
+		own = "goes_on"
 	}
-	if _, has := storedOf(t, log+".1")["rolled"]; has {
-		t.Fatal("the first file is under rolled")
+	if len(stored) != 3 || stored[own] == nil || len(first) != 3 || first["log"] == nil {
+		t.Fatal(stored, first)
 	}
 	as := filepath.Join(filepath.Dir(log), "as-log.json")
-	data, _ := json.Marshal(map[string]any{"log": stored["rolled"], "head": stored["head"]})
-	os.WriteFile(as, data, 0o644)
-	_, err := LoadRolled(as)
-	refused(t, err, "does not hold a log")
-	old := storedOf(t, log+".1")
-	data, _ = json.Marshal(map[string]any{"rolled": old["log"], "head": old["head"]})
-	os.WriteFile(as, data, 0o644)
-	_, err = LoadRolled(as)
-	refused(t, err, "does not hold a log")
-	data, _ = json.Marshal(map[string]any{"rolled": stored["rolled"], "log": []any{}, "head": stored["head"]})
-	os.WriteFile(as, data, 0o644)
-	_, err = LoadRolled(as)
-	refused(t, err, "cannot read a log from")
+	for _, wrong := range []map[string]any{{"log": stored[own]}, {"rolled": stored[own]}, {"goes_on": stored[own]}, {"rolled": first["log"]}, {"goes_on": first["log"]},
+		{"log": []any{}, own: stored[own]}, {"rolled": stored[own], "goes_on": stored[own]}, {}} {
+		words, head := "does not hold a log", stored["head"]
+		if reflect.DeepEqual(wrong[nameIn(wrong)], first["log"]) {
+			head = first["head"]
+		}
+		if len(wrong) != 1 {
+			words = "cannot read a log from"
+		}
+		good := len(wrong) == 1 && nameIn(wrong) == own && head == stored["head"]
+		wrong["head"] = head
+		os.WriteFile(as, must(json.Marshal(wrong))(t), 0o644)
+		if _, err := LoadRolled(as); good && err != nil || !good && (err == nil || !strings.Contains(err.Error(), words)) {
+			t.Fatal(own, wrong, err)
+		}
+	}
 }
 
 // ---- real kills at each moment of a roll-over ----
@@ -885,7 +952,7 @@ func TestAWriterKilledAtEachMomentOfARollOverLeavesALogThatIsRolledOrIsNot(t *te
 			t.Fatalf("moment %d: %s, or the old file is not the log as it stood", moment, names)
 		}
 		if moment >= 2 && moment < 5 { // a second name, which nothing reads
-			if _, has := storedOf(t, log)["rolled"]; has || !sameFile(log, log+".1") {
+			if nameIn(storedOf(t, log)) != "log" || !sameFile(log, log+".1") {
 				t.Fatalf("moment %d: the log is rolled, or the old name is another file", moment)
 			}
 		}
@@ -1067,10 +1134,10 @@ func writeLinks(t *testing.T, file, name string, entries []any, limit any) {
 	os.WriteFile(file, must(json.Marshal(out))(t), 0o644)
 }
 
-func entriesOf(t *testing.T, file, name string) []any {
+func entriesOf(t *testing.T, file string) []any {
 	t.Helper()
-	out := []any{}
-	for _, l := range storedOf(t, file)[name].([]any) {
+	out, stored := []any{}, storedOf(t, file)
+	for _, l := range stored[nameIn(stored)].([]any) {
 		out = append(out, l.(map[string]any)["entry"])
 	}
 	return out
@@ -1080,9 +1147,9 @@ func entriesOf(t *testing.T, file, name string) []any {
 // tamperer who can compute every stamp would.
 func forge(t *testing.T, log string, change func(d map[string]any)) {
 	t.Helper()
-	entries := entriesOf(t, log, "rolled")
+	entries, stored := entriesOf(t, log), storedOf(t, log)
 	change(entries[0].(map[string]any)["detail"].(map[string]any))
-	writeLinks(t, log, "rolled", entries, storedOf(t, log)["limit"])
+	writeLinks(t, log, nameIn(stored), entries, stored["limit"])
 }
 
 // pythonChecker runs verify/verify.py: the exit code and the verdict, or false where there is no python3.
@@ -1116,6 +1183,10 @@ func bothRefuse(t *testing.T, log, rulesFile, reason string, exact bool) Verdict
 }
 
 func TestAuditAcceptsALogInSeveralFilesAndSoDoesThePythonChecker(t *testing.T) {
+	inForms(t, testAuditAcceptsALogInSeveralFilesAndSoDoesThePythonChecker)
+}
+
+func testAuditAcceptsALogInSeveralFilesAndSoDoesThePythonChecker(t *testing.T, form string) {
 	log, rulesFile, _ := rolled3(t)
 	goodAudit(t, log, rollRules)
 	goodAudit(t, log+".1", rollRules) // the old files are logs of their own, and check out alone
@@ -1128,30 +1199,25 @@ func TestAuditAcceptsALogInSeveralFilesAndSoDoesThePythonChecker(t *testing.T) {
 }
 
 func TestAuditRefusesACarryRecordThatIsNotWhatTheOldFileGives(t *testing.T) {
+	inForms(t, testAuditRefusesACarryRecordThatIsNotWhatTheOldFileGives, "new", "old")
+}
+
+// endedAs is a row of `ended`: a request of agent:a that is done.
+func endedAs(id, rule string) map[string]any {
+	return map[string]any{"id": id, "who": "agent:a", "rule": rule, "how": "done"}
+}
+
+func testAuditRefusesACarryRecordThatIsNotWhatTheOldFileGives(t *testing.T, form string) {
 	list := func(x any) []any { return x.([]any) }
 	obj := func(x any) map[string]any { return x.(map[string]any) }
 	f, a, e := strings.Repeat("f", 64), strings.Repeat("a", 64), strings.Repeat("e", 64)
-	forgeries := []struct {
+	row := func(d map[string]any) map[string]any { return obj(list(d["ended"])[0]) }
+	type forgery struct {
 		name   string
 		change func(d map[string]any, wire string)
 		reason string
-	}{
-		{"a finished key the old file does not hold", func(d map[string]any, wire string) {
-			notes := obj(obj(d["finished"])["notes"])
-			notes["done"] = append(list(notes["done"]), f)
-		}, "claims a finished request the file before it does not show"},
-		{"an open request moved to finished: the wire called done", func(d map[string]any, wire string) {
-			d["open"] = []any{}
-			obj(d["finished"])["wires"] = map[string]any{"done": []any{wire}}
-		}, "claims a finished request the file before it does not show"},
-		{"a finished key left out", func(d map[string]any, wire string) {
-			notes := obj(obj(d["finished"])["notes"])
-			notes["done"] = list(notes["done"])[1:]
-		}, "leaves out a finished request of the file before it"},
-		{"a finished request filed under another ending", func(d map[string]any, wire string) {
-			notes := obj(obj(d["finished"])["notes"])
-			notes["failed"], notes["done"] = list(notes["done"])[:1], list(notes["done"])[1:]
-		}, "claims a finished request the file before it does not show"},
+	}
+	forgeries := []forgery{
 		{"an open request dropped", func(d map[string]any, wire string) { d["open"] = []any{} },
 			"drops an open request of the file before it"},
 		{"an open request altered: the amount", func(d map[string]any, wire string) { obj(obj(list(d["open"])[0])["data"])["amount"] = 9 },
@@ -1174,14 +1240,48 @@ func TestAuditRefusesACarryRecordThatIsNotWhatTheOldFileGives(t *testing.T) {
 			rows := list(d["open"])
 			rows[0], rows[1] = rows[1], rows[0]
 		}, "does not hold the open requests in their order"},
-		{"a slip claimed as taken", func(d map[string]any, wire string) { d["slips"] = append(list(d["slips"]), a) },
-			"does not hold the slips the file before it took"},
 		{"the count of records changed", func(d map[string]any, wire string) { d["records"] = d["records"].(float64) + 1 },
 			"does not count the records before it rightly"},
 		{"a name the keeper does not write", func(d map[string]any, wire string) { d["more"] = 1 },
 			"the carry record is not the one the file before it gives"},
 	}
-	for _, c := range forgeries {
+	of := []forgery{
+		{"a finished request the old file does not hold", func(d map[string]any, wire string) { d["ended"] = append(list(d["ended"]), endedAs(f, "notes")) },
+			"claims a finished request the file before it does not show"},
+		{"an open request moved to the finished: the wire called done", func(d map[string]any, wire string) {
+			d["open"], d["ended"] = []any{}, append(list(d["ended"]), endedAs(wire, "wires"))
+		}, "claims a finished request the file before it does not show"},
+		{"a finished request left out", func(d map[string]any, wire string) { d["ended"] = list(d["ended"])[1:] },
+			"leaves out a finished request of the file before it"},
+		{"another ending", func(d map[string]any, wire string) { row(d)["how"] = "failed" }, "claims a finished request the file before it does not show"},
+		{"another asker", func(d map[string]any, wire string) { row(d)["who"] = "agent:z" }, "alters a finished request of the file before it"},
+		{"a key", func(d map[string]any, wire string) { row(d)["key"] = "k1" }, "alters a finished request of the file before it"},
+		{"a machine", func(d map[string]any, wire string) { row(d)["machine"] = "run" }, "alters a finished request of the file before it"},
+		{"a slip", func(d map[string]any, wire string) { row(d)["slip"] = a }, "alters a finished request of the file before it"},
+	}
+	if form == "old" {
+		of = []forgery{
+			{"a finished key the old file does not hold", func(d map[string]any, wire string) {
+				notes := obj(obj(d["finished"])["notes"])
+				notes["done"] = append(list(notes["done"]), f)
+			}, "claims a finished request the file before it does not show"},
+			{"an open request moved to finished: the wire called done", func(d map[string]any, wire string) {
+				d["open"] = []any{}
+				obj(d["finished"])["wires"] = map[string]any{"done": []any{wire}}
+			}, "claims a finished request the file before it does not show"},
+			{"a finished key left out", func(d map[string]any, wire string) {
+				notes := obj(obj(d["finished"])["notes"])
+				notes["done"] = list(notes["done"])[1:]
+			}, "leaves out a finished request of the file before it"},
+			{"a finished request filed under another ending", func(d map[string]any, wire string) {
+				notes := obj(obj(d["finished"])["notes"])
+				notes["failed"], notes["done"] = list(notes["done"])[:1], list(notes["done"])[1:]
+			}, "claims a finished request the file before it does not show"},
+			{"a slip claimed as taken", func(d map[string]any, wire string) { d["slips"] = append(list(d["slips"]), a) },
+				"does not hold the slips the file before it took"},
+		}
+	}
+	for _, c := range append(forgeries, of...) {
 		log, rulesFile, wire := rolled3(t)
 		forge(t, log, func(d map[string]any) { c.change(d, wire) })
 		if alone := gate.Audit(rollRules, must(LoadRolled(log))(t)); !alone.Ok { // the forged file is a good log taken alone
@@ -1196,6 +1296,10 @@ func TestAuditRefusesACarryRecordThatIsNotWhatTheOldFileGives(t *testing.T) {
 
 // Until 25 Dec 2026 Act believed the carry record, and ran a request put there by hand.
 func TestActRunsNothingOnALogThatDoesNotCheckOut(t *testing.T) {
+	inForms(t, testActRunsNothingOnALogThatDoesNotCheckOut)
+}
+
+func testActRunsNothingOnALogThatDoesNotCheckOut(t *testing.T, form string) {
 	fake := strings.Repeat("e", 64)
 	row := func(d map[string]any) map[string]any { return d["open"].([]any)[0].(map[string]any) }
 	for _, c := range []struct {
@@ -1232,6 +1336,10 @@ func TestActRunsNothingOnALogThatDoesNotCheckOut(t *testing.T) {
 // then not what was checked: this process's own is made from the file that was, and another
 // writer's is checked under the lock.
 func TestActStillRunsWhenItsStartOrAnotherWriterRollsTheLogOver(t *testing.T) {
+	inForms(t, testActStillRunsWhenItsStartOrAnotherWriterRollsTheLogOver)
+}
+
+func testActStillRunsWhenItsStartOrAnotherWriterRollsTheLogOver(t *testing.T, form string) {
 	log, one := rollLog(t, 4), func(gate.RequestInfo) (any, error) { return 1, nil }
 	note(t, log, 0)
 	for n := 1; n < 12; n++ { // at every place in a file, the first roll-over among them
@@ -1269,6 +1377,10 @@ func TestActStillRunsWhenItsStartOrAnotherWriterRollsTheLogOver(t *testing.T) {
 
 // An older file that was checked is read again before the next act and compared, not checked again.
 func TestAnOlderFileThatWasCheckedAndThenChangedStopsEveryAct(t *testing.T) {
+	inForms(t, testAnOlderFileThatWasCheckedAndThenChangedStopsEveryAct)
+}
+
+func testAnOlderFileThatWasCheckedAndThenChangedStopsEveryAct(t *testing.T, form string) {
 	log, one := rollLog(t, 5), func(gate.RequestInfo) (any, error) { return 1, nil }
 	for n := 0; n < 6; n++ {
 		note(t, log, n)
@@ -1393,6 +1505,10 @@ func TestRulesChangedDuringACheckAreNotRememberedAsWhatTheyWere(t *testing.T) {
 // through again. The text of one is changed here by hand and no stamp is: what says the same passes, and
 // what no log may hold is refused though it compares equal.
 func TestACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t *testing.T) {
+	inForms(t, testACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt, "new", "old")
+}
+
+func testACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t *testing.T, form string) {
 	log := rollLog(t, 4)
 	ask(t, log, "pay", "two", map[string]any{"n": 1, "f": 0.5}, 0)
 	for n := range 8 {
@@ -1434,7 +1550,7 @@ func TestACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t
 		into := regexp.MustCompile(pattern).ExpandString(nil, text, good, at)
 		judged(text, good[:at[0]]+string(into)+good[at[1]:], want)
 	}
-	const records, number = `"records": (\d+)`, `(",\s+)(\d+)(\s+\])` // number: the file a request with a key ended in
+	const records, number = `"records": (\d+)`, `(",\s+)(\d+)(\s+\])` // number: the file a request with a key ended in, in the old form
 	judged("as it was", good, true)
 	put(true, records, "\"records\":\n${1} ")
 	put(true, records, `"r\u0065cords": ${1}`)
@@ -1447,11 +1563,19 @@ func TestACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t
 	put(false, records, `"records": "${1}"`)
 	put(false, records, `"records": ${1}, "records": 7`)
 	put(false, records, `"records": ${1}, "more": null`)
-	put(false, `"records": \d+,`, ``)
+	put(false, `"records": \d+,|,\s+"records": \d+`, ``)
 	put(false, `"file": 2`, `"file": 2.0`)
-	put(false, number, `${1}${2}.0${3}`)
-	put(false, number, `${1}${2}, 1${3}`)
-	put(false, `"steps": (\d+)`, `"steps": ${1}.0`)
+	if form == "old" {
+		put(false, number, `${1}${2}.0${3}`)
+		put(false, number, `${1}${2}, 1${3}`)
+		put(false, `"steps": (\d+)`, `"steps": ${1}.0`)
+		put(true, `("records": \d+),(\s+)("slips": \[\])`, `${3},${2}${1}`) // the names in an order that is not that of the alphabet
+	} else {
+		put(false, `"how": "done"`, `"how": "failed"`)
+		put(false, `"machine": "m"`, `"machine": "n"`)
+		put(false, `"machine": "m"`, `"machine": "m", "more": 1`)
+		put(true, `("how": "done"),(\s+)("id": "[0-9a-f]+")`, `${3},${2}${1}`)
+	}
 	put(false, `"n": 1`, `"n": true`)
 	put(false, `"n": 1`, `"n": 2`)
 	put(false, `"n": 1`, `"n": 1, "\ud800": 1`)
@@ -1461,8 +1585,6 @@ func TestACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t
 		t.Fatal(err)
 	}
 	judged("small", small.String(), true)
-	// the names in an order that is not that of the alphabet
-	put(true, `("records": \d+),(\s+)("slips": \[\])`, `${3},${2}${1}`)
 	for _, field := range []string{"prev", "seal"} {
 		put(false, `"`+field+`": "[0-9a-f]{64}"`, `"`+field+`": "`+strings.Repeat("a", 64)+`"`)
 	}
@@ -1472,6 +1594,10 @@ func TestACarryRecordThatSaysTheSameInOtherWordsIsJudgedAsTheFullCheckJudgesIt(t
 // this; a forger can write it, and every stamp with it. The request ends in the second file: the carry
 // record of the third holds nothing of it.
 func TestACarryRecordThatHoldsWhatNoLogMayHoldIsRefusedThoughItFollows(t *testing.T) {
+	inForms(t, testACarryRecordThatHoldsWhatNoLogMayHoldIsRefusedThoughItFollows, "new", "old")
+}
+
+func testACarryRecordThatHoldsWhatNoLogMayHoldIsRefusedThoughItFollows(t *testing.T, form string) {
 	for deep := 105; deep < 108; deep++ {
 		var data any = 1.0
 		for range deep {
@@ -1486,12 +1612,12 @@ func TestACarryRecordThatHoldsWhatNoLogMayHoldIsRefusedThoughItFollows(t *testin
 		asked := map[string]any{"who": "agent:a", "what": "note", "rule": "notes", "when": when(0), "detail": map[string]any{"kind": "request", "data": data}}
 		first := must(chain.Build([]any{asked}))(t)
 		id := first[0].Seal
-		second := must(carry(rollRules, first))(t)
+		second := must(carry(rollRules, first, form == "old"))(t)
 		second = must(gate.Start(rollRules, second, id, when(1)))(t)
 		second = must(gate.Finish(rollRules, second, id, when(1)))(t)
 		save(log+".1", first)
 		save(log+".2", second)
-		save(log, must(carry(rollRules, second))(t))
+		save(log, must(carry(rollRules, second, form == "old"))(t))
 		told, _ := audited(log, rollRules)
 		if fits := deep == 105; told.Ok != fits || (allCheckOut(log, rollRules, true) != "") != fits || Audit(log, rollRules).Ok != fits {
 			t.Fatal(deep, told)
@@ -1499,8 +1625,9 @@ func TestACarryRecordThatHoldsWhatNoLogMayHoldIsRefusedThoughItFollows(t *testin
 	}
 }
 
-// The new record takes over the lists of the one before. A key used in both files adds to one.
+// A record of the old form takes over the lists of the one before. A key used in both files adds to one.
 func TestWorkingOutACarryRecordChangesNothingOfTheOldFile(t *testing.T) {
+	writeForm(t, "old")
 	log := rollLog(t, 4)
 	for n := range 4 {
 		id := ask(t, log, "note", "notes", map[string]any{"key": "one", "machine": "m"}, n)
@@ -1513,14 +1640,20 @@ func TestWorkingOutACarryRecordChangesNothingOfTheOldFile(t *testing.T) {
 		ended["one"] = append(make([]any, 0, 100), ended["one"].([]any)...) // with room behind it
 		room := ended["one"].([]any)[:100]
 		before := fmt.Sprintf("%#v %v", old, room)
-		if a, b := must(carry(rollRules, old))(t), must(carry(rollRules, old))(t); !reflect.DeepEqual(a, b) || fmt.Sprintf("%#v %v", old, room) != before {
-			t.Fatal("the old file was changed")
+		for _, second := range []bool{true, false} {
+			if a, b := must(carry(rollRules, old, second))(t), must(carry(rollRules, old, second))(t); !reflect.DeepEqual(a, b) || fmt.Sprintf("%#v %v", old, room) != before {
+				t.Fatal("the old file was changed")
+			}
 		}
 	}
 }
 
 // Each file is good by itself, and the newest is the one that follows from the file before it.
 func TestAFileInTheMiddleThatWasChangedAndSealedAgainStopsEveryAct(t *testing.T) {
+	inForms(t, testAFileInTheMiddleThatWasChangedAndSealedAgainStopsEveryAct, "new", "old")
+}
+
+func testAFileInTheMiddleThatWasChangedAndSealedAgainStopsEveryAct(t *testing.T, form string) {
 	log := rollLog(t, 4)
 	note(t, log, 0)
 	var id string
@@ -1534,7 +1667,11 @@ func TestAFileInTheMiddleThatWasChangedAndSealedAgainStopsEveryAct(t *testing.T)
 		func(d map[string]any) { d["records"] = d["records"].(float64) + 1 },
 		func(d map[string]any) { d["from"] = strings.Repeat("a", 64) },
 		func(d map[string]any) {
-			d["finished"].(map[string]any)["notes"].(map[string]any)["done"] = []any{strings.Repeat("a", 64)}
+			if form == "old" {
+				d["finished"].(map[string]any)["notes"].(map[string]any)["done"] = []any{strings.Repeat("a", 64)}
+			} else {
+				d["ended"] = []any{endedAs(strings.Repeat("a", 64), "notes")}
+			}
 		},
 	} {
 		forge(t, file, change)
@@ -1674,8 +1811,8 @@ func TestAuditRefusesAWrongLink(t *testing.T) {
 	log, rulesFile, _ := rolled3(t)
 	good := bytesOf(t, log+".2")
 	// the file before, cut by one record and sealed again: a good log, with another last stamp
-	entries := entriesOf(t, log+".2", "rolled")
-	writeLinks(t, log+".2", "rolled", entries[:len(entries)-1], nil)
+	entries := entriesOf(t, log+".2")
+	writeLinks(t, log+".2", "goes_on", entries[:len(entries)-1], nil)
 	bothRefuse(t, log, rulesFile, "keeper: "+log+".2 does not end at the stamp the file after it names: it was changed, cut or replaced", true)
 	os.WriteFile(log+".2", good, 0o644)
 	goodAudit(t, log, rollRules)
@@ -1699,9 +1836,9 @@ func TestAuditRefusesFilesOutOfTheirOrderAndAChangeInsideAnOldFile(t *testing.T)
 	// a record inside the second file that the rules refuse, every stamp computed again: the
 	// file after it no longer goes on from it
 	log, rulesFile, _ = rolled3(t)
-	entries := entriesOf(t, log+".2", "rolled")
+	entries := entriesOf(t, log+".2")
 	entries[2], entries[3] = entries[3], entries[2] // done before start
-	writeLinks(t, log+".2", "rolled", entries, nil)
+	writeLinks(t, log+".2", "goes_on", entries, nil)
 	bothRefuse(t, log, rulesFile, "does not end at the stamp the file after it names", false)
 }
 
@@ -1722,7 +1859,7 @@ func TestACarryRecordAnywhereButFirstIsNotAGateRecord(t *testing.T) {
 	}
 	_, err := UpdateWith(log, rollRules, func([]chain.Link) ([]chain.Link, error) { return chain.Empty(), nil })
 	refused(t, err, "may only add records")
-	bad := entriesOf(t, log, "rolled")[0].(map[string]any)
+	bad := entriesOf(t, log)[0].(map[string]any)
 	bad["detail"].(map[string]any)["open"].([]any)[0].(map[string]any)["status"] = "done"
 	if c := gate.Audit(rollRules, must(chain.Build([]any{bad}))(t)); c.Ok || c.At != 0 || c.Reason != "carry record is not well formed" {
 		t.Fatalf("%+v", c)
@@ -1758,18 +1895,55 @@ func TestAFileThatIsNotTheOneItsNumberSaysIsRefused(t *testing.T) {
 }
 
 func TestACarryRecordThatNamesARequestTwiceIsNotWellFormed(t *testing.T) {
+	inForms(t, testACarryRecordThatNamesARequestTwiceIsNotWellFormed, "new", "old")
+}
+
+func testACarryRecordThatNamesARequestTwiceIsNotWellFormed(t *testing.T, form string) {
 	log, _, wire := rolled3(t)
 	bad := func(change func(d map[string]any)) record_ {
-		entry := entriesOf(t, log, "rolled")[0].(map[string]any)
+		entry := entriesOf(t, log)[0].(map[string]any)
 		change(entry["detail"].(map[string]any))
 		c := gate.Audit(rollRules, must(chain.Build([]any{entry}))(t))
 		return record_{c.Ok, c.At, c.Reason}
 	}
-	notWell := record_{false, 0, "carry record is not well formed"}
+	notWell, good := record_{false, 0, "carry record is not well formed"}, bytesOf(t, log)
 	row := func(d map[string]any) map[string]any { return d["open"].([]any)[0].(map[string]any) }
+	last := func(d map[string]any) map[string]any { return d["ended"].([]any)[0].(map[string]any) }
+	of := map[string]func(d map[string]any){
+		"open and finished":         func(d map[string]any) { d["ended"] = append(d["ended"].([]any), endedAs(wire, "wires")) },
+		"finished twice":            func(d map[string]any) { d["ended"] = append(d["ended"].([]any), last(d)) },
+		"no finished requests":      func(d map[string]any) { delete(d, "ended") },
+		"ended is no list":          func(d map[string]any) { d["ended"] = map[string]any{} },
+		"both forms at once":        func(d map[string]any) { d["finished"] = map[string]any{} },
+		"a row with a name more":    func(d map[string]any) { last(d)["what"] = "note-3" },
+		"a row with a name less":    func(d map[string]any) { delete(last(d), "who") },
+		"an id that is no id":       func(d map[string]any) { last(d)["id"] = "k1" },
+		"a request that goes on":    func(d map[string]any) { last(d)["how"] = "allowed" },
+		"a key that is a number":    func(d map[string]any) { last(d)["key"] = 7 },
+		"a slip that is no id":      func(d map[string]any) { last(d)["slip"] = "mine" },
+		"nobody asked":              func(d map[string]any) { last(d)["who"] = "" },
+		"a rule that has no name":   func(d map[string]any) { last(d)["rule"] = "" },
+		"a row that is no object":   func(d map[string]any) { d["ended"] = append(d["ended"].([]any), "row") },
+		"a machine that is no text": func(d map[string]any) { last(d)["machine"] = nil },
+	}
+	if form == "old" {
+		of = map[string]func(d map[string]any){
+			"open and finished":    func(d map[string]any) { d["finished"].(map[string]any)["wires"] = map[string]any{"done": []any{wire}} },
+			"both forms at once":   func(d map[string]any) { d["ended"] = []any{} },
+			"an empty list of ids": func(d map[string]any) { d["finished"].(map[string]any)["notes"].(map[string]any)["failed"] = []any{} },
+			"an ending nobody knows": func(d map[string]any) {
+				d["finished"].(map[string]any)["notes"].(map[string]any)["lost"] = []any{strings.Repeat("a", 64)}
+			},
+			"a rule with no ending": func(d map[string]any) { d["finished"].(map[string]any)["wires"] = map[string]any{} },
+			"ids out of their order": func(d map[string]any) {
+				ids := d["finished"].(map[string]any)["notes"].(map[string]any)["done"].([]any)
+				ids[0], ids[1] = ids[1], ids[0]
+			},
+			"finished is no object": func(d map[string]any) { d["finished"] = []any{} },
+		}
+	}
 	for name, change := range map[string]func(d map[string]any){
 		"an open request twice":  func(d map[string]any) { d["open"] = append(d["open"].([]any), d["open"].([]any)[0]) },
-		"open and finished":      func(d map[string]any) { d["finished"].(map[string]any)["wires"] = map[string]any{"done": []any{wire}} },
 		"an id that is no stamp": func(d map[string]any) { row(d)["id"] = "abc" },
 		"a name too many":        func(d map[string]any) { row(d)["more"] = 1 },
 		"a name missing":         func(d map[string]any) { delete(row(d), "data") },
@@ -1777,21 +1951,19 @@ func TestACarryRecordThatNamesARequestTwiceIsNotWellFormed(t *testing.T) {
 		"when is no time":        func(d map[string]any) { row(d)["when"] = "yesterday" },
 		"an approver twice":      func(d map[string]any) { row(d)["approvals"] = []any{"person:ana", "person:ana"} },
 		"checked is a number":    func(d map[string]any) { row(d)["checked"] = 1 },
-		"an empty list of ids":   func(d map[string]any) { d["finished"].(map[string]any)["notes"].(map[string]any)["failed"] = []any{} },
-		"an ending nobody knows": func(d map[string]any) {
-			d["finished"].(map[string]any)["notes"].(map[string]any)["lost"] = []any{strings.Repeat("a", 64)}
-		},
-		"a rule with no ending": func(d map[string]any) { d["finished"].(map[string]any)["wires"] = map[string]any{} },
-		"ids out of their order": func(d map[string]any) {
-			ids := d["finished"].(map[string]any)["notes"].(map[string]any)["done"].([]any)
-			ids[0], ids[1] = ids[1], ids[0]
-		},
-		"open is no list":       func(d map[string]any) { d["open"] = map[string]any{} },
-		"finished is no object": func(d map[string]any) { d["finished"] = []any{} },
+		"open is no list":        func(d map[string]any) { d["open"] = map[string]any{} },
 	} {
+		of[name] = change
+	}
+	for name, change := range of {
 		if got := bad(change); got != notWell {
 			t.Fatalf("%s: %+v", name, got)
 		}
+		forge(t, log, change)
+		if _, err := LoadRolled(log); err == nil && Audit(log, rollRules).Ok {
+			t.Fatalf("%s: the keeper takes the file", name)
+		}
+		os.WriteFile(log, good, 0o644)
 	}
 	if got := bad(func(map[string]any) {}); !got.ok {
 		t.Fatalf("the carry record as it was written: %+v", got)
@@ -1807,9 +1979,13 @@ type record_ struct {
 // A carry record whose counts are written 2.0 where a keeper writes 2 seals alike, and the Python
 // keeper does not take it for a log: neither does this one.
 func TestACountWrittenWithAFractionIsNotACarryRecord(t *testing.T) {
+	inForms(t, testACountWrittenWithAFractionIsNotACarryRecord, "new", "old")
+}
+
+func testACountWrittenWithAFractionIsNotACarryRecord(t *testing.T, form string) {
 	log, rulesFile, _ := rolled3(t)
 	good := bytesOf(t, log)
-	for _, c := range [][2]string{{`"file": 2,`, `"file": 2.0,`}, {`"records": 10,`, `"records": 1e1,`}, {`"file": 2,`, `"file": "2",`}} {
+	for _, c := range [][2]string{{`"file": 2,`, `"file": 2.0,`}, {`"records": 10`, `"records": 1e1`}, {`"file": 2,`, `"file": "2",`}} {
 		if !bytes.Contains(good, []byte(c[0])) {
 			t.Fatalf("the file does not hold %s", c[0])
 		}
@@ -1829,8 +2005,10 @@ spec.loader.exec_module(k)
 log, rules, first, count = sys.argv[2], json.load(open(sys.argv[3])), int(sys.argv[4]), int(sys.argv[5])
 def when(n):
     return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
-if len(sys.argv) > 6:
-    k.init(log, limit=int(sys.argv[6]))
+form, real = sys.argv[6], k._carry
+k._carry = lambda rules, old, second=False: real(rules, old, form == "old" or form == "old and new" and (k.gate.carried(old) or {"file": 0})["file"] < 2)
+if len(sys.argv) > 7:
+    k.init(log, limit=int(sys.argv[7]))
 for n in range(first, first + count):
     if n % 4 == 3:
         k.request(log, rules, "agent:a", "wire-%d" % n, "wires", {"amount": n}, at=when(n))
@@ -1848,14 +2026,14 @@ print(json.dumps({"audit": k.audit(log, rules), "head": k._chain.head(k.load(log
                   "requests": [[q["what"], q["status"]] for q in k.requests(log, rules)]}))
 `
 
-func pythonStory(t *testing.T, log, rulesFile string, first, count int, limit ...int) map[string]any {
+func pythonStory(t *testing.T, log, rulesFile, form string, first, count int, limit ...int) map[string]any {
 	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is not installed here")
 	}
 	args := []string{"-B", "-c", pyStory, filepath.Join(repoRoot, "implementations", "python", "level-4", "keeper", "__init__.py"), log, rulesFile,
-		strconv.Itoa(first), strconv.Itoa(count)}
+		strconv.Itoa(first), strconv.Itoa(count), form}
 	if len(limit) > 0 {
 		args = append(args, strconv.Itoa(limit[0]))
 	}
@@ -1902,14 +2080,18 @@ func goStory(t *testing.T, log string, first, count int) {
 }
 
 func TestALogRolledByThePythonKeeperIsContinuedHereAndTheOtherWayRound(t *testing.T) {
+	inForms(t, testALogRolledByThePythonKeeperIsContinuedHereAndTheOtherWayRound)
+}
+
+func testALogRolledByThePythonKeeperIsContinuedHereAndTheOtherWayRound(t *testing.T, form string) {
 	dir := t.TempDir()
 	rulesFile := filepath.Join(dir, "rules.json")
 	os.WriteFile(rulesFile, []byte(rollRulesJSON), 0o644)
 	py, mixed, back, mine := filepath.Join(dir, "py.json"), filepath.Join(dir, "mixed.json"), filepath.Join(dir, "back.json"), filepath.Join(dir, "go.json")
 	// Python alone; Python then this keeper; this keeper then Python; this keeper alone: the same
 	// calls at the same times, a new file every 4 records
-	whole := pythonStory(t, py, rulesFile, 0, 14, 4)
-	pythonStory(t, mixed, rulesFile, 0, 7, 4)
+	whole := pythonStory(t, py, rulesFile, form, 0, 14, 4)
+	pythonStory(t, mixed, rulesFile, form, 0, 7, 4)
 	old := map[string][]byte{}
 	for _, e := range must(os.ReadDir(dir))(t) {
 		if strings.HasPrefix(e.Name(), "mixed.json.") {
@@ -1930,7 +2112,7 @@ func TestALogRolledByThePythonKeeperIsContinuedHereAndTheOtherWayRound(t *testin
 		t.Fatal(err)
 	}
 	goStory(t, back, 0, 7)
-	half := pythonStory(t, back, rulesFile, 7, 7) // the Python keeper continues what this one rolled
+	half := pythonStory(t, back, rulesFile, form, 7, 7) // the Python keeper continues what this one rolled
 	if err := Init(mine, 4); err != nil {
 		t.Fatal(err)
 	}
@@ -1960,16 +2142,18 @@ func TestALogRolledByThePythonKeeperIsContinuedHereAndTheOtherWayRound(t *testin
 	if whole_(whole["files"]) < 6 || half["audit"].(map[string]any)["ok"] != true {
 		t.Fatal(whole, half)
 	}
-	// and the last carry record names the keys and the machine, the same in all four
-	named := carryOf(t, py)
-	keys, _ := named["keys"].(map[string]any)["agent:a"].(map[string]any)
-	run, _ := named["machines"].(map[string]any)["agent:b"].(map[string]any)["run"].(map[string]any)
-	if len(keys) < 2 || whole_(run["steps"]) < 2 || whole_(run["file"]) < 2 || len(named["keys"].(map[string]any)["agent:b"].(map[string]any)) < 1 {
-		t.Fatalf("the carry record names too little for this test: %v %v", named["keys"], named["machines"])
+	// and the files before the newest hold the same keys and the same machine in all four
+	names := []string{"agent:b:run", "agent:b/e2", "agent:b/e10"}
+	for n := range 8 {
+		names = append(names, "agent:a/k"+strconv.Itoa(n))
+	}
+	named := found(t, py, names...)
+	if past, newest := NewPast(py), must(LoadRolled(py))(t); len(named) < 4 || must(past.Steps(newest, "agent:b", "run"))(t) < 2 || must(past.LastStep(newest, "agent:b", "run"))(t).File < 2 {
+		t.Fatalf("the files hold too little for this test: %v", named)
 	}
 	for _, log := range []string{mixed, back, mine} {
-		if d := carryOf(t, log); !reflect.DeepEqual(d["keys"], named["keys"]) || !reflect.DeepEqual(d["machines"], named["machines"]) {
-			t.Fatalf("%s: the carry record names %v %v\nwant %v %v", log, d["keys"], d["machines"], named["keys"], named["machines"])
+		if got := found(t, log, names...); !reflect.DeepEqual(got, named) {
+			t.Fatalf("%s: %v\nwant %v", log, got, named)
 		}
 	}
 }

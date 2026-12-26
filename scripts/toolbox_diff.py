@@ -27,11 +27,12 @@ in a new file after 2 to 5 records, with another asker's finished call written b
 nearly every event of a case is in another file than the one before it. `toolbox_roll_call_answers_as_on_the_whole_history` (Level5.lean) says the
 definition answers a rolled log as it answers one file, so the answers wanted are the same
 `tStep` gives; the log must also check out, and must have rolled. At the end of each case the
-keys of the carry record are looked at too (7 Dec 2026): under the asker and the key it must name
+keys are looked at too (7 Dec 2026): going back from the newest file through the carry records
+(26 Dec 2026: each names what ended in the file before it), the keeper must find for the asker and the key
 exactly the calls of that key that ended in the files before the newest, each with a file the
 call's last record is in, and a toolbox loaded afresh, which knows nothing but the files, must
 tell the same calls with the same endings. Python, TypeScript and Go are compared here (Go through
-scripts/toolbox_diff_go, which looks at the keys of its carry record itself; TypeScript through
+scripts/toolbox_diff_go, which looks at the keys itself; TypeScript through
 scripts/toolbox_diff_ts.ts). The Rust and lunna models know no log in several files.
 """
 import os
@@ -138,7 +139,7 @@ def run_python(cases, work, rolled=False):
                 pass
             stories = [s["status"] for s in tb.history(path, RULES, "agent:a") if s["key"] == "k"]
             out.append("%s/%s" % (",".join(stories) or "-", "?" if e[0] == "k" else made[0]))
-        if rolled:  # the log checks out, file by file; the carry record names the calls of the key; and how many times it rolled over
+        if rolled:  # the log checks out, file by file; the walk back finds the calls of the key; and how many times it rolled over
             good = k.audit(path, RULES)["ok"] and keys_hold(tb, path)
             out.append("|%s/%d" % ("ok" if good else "BAD", len(k.parts(path)) - 1))
         answers.append(out)
@@ -146,7 +147,7 @@ def run_python(cases, work, rolled=False):
 
 
 def keys_hold(tb, path):
-    """Whether the carry record of the newest file names, under agent:a and the key k, exactly the
+    """Whether the walk back through the carry records finds, for agent:a and the key k, exactly the
     calls of that key that ended before the newest file, each with a file its last record is in;
     and whether a toolbox loaded afresh tells the same calls as this one."""
     import importlib.util
@@ -159,10 +160,9 @@ def keys_hold(tb, path):
     if [(s["id"], s["status"]) for s in cold.history(path, RULES, "agent:a") if s["key"] == "k"] != told:
         return False
     parts = k.parts(path)
-    carry = k.gate.carried(parts[-1]) or {"keys": {}}
-    named = [tuple(pair) for pair in carry["keys"].get("agent:a", {}).get("k", [])]
+    named = k._Past(path).keyed(parts[-1], "agent:a", "k")
     here = {q["id"] for q in k.gate.requests(RULES, parts[-1]) if q["status"] in ended}
-    if {rid for rid, _ in named} != {rid for rid, status in told if status in ended} - here:
+    if sorted(rid for rid, _ in named) != sorted({rid for rid, status in told if status in ended} - here):
         return False
     for rid, number in named:  # the file named holds the record that ended the call
         if not any(q["id"] == rid and q["status"] in ended for q in k.gate.requests(RULES, parts[number - 1])):

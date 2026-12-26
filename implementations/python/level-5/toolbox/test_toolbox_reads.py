@@ -90,7 +90,7 @@ def test_a_call_with_an_old_key_reads_the_newest_file_once_and_the_file_it_ended
     # (a newest file that is full is another matter: there every locked operation first works
     # out the carry record of the file that would go on from it, which costs three checks more)
     assert len(k.load(path, rolled=True)) < 6
-    ended = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]["first"][0][1]
+    (_, ended), = k._Past(path).keyed(k.load(path, rolled=True), "agent:a", "first")
     cold = fresh("toolbox_reads_cold")
     again = box_with(path, ran, mod=cold)
     for turn in range(2):  # the first call of a new process, and the same call once more

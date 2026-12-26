@@ -289,6 +289,10 @@ _OPEN = ("waiting", "allowed", "started")
 _ENDED = ("denied", "done", "failed")
 _ROW = ("approvals", "checked", "data", "id", "rule", "status", "what", "when", "who")
 _BAD_CARRY = "carry record is not well formed"
+# (26 Dec 2026) What a carry record of the third form says of a request that ended in the file before:
+# id, who, rule and how, and where it has them the key, the machine and the slip it was asked with.
+_ENDED_ROW = {"id", "who", "rule", "how"}
+_ENDED_MORE = {"key", "machine", "slip"}
 
 
 def _is_id(x: Any) -> bool:
@@ -304,15 +308,38 @@ def carried(log) -> Optional[dict]:
     return detail if isinstance(detail, dict) and detail.get("kind") == "carry" else None
 
 
+def names_all(carry: dict) -> bool:
+    """Whether this carry record is of the second form, which names every finished request of all the
+    files before it. One of the third form (26 Dec 2026) names those that ended in the file before."""
+    return "finished" in carry
+
+
+def ended_ok(ended: Any) -> bool:
+    """Whether `ended`, of a carry record of the third form, is well formed."""
+    if not isinstance(ended, list):
+        return False
+    for row in ended:
+        if not isinstance(row, dict) or not _ENDED_ROW <= row.keys() or not all(isinstance(v, str) for v in row.values()):
+            return False
+        if len(row) > 4 and not row.keys() <= _ENDED_ROW | _ENDED_MORE:
+            return False
+        if not _is_id(row["id"]) or not row["who"] or not row["rule"] or row["how"] not in _ENDED or ("slip" in row and not _is_id(row["slip"])):
+            return False
+    return True
+
+
 def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
     """Take the state from a carry record. Returns the reason it is refused, or "".
     `open` holds every request that is waiting, allowed or started, in full, oldest first.
-    `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
-    finished request the gate reads only its rule and that it is finished.
-    known: the caller has checked this record, so its finished ids are not looked at one by one."""
+    `ended` holds those that ended in the file before, in the order `requests` gives them; of a
+    finished request the gate reads only its rule and that it is finished. The second form has
+    `finished` in its place: by rule and by how it ended, the ids of all of them in text order.
+    known: the caller has checked this record, so its finished requests are not looked at one by one."""
     d = r["detail"]
-    rows, ended = d.get("open"), d.get("finished")
-    if (r["who"], r["what"], r["rule"]) != ("keeper", "carry", "carry") or not isinstance(rows, list) or not isinstance(ended, dict):
+    all_of_them = names_all(d)
+    rows, ended = d.get("open"), d["finished"] if all_of_them else d.get("ended")
+    if (r["who"], r["what"], r["rule"]) != ("keeper", "carry", "carry") or not isinstance(rows, list) \
+            or not (isinstance(ended, dict) and "ended" not in d if all_of_them else known or ended_ok(ended)):
         return _BAD_CARRY
     for row in rows:
         if not isinstance(row, dict) or tuple(sorted(k for k in row if k != "stamp")) != _ROW or not _is_id(row["id"]) or row["id"] in state:
@@ -338,6 +365,12 @@ def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
         elif rule is not None and rule.get("stamped") is True:
             return "no rule stamp"
         state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"]]
+    if not all_of_them:
+        for row in ended:
+            if row["id"] in state:
+                return _BAD_CARRY
+            state[row["id"]] = [None, row["rule"], row["how"], [], None]
+        return ""
     for rule, by in ended.items():
         if not rule or not isinstance(by, dict) or not by:
             return _BAD_CARRY
@@ -356,13 +389,17 @@ def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
 
 
 def carry_state(rules: Rules, log, rows: Optional[list] = None) -> dict:
-    """What a carry record written after this log holds of the gate's state: {open, finished}.
+    """What a carry record of the second form, written after this log, holds of the gate's state:
+    {open, finished}. No keeper writes that form since 26 Dec 2026; the logs that have it are checked.
     It is a function of the rules and the log alone, so whoever checks a log in several files
-    computes it again from the file before and compares. The log may itself start with a carry.
+    computes it again from the file before and compares. The log may itself start with a carry, of
+    this form: one of the third form does not name every finished request, and is refused here.
     rows: what `requests` gives for this very log, from a caller that has it: the log is then not checked again."""
     if rows is None:
         rows = requests(rules, log)
     before = carried(log)
+    if before is not None and not names_all(before):
+        raise ValueError("gate: the carry record this log starts with does not name every finished request")
     ended = {rule: {how: list(ids) for how, ids in by.items()} for rule, by in before["finished"].items()} if before else {}
     for row in rows:
         if row["status"] in _ENDED:
@@ -467,8 +504,8 @@ _NO_RESULT = object()
 def _own(rules: Rules, log, request_id: str, when: str, what: str, detail: dict):
     state, q = _find(rules, log, request_id)
     if q[0] is None:
-        # A request that finished in an older file: the carry record holds its rule and how it
-        # ended, not who asked. It is refused as it would be with the whole history in one file.
+        # A request that finished in an older file: the gate takes from the carry record its rule and
+        # how it ended, not who asked. It is refused as it would be with the whole history in one file.
         raise ValueError("gate: " + ("not started" if detail["kind"] == "failure" else "not allowed"))
     return _put(rules, log, state, _record.make(q[0], what, q[1], when, detail))
 

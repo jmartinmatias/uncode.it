@@ -1,11 +1,12 @@
 package keeper
 
-// The keys and the machines in the carry record (7 Dec 2026, the second form of the carry record;
-// specs/level-4/keeper/SPEC.md, "The carry record"). After the tests of the same names in
-// implementations/python/level-4/keeper/test_keeper_rollover.py, test for test: the carry record
-// names every finished request that was asked with a key, under who asked and the key, with the
-// number of the file it ended in; and for each machine its last step, the file that step was done
-// in and how many steps there are. A forged one is refused with the words of the Python checker.
+// The keys and the machines in the carry record (specs/level-4/keeper/SPEC.md, "The carry record").
+// After the tests of the same names in implementations/python/level-4/keeper/test_keeper_rollover.py,
+// test for test. (7 Dec 2026) The carry record of the old form names every finished request that was
+// asked with a key, under who asked and the key, with the number of the file it ended in; and for each
+// machine its last step, the file that step was done in and how many steps there are. (26 Dec 2026) The
+// new form says of each request that ended in the one file before whose it was, its key and its machine;
+// Past looks both up. A forged one is refused with the words of the Python checker.
 
 import (
 	"bytes"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 )
 
@@ -75,6 +77,46 @@ func wantCarry(t *testing.T, log string, file int, keys, machines map[string]any
 	return d
 }
 
+// found is what the files before the newest hold, as whoever looks for it finds it: under "asker/key" the
+// requests with their files, and under "asker:machine" its last step, its file and how many there are.
+func found(t *testing.T, log string, names ...string) map[string]string {
+	t.Helper()
+	past, newest, out := NewPast(log), must(LoadRolled(log))(t), map[string]string{}
+	for _, name := range names {
+		if who, key, isKey := strings.Cut(name, "/"); isKey {
+			if rows := must(past.Keyed(newest, who, key))(t); len(rows) > 0 {
+				out[name] = fmt.Sprint(rows)
+			}
+		} else if at := strings.LastIndex(name, ":"); at > 0 {
+			last, steps := must(past.LastStep(newest, name[:at], name[at+1:]))(t), must(past.Steps(newest, name[:at], name[at+1:]))(t)
+			if last != (EndedAt{}) || steps != 0 {
+				out[name] = fmt.Sprint(last, steps)
+			}
+		}
+	}
+	return out
+}
+
+func wantFound(t *testing.T, log string, want map[string]string, none ...string) {
+	t.Helper()
+	names := append([]string{}, none...)
+	for name := range want {
+		names = append(names, name)
+	}
+	if got := found(t, log, names...); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the files before hold %v\nwant %v", got, want)
+	}
+}
+
+// at is one or more requests with the files they ended in, as found tells them.
+func at(x ...any) string {
+	rows := []EndedAt{}
+	for i := 0; i < len(x); i += 2 {
+		rows = append(rows, EndedAt{x[i].(string), x[i+1].(int)})
+	}
+	return fmt.Sprint(rows)
+}
+
 func openIDs(d map[string]any) string {
 	ids := []string{}
 	for _, row := range d["open"].([]any) {
@@ -83,7 +125,100 @@ func openIDs(d map[string]any) string {
 	return strings.Join(ids, " ")
 }
 
-func TestTheCarryRecordNamesTheKeysAndTheMachinesWithTheirFiles(t *testing.T) {
+func TestWhatEndedInTheFileBeforeIsNamedInItsOrderWithKeyMachineAndSlip(t *testing.T) {
+	log := rollLog(t, 13)
+	inbox := filepath.Join(filepath.Dir(log), "inbox")
+	run := func(id string, n int) {
+		t.Helper()
+		if out, err := Act(log, rollRules, id, func(gate.RequestInfo) (any, error) { return 1, nil }, when(n)); err != nil || !out.Ok {
+			t.Fatal(err, out)
+		}
+	}
+	early := must(Request(log, rollRules, "agent:b", "asked first, done last", "notes", map[string]any{"key": "e", "n": 1}, when(0)))(t)
+	a := keyedCall(t, log, "agent:a", "k1", 0)
+	s := step(t, log, "agent:a", "run", 1, "k1")
+	slip := must(Submit(inbox, "agent:far", "from afar", "notes", map[string]any{"key": "inside", "n": 1}, when(1)))(t)
+	far := must(Ingest(log, rollRules, inbox, nil, when(2)))(t).Taken[0].ID
+	odd := ask(t, log, "odd", "notes", map[string]any{"key": 7, "machine": nil, "slip": "x"}, 3)
+	wire := ask(t, log, "wire", "wires", nil, 3)
+	must(Answer(log, rollRules, "deny", wire, "person:ana", sk, when(4)))(t)
+	run(odd, 4)
+	if len(must(Load(log))(t)) != 13 {
+		t.Fatal("not full")
+	}
+	must(UpdateWith(log, rollRules, func(l []chain.Link) ([]chain.Link, error) { return gate.Start(rollRules, l, early, when(5)) }))(t) // rolls over
+	row := func(id, who, rule, how string, more ...string) map[string]any {
+		out := map[string]any{"id": id, "who": who, "rule": rule, "how": how}
+		for i := 0; i < len(more); i += 2 {
+			out[more[i]] = more[i+1]
+		}
+		return out
+	}
+	d := carryOf(t, log)
+	if want := []any{row(a, "agent:a", "notes", "done", "key", "k1"), row(s, "agent:a", "notes", "done", "key", "k1", "machine", "run"), row(odd, "agent:a", "notes", "done"),
+		row(wire, "agent:a", "wires", "denied")}; !reflect.DeepEqual(d["ended"], want) || openIDs(d) != early+" "+far {
+		t.Fatalf("%v\nwant %v", d, want)
+	}
+	run(far, 6)
+	must(UpdateWith(log, rollRules, func(l []chain.Link) ([]chain.Link, error) { return gate.Finish(rollRules, l, early, when(7)) }))(t)
+	for n := 8; n < 12; n++ {
+		note(t, log, n)
+	}
+	d = carryOf(t, log) // the two that were carried open ended in the second file: first, in the order they were asked
+	if want := []any{row(early, "agent:b", "notes", "done", "key", "e"), row(far, "agent:far", "notes", "done", "slip", slip)}; d["file"] != 2.0 || !reflect.DeepEqual(d["ended"].([]any)[:2], want) {
+		t.Fatalf("%v\nwant %v", d, want)
+	}
+	goodAudit(t, log, rollRules)
+}
+
+func TestTheKeysAndTheMachinesAreFoundWithTheirFiles(t *testing.T) {
+	inForms(t, testTheKeysAndTheMachinesAreFoundWithTheirFiles)
+}
+
+func testTheKeysAndTheMachinesAreFoundWithTheirFiles(t *testing.T, form string) {
+	log := rollLog(t, 6)
+	one := func(id string, file, steps int) string { return fmt.Sprint(EndedAt{id, file}, steps) }
+	a1 := keyedCall(t, log, "agent:a", "k1", 0)
+	s1 := step(t, log, "agent:a", "run", 1, "k1") // six records: full
+	b1 := keyedCall(t, log, "agent:b", "k1", 2)   // the second file: the carry record and three
+	wantFound(t, log, map[string]string{"agent:a/k1": at(a1, 1, s1, 1), "agent:a:run": one(s1, 1, 1)}, "agent:b/k1", "agent:a/run", "agent:b:run")
+	wire := ask(t, log, "pay", "two", map[string]any{"tool": "pay", "args": 1, "key": "k2"}, 3)
+	s2 := askStep(t, log, "agent:a", "run", 4, nil) // six records: full, and the step is asked and not done
+	doStep(t, log, s2, 4)                           // done in the third file
+	if openIDs(carryOf(t, log)) != wire+" "+s2 {
+		t.Fatal(carryOf(t, log))
+	}
+	wantFound(t, log, map[string]string{"agent:a/k1": at(a1, 1, s1, 1), "agent:b/k1": at(b1, 2), "agent:a:run": one(s1, 1, 1)}, "agent:a/k2") // open is not ended, and a step not done is no step yet
+	must(Answer(log, rollRules, "deny", wire, "person:ana", "", when(5)))(t)
+	failed := ask(t, log, "call", "notes", map[string]any{"tool": "t", "args": 6, "key": "k2"}, 6)
+	if out, err := Act(log, rollRules, failed, func(q gate.RequestInfo) (any, error) { return nil, errors.New("no") }, when(6)); err != nil || out.Ok {
+		t.Fatal(err, out) // its start fills the third file, its failure is in the fourth
+	}
+	o1 := step(t, log, "agent:b", "other", 7, nil)
+	ask(t, log, "pad", "notes", nil, 8) // six
+	ask(t, log, "pad", "notes", nil, 9) // the fifth file
+	wantFound(t, log, map[string]string{"agent:a/k1": at(a1, 1, s1, 1), "agent:a/k2": at(wire, 3, failed, 4), "agent:b/k1": at(b1, 2),
+		"agent:a:run": one(s2, 3, 2), "agent:b:other": one(o1, 4, 1)}, "agent:a:other", "agent:b/k2") // asked in the second file, done in the third
+	past, newest := NewPast(log), must(LoadRolled(log))(t)
+	where := []int{must(past.Where(newest, failed))(t), must(past.Where(newest, a1))(t)}
+	if want := map[string][]int{"new": {4, 1}, "old": {0, 0}, "old and new": {4, 0}}[form]; !reflect.DeepEqual(where, want) {
+		t.Fatal(where, want)
+	}
+	how := map[string]string{}
+	for _, e := range must(past.StartsWith(newest, ""))(t) {
+		how[e.ID] = e.How + " " + e.Rule
+	}
+	if len(how) != 7 || how[wire] != "denied two" || how[failed] != "failed notes" || how[a1] != "done notes" || how[s2] != "done notes" {
+		t.Fatal(how)
+	}
+	goodAudit(t, log, rollRules)
+	if len(must(Parts(log))(t)) != 5 {
+		t.Fatal(sizes(t, log))
+	}
+}
+
+func TestTheCarryRecordOfTheOldFormNamesTheKeysAndTheMachinesWithTheirFiles(t *testing.T) {
+	writeForm(t, "old")
 	obj := func(x ...any) map[string]any {
 		out := map[string]any{}
 		for i := 0; i < len(x); i += 2 {
@@ -132,7 +267,7 @@ func TestTheCarryRecordNamesTheKeysAndTheMachinesWithTheirFiles(t *testing.T) {
 }
 
 // rolledWithKeys is a log in three files whose newest holds the carry record and one request
-// that nothing refers to. The carry record names two keys, in two files, and a machine of two steps.
+// that nothing refers to. The two files before it hold two keys and a machine of two steps.
 func rolledWithKeys(t *testing.T) (log, rulesFile string, ids map[string]string) {
 	t.Helper()
 	log = rollLog(t, 7)
@@ -147,14 +282,45 @@ func rolledWithKeys(t *testing.T) (log, rulesFile string, ids map[string]string)
 		t.Fatal(sizes(t, log))
 	}
 	goodAudit(t, log, rollRules)
-	wantCarry(t, log, 2, map[string]any{"agent:a": map[string]any{"k1": pairs(ids["a1"], 1), "k2": pairs(ids["a2"], 2)}},
-		map[string]any{"agent:a": map[string]any{"run": last(ids["s2"], 2, 2)}})
+	wantFound(t, log, map[string]string{"agent:a/k1": at(ids["a1"], 1), "agent:a/k2": at(ids["a2"], 2), "agent:a:run": fmt.Sprint(EndedAt{ids["s2"], 2}, 2)})
 	rulesFile = filepath.Join(filepath.Dir(log), "rules.json")
 	os.WriteFile(rulesFile, []byte(rollRulesJSON), 0o644)
 	return log, rulesFile, ids
 }
 
+func TestAuditRefusesAFinishedRequestWithAnotherKeyOrMachine(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(rows []any, of func(int) map[string]any)
+		reason string
+	}{
+		"a key dropped":                    {func(_ []any, of func(int) map[string]any) { delete(of(0), "key") }, "alters a finished request"},
+		"another key":                      {func(_ []any, of func(int) map[string]any) { of(0)["key"] = "k9" }, "alters a finished request"},
+		"a key given to a step":            {func(_ []any, of func(int) map[string]any) { of(1)["key"] = "k1" }, "alters a finished request"},
+		"a machine dropped":                {func(_ []any, of func(int) map[string]any) { delete(of(1), "machine") }, "alters a finished request"},
+		"another machine":                  {func(_ []any, of func(int) map[string]any) { of(1)["machine"] = "ghost" }, "alters a finished request"},
+		"the steps given to another asker": {func(_ []any, of func(int) map[string]any) { of(1)["who"] = "agent:z" }, "alters a finished request"},
+		"another order":                    {func(rows []any, _ func(int) map[string]any) { rows[0], rows[1] = rows[1], rows[0] }, "does not hold the finished requests in their order"},
+	} {
+		log, rulesFile, ids := rolledWithKeys(t)
+		forge(t, log, func(d map[string]any) {
+			rows := d["ended"].([]any)
+			of := func(n int) map[string]any { return rows[n].(map[string]any) }
+			if len(rows) != 2 || of(0)["id"] != ids["a2"] || of(1)["id"] != ids["s2"] {
+				t.Fatal(rows)
+			}
+			c.change(rows, of)
+		})
+		if alone := gate.Audit(rollRules, must(LoadRolled(log))(t)); !alone.Ok { // the forged file is a good log taken alone
+			t.Fatalf("%s: the forged file does not check out alone: %+v", name, alone)
+		}
+		if v := bothRefuse(t, log, rulesFile, c.reason, false); !strings.HasSuffix(v.Reason, "(in "+log+")") || v.At != 0 {
+			t.Fatalf("%s: %+v", name, v)
+		}
+	}
+}
+
 func TestAuditRefusesForgedKeysAndMachines(t *testing.T) {
+	writeForm(t, "old")
 	list := func(x any) []any { return x.([]any) }
 	obj := func(x any) map[string]any { return x.(map[string]any) }
 	mine := func(d map[string]any) map[string]any { return obj(obj(d["keys"])["agent:a"]) }
@@ -209,6 +375,7 @@ func TestAuditRefusesForgedKeysAndMachines(t *testing.T) {
 }
 
 func TestKeysOrMachinesThatAreNotWellFormedAreNotALog(t *testing.T) {
+	writeForm(t, "old")
 	list := func(x any) []any { return x.([]any) }
 	obj := func(x any) map[string]any { return x.(map[string]any) }
 	mine := func(d map[string]any) map[string]any { return obj(obj(d["keys"])["agent:a"]) }
@@ -255,6 +422,7 @@ func TestKeysOrMachinesThatAreNotWellFormedAreNotALog(t *testing.T) {
 // keeper of that morning (never in a release) has a carry record without them. It is not read: a
 // reader that took it would find no key and no machine in the older files.
 func TestALogRolledOverInTheFirstFormOfTheCarryRecordIsRefusedByName(t *testing.T) {
+	writeForm(t, "old")
 	log, rulesFile, _ := rolledWithKeys(t)
 	forge(t, log, func(d map[string]any) {
 		delete(d, "keys")
@@ -301,8 +469,7 @@ func TestAWriterKilledAtEachMomentOfARollOverLeavesTheKeysAndMachinesRight(t *te
 			t.Fatalf("moment %d: %s", moment, sizes(t, log))
 		}
 		ask(t, log, "next", "notes", nil, 9) // rolls the log over if the dead writer had not
-		wantCarry(t, log, 1, map[string]any{"agent:a": map[string]any{"k1": pairs(a1, 1, s1, 1)}},
-			map[string]any{"agent:a": map[string]any{"run": last(s1, 1, 1)}})
+		wantFound(t, log, map[string]string{"agent:a/k1": at(a1, 1, s1, 1), "agent:a:run": fmt.Sprint(EndedAt{s1, 1}, 1)})
 		goodAudit(t, log, rollRules)
 		if !bytes.Equal(bytesOf(t, log+".1"), full) {
 			t.Fatalf("moment %d: the old file is not the log as it stood", moment)
@@ -313,6 +480,10 @@ func TestAWriterKilledAtEachMomentOfARollOverLeavesTheKeysAndMachinesRight(t *te
 // Found by a planted fault, 7 Dec 2026: counting every finished request of a machine as a step
 // went through these tests, and only the comparison with the Lean definition saw it.
 func TestAStepThatFailedIsUnderItsKeyAndIsNotCountedAsAStep(t *testing.T) {
+	inForms(t, testAStepThatFailedIsUnderItsKeyAndIsNotCountedAsAStep)
+}
+
+func testAStepThatFailedIsUnderItsKeyAndIsNotCountedAsAStep(t *testing.T, form string) {
 	log := rollLog(t, 6)
 	failed := askStep(t, log, "agent:a", "other", 0, "kf")
 	out, err := Act(log, rollRules, failed, func(q gate.RequestInfo) (any, error) { return nil, fmt.Errorf("it did not work") }, when(0))
@@ -321,9 +492,7 @@ func TestAStepThatFailedIsUnderItsKeyAndIsNotCountedAsAStep(t *testing.T) {
 	}
 	done := step(t, log, "agent:a", "run", 1, nil) // six records: full
 	ask(t, log, "last", "notes", nil, 2)
-	wantCarry(t, log, 1,
-		map[string]any{"agent:a": map[string]any{"kf": pairs(failed, 1)}},
-		map[string]any{"agent:a": map[string]any{"run": map[string]any{"last": done, "file": float64(1), "steps": float64(1)}}})
+	wantFound(t, log, map[string]string{"agent:a/kf": at(failed, 1), "agent:a:run": fmt.Sprint(EndedAt{done, 1}, 1)}, "agent:a:other")
 	if v := Audit(log, rollRules); !v.Ok {
 		t.Fatal(v.Reason)
 	}

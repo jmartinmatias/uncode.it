@@ -37,7 +37,7 @@ audit(path, rules)                 → { ok, at, reason }
 
 Where:
   the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
-  it may name a limit, and a file that goes on from another has "rolled" where this has "log": see "A log in several files"
+  it may name a limit, and a file that goes on from another has "goes_on" where this has "log": see "A log in several files"
   rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys",
     "check", "checkers", "askers", "stamped", "log" } }, each field as the gate SPEC names it
 ```
@@ -52,7 +52,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098
 
 ## Rules proved
 
-81 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+109 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -89,23 +89,38 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [valid-text](098
 - `rStep_start`: An accepted start leaves the request started.
 - `rReplay_starts_at_most_once`: In one file: an accepted history starts each request at most once.
 - `keeper_roll_starts_at_most_once`: (ii) At most once across a roll-over.
-- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what the whole history up to there implies of the state and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.
-- `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
-- `rStep_ended`: One accepted record: the finished requests after it are those before it and the one it ends.
-- `rReplay_ended`: An accepted history: the finished requests at its end are those at its start and those its records end.
+- `rStep_final`: A finished request stays as it ended, whatever is recorded after it.
+- `rStep_hide`: One record on a state with finished requests left out: accepted exactly when the whole state accepts it, and then the same requests are left out of what follows.
 - `rStep_asked`: One accepted record: the requests the gate knows after it are those before it and the one it asks.
 - `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
+- `rReplay_kept`: The records of a file, read from what the carry keeps and from the state of the whole history: accepted by both or by neither, and the two states go on alike but for what the carry left out.
+- `RBoth.next`: The next file: its records are accepted from what the carry keeps exactly when the whole history goes on being accepted with them, and then the two readings go on having the same in common.
+- `RBoth.sees`: The walk back finds what the files left out: what a keeper sees is the state of the whole history.
+- `RBoth.past`: And a request the newest file does not know, but a carry record names, is finished.
+- `rChecksFrom_opened`: The files read one after the other, down to the newest: what the reading and the whole history have in common there.
+- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what its form keeps of the state of the whole history up to there and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.
+- `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
+- `keeper_roll_checked_files_start_at_most_once`: At most once in the files of a log, whatever the form of its carry records: files that check out one at a time hold, all together, at most one start of any request.
+- `rStep_ended`: One accepted record: the finished requests after it are those before it and the one it ends.
+- `rReplay_ended`: An accepted history: the finished requests at its end are those at its start and those its records end.
 - `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
 - `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is a file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
+- `keeper_roll_carry_names_what_ended_in_the_file_before`: A carry record of the third form names a request as finished exactly when a record of the file before it ended that request: as many as that file ended and no more, however long the history.
+- `keeper_roll_walk_back_gathers_the_same_list`: What the walk back gathers of the finished requests is the very list a carry record of the second form held: that of the newest carry record of the second form (`old` are the files before it; none, when no record has that form), and then what each later file ended, with its number.
 - `rChecks_snoc`: A log in several files that checks out also checks out without its newest file, and the newest file names the last stamp of the one before it; a log in one file has no such name.
 - `keeper_roll_the_newest_stamp_pins_every_file`: The last stamp of the newest file stands for every file.
 - `keeper_roll_a_check_that_remembers_is_the_check`: The check from the oldest file on that keeps in hand the carry the file before gives, compares it with the one the next file starts with and reads the file from the one in hand, and that asks nothing again of a file it knows, says yes exactly when the check of every file does: provided that each file it knows did fit, under the same number.
 - `keeper_nothing_in_a_history_runs_unapproved`: Whatever a history holds, and however many requests are mixed in it: a request it shows as allowed, started, done or failed was approved, in this history, by as many different people as its rule asks for, none of them the asker.
 - `keeper_roll_a_log_shown_for_a_kept_stamp`: The promise to whoever keeps one stamp of a log in several files.
+- `rStep_sees`: The gate takes every record the keeper lets through, and the keeper then sees what it would see of the history with that record.
+- `keeper_roll_accepted_call_is_written`: A call that is not refused is written: its record is one more in the newest file.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
+- `keeper_roll_changes_no_answer_from_the_start`: A new keeper, with no file yet.
+- `keeper_roll_walk_back_sees_the_whole_history`: What a keeper sees of a log that checks out, reading the newest file from its own carry record and walking back through the carry records of the others, is the state of the whole history replayed from nothing, as far as any call can read it.
+- `keeper_roll_an_opened_log_answers_as_the_whole_history`: So a keeper that opens a log that checks out and goes on, rolling at any limit, answers every call from then on as one that holds the whole history in one file.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
-- `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
+- `keeper_roll_needs_the_finished_keys`: The finished requests are needed for the answers: a keeper that did not know one that finished would change what a later call is told (from "not allowed" to "no such request").
 
 ## How the code is held to the rules
 
@@ -122,7 +137,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-55 rows in `BUGS.md`: 25 failed the spec as it stood, 15 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848.
+56 rows in `BUGS.md`: 25 failed the spec as it stood, 16 were choices where the spec was silent, 10 were missing parts, 5 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 849.
 
 ## Limits and open points
 
@@ -165,7 +180,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
 
-- Still open: Keeper, built on the word of the owner on 25 Dec 2026 (row 767): `act` checks every file of the log before it runs anything, so a carry record written by hand runs nothing, in Python, TypeScript and Go. Left: an action on a log in several files costs a read of the whole history (at 10 000 records 1.0 s in Python, 0.5 s in TypeScript, 0.4 s in Go, against 0.05 s before; with 1 000 signed yeses in the log the first action of a Python process takes 3.8 s); `find`, `pending` and the other writes still take the carry record as it stands; a program that writes `start` itself through `update` is not stopped; a log written anew, every file of it, still checks out unless its requests are signed or its head is kept elsewhere.
+- Still open: Keeper, built on the word of the owner on 25 Dec 2026 (row 767): `act` checks every file of the log before it runs anything, so a carry record written by hand runs nothing, in Python, TypeScript and Go. Left: an action on a log in several files reads the whole history, and the first of a process checks it (rows 839, 848 and 849: on 20 000 calls 1.3 s in Python, 0.65 s in TypeScript and 0.76 s in Go, each later one under 0.1 s; with 1 000 signed yeses in the log the first action of a Python process takes 3.8 s), so the first one still grows in step with the log; `find`, `pending` and the other writes still take the carry record as it stands; a program that writes `start` itself through `update` is not stopped; a log written anew, every file of it, still checks out unless its requests are signed or its head is kept elsewhere.
 - Still open: Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ## Spec

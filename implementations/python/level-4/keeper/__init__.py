@@ -27,6 +27,7 @@ import importlib.util
 import inspect
 import json
 import os
+import re
 import socket
 import stat
 import sys
@@ -228,8 +229,10 @@ def _write_to(file: str, log, mode: Optional[int] = None, limit: Optional[int] =
     # A file that goes on from an older one keeps its records under "rolled", not "log": a
     # keeper from before 7 Dec 2026 finds no "log" in it and refuses the file ("cannot read a
     # log from ..."), where it would otherwise have taken the carry record for a bad record and
-    # refused good slips for it.
-    stored = {"rolled" if gate.carried(log) is not None else "log": list(log), "head": _chain.head(log)}
+    # refused good slips for it. For the same reason a file whose carry record is of the third form
+    # keeps them under "goes_on" (26 Dec 2026): a keeper from before would have taken a key that was
+    # used three files ago for a new one.
+    stored = {_name_for(gate.carried(log)): list(log), "head": _chain.head(log)}
     if limit is not None:
         stored["limit"] = limit
     with open(file, "x", encoding="utf-8") as fh:  # a new file, never through a link
@@ -328,13 +331,21 @@ def load(path: str, rolled: bool = False) -> tuple:
     return log
 
 
+def _name_for(carry: Optional[dict]) -> str:
+    """The name the records of a file stand under, by the carry record it starts with."""
+    return "log" if carry is None else "rolled" if gate.names_all(carry) else "goes_on"
+
+
 def _carry_ok(d: dict) -> bool:
     """Whether the detail of a carry record has the keeper's own fields; the gate judges the rest."""
-    slips = d.get("slips")
-    return (type(d.get("file")) is int and d["file"] >= 1 and gate._is_id(d.get("from"))
+    if not (type(d.get("file")) is int and d["file"] >= 1 and gate._is_id(d.get("from"))
             and type(d.get("records")) is int and d["records"] >= d["file"]
-            and isinstance(d.get("open"), list) and all(isinstance(row, dict) for row in d["open"])
-            and isinstance(d.get("finished"), dict)
+            and isinstance(d.get("open"), list) and all(isinstance(row, dict) for row in d["open"])):
+        return False
+    if not gate.names_all(d):
+        return gate.ended_ok(d.get("ended")) and not d.keys() & {"slips", "keys", "machines"}
+    slips = d.get("slips")
+    return (isinstance(d["finished"], dict) and "ended" not in d
             and isinstance(slips, list) and all(gate._is_id(x) for x in slips)
             and all(a < b for a, b in zip(slips, slips[1:]))
             and _keys_ok(d.get("keys"), d["file"]) and _machines_ok(d.get("machines"), d["file"]))
@@ -342,6 +353,15 @@ def _carry_ok(d: dict) -> bool:
 
 def _file_ok(n: Any, top: int) -> bool:
     return type(n) is int and 1 <= n <= top
+
+
+def _finished_ok(finished: Any) -> bool:
+    """{rule: {how: [ids in text order]}}: no empty part. The gate asks this of the file it is given;
+    of the carry record of an older file, which the gate is not given, the walk back asks it (_carry_of)."""
+    return isinstance(finished, dict) and all(
+        rule and isinstance(by, dict) and by and all(
+            how in ("done", "failed", "denied") and isinstance(ids, list) and ids and all(gate._is_id(x) for x in ids)
+            and all(a < b for a, b in zip(ids, ids[1:])) for how, ids in by.items()) for rule, by in finished.items())
 
 
 def _keys_ok(keys: Any, top: int) -> bool:
@@ -382,7 +402,8 @@ FIRST_FORM = ('starts with a carry record of the first form, without "keys" and 
 def _read_file(path: str) -> tuple:
     """One file of a log, checked against its recorded head: (the links, the limit it names or None).
     The first file of a log is {"log": [...], "head"}; a file that goes on from an older one is
-    {"rolled": [...], "head"} and starts with a carry record. Either may name a "limit"."""
+    {"goes_on": [...], "head"} and starts with a carry record; {"rolled": [...], "head"} is what
+    keepers wrote until 26 Dec 2026. Each may name a "limit"."""
     return _links(path, _bytes_of(path))
 
 
@@ -394,18 +415,17 @@ def _bytes_of(path: str) -> bytes:
         raise KeeperError(f"keeper: cannot read a log from {path}")
 
 
-def _links(path: str, data: bytes, given: Optional[dict] = None) -> tuple:
-    """_read_file, of the bytes that were read from path. given: the carry record the file before
-    this one gives, worked out by the caller. A file that starts with that very record has it as its
-    first link, `given` itself, and it is not looked through again."""
+def _links(path: str, data: bytes, gives: Optional[Callable[[bool], Optional[dict]]] = None) -> tuple:
+    """_read_file, of the bytes that were read from path. gives: the carry record the file before
+    this one gives, worked out by the caller, in the second form (True) or the third (False), or
+    None. A file that starts with that very record has it as its first link, the one worked out,
+    and it is not looked through again."""
     try:
         stored = json.loads(data.decode("utf-8"), parse_constant=_no_constant)
-        rolled = "rolled" in stored
-        if rolled == ("log" in stored):
-            raise KeyError("log")
-        log, head = tuple(stored["rolled" if rolled else "log"]), stored["head"]
+        name, = (n for n in ("log", "rolled", "goes_on") if n in stored)  # one of the three, and one only
+        log, head = tuple(stored[name]), stored["head"]
         # (24 Dec 2026) {} and "" are not a list of no records, though Python can walk both
-        if not isinstance(stored["rolled" if rolled else "log"], list):
+        if not isinstance(stored[name], list):
             raise TypeError("log")
         limit = stored.get("limit")
         if limit is not None and not _limit_ok(limit):
@@ -414,6 +434,7 @@ def _links(path: str, data: bytes, given: Optional[dict] = None) -> tuple:
         raise KeeperError(f"keeper: {path}: {TOO_DEEP}") from None
     except (ValueError, KeyError, TypeError, AttributeError):
         raise KeeperError(f"keeper: cannot read a log from {path}")
+    given = gives(name == "rolled") if gives is not None and name != "log" else None
     known = given is not None and len(log) > 0 and _is_given(log[0], given)
     if known:
         log = (given,) + log[1:]
@@ -427,11 +448,11 @@ def _links(path: str, data: bytes, given: Optional[dict] = None) -> tuple:
         before = gate.carried(log)
     except (TypeError, KeyError, IndexError, AttributeError):
         raise KeeperError(f"keeper: {path} does not hold a log")
-    if rolled and before is not None and "keys" not in before and "machines" not in before:
+    if name == "rolled" and before is not None and gate.names_all(before) and "keys" not in before and "machines" not in before:
         # (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over
         # by the form of that morning was never in a release: it is refused, by name.
         raise KeeperError(f"keeper: {path} {FIRST_FORM}")
-    if rolled != (before is not None) or (before is not None and not known and not _carry_ok(before)):
+    if name != _name_for(before) or (before is not None and not known and not _carry_ok(before)):
         raise KeeperError(f"keeper: {path} does not hold a log")
     return log, limit
 
@@ -443,8 +464,8 @@ def _is_given(link: Any, given: dict) -> bool:
     if link != given:
         return False
     d = link["entry"]["detail"]
-    pairs = [n for by in d["keys"].values() for ended in by.values() for _, n in ended]
-    machines = [n for by in d["machines"].values() for m in by.values() for n in (m["file"], m["steps"])]
+    pairs = [n for by in d.get("keys", {}).values() for ended in by.values() for _, n in ended]
+    machines = [n for by in d.get("machines", {}).values() for m in by.values() for n in (m["file"], m["steps"])]
     if not all(type(n) is int for n in (d["file"], d["records"], *pairs, *machines)):
         return False
     return _same(d["open"], given["entry"]["detail"]["open"]) and _unkept({"entry": {"detail": {"open": d["open"]}}}, _LINK_DEPTH) is None
@@ -471,22 +492,29 @@ def _slip_made(who: Any, what: Any, rule: Any, data: Any) -> Optional[str]:
     return sid if sid == data["slip"] else None
 
 
-def _carry(rules, old) -> tuple:
-    """The file that goes on from `old`, before anything is added to it: one carry record."""
-    e = _handed_on(rules, old)
+def _carry(rules, old, second: bool = False) -> tuple:
+    """The file that goes on from `old`, before anything is added to it: one carry record.
+    second: in the second form, to compare one that a log has."""
+    e = _handed_on(rules, old, False, second)
     return _chain.append((), _gate(lambda: gate._record.make(e["who"], e["what"], e["rule"], e["when"], e["detail"])))
 
 
-def _handed_on(rules, old, known: bool = False) -> dict:
+def _handed_on(rules, old, known: bool = False, second: bool = False) -> dict:
     """What the carry record after `old` says.
     It holds what a call reads from the history and would no longer find: the number of the file
     before and its last stamp; how many records all the files before hold; every open request in
-    full; of every finished request its id, under its rule and how it ended; and the ids of the
-    slips whose requests are finished. Its time is the time of the last record before it. It is a
-    function of the rules and of `old` alone, so a checker computes it again and compares.
+    full; and `ended`, one row for each request that ended in `old`, in the order gate.requests
+    gives them: {id, who, rule, how}, and `key`, `machine` and `slip` for one whose data is an
+    object with a text `key`, with a text `machine`, or made of a slip. Its time is the time of the
+    last record before it. It is a function of the rules and of `old` alone, so a checker computes
+    it again and compares. What ended in the files before `old` stands in the carry record `old`
+    starts with, and so on back to the first: see _Past.
 
-    (7 Dec 2026, the same day) Two more fields, so that the toolbox and the kept machine of level 5
-    read the newest file and at most one older file, where they read every older file once:
+    (26 Dec 2026) That is the third form. The second named every finished request of all the files
+    before, so on a log of 20 000 calls the carry records were 122 of its 158 MB, each file's as long
+    as the history. second: the record in that form, for a log that has it:
+      finished  {rule: {how: [ids in text order]}};
+      slips     the ids of the slips whose requests are finished, in text order;
       keys      {who: {key: [[id, file], ...]}}: the finished requests whose data is an object
                 with a text `key`, under who asked and that key, each with the number of the file
                 it ended in, in the order they ended;
@@ -500,8 +528,17 @@ def _handed_on(rules, old, known: bool = False) -> dict:
     known: the carry record `old` starts with is one this function gave, not one read from a file."""
     before = gate.carried(old)
     rows = _gate(lambda: gate.requests(rules, old, int(known)))
-    state = _gate(lambda: gate.carry_state(rules, old, rows))
     number = (before["file"] if before else 0) + 1
+    detail = {"kind": "carry", "file": number, "from": _chain.head(old),
+              "records": (before["records"] if before else 0) + len(old),
+              "open": [row for row in rows if row["status"] in OPEN]}
+    entry = {"who": "keeper", "what": "carry", "rule": "carry", "when": old[-1]["entry"]["when"], "detail": detail}
+    if not second:
+        detail["ended"] = [_ended_row(row) for row in rows if row["status"] not in OPEN]
+        return entry
+    if before is not None and not gate.names_all(before):
+        raise KeeperError("the carry record names every finished request, and the one of the file before it does not")
+    state = _gate(lambda: gate.carry_state(rules, old, rows))
     taken = set(before["slips"]) if before else set()
     keys = {who: dict(by) for who, by in before["keys"].items()} if before else {}
     added = set()
@@ -524,11 +561,168 @@ def _handed_on(rules, old, known: bool = False) -> dict:
         if row["status"] == "done" and isinstance(data.get("machine"), str):
             m = machines.setdefault(row["who"], {}).setdefault(data["machine"], {"steps": 0})
             m["last"], m["file"], m["steps"] = row["id"], number, m["steps"] + 1
-    detail = {"kind": "carry", "file": number, "from": _chain.head(old),
-              "records": (before["records"] if before else 0) + len(old),
-              "open": state["open"], "finished": state["finished"], "slips": sorted(taken),
-              "keys": keys, "machines": machines}
-    return {"who": "keeper", "what": "carry", "rule": "carry", "when": old[-1]["entry"]["when"], "detail": detail}
+    detail.update(finished=state["finished"], slips=sorted(taken), keys=keys, machines=machines)
+    return entry
+
+
+def _ended_row(row: dict) -> dict:
+    """What a carry record says of a request that ended in the file before it."""
+    out, data = {"id": row["id"], "who": row["who"], "rule": row["rule"], "how": row["status"]}, row["data"]
+    if isinstance(data, dict):
+        out.update({name: data[name] for name in ("key", "machine") if isinstance(data.get(name), str)})
+        sid = _slip_made(row["who"], row["what"], row["rule"], data)
+        if sid:
+            out["slip"] = sid
+    return out
+
+
+class _Past:
+    """What the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
+    record names what ended in the file before it. So whoever looks for a key, a slip, a machine or
+    a finished request goes back from the newest file, from one carry record to the one before: that of
+    the file it names, which must end at the stamp it names. One of the second form names everything
+    before it, and there the way ends. Of each older file only the start and the last lines are read
+    (_first_link). What was read is held for as long as the one call lasts, by its stamp.
+
+    A writer believes these records, as it believes the file it loads: each by its own seal, and by the
+    stamp its file says it ends at. Before anything runs the whole log is checked (_whole_log)."""
+
+    def __init__(self, path: str):
+        self._path, self._held = path, {}
+
+    def links(self, log):
+        """The carry records of the log whose newest file is `log`, newest first."""
+        link = log[0] if gate.carried(log) is not None else None
+        while link is not None:
+            yield link
+            d = link["entry"]["detail"]
+            if gate.names_all(d) or d["file"] == 1:
+                return
+            if d["from"] not in self._held:
+                self._held[d["from"]] = _carry_of(_real(self._path), d["file"], d["from"])
+            link = self._held[d["from"]]
+
+    def details(self, log):
+        return (link["entry"]["detail"] for link in self.links(log))
+
+    def starts_with(self, log, prefix: str) -> list:
+        """The finished requests whose id starts with prefix: [(id, rule, how, link)], link being the
+        carry record that names it."""
+        hits = []
+        for link in self.links(log):
+            d = link["entry"]["detail"]
+            if not gate.names_all(d):
+                hits += [(row["id"], row["rule"], row["how"], link) for row in d["ended"] if row["id"].startswith(prefix)]
+                continue
+            for rule, by in d["finished"].items():
+                for how, ids in by.items():
+                    at = bisect.bisect_left(ids, prefix)
+                    while at < len(ids) and ids[at].startswith(prefix):
+                        hits.append((ids[at], rule, how, link))
+                        at += 1
+        return hits
+
+    def took(self, log, sid: str) -> bool:
+        """Whether a finished request was made of this slip."""
+        for d in self.details(log):
+            if gate.names_all(d):
+                at = bisect.bisect_left(d["slips"], sid)
+                if at < len(d["slips"]) and d["slips"][at] == sid:
+                    return True
+            elif any(row.get("slip") == sid for row in d["ended"]):
+                return True
+        return False
+
+    def keyed(self, log, who: str, key: str) -> list:
+        """The finished requests `who` asked with this key: [[id, the file it ended in], ...], in the
+        order they ended."""
+        parts = [d["keys"].get(who, {}).get(key, ()) if gate.names_all(d) else
+                 [[row["id"], d["file"]] for row in d["ended"] if row.get("key") == key and row["who"] == who] for d in self.details(log)]
+        return [list(pair) for part in reversed(parts) for pair in part]
+
+    def with_keys(self, log):
+        """Every finished request asked with a key: (who, key, id, how, the file it ended in)."""
+        for d in self.details(log):
+            if gate.names_all(d):
+                how = {rid: how for by in d["finished"].values() for how, ids in by.items() for rid in ids}
+                stray = next((rid for by in d["keys"].values() for ended in by.values() for rid, _ in ended if rid not in how), None)
+                if stray is not None:
+                    raise KeeperError(f"keeper: the carry record names under a key a request the files before it do not show ({stray[:12]})")
+                yield from ((who, key, rid, how[rid], n) for who, by in d["keys"].items() for key, ended in by.items() for rid, n in ended)
+            else:
+                yield from ((row["who"], row["key"], row["id"], row["how"], d["file"]) for row in d["ended"] if "key" in row)
+
+    def where(self, log, rid: str) -> Optional[int]:
+        """The number of the file a finished request ended in; None when no record says it: one of the
+        second form says it of a request with a key only (keyed)."""
+        return next((d["file"] for d in self.details(log) if not gate.names_all(d) and any(row["id"] == rid for row in d["ended"])), None)
+
+    def _machine(self, log, who: str, name: str):
+        """The steps done of a machine, from the newest carry record back: (the last one that record
+        names, the file it was done in, how many it stands for)."""
+        for d in self.details(log):
+            if gate.names_all(d):
+                m = d["machines"].get(who, {}).get(name)
+                if m:
+                    yield m["last"], m["file"], m["steps"]
+            else:
+                steps = [row["id"] for row in d["ended"] if row.get("machine") == name and row["who"] == who and row["how"] == "done"]
+                if steps:
+                    yield steps[-1], d["file"], len(steps)
+
+    def last_step(self, log, who: str, name: str) -> Optional[tuple]:
+        """The last step done of a machine: (its id, the number of the file it was done in), or None."""
+        return next(((rid, number) for rid, number, _ in self._machine(log, who, name)), None)
+
+    def steps(self, log, who: str, name: str) -> int:
+        """How many steps of a machine were done in the files before the newest."""
+        return sum(count for _, _, count in self._machine(log, who, name))
+
+
+def _first_link(file: str, number: int, stamp: str) -> Optional[dict]:
+    """The carry record file `number` of a log starts with, when the file ends at this stamp: read from
+    the start and the last lines of the file, without what lies between. A keeper gives every item its
+    own line, one space further in for each level, so the first record ends at the first line that is
+    two spaces and a brace. None for a file that is laid out in another way or is not the one asked
+    for: the caller then reads all of it."""
+    try:
+        with open(file, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - 200))
+            if not re.search(rb'\n "head": "%s"(,\n "limit": [0-9]+)?\n}\n\Z' % stamp.encode(), fh.read()):
+                return None
+            fh.seek(0)
+            data = fh.read(2 ** 18)
+            name = next((n for n in ("rolled", "goes_on") if data.startswith(b'{\n "%s": [\n  {' % n.encode())), None)
+            if name is None:
+                return None
+            while b"\n  }" not in data:
+                more = fh.read(len(data))
+                if not more:
+                    return None
+                data += more
+        link = json.loads(data[data.index(b"  {"):data.index(b"\n  }") + 4].decode("utf-8"), parse_constant=_no_constant)
+        d = gate.carried((link,))
+        if d is None or _name_for(d) != name or not _carry_ok(d) or d["file"] != number - 1 or _unkept(link, _LINK_DEPTH):
+            return None
+        return link
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+
+def _carry_of(real: str, number: int, stamp: str) -> dict:
+    """The carry record file `number` of the log starts with; the file must end at this stamp. While a
+    roll-over is under way it may still stand at the name of the log: see _older_file. To read a file
+    is to compare its last stamp; that this record is as it was written is told by its own seal."""
+    held = _rolling(real, number)
+    if held is not None and _chain.head(held) == stamp:
+        return held[0]
+    link = _first_link(f"{real}.{number}", number, stamp) or _read_older(real, number, stamp)[0]
+    if link.get("prev") != _chain.GENESIS or link.get("seal") != _chain._seal(link["prev"], link["entry"]):
+        raise KeeperError(f"keeper: {real}.{number}: broken link at its first record: the carry record was changed")
+    d = link["entry"]["detail"]
+    if gate.names_all(d) and not _finished_ok(d["finished"]):
+        raise KeeperError(f"keeper: {real}.{number} does not hold a log")
+    return link
 
 
 def _same_file(a: str, b: str) -> bool:
@@ -609,12 +803,15 @@ def _same(a: Any, b: Any) -> bool:
 def _carry_fault(rules, before, log) -> str:
     """What is wrong with the carry record `log` starts with, given the file before it, or "".
     The carry record is not believed: it is computed again from the file before and compared."""
-    want, got = _carry(rules, before)[0]["entry"], log[0]["entry"]
+    second = gate.names_all(gate.carried(log))
+    want, got = _carry(rules, before, second)[0]["entry"], log[0]["entry"]
     if _same(want, got):
         return ""
     w, g = want["detail"], got["detail"]
 
     def ended(d):
+        if not second:
+            return {(row["rule"], row["how"], row["id"]) for row in d["ended"]}
         return {(rule, how, rid) for rule, by in d["finished"].items() for how, ids in by.items() for rid in ids}
 
     extra, missing = sorted(ended(g) - ended(w)), sorted(ended(w) - ended(g))
@@ -633,10 +830,18 @@ def _carry_fault(rules, before, log) -> str:
             return f"the carry record holds an open request the file before it does not ({rid[:12]})"
     if [row["id"] for row in w["open"]] != [row["id"] for row in g["open"]]:
         return "the carry record does not hold the open requests in their order"
-    if not _same(w["slips"], g["slips"]):
+    if second and not _same(w["slips"], g["slips"]):
         return "the carry record does not hold the slips the file before it took"
     if not _same(w["records"], g["records"]):
         return "the carry record does not count the records before it rightly"
+    if not second:
+        rows = {row["id"]: row for row in g["ended"]}
+        for row in w["ended"]:
+            if rows[row["id"]] != row:
+                return f"the carry record alters a finished request of the file before it ({row['id'][:12]})"
+        if w["ended"] != g["ended"]:
+            return "the carry record does not hold the finished requests in their order"
+        return "the carry record is not the one the file before it gives"
     if not _same(w["keys"], g["keys"]):
         def keyed(d):  # each request named under a key, with the file it is said to have ended in (the smallest, when it is named twice)
             out: dict = {}
@@ -1105,10 +1310,13 @@ def find(path: str, rules, prefix: str) -> dict:
     finished in an older file of the log, that file is found and read."""
     log = _read_file(path)[0]
     path = _real(path)
-    q = _find_in(rules, log, prefix)
+    q = _find_in(rules, log, prefix, _Past(path))
     if q["who"] is not None:
         return q
-    for number in range(gate.carried(log)["file"], 0, -1):
+    # A carry record of the third form names what ended in the very file before it; one of the
+    # second, what ended there or in any file before that.
+    named = gate.carried(q["named_by"])
+    for number in range(named["file"], 0 if gate.names_all(named) else named["file"] - 1, -1):
         older = f"{path}.{number}"
         if not os.path.lexists(older):
             raise KeeperError(f"keeper: {older} is missing: the log goes on from it")
@@ -1151,20 +1359,19 @@ def _all_check_out(real: str, rules, anew: bool = False) -> Optional[str]:
     """For a log in several files that checks out, every file of it: the seal of the carry record the
     newest starts with. None for every other log; `_audited` then says what is wrong, if anything is.
 
-    From the oldest file on, with one file in hand at a time. A file checks out when the gate accepts
-    it from its own carry record; the log does when each file starts with the carry record the file
-    before it gives, by its seal: that covers its number, its last stamp and all it hands on.
+    From the oldest file on, with a file and the one before it in hand. A file checks out when the gate
+    accepts it from its own carry record; the log does when each file starts with the carry record the
+    file before it gives, by its seal: that covers its number, its last stamp and all it hands on.
 
-    A carry record names every request before it, so on a long log they are most of what the files
-    hold. Each is worked out here, from the file before, and sealed once. The file that follows must
-    start with that very record: it is compared with it (`_links`), and what is read after that is the
-    one worked out, not the one in the file. (25 Dec 2026, evening: each was sealed twice and looked
-    through four times more; the first action on a log of 20 000 calls took 20 seconds.)
+    Each carry record is worked out here, from the file before, and sealed once. The file that follows
+    must start with that very record: it is compared with it (`_links`), and what is read after that is
+    the one worked out, not the one in the file.
 
-    What a file gives depends on the rules and on its bytes alone. _CHECKED holds, by those two, the
-    seal of the carry record each file that checked out starts with (None for the first file) and the
-    seal of the one it gives. So a file is read every time, and checked again only when one of the two
-    is another. anew: every file is checked again, for audit, which believes nothing.
+    What a file gives depends on the rules and on its bytes alone, and on the form the next file has.
+    _CHECKED holds, by the first two, the seal of the carry record each file that checked out starts
+    with (None for the first file) and, by the form, the seal of the one it gives. So a file is read
+    every time, and checked again only when one of the two is another. anew: every file is checked
+    again, for audit, which believes nothing.
     Rules that are not plain data are not remembered, and the files are judged by a copy of the rules,
     the one the key is made of: a caller's own table may be changed by another thread meanwhile.
     (25 Dec 2026: every action checked every file again, 32 seconds on a log of 20 000 calls.)"""
@@ -1175,27 +1382,57 @@ def _all_check_out(real: str, rules, anew: bool = False) -> Optional[str]:
         law = hashlib.sha256(repr(rules).encode("utf-8")).digest()
         log = _read_file(real)[0]
         gate.requests(rules, log)
-        newest = _carry_seal(log)
-        seal = given = None  # of the carry record the file before gives; and that record, when it was just worked out
-        for number in range(1, log[0]["entry"]["detail"]["file"] + 1 if newest else 1):
+        newest = gate.carried(log)
+        if newest is None:
+            return None
+        before = None  # the file before
+        for number in range(1, newest["file"] + 1):
             file = f"{real}.{number}"
             data = _bytes_of(file)
             key = (law, hashlib.sha256(data).digest())
-            seals = None if anew else _CHECKED.get(key)
-            if seals is None:
-                log = _links(file, data, given)[0]
-                given = _chain.append((), _handed_on(rules, log, log[0] is given))[0]
-                if len(_CHECKED) >= 2 ** 16:
-                    _CHECKED.clear()
-                seals = _CHECKED[key] = _carry_seal(log), given["seal"]
-            else:
-                given = None
-            if seals[0] != seal:
+            part = _Checked(rules, file, data, before, None if anew else _CHECKED.get(key))
+            starts, second, _ = part.kept
+            if starts != (before.seal(second) if before else None):
                 return None
-            seal = seals[1]
-        return newest if newest == seal else None
+            if len(_CHECKED) >= 2 ** 16:
+                _CHECKED.clear()
+            _CHECKED[key], before = part.kept, part
+        return log[0]["seal"] if log[0]["seal"] == before.seal(gate.names_all(newest)) else None
     except Exception:  # whatever is wrong, _audited finds it again and says it
         return None
+
+
+class _Checked:
+    """An older file in the hand of _all_check_out: read this time, or known by its bytes (`kept`).
+    kept: the seal of the carry record it starts with (None for the first file), whether that is of
+    the second form, and the seals of the carry records it gives, by their form. The gate has judged
+    every record of the file by the time one of those is there."""
+
+    def __init__(self, rules, file: str, data: bytes, before: Optional["_Checked"], kept: Optional[tuple]):
+        self._rules, self._file, self._data, self._given, self._log = rules, file, data, {}, None
+        if kept is None:
+            self._read(before)
+            carry = gate.carried(self._log)
+            kept = _carry_seal(self._log), carry is not None and gate.names_all(carry), {}
+        self.kept = kept
+
+    def _read(self, before: Optional["_Checked"]) -> None:
+        self._log = _links(self._file, self._data, before.gives if before else None)[0]
+        self._known = before is not None and any(link is self._log[0] for link in before._given.values())
+
+    def gives(self, second: bool) -> Optional[dict]:
+        """The carry record the next file must start with, worked out; None when this file was not read."""
+        if second not in self._given and self._log is not None:
+            link = self._given[second] = _chain.append((), _handed_on(self._rules, self._log, self._known, second))[0]
+            self.kept[2][second] = link["seal"]
+        return self._given.get(second)
+
+    def seal(self, second: bool) -> str:
+        if second not in self.kept[2]:
+            if self._log is None:  # known, but the file after it was of the other form when it was checked
+                self._read(None)
+            self.gives(second)
+        return self.kept[2][second]
 
 
 def _audited(path: str, rules) -> tuple:
@@ -1303,8 +1540,11 @@ def answer(path: str, rules, kind: str, prefix: str, who: str, secret: Optional[
     if kind not in ("approve", "deny"):
         raise KeeperError('keeper: an answer is "approve" or "deny"')
 
+    past, found = _Past(path), []
+
     def change(log):
-        q = _find_in(rules, log, prefix)
+        q = _find_in(rules, log, prefix, past)
+        found[:] = [q["id"]]
         when = now(log, at)
         sig = None
         if secret is not None:
@@ -1312,10 +1552,10 @@ def answer(path: str, rules, kind: str, prefix: str, who: str, secret: Optional[
                 sig = _signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", q["id"], who, when), secret)
             except ValueError:
                 raise KeeperError("keeper: that is not a signing key")
-        return _gate(lambda: (gate.approve if kind == "approve" else gate.deny)(rules, log, who, q["id"], when, sig))
+        return _gate(lambda: (gate.approve if kind == "approve" else gate.deny)(rules, _judges(log, q["id"], past), who, q["id"], when, sig))
 
     log = update(path, change, rules=rules)
-    return _find_in(rules, log, prefix)
+    return _find_in(rules, log, found[0])
 
 
 def run_command(command: str, cwd: Optional[str] = None, timeout: float = 60.0) -> Tuple[bool, dict]:
@@ -1353,26 +1593,32 @@ def check(path: str, rules, prefix: str, who: str, run: Callable[[dict], Tuple[b
                 sig = _signature.sign(gate.check_message(q["id"], who, when, passed, evidence), secret)
             except ValueError:
                 raise KeeperError("keeper: that is not a signing key")
-        return _gate(lambda: gate.checked(rules, log, who, q["id"], when, passed, evidence, sig))
+        return _gate(lambda: gate.checked(rules, _judges(log, q["id"], past), who, q["id"], when, passed, evidence, sig))
 
-    return _find_in(rules, update(path, change, rules=rules), prefix)
+    past = _Past(path)
+    return _find_in(rules, update(path, change, rules=rules), q["id"])
 
 
-def _find_in(rules, log, prefix: str) -> dict:
-    """The one request in this file whose id starts with prefix. A request that finished in an
-    older file is in the carry record by its id, its rule and how it ended, and is given with
-    those and nothing else (who, what, when and data are None): enough to refuse it by name."""
+def _judges(log, rid: str, past: _Past) -> tuple:
+    """The log whose gate is asked for a change of this request: `log`, the newest file, when that holds
+    it; for one that finished in an older file, the carry record that names it, as a log of its own.
+    The gate refuses every change of a finished request, and there it knows it and says why in the
+    words it has for it in a log that is whole in one file."""
+    if any(link["seal"] == rid for link in log) or any(row["id"] == rid for row in (gate.carried(log) or {"open": ()})["open"]):
+        return log
+    return next(((link,) for _, _, _, link in past.starts_with(log, rid)), log)
+
+
+def _find_in(rules, log, prefix: str, past: Optional[_Past] = None) -> dict:
+    """The one request of the log whose id starts with prefix; `log` is its newest file. A request that
+    finished in an older file is found in a carry record (`past`) by its id, its rule and how it
+    ended, and is given with those, with that record as `named_by`, and nothing else (who, what,
+    when and data are None): enough to refuse it by name. Without `past` only this file is looked in."""
     known = isinstance(prefix, str) and len(prefix) >= 6
     hits = [q for q in _gate(lambda: gate.requests(rules, log)) if known and q["id"].startswith(prefix)]
-    before = gate.carried(log)
-    if known and before is not None:
-        for rule, by in before["finished"].items():
-            for how, ids in by.items():
-                at = bisect.bisect_left(ids, prefix)
-                while at < len(ids) and ids[at].startswith(prefix):
-                    hits.append({"id": ids[at], "who": None, "what": None, "rule": rule, "when": None, "data": None,
-                                 "status": how, "approvals": [], "checked": None})
-                    at += 1
+    if known and past is not None and not (hits and len(prefix) == 64):  # a whole id is one request's
+        hits += [{"id": rid, "who": None, "what": None, "rule": rule, "when": None, "data": None, "status": how, "approvals": [],
+                  "checked": None, "named_by": (link,)} for rid, rule, how, link in past.starts_with(log, prefix)]
     if len(hits) != 1:
         raise KeeperError(f"keeper: {'no' if not hits else 'more than one'} request starts with {prefix!r} (give at least 6 characters)")
     return hits[0]
@@ -1429,10 +1675,11 @@ def _act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optio
     # failed once when the machine was busy).
     taken = {}
     found: list = []
+    past = _Past(path)
     still_whole = _whole_log(path, rules)
 
     def begin(log):
-        q = _find_in(rules, log, prefix)
+        q = _find_in(rules, log, prefix, past)
         found[:] = [q]
         if q["status"] == "started":
             raise KeeperError("keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it")
@@ -1572,8 +1819,11 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
         raise KeeperError("keeper: say how it ended: done (what you found) or failed (why)")
     _keep(done)
 
+    past, found = _Past(path), []
+
     def change(log):
-        q = _find_in(rules, log, prefix)
+        q = _find_in(rules, log, prefix, past)
+        found[:] = [q["id"]]
         if q["status"] != "started":
             raise KeeperError(f"keeper: that request is {q['status']}; only a started one with no outcome is resolved")
         if q["who"] == who:
@@ -1583,7 +1833,7 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
             return _gate(lambda: gate.done(rules, log, q["id"], now(log, at), {"resolved_by": who, "found": done}))
         return _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), f"resolved by {who}: {failed}"))
 
-    return _find_in(rules, update(path, change, rules=rules), prefix)
+    return _find_in(rules, update(path, change, rules=rules), found[0])
 
 
 # ---- slips: asking from a machine that does not hold the log ----
@@ -1701,19 +1951,15 @@ def _remove(file: str) -> None:
         pass
 
 
-def _has_slip(log, sid: str) -> bool:
-    """Whether the log holds the request ingest made of this slip: a request whose data is
+def _has_slip(log, sid: str, past: _Past) -> bool:
+    """Whether the log whose newest file is `log` holds the request ingest made of this slip: a request whose data is
     {slip, asked_at, payload} and which, put back together as a slip, has this very id.
     Any other request that names a slip does not count: it could make somebody else's slip vanish
     (BUGS row 521).
-    (7 Dec 2026) In a file that goes on from an older one, the carry record says which slips the
-    older files took: by id for a request that is finished, and in the open request itself."""
+    (7 Dec 2026) In a file that goes on from an older one, the carry records say which slips the
+    older files took: by id for a request that is finished (`past`), and in the open request itself."""
     before = gate.carried(log)
     if before is not None:
-        taken = before["slips"]
-        at = bisect.bisect_left(taken, sid)
-        if at < len(taken) and taken[at] == sid:
-            return True
         for row in before["open"]:
             data = row.get("data")
             if isinstance(data, dict) and data.get("slip") == sid and _slip_made(row.get("who"), row.get("what"), row.get("rule"), data) == sid:
@@ -1726,7 +1972,7 @@ def _has_slip(log, sid: str) -> bool:
             continue
         if _slip_made(entry["who"], entry["what"], entry["rule"], data) == sid:
             return True
-    return False
+    return past.took(log, sid)
 
 
 def _verdict(answer: Any) -> Optional[str]:
@@ -1752,9 +1998,10 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
     and skipped: [{file, reason}] when a slip had to be left where it is (its note could not
     be written, or it is in the log and the folder of the log could not be synced)."""
     report = {"taken": [], "refused": [], "known": 0}
+    past = _Past(path)
     for item in slips(inbox):
         reason = item.get("problem")
-        if reason is None and _has_slip(_newest(path), item["id"]):  # it came round again: drop it quietly, before judging it
+        if reason is None and _has_slip(_newest(path), item["id"], past):  # it came round again: drop it quietly, before judging it
             # In the log is not yet safely stored: the save that put it there may have failed to sync
             # its folder. So the folder is synced after the log was read and before the slip, the
             # one other copy, goes; when that fails the slip stays (BUGS row 665).
@@ -1777,7 +2024,7 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
 
             def change(log, slip=slip, sid=sid, took=took, refusal=refusal):
                 # Asked again inside the lock: another keeper may have taken it in the meantime.
-                if _has_slip(log, sid):
+                if _has_slip(log, sid, past):
                     return log
                 took.append(True)
                 data = {"slip": sid, "asked_at": slip["asked_at"], "payload": slip["data"]}
@@ -2025,19 +2272,20 @@ def main(argv) -> int:
             _say(f"{q['id'][:12]} {q['status']}, resolved by {who}")
         elif cmd == "start" and len(rest) == 1:
             q = _asked_by(path, rules, cmd, rest[0], who)
-            still_whole = _whole_log(_real(path), rules)
-            update(path, lambda log: still_whole(log) or _gate(lambda: gate.start(rules, log, q["id"], now(log))), rules=rules)
+            still_whole, past = _whole_log(_real(path), rules), _Past(path)
+            update(path, lambda log: still_whole(log) or _gate(lambda: gate.start(rules, _judges(log, q["id"], past), q["id"], now(log))), rules=rules)
             _say(f"{q['id'][:12]} started")
         elif cmd == "done" and len(rest) >= 1:
             result = _flag(rest, "--result")
             q = _asked_by(path, rules, cmd, rest[0], who)
-            update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log), _json(result)) if result is not None
-                                           else gate.done(rules, log, q["id"], now(log))), rules=rules)
+            past, with_result = _Past(path), () if result is None else (_json(result),)
+            update(path, lambda log: _gate(lambda: gate.done(rules, _judges(log, q["id"], past), q["id"], now(log), *with_result)), rules=rules)
             _say(f"{q['id'][:12]} done")
         elif cmd == "fail" and len(rest) >= 1:
             reason = _flag(rest, "--reason")
             q = _asked_by(path, rules, cmd, rest[0], who)
-            update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log), reason or "no reason given")), rules=rules)
+            past = _Past(path)
+            update(path, lambda log: _gate(lambda: gate.fail(rules, _judges(log, q["id"], past), q["id"], now(log), reason or "no reason given")), rules=rules)
             _say(f"{q['id'][:12]} failed")
         elif cmd == "audit":
             verdict = audit(path, rules)

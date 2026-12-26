@@ -18,8 +18,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Chain, GENESIS, append, build, head } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
-import { KeeperError, RequestInfo, Rules, act, answer, audit, clearDeadLock, count, find, ingest, init, load, openLog, parts, pending, request, requests, resolve, save, setLimit, submit, update } from './index';
-import { countReads, dieAt, when } from './rollover.kit';
+import { KeeperError, Past, RequestInfo, Rules, act, answer, audit, clearDeadLock, count, find, ingest, init, load, openLog, parts, pending, request, requests, resolve, save, setLimit, submit, update } from './index';
+import { FORMS, countReads, dieAt, nameOf, when, writeForm, type Form } from './rollover.kit';
 
 // The child of the kill tests: this file started again, with what to do in KEEPER_ROLL_CHILD. It
 // files requests named save-<n>, says TRY <n> before each and ACK <n> after. While it files number
@@ -49,7 +49,9 @@ const OK = '{"ok":true,"at":-1,"reason":""}';
 
 const dir = (): string => mkdtempSync(join(tmpdir(), 'keeper-roll-'));
 const bytes = (file: string): string => readFileSync(file).toString('latin1');
-const stored = (file: string): { log?: Chain; rolled?: Chain; head: string; limit?: number } => JSON.parse(readFileSync(file, 'utf8'));
+const stored = (file: string): { log?: Chain; rolled?: Chain; goes_on?: Chain; head: string; limit?: number } => JSON.parse(readFileSync(file, 'utf8'));
+/** The records of a file, whichever name they stand under. */
+const linksIn = (file: string): Chain => { const it = stored(file); return it[nameOf(it)]!; };
 const names = (folder: string): string => readdirSync(folder).sort().join();
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 /** The same value, whatever order the names of an object stand in. */
@@ -59,7 +61,7 @@ const sameFile = (a: string, b: string): boolean => statSync(a).ino === statSync
 const why = (fn: () => unknown): string => { try { fn(); return 'accepted'; } catch (e) { return e instanceof KeeperError ? e.message : 'not a KeeperError: ' + (e as Error).message; } };
 const whats = (log: string, rules: Rules): string => requests(log, rules).map((q) => q.what).join();
 type Machine = { last: string; file: number; steps: number };
-const carryOf = (log: string): { file: number; from: string; records: number; open: RequestInfo[]; finished: Record<string, Record<string, string[]>>; slips: string[];
+const carryOf = (log: string): { file: number; from: string; records: number; open: RequestInfo[]; ended: gate.EndedRow[]; finished: Record<string, Record<string, string[]>>; slips: string[];
   keys: Record<string, Record<string, [string, number][]>>; machines: Record<string, Record<string, Machine>> } =>
   (load(log, true)[0].entry as { detail: ReturnType<typeof carryOf> }).detail;
 /** What a process that dies while the effect runs leaves in the log: the start, and nothing after it. */
@@ -92,11 +94,11 @@ type Detail = ReturnType<typeof carryOf> & Record<string, unknown>;
 /** Rewrite the carry record of the newest file and seal the whole file again, as a tamperer who
  *  can compute every stamp would. */
 function forge(log: string, change: (d: Detail) => void): void {
-  const was = stored(log);
-  const entries = JSON.parse(JSON.stringify(was.rolled!.map((link) => link.entry))) as { detail: Detail }[];
+  const was = stored(log), name = nameOf(was);
+  const entries = JSON.parse(JSON.stringify(was[name]!.map((link) => link.entry))) as { detail: Detail }[];
   change(entries[0].detail);
   const links = build(entries);
-  writeFileSync(log, JSON.stringify({ rolled: links, head: head(links), limit: was.limit }));
+  writeFileSync(log, JSON.stringify({ [name]: links, head: head(links), limit: was.limit }));
 }
 
 interface Verdict { checker: string; ok: boolean; reason: string; records: number; head: string; files?: number; at?: number }
@@ -127,6 +129,8 @@ spec = importlib.util.spec_from_file_location("keeper_cross", sys.argv[1])
 k = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(k)
 log, inbox, rules, SK = sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5]
+form, real = sys.argv[8], k._carry
+k._carry = lambda rules, old, second=False: real(rules, old, second or form == "old" or (form == "old and new" and (k.gate.carried(old) or {"file": 0})["file"] < 2))
 steps, ids, out = json.loads(sys.argv[6]), json.loads(sys.argv[7]), []
 def when(n):
     return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
@@ -159,8 +163,8 @@ for n, step in steps:
 print(json.dumps({"ids": ids, "out": out}))
 `;
 type Step = [number, (string | number)[]];
-function pySteps(log: string, inbox: string, todo: Step[], ids: string[]): { ids: string[]; out: unknown[] } {
-  const run = spawnSync('python3', ['-B', '-c', PY_STEPS, PY_KEEPER, log, inbox, JSON.stringify(RULES), SK, JSON.stringify(todo), JSON.stringify(ids)], { encoding: 'utf8' });
+function pySteps(log: string, inbox: string, todo: Step[], ids: string[], form: Form = 'new'): { ids: string[]; out: unknown[] } {
+  const run = spawnSync('python3', ['-B', '-c', PY_STEPS, PY_KEEPER, log, inbox, JSON.stringify(RULES), SK, JSON.stringify(todo), JSON.stringify(ids), form], { encoding: 'utf8' });
   if (run.status !== 0) throw new Error('the Python keeper stopped: ' + run.stderr.slice(-400));
   return JSON.parse(run.stdout);
 }
@@ -220,10 +224,20 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   const test = (name: string, fn: () => boolean): void => {
     try { say(name, fn()); } catch (e) { say(name, false, (e as Error).message); }
   };
+  /** The case, for logs whose carry records are of each of these forms. */
+  const inForms = (forms: readonly Form[], name: string, fn: (form: Form) => boolean): void => {
+    for (const form of forms) {
+      test(form === 'new' ? name : `${name} (${form === 'old' ? 'a log of the old form' : 'a log begun in the old form'})`, () => {
+        writeForm(form);
+        try { return fn(form); } finally { writeForm('new'); }
+      });
+    }
+  };
   const report = async (name: string, fn: () => Promise<boolean>): Promise<void> => {
     try { say(name, await fn()); } catch (e) { say(name, false, (e as Error).message); }
   };
 
+  const must = (ok: boolean, what: string): void => { if (!ok) throw new Error(what); };
   // ---- rolling over ----
   test('roll: a log that passes its limit goes on in a new file', () => {
     const folder = dir(), log = join(folder, 'log.json');
@@ -233,12 +247,12 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const one = names(folder) === 'log.json' && stored(log).log!.length === 6;
     const full = bytes(log), was = stored(log).head;
     const third = request(log, RULES, 'agent:a', 'note-2', 'notes', null, when(2)); // the seventh record does not fit
-    const fresh = stored(log), carry = fresh.rolled![0].entry as { who: string; what: string; rule: string; when: string; detail: unknown };
+    const fresh = stored(log), carry = fresh.goes_on![0].entry as { who: string; what: string; rule: string; when: string; detail: unknown };
     const second = names(folder) === 'log.json,log.json.1' && bytes(log + '.1') === full // the old file is the log as it stood, to the byte
-      && Object.keys(fresh).join() === 'rolled,head,limit' && fresh.limit === 6 && fresh.rolled!.length === 2
+      && Object.keys(fresh).join() === 'goes_on,head,limit' && fresh.limit === 6 && fresh.goes_on!.length === 2
       && [carry.who, carry.what, carry.rule, carry.when].join() === `keeper,carry,carry,${when(1)}`
-      && JSON.stringify(carry.detail) === JSON.stringify({ kind: 'carry', file: 1, from: was, records: 6, open: [], finished: { notes: { done: [...first].sort() } }, slips: [], keys: {}, machines: {} })
-      && fresh.rolled![0].prev === GENESIS && fresh.rolled![1].seal === third && third === fresh.head
+      && JSON.stringify(carry.detail) === JSON.stringify({ kind: 'carry', file: 1, from: was, records: 6, open: [], ended: first.map((id) => ({ id, who: 'agent:a', rule: 'notes', how: 'done' })) })
+      && fresh.goes_on![0].prev === GENESIS && fresh.goes_on![1].seal === third && third === fresh.head
       && JSON.stringify(audit(log, RULES)) === OK && whats(log, RULES) === 'note-0,note-1,note-2'
       && requests(log, RULES).map((q) => q.status).join() === 'done,done,allowed';
     for (let n = 3; n < 9; n++) note(log, n); // and on, through more files
@@ -247,7 +261,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && whats(log, RULES) === [...Array(9).keys()].map((n) => `note-${n}`).join() && count(load(log, true)) === 29;
   });
 
-  test('roll: a request in a rolled log reads one file however long the history', () => {
+  inForms(FORMS, 'roll: a request in a rolled log reads one file however long the history', () => {
     // The cost of a call is the records it reads. With the log in several files a request reads
     // the newest file once, whether two files came before it or twenty.
     const fs = require('node:fs'), real = fs.readFileSync;
@@ -273,7 +287,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && seen.short === seen.long; // both newest files stood at the same place: the history made no difference
   });
 
-  test('roll: a request finished in the first file is not done twice in the third', () => {
+  inForms(FORMS, 'roll: a request finished in the first file is not done twice in the third', (form) => {
     const folder = dir(), log = join(folder, 'log.json'), twin = join(folder, 'twin.json');
     init(log, 4);
     init(twin);
@@ -292,21 +306,22 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       ['act failed', (p) => act(p, RULES, ids[p + 'failed'], () => ran.push('again'))],
       ['resolve', (p) => resolve(p, RULES, ids[p], 'person:ops', { done: 'seen' })],
       ['approve', (p) => answer(p, RULES, 'approve', ids[p], 'person:ana')],
-      ['start', (p) => update(p, (l) => gate.start(RULES, l, ids[p], when(99)), undefined, RULES)],
-      ['done', (p) => update(p, (l) => gate.done(RULES, l, ids[p], when(99)), undefined, RULES)],
-      ['fail', (p) => update(p, (l) => gate.fail(RULES, l, ids[p], when(99), 'x'), undefined, RULES)]];
+      ['deny failed', (p) => answer(p, RULES, 'deny', ids[p + 'failed'], 'person:ana')]];
     for (const path of [log, twin]) for (const [name, call] of calls) told[path + name] = why(() => call(path));
+    // the gate by itself, asked with the newest file and nothing else, refuses as well: it knows of what
+    // ended in the file before, and since 26 Dec 2026 not of what ended before that
+    const alone = why(() => update(log, (l) => gate.start(RULES, l, ids[log], when(99)), undefined, RULES));
+    must(alone === (form === 'old' ? 'gate: not allowed' : 'gate: no such request'), alone);
     const one = find(log, RULES, ids[log].slice(0, 8)); // the request is still found, whole, from the older file
     return parts(log).length >= 3 && parts(twin).length === 1 && gone && ran.join() === 'pay once,pay once' // nothing ran again
       && calls.every(([name]) => told[log + name] === told[twin + name]) // and each refusal says what one file would say
       && told[log + 'act'] === 'keeper: that request is done, not allowed' && told[log + 'act failed'] === 'keeper: that request is failed, not allowed'
-      && told[log + 'approve'] === 'gate: no approval needed' && told[log + 'fail'] === 'gate: not started'
-      && told[log + 'start'] === 'gate: not allowed' && told[log + 'done'] === 'gate: not allowed'
+      && told[log + 'approve'] === 'gate: no approval needed'
       && [one.what, one.status, one.who, one.when].join() === `pay once,done,agent:a,${when(0)}`
       && same({ ...one, id: ids[twin] }, find(twin, RULES, ids[twin]));
   });
 
-  test('roll: an approval pending across a roll-over still works', () => {
+  inForms(FORMS, 'roll: an approval pending across a roll-over still works', () => {
     const folder = dir(), log = join(folder, 'log.json');
     init(log, 5);
     const wire = request(log, RULES, 'agent:a', 'wire 100', 'wires', { amount: 100 }, when(0));
@@ -319,7 +334,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const carry = carryOf(log);
     const carried = names(folder) === 'log.json,log.json.1'
       && same(carry.open.map((row) => [row.id, row.status, row.approvals]), [[wire, 'waiting', []], [pair, 'waiting', ['person:bo']], [stuck, 'started', []]])
-      && same(carry.open[0].data, { amount: 100 }) && same(carry.finished, {})
+      && same(carry.open[0].data, { amount: 100 }) && same(carry.finished ?? carry.ended, carry.finished ? {} : [])
       && pending(log, RULES).map((q) => q.id).join() === [wire, pair, stuck].join();
     // the same person may not approve twice, across the files
     const refused = why(() => answer(log, RULES, 'approve', pair, 'person:bo', undefined, when(6))).includes('already approved by this person')
@@ -338,7 +353,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && by.get(pair)!.status === 'allowed' && by.get(stuck)!.status === 'failed';
   });
 
-  test('roll: a slip taken in an old file is not taken twice', () => {
+  inForms(FORMS, 'roll: a slip taken in an old file is not taken twice', () => {
     const folder = dir(), log = join(folder, 'log.json'), inbox = join(folder, 'inbox'), again = join(folder, 'copy');
     init(log, 4);
     const doneSlip = submit(inbox, 'agent:far', 'from afar', 'notes', { n: 1 }, when(0));
@@ -350,7 +365,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     for (let n = 3; n < 8; n++) note(log, n);
     const carry = carryOf(log), size = count(load(log, true));
     const told = ingest(log, RULES, again, undefined, when(9));
-    return parts(log).length >= 3 && carry.slips.join() === doneSlip && carry.open.map((row) => (row.data as { slip: string }).slip).join() === openSlip
+    return parts(log).length >= 3 && new Past(log).took(load(log, true), doneSlip) && carry.open.map((row) => (row.data as { slip: string }).slip).join() === openSlip
       && JSON.stringify(told) === '{"taken":[],"refused":[],"known":2}' && count(load(log, true)) === size && readdirSync(again).length === 0
       && audit(log, RULES).ok;
   });
@@ -500,19 +515,23 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && same(rebuilt, load(plain)); // every stamp is the stamp of a plain chain from the start
   });
 
-  test('roll: the links of a rolled file under the old name are not read as a log', () => {
-    // A file that goes on from another has no "log": a keeper from before this change refuses it
-    // whole. The same links under the old key are refused by this keeper: the carry record is no
-    // record of a log in one file.
+  test('roll: the links of a rolled file under another name are not read', () => {
+    // A file that goes on from another has no "log", and since 26 Dec 2026 no "rolled": a keeper from
+    // before either change refuses it whole. The same links under another name are refused by this
+    // keeper: the carry record is no record of a log in one file, and not one of the old form.
     const folder = dir(), log = join(folder, 'log.json'), other = join(folder, 'as-log.json');
     init(log, 3);
     note(log, 0); note(log, 1);
     const was = stored(log);
-    writeFileSync(other, JSON.stringify({ log: was.rolled, head: was.head }));
-    const both = join(folder, 'both.json');
-    writeFileSync(both, JSON.stringify({ log: [], rolled: was.rolled, head: was.head }));
-    return !('log' in was) && Array.isArray(was.rolled) && !('rolled' in stored(log + '.1'))
-      && why(() => load(other, true)).includes('does not hold a log') && why(() => load(both, true)).includes('cannot read a log from')
+    const both = join(folder, 'both.json'), old = join(folder, 'as-rolled.json');
+    writeFileSync(other, JSON.stringify({ log: was.goes_on, head: was.head }));
+    writeFileSync(old, JSON.stringify({ rolled: was.goes_on, head: was.head }));
+    for (const name of ['log', 'rolled']) {
+      writeFileSync(both, JSON.stringify({ [name]: [], goes_on: was.goes_on, head: was.head }));
+      must(why(() => load(both, true)).includes('cannot read a log from'), `with ${name}`);
+    }
+    return Object.keys(was).join() === 'goes_on,head,limit' && Object.keys(stored(log + '.1')).join() === 'log,head,limit'
+      && why(() => load(other, true)).includes('does not hold a log') && why(() => load(old, true)).includes('does not hold a log')
       && audit(other, RULES).reason.includes('does not hold a log');
   });
 
@@ -534,7 +553,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       const left = names(folder);
       if (left !== (moment < 2 ? 'log.json' : 'log.json,log.json.1')) throw new Error(`left behind: ${left}`);
       if (moment >= 2 && bytes(log + '.1') !== full) throw new Error('the old file is not the log as it stood');
-      if (moment >= 2 && moment < 5 && !(sameFile(log, log + '.1') && !('rolled' in stored(log)))) throw new Error('the second name is not the log itself'); // a second name, which nothing reads
+      if (moment >= 2 && moment < 5 && !(sameFile(log, log + '.1') && !('goes_on' in stored(log)))) throw new Error('the second name is not the log itself'); // a second name, which nothing reads
       const sound = JSON.stringify(audit(log, NOTES)) === OK
         && whats(log, NOTES) === [...Array(isRolled ? 5 : 4).keys()].map((n) => `save-${n}`).join() && parts(log).length === (isRolled ? 2 : 1);
       // the next writer goes on: it rolls the log over if the dead one had not
@@ -629,7 +648,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   });
 
   // ---- the checker: no carry record is believed ----
-  test('roll: the checker accepts a log in several files and reports its last stamp', () => {
+  inForms(FORMS, 'roll: the checker accepts a log in several files and reports its last stamp', () => {
     const { log, rules } = rolled();
     const { code, verdict } = checker(log, rules);
     const want = { checker: 'typescript', files: 3, head: stored(log).head, ok: true, reason: '', records: 12 };
@@ -640,11 +659,17 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && (py === null || JSON.stringify(Object.entries({ ...py, checker: 'typescript' }).sort()) === JSON.stringify(Object.entries(want).sort()));
   });
 
-  const FORGERIES: [string, (d: Detail, wire: string) => void, string][] = [
-    ['a finished key the old file does not hold', (d) => { d.finished.notes.done.push('f'.repeat(64)); }, 'claims a finished request the file before it does not show'],
-    ['an open request moved to finished: the wire called done', (d, wire) => { d.open.length = 0; d.finished.wires = { done: [wire] }; }, 'claims a finished request the file before it does not show'],
-    ['a finished key left out', (d) => { d.finished.notes.done.shift(); }, 'leaves out a finished request of the file before it'],
-    ['a finished request filed under another ending', (d) => { d.finished.notes.failed = [d.finished.notes.done.shift()!]; }, 'claims a finished request the file before it does not show'],
+  const ended = (id: string, rule = 'notes'): gate.EndedRow => ({ id, who: 'agent:a', rule, how: 'done' });
+  type Forgery = [string, (d: Detail, wire: string) => void, string];
+  const FORGERIES: Forgery[] = [
+    ['a finished request the old file does not hold', (d) => { d.ended.push(ended('f'.repeat(64))); }, 'claims a finished request the file before it does not show'],
+    ['an open request moved to the finished: the wire called done', (d, wire) => { d.open.length = 0; d.ended.push(ended(wire, 'wires')); }, 'claims a finished request the file before it does not show'],
+    ['a finished request left out', (d) => { d.ended.shift(); }, 'leaves out a finished request of the file before it'],
+    ['another ending', (d) => { d.ended[0].how = 'failed'; }, 'claims a finished request the file before it does not show'],
+    ['another asker', (d) => { d.ended[0].who = 'agent:z'; }, 'alters a finished request of the file before it'],
+    ['a key', (d) => { d.ended[0].key = 'k1'; }, 'alters a finished request of the file before it'],
+    ['a machine', (d) => { d.ended[0].machine = 'run'; }, 'alters a finished request of the file before it'],
+    ['a slip', (d) => { d.ended[0].slip = 'a'.repeat(64); }, 'alters a finished request of the file before it'],
     ['an open request dropped', (d) => { d.open.length = 0; }, 'drops an open request of the file before it'],
     ['an open request altered: the amount', (d) => { (d.open[0].data as { amount: number }).amount = 9; }, 'alters an open request of the file before it'],
     ['an open request altered: waiting made allowed', (d) => { d.open[0].status = 'allowed'; }, 'alters an open request of the file before it'],
@@ -652,22 +677,53 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     ['an open request altered: true where the number 1 stood', (d) => { (d.open[0].data as { amount: unknown }).amount = true; }, 'alters an open request of the file before it'],
     ['an open request nobody asked for', (d) => { d.open.push({ ...d.open[0], id: 'e'.repeat(64), status: 'allowed' }); }, 'holds an open request the file before it does not'],
     ['open requests in another order', (d) => { d.open.reverse(); }, 'does not hold the open requests in their order'],
-    ['a slip claimed as taken', (d) => { d.slips.push('a'.repeat(64)); }, 'does not hold the slips the file before it took'],
     ['the count of records changed', (d) => { d.records += 1; }, 'does not count the records before it rightly'],
     ['a field of its own added', (d) => { d.note = 'nothing to see'; }, 'the carry record is not the one the file before it gives'],
   ];
-  for (const [name, change, reason] of FORGERIES) {
-    test(`roll: the checker refuses a carry record that is not what the old file gives: ${name}`, () => {
-      const { log, rules, wire } = rolled();
-      forge(log, (d) => change(d, wire));
-      if (!gate.audit(RULES, load(log, true)).ok) throw new Error('the forged file is not a good log taken alone');
+  const OLD_FORGERIES: Forgery[] = [
+    ['a finished key the old file does not hold', (d) => { d.finished.notes.done.push('f'.repeat(64)); }, 'claims a finished request the file before it does not show'],
+    ['an open request moved to finished: the wire called done', (d, wire) => { d.open.length = 0; d.finished.wires = { done: [wire] }; }, 'claims a finished request the file before it does not show'],
+    ['a finished key left out', (d) => { d.finished.notes.done.shift(); }, 'leaves out a finished request of the file before it'],
+    ['a finished request filed under another ending', (d) => { d.finished.notes.failed = [d.finished.notes.done.shift()!]; }, 'claims a finished request the file before it does not show'],
+    ['a slip claimed as taken', (d) => { d.slips.push('a'.repeat(64)); }, 'does not hold the slips the file before it took'],
+    ['a field of its own added', (d) => { d.note = 'nothing to see'; }, 'the carry record is not the one the file before it gives'],
+  ];
+  for (const [form, forgeries] of [['new', FORGERIES], ['old', OLD_FORGERIES]] as [Form, Forgery[]][]) {
+    for (const [name, change, reason] of forgeries) {
+      inForms([form], `roll: the checker refuses a carry record that is not what the old file gives: ${name}`, () => {
+        const { log, rules, wire } = rolled();
+        forge(log, (d) => change(d, wire));
+        if (!gate.audit(RULES, load(log, true)).ok) throw new Error('the forged file is not a good log taken alone');
+        const said = refusedByBoth(log, rules);
+        if (!(said.includes(reason) && said.endsWith(`(in ${log})`))) throw new Error(said);
+        return true;
+      });
+    }
+  }
+
+  const NOT_ENDED: [string, (d: Detail) => void][] = [
+    ['the finished requests as an object', (d) => { (d as Record<string, unknown>).ended = {}; }],
+    ['no finished requests', (d) => { delete (d as Record<string, unknown>).ended; }],
+    ['the record of the old form added to it', (d) => { Object.assign(d, { finished: {}, slips: [], keys: {}, machines: {} }); }],
+    ['slips', (d) => { d.slips = []; }],
+    ['a row with one field more', (d) => { Object.assign(d.ended[0], { what: 'note-3' }); }],
+    ['a row with one field less', (d) => { delete (d.ended[0] as Partial<gate.EndedRow>).who; }],
+    ['an id that is no id', (d) => { d.ended[0].id = 'k1'; }],
+    ['a request that did not end', (d) => { d.ended[0].how = 'allowed'; }],
+    ['a key that is a number', (d) => { Object.assign(d.ended[0], { key: 7 }); }],
+    ['a slip that is no id', (d) => { d.ended[0].slip = 'mine'; }],
+    ['nobody asked', (d) => { d.ended[0].who = ''; }],
+  ];
+  for (const [name, change] of NOT_ENDED) {
+    test(`roll: finished requests that are not well formed are not a log: ${name}`, () => {
+      const { log, rules } = rolled();
+      forge(log, change);
       const said = refusedByBoth(log, rules);
-      if (!(said.includes(reason) && said.endsWith(`(in ${log})`))) throw new Error(said);
-      return true;
+      return said === `keeper: ${log} does not hold a log` && why(() => load(log, true)) === said
+        && (name === 'slips' || !gate.audit(RULES, linksIn(log)).ok); // those are the keeper's own business
     });
   }
 
-  const must = (ok: boolean, what: string): void => { if (!ok) throw new Error(what); };
   // Until 25 Dec 2026 act believed the carry record, and ran a request put there by hand.
   const FAKE = 'e'.repeat(64);
   const BY_HAND: [string, (d: Detail) => void, (wire: string) => string, string][] = [
@@ -760,7 +816,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   // The carry record a file starts with is compared with the one the file before gives, not looked
   // through again. The text of one is changed here by hand and no stamp is: what says the same passes,
   // and what no log may hold is refused though it compares equal. audit remembers nothing and act does.
-  test('roll: a carry record that says the same in other words passes, and one that no log may hold does not', () => {
+  inForms(['new', 'old'], 'roll: a carry record that says the same in other words passes, and one that no log may hold does not', (form) => {
     const log = join(dir(), 'log.json'), file = `${log}.3`;
     init(log, 4);
     request(log, RULES, 'agent:a', 'pay', 'two', { n: 1, f: 0.5 }, when(0));
@@ -794,9 +850,15 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     put(false, records, '"records": $1, "more": null');
     put(false, /"records": \d+,/, '');
     put(false, /"file": 2/, '"file": 2.0');
-    put(false, number, '$1$2.0$3');
-    put(false, number, '$1$2, 1$3');
-    put(false, /"steps": (\d+)/, '"steps": $1.0');
+    if (form === 'old') {
+      put(false, number, '$1$2.0$3');
+      put(false, number, '$1$2, 1$3');
+      put(false, /"steps": (\d+)/, '"steps": $1.0');
+    } else {
+      put(false, /"how": "done"/, '"how": "failed"');
+      put(false, /"machine": "m"/, '"machine": "n"');
+      put(false, /"machine": "m"/, '"machine": "m", "more": 1');
+    }
     put(false, /"n": 1/, '"n": true');
     put(false, /"n": 1/, '"n": 2');
     put(false, /"n": 1/, '"n": 1, "\\ud800": 1');
@@ -818,7 +880,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     for (let n = 0; n < 14; n++) id = request(log, RULES, 'agent:a', 'asked', 'notes', n, when(n)); // no record names another of its file: it can be sealed again
     const good = readFileSync(file);
     must(parts(log).length > 4 && audit(log, RULES).ok, 'the log is not good');
-    for (const change of [(d) => { d.records += 1; }, (d) => { d.from = 'a'.repeat(64); }, (d) => { d.finished.notes.done = ['a'.repeat(64)]; }] as ((d: Detail) => void)[]) {
+    for (const change of [(d) => { d.records += 1; }, (d) => { d.from = 'a'.repeat(64); }, (d) => { d.ended = [ended('a'.repeat(64))]; }] as ((d: Detail) => void)[]) {
       forge(file, change);
       let ran = 0;
       must(gate.audit(RULES, load(file, true)).ok, 'the changed file is not good by itself');
@@ -835,7 +897,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     // deep as this; a forger can write it, and every stamp with it. The request ends in the second file:
     // the carry record of the third holds nothing of it.
     const carry = (links: Chain, file: number, records: number): Chain => append([], { who: 'keeper', what: 'carry', rule: 'carry', when: when(file),
-      detail: { kind: 'carry', file, from: head(links), records, ...gate.carryState(RULES, links), slips: [], keys: {}, machines: {} } });
+      detail: { kind: 'carry', file, from: head(links), records, open: gate.requests(RULES, links).filter((q) => q.status !== 'done'), ended: gate.requests(RULES, links).filter((q) => q.status === 'done').map((q) => ended(q.id)) } });
     return [105, 106, 107].every((deep) => {
       let data: unknown = 1;
       for (let n = 0; n < deep; n++) data = [data];
@@ -843,8 +905,8 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       const first = append([], { who: 'agent:a', what: 'note', rule: 'notes', when: when(1), detail: { kind: 'request', data } }), id = first[0].seal;
       const second = gate.done(RULES, gate.start(RULES, carry(first, 1, 1), id, when(2)), id, when(2));
       write(`${log}.1`, 'log', first);
-      write(`${log}.2`, 'rolled', second);
-      write(log, 'rolled', carry(second, 2, 4));
+      write(`${log}.2`, 'goes_on', second);
+      write(log, 'goes_on', carry(second, 2, 4));
       const told = audit(log, RULES);
       must(told.ok === (deep === 105), `${deep}: ${JSON.stringify(told)}`);
       return true;
@@ -892,8 +954,8 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const { log, rules } = rolled();
     const good = readFileSync(log + '.2');
     // the file before, cut by one record and sealed again: a good log, with another last stamp
-    const links = build(stored(log + '.2').rolled!.slice(0, -1).map((link) => link.entry));
-    writeFileSync(log + '.2', JSON.stringify({ rolled: links, head: head(links) }));
+    const links = build(linksIn(log + '.2').slice(0, -1).map((link) => link.entry));
+    writeFileSync(log + '.2', JSON.stringify({ goes_on: links, head: head(links) }));
     const cut = refusedByBoth(log, rules) === `keeper: ${log}.2 does not end at the stamp the file after it names: it was changed, cut or replaced`;
     writeFileSync(log + '.2', good);
     const back = checker(log, rules).code === 0;
@@ -948,7 +1010,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     init(other, 2);
     for (let n = 0; n < 3; n++) request(other, RULES, 'agent:a', `ask ${n}`, 'wires', { file: 7, records: 70, limit: 50 }, when(n));
     const text = readFileSync(other, 'utf8');
-    if (!text.includes('"file": 7,') || !text.includes('"rolled"')) throw new Error('the data is not in the newest file');
+    if (!text.includes('"file": 7,') || !text.includes('"goes_on"')) throw new Error('the data is not in the newest file');
     writeFileSync(other, text.split('"file": 7,').join('"file": 7.0,').split('"records": 70,').join('"records": 7e1,').split('"limit": 50').join('"limit": 50.0'));
     const mine = checker(other, rules), theirs = HAS_PYTHON ? checker(other, rules, true) : mine;
     return ts.code === 0 && py.code === 0 && ts.verdict.records === 12 && py.verdict.records === 12 && ts.verdict.files === 3
@@ -980,7 +1042,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && refusedByBoth(log, rules) === `keeper: ${log}.3 is not file 3 of the log`;
   });
 
-  test('roll: a carry record that names a request twice is not well formed', () => {
+  inForms(['new', 'old'], 'roll: a carry record that names a request twice is not well formed', (form) => {
     // Planted: the gate took an open request that stands twice in a carry record. Also here: one
     // that is open and finished at once, and the other shapes the gate refuses.
     const { log, wire } = rolled();
@@ -990,13 +1052,15 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       change(copy);
       return same(gate.audit(RULES, build([copy])), { ok: false, at: 0, reason: 'carry record is not well formed' });
     };
-    return bad((c) => { c.detail.open.push(JSON.parse(JSON.stringify(c.detail.open[0]))); })
-      && bad((c) => { c.detail.finished.wires = { done: [wire] }; })
+    const finished = form === 'new'
+      ? bad((c) => { c.detail.ended.push(ended(wire, 'wires')); }) && bad((c) => { c.detail.ended.push(c.detail.ended[0]); })
+      : bad((c) => { c.detail.finished.wires = { done: [wire] }; })
+        && bad((c) => { c.detail.finished.notes.done.reverse(); })
+        && bad((c) => { c.detail.finished.notes.done.push(c.detail.finished.notes.done[0]); })
+        && bad((c) => { c.detail.finished.notes.lost = [wire.replace(/^./, wire[0] === '0' ? '1' : '0')]; })
+        && bad((c) => { c.detail.finished.empty = {}; });
+    return finished && bad((c) => { c.detail.open.push(JSON.parse(JSON.stringify(c.detail.open[0]))); })
       && bad((c) => { c.who = 'agent:a'; })
-      && bad((c) => { c.detail.finished.notes.done.reverse(); })
-      && bad((c) => { c.detail.finished.notes.done.push(c.detail.finished.notes.done[0]); })
-      && bad((c) => { c.detail.finished.notes.lost = [wire.replace(/^./, wire[0] === '0' ? '1' : '0')]; })
-      && bad((c) => { c.detail.finished.empty = {}; })
       && bad((c) => { (c.detail.open[0] as unknown as Record<string, unknown>).extra = 1; })
       && bad((c) => { c.detail.open[0].approvals = ['person:ana', 'person:ana']; })
       && bad((c) => { (c.detail.open[0] as unknown as Record<string, unknown>).checked = 1; })
@@ -1004,10 +1068,12 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       && gate.audit(RULES, build([carry])).ok;
   });
 
-  // ---- the keys and the machines in the carry record (7 Dec 2026, the second form) ----
-  // The carry record names every finished request that was asked with a key, under who asked and
-  // the key, with the number of the file it ended in; and for each machine its last step, the file
-  // that step was done in and how many steps there are. The cases of the Python keeper, here.
+  // ---- the keys and the machines in the carry record ----
+  // (7 Dec 2026) The carry record of the old form names every finished request that was asked with a
+  // key, under who asked and the key, with the number of the file it ended in; and for each machine its
+  // last step, the file that step was done in and how many steps there are. (26 Dec 2026) The new form
+  // says of each request that ended in the one file before whose it was, its key and its machine. The
+  // toolbox and the kept machine of level 5 look both up through Past. The cases of the Python keeper, here.
   /** One tool call asked with a key and carried out: request, start, done. */
   const call = (log: string, who: string, key: string, n: number): string => {
     const id = request(log, RULES, who, 'call', 'notes', { tool: 't', args: n, key }, when(n));
@@ -1023,7 +1089,60 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return id;
   };
 
-  test('keys: the carry record names the keys and the machines with their files', () => {
+  test('keys: what ended in the file before is named in its order, with key, machine and slip', () => {
+    const folder = dir(), log = join(folder, 'log.json'), inbox = join(folder, 'inbox');
+    init(log, 13);
+    const early = request(log, RULES, 'agent:b', 'asked first, done last', 'notes', { key: 'e', n: 1 }, when(0));
+    const a = call(log, 'agent:a', 'k1', 0), st = step(log, 'agent:a', 'run', 1, 'k1');
+    const slip = submit(inbox, 'agent:far', 'from afar', 'notes', { key: 'inside', n: 1 }, when(1));
+    const far = ingest(log, RULES, inbox, undefined, when(2)).taken[0].id;
+    const odd = request(log, RULES, 'agent:a', 'odd', 'notes', { key: 7, machine: null, slip: 'x' }, when(3));
+    const wire = request(log, RULES, 'agent:a', 'wire', 'wires', null, when(3));
+    answer(log, RULES, 'deny', wire, 'person:ana', SK, when(4));
+    act(log, RULES, odd, () => 1, when(4));
+    must(load(log).length === 13, 'the first file is not full');
+    die(log, RULES, early, 5); // rolls over
+    const d = carryOf(log);
+    must(JSON.stringify(d.ended) === JSON.stringify([{ id: a, who: 'agent:a', rule: 'notes', how: 'done', key: 'k1' }, { id: st, who: 'agent:a', rule: 'notes', how: 'done', key: 'k1', machine: 'run' },
+      { id: odd, who: 'agent:a', rule: 'notes', how: 'done' }, { id: wire, who: 'agent:a', rule: 'wires', how: 'denied' }]), JSON.stringify(d.ended));
+    must(d.open.map((row) => row.id).join() === [early, far].join() && (d.open[1].data as { slip: string }).slip === slip, 'the open requests');
+    act(log, RULES, far, () => 1, when(6));
+    update(log, (links) => gate.done(RULES, links, early, when(7)), undefined, RULES);
+    for (let n = 8; n < 12; n++) note(log, n);
+    const then = carryOf(log); // the two that were carried open ended in the second file: first, in the order they were asked
+    return then.file === 2 && JSON.stringify(then.ended.slice(0, 2)) === JSON.stringify([{ id: early, who: 'agent:b', rule: 'notes', how: 'done', key: 'e' },
+      { id: far, who: 'agent:far', rule: 'notes', how: 'done', slip }]) && audit(log, RULES).ok;
+  });
+
+  inForms(FORMS, 'keys: the keys and the machines are found with their files', (form) => {
+    const log = join(dir(), 'log.json');
+    const at = (who: string, name: string): unknown => { const past = new Past(log), newest = load(log, true); return [past.lastStep(newest, who, name), past.steps(newest, who, name)]; };
+    const under = (who: string, key: string): unknown => new Past(log).keyed(load(log, true), who, key);
+    init(log, 6);
+    const a1 = call(log, 'agent:a', 'k1', 0), s1 = step(log, 'agent:a', 'run', 1, 'k1'); // six records: full
+    const b1 = call(log, 'agent:b', 'k1', 2); // the second file: the carry record and three
+    must(same(under('agent:a', 'k1'), [[a1, 1], [s1, 1]]) && same(at('agent:a', 'run'), [{ last: s1, file: 1 }, 1]), 'the first file');
+    const wire = request(log, RULES, 'agent:a', 'pay', 'two', { tool: 'pay', args: 1, key: 'k2' }, when(3));
+    const s2 = askStep(log, 'agent:a', 'run', 4); // six records: full, and the step is asked and not done
+    must(act(log, RULES, s2, () => ({ state: 's4', context: {} }), when(4)).ok, 'the step asked in the second file'); // done in the third file
+    must(carryOf(log).open.map((row) => row.id).join() === [wire, s2].join() && same(under('agent:a', 'k2'), []) && same(under('agent:b', 'k1'), [[b1, 2]]), 'an open request is in `open`');
+    must(same(at('agent:a', 'run'), [{ last: s1, file: 1 }, 1]), 'a step that is not done is no step yet');
+    answer(log, RULES, 'deny', wire, 'person:ana', undefined, when(5));
+    const failed = request(log, RULES, 'agent:a', 'call', 'notes', { tool: 't', args: 6, key: 'k2' }, when(6));
+    must(act(log, RULES, failed, (): unknown => { throw new Error('no'); }, when(6)).ok === false, 'the call that fails'); // its start fills the third file, its failure is in the fourth
+    const o1 = step(log, 'agent:b', 'other', 7);
+    request(log, RULES, 'agent:a', 'pad', 'notes', null, when(8)); // six
+    request(log, RULES, 'agent:a', 'pad', 'notes', null, when(9)); // the fifth file
+    must(same(under('agent:a', 'k1'), [[a1, 1], [s1, 1]]) && same(under('agent:a', 'k2'), [[wire, 3], [failed, 4]]) && same(under('agent:b', 'k1'), [[b1, 2]])
+      && same(under('agent:b', 'k2'), []) && same(under('__proto__', 'k1'), []) && same(under('agent:a', '__proto__'), []), 'the keys at the end');
+    must(same(at('agent:a', 'run'), [{ last: s2, file: 3 }, 2]) && same(at('agent:b', 'other'), [{ last: o1, file: 4 }, 1]) && same(at('agent:a', 'other'), [null, 0]), 'the machines at the end');
+    const past = new Past(log), newest = load(log, true), all = new Map(past.startsWith(newest, '').map((x) => [x.id, x.how]));
+    return past.where(newest, failed) === (form === 'old' ? null : 4) && past.where(newest, a1) === (form === 'new' ? 1 : null)
+      && ([[wire, 'denied'], [failed, 'failed'], [a1, 'done'], [s2, 'done']] as const).every(([id, how]) => all.get(id) === how)
+      && JSON.stringify(audit(log, RULES)) === OK && parts(log).length === 5;
+  });
+
+  inForms(['old'], 'keys: the carry record names the keys and the machines with their files', () => {
     const log = join(dir(), 'log.json');
     init(log, 6);
     const a1 = call(log, 'agent:a', 'k1', 0);
@@ -1055,7 +1174,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
   });
 
   /** A log in three files whose newest holds the carry record and one request that nothing refers
-   *  to. The carry record names two keys, in two files, and a machine of two steps. */
+   *  to. The two files before it hold two keys and a machine of two steps. */
   const rolledWithKeys = (): { log: string; rules: string; ids: Record<string, string> } => {
     const folder = dir(), log = join(folder, 'log.json'), rules = join(folder, 'rules.json');
     init(log, 7);
@@ -1065,12 +1184,33 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const a2 = call(log, 'agent:a', 'k2', 3);
     const s2 = step(log, 'agent:a', 'run', 4); // the carry record and six: full
     request(log, RULES, 'agent:a', 'last', 'notes', null, when(5));
-    const d = carryOf(log);
+    const past = new Past(log), newest = load(log, true);
     must(parts(log).map((part) => part.length).join() === '7,7,2' && audit(log, RULES).ok, 'the log of the key forgeries is not in three files');
-    must(same(d.keys, { 'agent:a': { k1: [[a1, 1]], k2: [[a2, 2]] } }) && alike(d.machines, { 'agent:a': { run: { last: s2, file: 2, steps: 2 } } }), 'the carry record of the key forgeries');
+    must(same(past.keyed(newest, 'agent:a', 'k1'), [[a1, 1]]) && same(past.keyed(newest, 'agent:a', 'k2'), [[a2, 2]])
+      && same(past.lastStep(newest, 'agent:a', 'run'), { last: s2, file: 2 }) && past.steps(newest, 'agent:a', 'run') === 2, 'the carry record of the key forgeries');
     writeFileSync(rules, JSON.stringify(RULES));
     return { log, rules, ids: { a1, s1, a2, s2 } };
   };
+
+  const ENDED_FORGERIES: [string, (rows: gate.EndedRow[]) => void, string][] = [
+    ['a key dropped', (rows) => { delete rows[0].key; }, 'alters a finished request'],
+    ['another key', (rows) => { rows[0].key = 'k9'; }, 'alters a finished request'],
+    ['a key given to a step', (rows) => { rows[1].key = 'k1'; }, 'alters a finished request'],
+    ['a machine dropped', (rows) => { delete rows[1].machine; }, 'alters a finished request'],
+    ['another machine', (rows) => { rows[1].machine = 'ghost'; }, 'alters a finished request'],
+    ['the steps given to another asker', (rows) => { rows[1].who = 'agent:z'; }, 'alters a finished request'],
+    ['another order', (rows) => { rows.reverse(); }, 'does not hold the finished requests in their order'],
+  ];
+  for (const [name, change, reason] of ENDED_FORGERIES) {
+    test(`keys: the checker refuses a finished request with another key or machine: ${name}`, () => {
+      const { log, rules, ids } = rolledWithKeys();
+      must(carryOf(log).ended.map((row) => row.id).join() === [ids.a2, ids.s2].join(), 'what ended in the second file');
+      forge(log, (d) => change(d.ended));
+      const said = refusedByBoth(log, rules);
+      if (!(said.includes(reason) && said.endsWith(`(in ${log})`))) throw new Error(said);
+      return true;
+    });
+  }
 
   const KEY_FORGERIES: [string, (d: Detail, ids: Record<string, string>) => void, string][] = [
     ['a request under a key moved to another file', (d) => { d.keys['agent:a'].k1[0][1] = 2; }, 'names another file than the one a request ended in'],
@@ -1087,7 +1227,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     ['a machine added', (d, ids) => { d.machines['agent:a'].ghost = { last: ids.s1, file: 1, steps: 1 }; }, 'holds a machine the files before it do not'],
   ];
   for (const [name, change, reason] of KEY_FORGERIES) {
-    test(`keys: the checker refuses forged keys and machines: ${name}`, () => {
+    inForms(['old'], `keys: the checker refuses forged keys and machines: ${name}`, () => {
       const { log, rules, ids } = rolledWithKeys();
       forge(log, (d) => change(d, ids));
       if (!gate.audit(RULES, load(log, true)).ok) throw new Error('the forged file is not a good log taken alone');
@@ -1097,7 +1237,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     });
   }
 
-  test('keys: the words of a forged carry record are the words of the Python checker, id and numbers too', () => {
+  inForms(['old'], 'keys: the words of a forged carry record are the words of the Python checker, id and numbers too', () => {
     // refusedByBoth above holds the two checkers to the same words when python3 is here. These are
     // the words themselves, so that they are held without it.
     const said = (change: (d: Detail, ids: Record<string, string>) => void): [string, Record<string, string>] => {
@@ -1157,7 +1297,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     ['no keys', (d) => { delete (d as Record<string, unknown>).keys; }],
   ];
   for (const [name, change] of BAD_SHAPES) {
-    test(`keys: keys or machines that are not well formed are not a log: ${name}`, () => {
+    inForms(['old'], `keys: keys or machines that are not well formed are not a log: ${name}`, () => {
       const { log, rules } = rolledWithKeys();
       forge(log, change);
       const said = refusedByBoth(log, rules);
@@ -1166,7 +1306,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     });
   }
 
-  test('keys: a file of a key or the steps of a machine written 1.0 are not counts, as in the Python keeper', () => {
+  inForms(['old'], 'keys: a file of a key or the steps of a machine written 1.0 are not counts, as in the Python keeper', () => {
     // The stamps seal 1 and 1.0 alike and JavaScript reads them as one number: the text is asked.
     const { log, rules } = rolledWithKeys();
     const good = readFileSync(log, 'utf8');
@@ -1188,7 +1328,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return ts.code === 0 && py.code === 0 && audit(log, RULES).ok;
   });
 
-  test('keys: a log rolled over in the first form of the carry record is refused by name', () => {
+  inForms(['old'], 'keys: a log rolled over in the first form of the carry record is refused by name', () => {
     // The carry record gained its keys and machines the day it was made. A log rolled over by the
     // keeper of that morning (never in a release) has a carry record without them. It is not read.
     const { log, rules } = rolledWithKeys();
@@ -1220,13 +1360,12 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       must(JSON.stringify(audit(log, RULES)) === OK && parts(log).length === (isRolled ? 2 : 1), 'the log after the kill');
       must(isRolled || bytes(log) === full, 'a byte of the log changed');
       request(log, RULES, 'agent:a', 'next', 'notes', null, when(9)); // rolls the log over if the dead writer had not
-      const d = carryOf(log);
-      return d.file === 1 && same(d.keys, { 'agent:a': { k1: [[a1, 1], [s1, 1]] } }) && alike(d.machines, { 'agent:a': { run: { last: s1, file: 1, steps: 1 } } })
+      return carryOf(log).file === 1 && same(carryOf(log).ended, [{ ...ended(a1), key: 'k1' }, { ...ended(s1), key: 'k1', machine: 'run' }])
         && audit(log, RULES).ok && bytes(log + '.1') === full;
     });
   }
 
-  test('keys: a step that failed is under its key and is not counted as a step', () => {
+  inForms(['new', 'old'], 'keys: a step that failed is under its key and is not counted as a step', () => {
     // Found by a planted fault, 7 Dec 2026: the Go keeper counting every finished request of a
     // machine went through the Go tests, and only the comparison with the Lean definition saw it.
     const log = join(dir(), 'log.json');
@@ -1235,11 +1374,12 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     must(act(log, RULES, failed, (): unknown => { throw new Error('it did not work'); }, when(0)).ok === false, 'the step that fails');
     const done = step(log, 'agent:a', 'run', 1); // six records: full
     request(log, RULES, 'agent:a', 'last', 'notes', null, when(2));
-    const d = carryOf(log);
-    return same(d.keys, { 'agent:a': { kf: [[failed, 1]] } }) && alike(d.machines, { 'agent:a': { run: { last: done, file: 1, steps: 1 } } }) && audit(log, RULES).ok;
+    const past = new Past(log), newest = load(log, true);
+    return same(past.keyed(newest, 'agent:a', 'kf'), [[failed, 1]]) && past.lastStep(newest, 'agent:a', 'other') === null && past.steps(newest, 'agent:a', 'other') === 0
+      && same(past.lastStep(newest, 'agent:a', 'run'), { last: done, file: 1 }) && past.steps(newest, 'agent:a', 'run') === 1 && audit(log, RULES).ok;
   });
 
-  test('keys: a key, a machine or an asker named like a part of every object is a name like any other', () => {
+  inForms(['new', 'old'], 'keys: a key, a machine or an asker named like a part of every object is a name like any other', (form) => {
     // "__proto__", "constructor", "toString": in JavaScript a plain assignment under such a name
     // is lost or meets what every object has. The Python keeper has no such names; the files must
     // be the same. Also: data that is no object, a key that is no text, a machine that is no text.
@@ -1261,38 +1401,171 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     request(log, RULES, 'agent:a', 'pad', 'notes', null, when(6));
     request(log, RULES, 'agent:a', 'pad', 'notes', null, when(7)); // the fourth file
     const d = carryOf(log), own = (x: object): string => Object.getOwnPropertyNames(x).join();
+    const ts = checker(log, rules), py = HAS_PYTHON ? checker(log, rules, true) : ts, past = new Past(log), newest = load(log, true);
+    must(same(past.keyed(newest, '__proto__', '__proto__'), [[odd, 1], [again, 3]]) && same(past.lastStep(newest, '__proto__', 'constructor'), { last: again, file: 3 })
+      && past.steps(newest, '__proto__', 'constructor') === 2 && same(past.keyed(newest, 'toString', 'key'), []) && past.lastStep(newest, 'toString', 'run') === null
+      && same(past.keyed(newest, 'agent:a', 'stolen'), []), 'what the files before hold');
+    must(audit(log, RULES).ok && ts.code === 0 && py.code === 0 && ts.verdict.head === py.verdict.head && ts.verdict.records === py.verdict.records, 'the checkers');
+    if (form === 'new') return d.file === 3 && same(d.ended, [{ ...ended(numbers), who: 'toString' }, { ...ended(again), who: '__proto__', key: '__proto__', machine: 'constructor' }]);
     must(d.file === 3 && own(d.keys) === '__proto__' && own(d.keys.__proto__) === '__proto__' && own(d.machines) === '__proto__' && own(d.machines.__proto__) === 'constructor', `the names: ${JSON.stringify(d)}`);
     const keys = Object.getOwnPropertyDescriptor(Object.getOwnPropertyDescriptor(d.keys, '__proto__')!.value, '__proto__')!.value;
     const machine = Object.getOwnPropertyDescriptor(d.machines, '__proto__')!.value.constructor;
-    const ts = checker(log, rules), py = HAS_PYTHON ? checker(log, rules, true) : ts;
-    return same(keys, [[odd, 1], [again, 3]]) && alike(machine, { last: again, file: 3, steps: 2 }) && audit(log, RULES).ok
-      && ts.code === 0 && py.code === 0 && ts.verdict.head === py.verdict.head && ts.verdict.records === py.verdict.records;
+    return same(keys, [[odd, 1], [again, 3]]) && alike(machine, { last: again, file: 3, steps: 2 });
+  });
+
+  // ---- back through the carry records (26 Dec 2026) ----
+  /** A log in more than ten files, all of them of the new form; the first call has a key. */
+  const farBack = (): { log: string; first: string } => {
+    const log = join(dir(), 'log.json');
+    init(log, 5);
+    const first = call(log, 'agent:a', 'first', 0);
+    for (let n = 1; n < 16; n++) note(log, n);
+    request(log, RULES, 'agent:a', 'last', 'notes', null, when(20));
+    must(parts(log).length > 10, 'the log is not in many files');
+    return { log, first };
+  };
+
+  test('back: the carry record does not grow with the log', () => {
+    // The old form named every finished request of every file before: on 20 000 calls the carry records
+    // were 122 of the 158 MB of the log, and the first action of a program read them all.
+    const files = parts(farBack().log).slice(1);
+    const sizes = files.map((part) => JSON.stringify(part[0]).length).slice(2), rows = files.map((part) => (part[0].entry as { detail: Detail }).detail.ended.length);
+    return Math.max(...rows) <= 3 && rows.reduce((sum, n) => sum + n, 0) >= 15 && Math.max(...sizes) - Math.min(...sizes) < 1200;
+  });
+
+  test('back: a log of the old form goes on in the new one and never back', () => {
+    const folder = dir(), log = join(folder, 'log.json'), rules = join(folder, 'rules.json');
+    writeFileSync(rules, JSON.stringify(RULES));
+    init(log, 5);
+    writeForm('old');
+    let first = '';
+    try { first = call(log, 'agent:a', 'first', 0); for (let n = 1; n < 6; n++) note(log, n); } finally { writeForm('new'); }
+    const was = [...Array(parts(log).length - 1).keys()].map((n) => bytes(`${log}.${n + 1}`)), under = [nameOf(stored(log))];
+    for (let n = 6; n < 12; n++) { note(log, n); under.push(nameOf(stored(log))); }
+    must(under.join() === [...under].sort().reverse().join() && under[0] === 'rolled' && under[under.length - 1] === 'goes_on', under.join());
+    must(was.every((text, n) => bytes(`${log}.${n + 1}`) === text), 'a file that was there was written again');
+    must(audit(log, RULES).ok && same(new Past(log).keyed(load(log, true), 'agent:a', 'first'), [[first, 1]]), 'the first call is not found');
+    must(why(() => act(log, RULES, first, () => 1, when(30))) === 'keeper: that request is done, not allowed', 'the first call again');
+    // a record of the old form after one of the new says it names everything, and nobody could hold it to that
+    const claims = JSON.parse(JSON.stringify(load(log, true)[0].entry)) as { detail: Record<string, unknown> };
+    claims.detail.finished = { notes: { done: (claims.detail.ended as gate.EndedRow[]).map((row) => row.id).sort() } };
+    delete claims.detail.ended;
+    Object.assign(claims.detail, { slips: [], keys: {}, machines: {} });
+    const links = build([claims]);
+    writeFileSync(log, JSON.stringify({ rolled: links, head: head(links) }));
+    return refusedByBoth(log, rules).includes('the one of the file before it does not');
+  });
+
+  test('back: looking back reads the start of each older file and not the file', () => {
+    const { log, first } = farBack(), newest = load(log, true), older = parts(log).length - 1;
+    const fs = require('node:fs'), open = fs.openSync, starts: string[] = [];
+    const { read, stop } = countReads(log);
+    fs.openSync = (file: string, ...rest: unknown[]): number => { starts.push(file); return open(file, ...rest); };
+    try {
+      const past = new Past(log);
+      must(same(past.keyed(newest, 'agent:a', 'first'), [[first, 1]]) && past.where(newest, first) === 1 && !past.took(newest, 'a'.repeat(64)), 'what is looked for');
+      must(read.length === 0 && starts.join() === [...Array(older - 1).keys()].map((n) => `${log}.${older - n}`).join(), `${read.join()} ${starts.join()}`); // each once; the first file starts with no carry record
+      must(past.lastStep(newest, 'agent:a', 'none') === null && past.steps(newest, 'agent:a', 'none') === 0, 'a machine there is none of');
+      starts.length = 0;
+      const last = carryOf(log).ended[0].id;
+      starts.length = 0;
+      return past.where(newest, last) === older && new Past(log).where(newest, last) === older && starts.length === 0; // no further back than it must
+    } finally { fs.openSync = open; stop(); }
+  });
+
+  test('back: looking back finds the same in a file that was laid out by another hand', () => {
+    const { log, first } = farBack(), file = `${log}.5`, good = JSON.parse(readFileSync(file, 'utf8')) as object;
+    const look = (): unknown => new Past(log).keyed(load(log, true), 'agent:a', 'first');
+    for (const text of [JSON.stringify(good), JSON.stringify(Object.fromEntries(Object.entries(good).reverse()), null, 2), JSON.stringify(good, null, 1) + '\n\n']) {
+      writeFileSync(file, text);
+      must(same(look(), [[first, 1]]), text.slice(0, 40));
+    }
+    // a first record that is longer than one read, with a character of three bytes at every cut
+    const long = join(dir(), 'log.json');
+    init(long, 4);
+    const id = call(long, 'agent:a', 'first', 0);
+    request(long, RULES, 'agent:a', 'long', 'wires', '\u20ac'.repeat(190001), when(1));
+    for (let n = 2; n < 6; n++) note(long, n);
+    const { read, stop } = countReads(long);
+    try { must(same(new Past(long).keyed(load(long, true), 'agent:a', 'first'), [[id, 1]]) && read.length === 1, `read ${JSON.stringify(read)}`); } finally { stop(); }
+    return parts(long).length > 3;
+  });
+
+  test('back: looking back is stopped by an older file that is missing, changed or not the one', () => {
+    const { log, first } = farBack(), file = `${log}.5`, newest = load(log, true), good = bytes(file);
+    const look = (): unknown => new Past(log).keyed(newest, 'agent:a', 'first');
+    for (const [data, words] of [[null, 'log.json.5 is missing: the log goes on from it'], [good.replace('"who": "agent:a"', '"who": "agent:z"'), 'log.json.5: broken link at its first record'],
+      [good.replace('"file": 4', '"file": 3'), 'is not file 5 of the log'], [good.replace('"how": "done"', '"how": "over"'), 'does not end at the stamp the file after it names'],
+      [bytes(`${log}.6`), 'does not end at the stamp the file after it names'], ['', 'log.json.5'], [good.slice(0, good.length / 2), 'log.json.5']] as [string | null, string][]) {
+      if (data === null) unlinkSync(file); else writeFileSync(file, Buffer.from(data, 'latin1'));
+      const said = why(look);
+      must(said.includes(words), `${said} for ${words}`);
+      writeFileSync(file, Buffer.from(good, 'latin1'));
+      must(same(look(), [[first, 1]]), 'the good file is refused');
+    }
+    return true;
+  });
+
+  test('back: a record of the second form in an older file is refused in words when its finished requests are not well formed', () => {
+    const log = join(dir(), 'log.json'), a = 'a'.repeat(64), b = 'b'.repeat(64);
+    const look = (finished: unknown): unknown => {
+      const of = (detail: object) => ({ who: 'keeper', what: 'carry', rule: 'carry', when: when(0), detail: { kind: 'carry', open: [], ...detail } });
+      const old = build([of({ file: 1, from: '0'.repeat(64), records: 3, finished, slips: [], keys: {}, machines: {} })]);
+      writeFileSync(`${log}.2`, `${JSON.stringify({ rolled: old, head: head(old) }, null, 1)}\n`);
+      return new Past(log).startsWith(build([of({ file: 2, from: head(old), records: 6, ended: [] })]), a).map((hit) => [hit.id, hit.rule, hit.how]);
+    };
+    must(same(look({ notes: { done: [a, b] } }), [[a, 'notes', 'done']]), 'the good one is refused');
+    for (const bad of [1.5, [], { notes: 1.5 }, { notes: {} }, { '': { done: [a] } }, { notes: { over: [a] } }, { notes: { done: a } }, { notes: { done: [] } },
+      { notes: { done: [1] } }, { notes: { done: ['x'] } }, { notes: { done: [b, a] } }, { notes: { done: [a, a] } }]) {
+      const said = why(() => look(bad));
+      const words = typeof bad === 'object' && !Array.isArray(bad) ? 'does not hold a log' : 'does not end at the stamp';
+      must(said.startsWith(`keeper: ${log}.2 ${words}`), `${said} for ${JSON.stringify(bad)}`);
+    }
+    return true;
+  });
+
+  inForms(FORMS, 'back: a refusal of a request that ended long ago is told by the start of its id too', () => {
+    const folder = dir(), log = join(folder, 'log.json'), plain = join(folder, 'plain.json');
+    init(log, 4);
+    const first = note(log, 0);
+    for (let n = 1; n < 9; n++) note(log, n);
+    init(plain);
+    note(plain, 0);
+    for (const prefix of [first, first.slice(0, 12), first.slice(0, 6)]) {
+      must(why(() => act(log, RULES, prefix, () => 1, when(20))) === 'keeper: that request is done, not allowed'
+        && why(() => answer(log, RULES, 'approve', prefix, 'person:ana', undefined, when(20))) === 'gate: no approval needed' && find(log, RULES, prefix).what === 'note-0', prefix);
+    }
+    return [first.slice(0, 5), '0'.repeat(64), ''].every((prefix) => {
+      const said = why(() => act(log, RULES, prefix, () => 1, when(20)));
+      return said.includes('(give at least 6 characters)') && said === why(() => act(plain, RULES, prefix, () => 1, when(20)));
+    });
   });
 
   // ---- the same files in Python and in TypeScript ----
   if (!HAS_PYTHON) console.log('   (the cases with the Python keeper are skipped: no python3 here)');
   else {
     const everyFile = (folder: string): string => readdirSync(folder).filter((name) => name.startsWith('log.json')).sort().map((name) => `${name}:${bytes(join(folder, name))}`).join('\n');
-    const a = dir(), b = dir();
+    const kept = [dir(), dir()], a = kept[0];
     let fromPython: { ids: string[]; out: unknown[] } | null = null;
-    test('cross: the same calls give the same files in Python and in TypeScript, byte for byte', () => {
-      fromPython = pySteps(join(a, 'log.json'), join(a, 'inbox'), HISTORY, []);
+    inForms(FORMS, 'cross: the same calls give the same files in Python and in TypeScript, byte for byte', (form) => {
+      const a = form === 'new' ? kept[0] : dir(), b = form === 'new' ? kept[1] : dir();
+      const told = pySteps(join(a, 'log.json'), join(a, 'inbox'), HISTORY, [], form);
+      if (form === 'new') fromPython = told;
       const mine = steps(join(b, 'log.json'), join(b, 'inbox'), HISTORY, []);
-      if (JSON.stringify(mine.out) !== JSON.stringify(fromPython.out)) {
-        const at = mine.out.findIndex((got, i) => JSON.stringify(got) !== JSON.stringify(fromPython!.out[i]));
-        throw new Error(`step ${at} (${HISTORY[at][1].join(' ')}): typescript ${JSON.stringify(mine.out[at])}, python ${JSON.stringify(fromPython.out[at])}`);
+      if (JSON.stringify(mine.out) !== JSON.stringify(told.out)) {
+        const at = mine.out.findIndex((got, i) => JSON.stringify(got) !== JSON.stringify(told.out[i]));
+        throw new Error(`step ${at} (${HISTORY[at][1].join(' ')}): typescript ${JSON.stringify(mine.out[at])}, python ${JSON.stringify(told.out[at])}`);
       }
       const files = readdirSync(a).filter((name) => name.startsWith('log.json')).length;
-      const last = carryOf(join(b, 'log.json'));
-      const keyed = Object.values(last.keys['agent:a'] ?? {}).flat().length, made = Object.values(last.machines['agent:a'] ?? {}).reduce((sum, m) => sum + m.steps, 0);
-      if (keyed < 4 || made < 3 || Object.keys(last.keys['agent:a']).length !== 3 || Object.keys(last.machines['agent:a']).length !== 2) throw new Error(`the history names too few keys and machines: ${JSON.stringify([last.keys, last.machines])}`);
+      const at = join(b, 'log.json'), newest = load(at, true), keys = [0, 1, 2].map((n) => new Past(at).keyed(newest, 'agent:a', `k${n}`).length), made = [0, 1].map((n) => new Past(at).steps(newest, 'agent:a', `m${n}`));
+      if (!keys.every((n) => n > 0) || !made.every((n) => n > 0) || keys[0] + keys[1] + keys[2] < 4 || made[0] + made[1] < 3) throw new Error(`the history names too few keys and machines: ${JSON.stringify([keys, made])}`);
       for (const name of readdirSync(a).filter((one) => one.startsWith('log.json')).sort()) { // where the first file that differs does
         const py = bytes(join(a, name)), ts = existsSync(join(b, name)) ? bytes(join(b, name)) : '';
         let at = 0;
         while (at < py.length && py[at] === ts[at]) at++;
         if (py !== ts) throw new Error(`${name} differs at ${at}: python ${JSON.stringify(py.slice(at - 60, at + 60))}, typescript ${JSON.stringify(ts.slice(at - 60, at + 60))}`);
       }
-      return mine.ids.join() === fromPython.ids.join() && files >= 5 && names(a) === names(b) && everyFile(a) === everyFile(b)
+      return mine.ids.join() === told.ids.join() && files >= 5 && names(a) === names(b) && everyFile(a) === everyFile(b)
         && audit(join(a, 'log.json'), RULES).ok && audit(join(b, 'log.json'), RULES).ok
         && same(requests(join(a, 'log.json'), RULES), requests(join(b, 'log.json'), RULES));
     });
@@ -1318,7 +1591,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       }
       return true;
     });
-    test('cross: a key that looks like a whole number stands first in a file TypeScript writes, and nothing else differs', () => {
+    inForms(['old'], 'cross: a key that looks like a whole number stands first in a file TypeScript writes, and nothing else differs', () => {
       // A JavaScript object gives names that look like whole numbers first (SPEC, "TypeScript",
       // the two things that differ). Of the keys "b" and "7", asked in that order, Python writes
       // b first and TypeScript 7. The stamps are the same, and each checker accepts both files.
@@ -1333,7 +1606,8 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       const py = String.raw`
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("keeper_cross", sys.argv[1]); k = importlib.util.module_from_spec(spec); spec.loader.exec_module(k)
-log, rules = sys.argv[2], {"notes": {"approval": False}}
+log, rules, real = sys.argv[2], {"notes": {"approval": False}}, k._carry
+k._carry = lambda rules, old, second=False: real(rules, old, True)
 when = lambda n: "2026-12-07T10:00:%02dZ" % n
 k.init(log, limit=6)
 for n, key in enumerate(["b", "7"]):

@@ -65,6 +65,16 @@ def plain(story):
 
 
 # ---- a keyed call finished before a roll-over is not run again (toolbox_roll_finished_call_is_not_run_again) ----
+
+
+@pytest.fixture(params=kit.FORMS)
+def form(request, monkeypatch):
+    """The form of the carry records this process writes: see test_rolled_kit. A process made by
+    `fresh` goes on in the new one."""
+    kit.write_form(monkeypatch, k, request.param)
+    return request.param
+
+
 def test_a_keyed_call_finished_in_the_first_file_and_called_again_in_the_third_runs_nothing(tmp_path):
     path, ran = new_log(tmp_path), []
     box = box_with(path, ran)
@@ -80,7 +90,7 @@ def test_a_keyed_call_finished_in_the_first_file_and_called_again_in_the_third_r
     assert k.audit(path, RULES) == {"ok": True, "at": -1, "reason": ""}
 
 
-def test_a_process_that_has_read_nothing_yet_finds_the_old_call_too(tmp_path):
+def test_a_process_that_has_read_nothing_yet_finds_the_old_call_too(tmp_path, form):
     path, ran = new_log(tmp_path), []
     box = box_with(path, ran)
     first = box.call("note", 1, key="k", at=when(0))
@@ -122,7 +132,7 @@ def _a_life(path):
 
 
 @pytest.mark.parametrize("limit", [2, 3, 4, 5, 7])
-def test_every_call_is_answered_on_a_rolled_log_as_on_a_log_in_one_file(tmp_path, limit):
+def test_every_call_is_answered_on_a_rolled_log_as_on_a_log_in_one_file(tmp_path, limit, form):
     one = str(tmp_path / "one.json")
     k.init(one)
     rolled = new_log(tmp_path, limit=limit, name="rolled.json")
@@ -136,7 +146,7 @@ def test_every_call_is_answered_on_a_rolled_log_as_on_a_log_in_one_file(tmp_path
 
 
 # ---- a retry after a failure, across a roll-over ----
-def test_a_retry_after_a_failure_in_an_older_file(tmp_path):
+def test_a_retry_after_a_failure_in_an_older_file(tmp_path, form):
     path, ran = new_log(tmp_path), []
     box = box_with(path, ran, fail_times=1, repeatable=True)
     failed = box.call("note", "x", key="k", at=when(0))
@@ -257,10 +267,11 @@ def _cold(monkeypatch, name, path, tools=None):
     return box, ran, read
 
 
-def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_older_file(tmp_path, monkeypatch):
-    """Counted from a cold start, at 20 files. The carry record names every finished call under
-    its key with the file it ended in, so a new process reads the newest file, and for a key
-    whose call ended in an older file that one file. Until 7 Dec 2026 it read every older file."""
+def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_older_file(tmp_path, monkeypatch, form):
+    """Counted from a cold start, at 20 files. The carry records name every finished call with its key
+    and the file it ended in, so a new process reads the newest file, and for a key whose call ended
+    in an older file that one file. Until 7 Dec 2026 it read every older file. (Of the others it reads
+    the carry record they start with: the keeper's tests of looking back count that.)"""
     path, ran = new_log(tmp_path, limit=6), []
     box = box_with(path, ran)
     first = box.call("note", "first", key="first", at=when(0))
@@ -273,7 +284,8 @@ def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_o
         n += 1
         fill(path, box, 1, start=n)
     whole = sum(len(part) for part in k.parts(path))
-    where = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]
+    newest = k.load(path, rolled=True)
+    where = {key: k._Past(path).keyed(newest, "agent:a", key) for key in ("first", "middle")}
     assert files(path) == 20 and whole > 110
     assert where["first"] == [[first["id"], 1]] and where["middle"][0][0] == middle["id"] and 8 <= where["middle"][0][1] <= 10
     for at, (key, told) in enumerate((("first", first), ("middle", middle))):
@@ -293,7 +305,7 @@ def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_o
     assert k.audit(path, RULES)["ok"]
 
 
-def test_a_call_started_in_one_file_and_ended_in_a_later_one_is_told_whole_to_a_new_process(tmp_path, monkeypatch):
+def test_a_call_started_in_one_file_and_ended_in_a_later_one_is_told_whole_to_a_new_process(tmp_path, monkeypatch, form):
     path, ran = new_log(tmp_path), []
 
     def dies(args):
@@ -307,7 +319,7 @@ def test_a_call_started_in_one_file_and_ended_in_a_later_one_is_told_whole_to_a_
     started = files(path)
     k.resolve(path, RULES, t.toolbox(path, RULES, "agent:a", tools).story("p")["id"], "person:ana", done="the money left", at=when(41))
     fill(path, box_with(path, []), 6, start=50)
-    ended = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]["p"][0][1]
+    (_, ended), = k._Past(path).keyed(k.load(path, rolled=True), "agent:a", "p")
     assert 1 < started <= ended < files(path) - 2
     box, _, read = _cold(monkeypatch, "toolbox_roll_cold_started", path, tools)
     story = box.call("pay", 7, key="p", at=when(90))
@@ -318,7 +330,7 @@ def test_a_call_started_in_one_file_and_ended_in_a_later_one_is_told_whole_to_a_
     assert {name for name, _ in read} == {"log.json"} | {"log.json.%d" % n for n in range(1, ended + 1)}
 
 
-def test_a_key_a_machine_step_was_recorded_under_is_refused_for_a_call_on_a_rolled_log_as_on_one_file(tmp_path):
+def test_a_key_a_machine_step_was_recorded_under_is_refused_for_a_call_on_a_rolled_log_as_on_one_file(tmp_path, form):
     for name, limit in (("one.json", None), ("rolled.json", 4)):
         path = str(tmp_path / name)
         k.init(path, limit=limit)
@@ -334,9 +346,23 @@ def test_a_key_a_machine_step_was_recorded_under_is_refused_for_a_call_on_a_roll
     assert files(str(tmp_path / "one.json")) == 1 and files(str(tmp_path / "rolled.json")) >= 3
 
 
-def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_path):
-    """The toolbox believes the carry record, as every writer does; `audit` does not. A carry
-    record that names a file which does not hold the request is found at the first call."""
+def test_a_carry_record_that_names_a_request_its_file_does_not_hold_stops_the_call(tmp_path):
+    """The toolbox believes the carry record, as every writer does; `audit` does not. One that names
+    under a key a request which the file before it does not hold is found at the first call."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    fill(path, box, 5, start=1)
+    assert files(path) >= 3
+    kit.forge(t._chain, path, lambda d: d["ended"].append({"id": "f" * 64, "who": "agent:a", "rule": "free", "how": "done", "key": "k"}))
+    cold = fresh("toolbox_roll_forged_new")
+    with pytest.raises(cold.ToolboxError, match="does not hold the request .* the carry record names under a key"):
+        box_with(path, ran, mod=cold).call("note", 1, key="k", at=when(60))
+    assert 1 not in ran[5:] and k.audit(path, RULES)["ok"] is False
+
+
+def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_path, monkeypatch):
+    """The same for one of the old form, which names the file of every key."""
+    kit.write_form(monkeypatch, k, "old")
     path, ran = new_log(tmp_path, limit=6), []
     box = box_with(path, ran)
     box.call("note", 1, key="k", at=when(0))
@@ -370,7 +396,8 @@ def test_an_older_file_that_was_changed_is_refused_at_a_call_of_a_key_that_ended
     assert ran.count("first") == 1
 
 
-def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path):
+def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path, monkeypatch):
+    kit.write_form(monkeypatch, k, "old")
     path, ran = new_log(tmp_path, limit=6), []
     box = box_with(path, ran)
     fill(path, box, 4)
@@ -528,7 +555,7 @@ def test_a_log_in_one_file_is_read_and_written_as_before(tmp_path):
         assert '"limit"' not in fh.read()
 
 
-def test_story_by_key_and_by_id_across_files(tmp_path):
+def test_story_by_key_and_by_id_across_files(tmp_path, form):
     path = new_log(tmp_path)
     box = box_with(path, [])
     first = box.call("note", 1, key="k", at=when(0))
@@ -540,7 +567,7 @@ def test_story_by_key_and_by_id_across_files(tmp_path):
     assert other.history() == [] and other.call("note", 1, key="k", at=when(90))["id"] != first["id"]  # a key is an asker's own
 
 
-def test_asking_again_a_call_that_ended_in_an_older_file_writes_nothing(tmp_path):
+def test_asking_again_a_call_that_ended_in_an_older_file_writes_nothing(tmp_path, form):
     """What another process may leave between this one's look and its write: the call it saw
     started has ended, and the log has rolled over since. (A planted fault that took such a
     call for one left started went through every other test.)"""

@@ -184,7 +184,7 @@ made before it writes the first slip.
 ## A log that goes on in a new file (7 Dec 2026)
 
 A log whose file names a limit goes on in a new file once the file holds that many records
-(`specs/level-4/keeper/SPEC.md`, "A log in several files"; Python only so far). The storage
+(`specs/level-4/keeper/SPEC.md`, "A log in several files"; Python, TypeScript and Go). The storage
 rules are not changed for this: each file is saved whole by the four steps, as before, and no
 file is ever written in place. What is new is one more name. The old file must keep a name of
 its own, `<log>.<n>`, and the new file takes the name `<log>`.

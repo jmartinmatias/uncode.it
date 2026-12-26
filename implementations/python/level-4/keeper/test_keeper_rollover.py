@@ -7,6 +7,10 @@ file however long the history is; nothing is done twice across files; what was p
 a keeper that rolls answers every call as a keeper with one file; a real kill at each moment of a
 roll-over leaves a log that is not rolled or is rolled, never between; a log with no limit is
 written as it always was; and the checker refuses every forged carry record.
+
+(26 Dec 2026) The carry record has a new form: it names what ended in the one file before it, and no
+longer everything that ever ended. Logs in the old form are still read, checked and gone on from, so
+the tests that say how a log answers run on the new form, on the old one and on a log with both.
 """
 import copy
 import importlib.util
@@ -48,6 +52,22 @@ def _stored(file):
         return json.load(fh)
 
 
+def _records(file):
+    stored = _stored(file)
+    return stored[kit.name_of(stored)]
+
+
+@pytest.fixture(params=kit.FORMS)
+def form(request, monkeypatch):
+    kit.write_form(monkeypatch, k, request.param)
+    return request.param
+
+
+@pytest.fixture
+def old_form(monkeypatch):
+    kit.write_form(monkeypatch, k, "old")
+
+
 def _names(tmp_path):
     return sorted(os.listdir(tmp_path))
 
@@ -71,12 +91,12 @@ def test_a_log_that_passes_its_limit_goes_on_in_a_new_file(tmp_path):
     assert _names(tmp_path) == ["log.json", "log.json.1"]
     assert _bytes(log + ".1") == full  # the old file is the log as it stood, to the byte
     new = _stored(log)
-    assert sorted(new) == ["head", "limit", "rolled"] and new["limit"] == 6 and len(new["rolled"]) == 2
-    carry = new["rolled"][0]["entry"]
+    assert sorted(new) == ["goes_on", "head", "limit"] and new["limit"] == 6 and len(new["goes_on"]) == 2
+    carry = new["goes_on"][0]["entry"]
     assert (carry["who"], carry["what"], carry["rule"], carry["when"]) == ("keeper", "carry", "carry", when(1))
-    assert carry["detail"] == {"kind": "carry", "file": 1, "from": head, "records": 6, "open": [], "slips": [],
-                               "finished": {"notes": {"done": sorted(first)}}, "keys": {}, "machines": {}}
-    assert new["rolled"][0]["prev"] == chain.GENESIS and new["rolled"][1]["seal"] == third == new["head"]
+    assert carry["detail"] == {"kind": "carry", "file": 1, "from": head, "records": 6, "open": [],
+                               "ended": [{"id": rid, "who": "agent:a", "rule": "notes", "how": "done"} for rid in first]}
+    assert new["goes_on"][0]["prev"] == chain.GENESIS and new["goes_on"][1]["seal"] == third == new["head"]
     assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
     assert [q["what"] for q in k.requests(log, RULES)] == ["note-0", "note-1", "note-2"]
     assert [q["status"] for q in k.requests(log, RULES)] == ["done", "done", "allowed"]
@@ -113,7 +133,7 @@ def test_a_request_in_a_rolled_log_reads_one_file_however_long_the_history(tmp_p
     assert seen["short"] == seen["long"]  # both newest files stood at the same place: the history made no difference
 
 
-def test_a_request_finished_in_the_first_file_is_not_done_twice_in_the_third(tmp_path):
+def test_a_request_finished_in_the_first_file_is_not_done_twice_in_the_third(tmp_path, form):
     log, twin = str(tmp_path / "log.json"), str(tmp_path / "twin.json")
     k.init(log, limit=4)
     k.init(twin)
@@ -137,25 +157,42 @@ def test_a_request_finished_in_the_first_file_is_not_done_twice_in_the_third(tmp
                 ("act failed", lambda p: k.act(p, RULES, ids[p + "failed"], lambda q: ran.append("again"))),
                 ("resolve", lambda p: k.resolve(p, RULES, ids[p], "person:ops", done="seen")),
                 ("approve", lambda p: k.answer(p, RULES, "approve", ids[p], "person:ana")),
-                ("start", lambda p: k.update(p, lambda l: gate.start(RULES, l, ids[p], when(99)), rules=RULES)),
-                ("done", lambda p: k.update(p, lambda l: gate.done(RULES, l, ids[p], when(99)), rules=RULES)),
-                ("fail", lambda p: k.update(p, lambda l: gate.fail(RULES, l, ids[p], when(99), "x"), rules=RULES))):
+                ("deny failed", lambda p: k.answer(p, RULES, "deny", ids[p + "failed"], "person:ana")),
+                ("start", lambda p: _told(p, "start", ids[p])),
+                ("done", lambda p: _told(p, "done", ids[p])),
+                ("done with a result", lambda p: _told(p, "done", ids[p], "--result", "1")),
+                ("fail", lambda p: _told(p, "fail", ids[p], "--reason", "x"))):
             with pytest.raises((k.KeeperError, ValueError)) as err:
                 call(path)
             told[path, name] = str(err.value)
     assert ran == ["pay once", "pay once"]  # nothing ran again
-    for name in ("act", "act failed", "resolve", "approve", "start", "done", "fail"):
+    for name in ("act", "act failed", "resolve", "approve", "deny failed", "start", "done", "done with a result", "fail"):
         assert told[log, name] == told[twin, name], name  # and each refusal says what one file would say
     assert told[log, "act"] == "keeper: that request is done, not allowed"
     assert told[log, "act failed"] == "keeper: that request is failed, not allowed"
-    assert told[log, "approve"] == "gate: no approval needed" and told[log, "fail"] == "gate: not started"
+    assert told[log, "approve"] == "gate: no approval needed" and "gate: not started" in told[log, "fail"]
+    assert "gate: not allowed" in told[log, "start"] and "gate: not allowed" in told[log, "done"]
+    # the gate by itself, asked with the newest file and nothing else, refuses as well: it knows of
+    # what ended in the file before, and since 26 Dec 2026 not of what ended before that
+    with pytest.raises(ValueError, match="gate: no such request" if form == "new" else "gate: not allowed" if form == "old" else "gate: no"):
+        k.update(log, lambda links: gate.start(RULES, links, ids[log], when(99)), rules=RULES)
     # the request is still found, whole, from the older file
     found = k.find(log, RULES, ids[log][:8])
     assert (found["what"], found["status"], found["who"], found["when"]) == ("pay once", "done", "agent:a", when(0))
     assert found == dict(k.find(twin, RULES, ids[twin]), id=ids[log])
 
 
-def test_an_approval_pending_across_a_roll_over_still_works(tmp_path):
+def _told(log, *command):
+    """What the command line says when it refuses."""
+    rules = log + ".rules"
+    with open(rules, "w", encoding="utf-8") as fh:
+        json.dump(RULES, fh)
+    out = subprocess.run([sys.executable, "-B", os.path.join(HERE, "__init__.py"), log, rules, *command], capture_output=True, text=True, timeout=60)
+    assert out.returncode != 0
+    raise k.KeeperError((out.stderr or out.stdout).strip())
+
+
+def test_an_approval_pending_across_a_roll_over_still_works(tmp_path, form):
     log = str(tmp_path / "log.json")
     k.init(log, limit=5)
     wire = k.request(log, RULES, "agent:a", "wire 100", "wires", {"amount": 100}, at=when(0))
@@ -170,7 +207,7 @@ def test_an_approval_pending_across_a_roll_over_still_works(tmp_path):
     carry = k.load(log, rolled=True)[0]["entry"]["detail"]
     assert [(row["id"], row["status"], row["approvals"]) for row in carry["open"]] == [
         (wire, "waiting", []), (pair, "waiting", ["person:bo"]), (stuck, "started", [])]
-    assert carry["open"][0]["data"] == {"amount": 100} and carry["finished"] == {}
+    assert carry["open"][0]["data"] == {"amount": 100} and carry["ended" if form == "new" else "finished"] == ([] if form == "new" else {})
     assert [q["id"] for q in k.pending(log, RULES)] == [wire, pair, stuck]
     # the same person may not approve twice, across the files
     with pytest.raises(k.KeeperError, match="already approved by this person"):
@@ -193,7 +230,7 @@ def test_an_approval_pending_across_a_roll_over_still_works(tmp_path):
     assert (by_id[pair]["status"], by_id[stuck]["status"]) == ("allowed", "failed")
 
 
-def test_a_slip_taken_in_an_old_file_is_not_taken_twice(tmp_path):
+def test_a_slip_taken_in_an_old_file_is_not_taken_twice(tmp_path, form):
     log, inbox, copy_of = str(tmp_path / "log.json"), str(tmp_path / "inbox"), str(tmp_path / "copy")
     k.init(log, limit=4)
     done_slip = k.submit(inbox, "agent:far", "from afar", "notes", {"n": 1}, at=when(0))
@@ -207,7 +244,12 @@ def test_a_slip_taken_in_an_old_file_is_not_taken_twice(tmp_path):
         _note(log, n)
     assert len(k.parts(log)) >= 3
     carry = k.load(log, rolled=True)[0]["entry"]["detail"]
-    assert carry["slips"] == [done_slip] and [row["data"]["slip"] for row in carry["open"]] == [open_slip]
+    assert [row["data"]["slip"] for row in carry["open"]] == [open_slip]
+    if form == "old":
+        assert carry["slips"] == [done_slip]
+    else:
+        assert "slips" not in carry and not any("slip" in row for row in carry["ended"])  # it ended further back
+        assert k._Past(log).took(k.load(log, rolled=True), done_slip) and not k._Past(log).took(k.load(log, rolled=True), open_slip)
     size = k._count(k.load(log, rolled=True))
     assert k.ingest(log, RULES, copy_of, at=when(9)) == {"taken": [], "refused": [], "known": 2}
     assert k._count(k.load(log, rolled=True)) == size and os.listdir(copy_of) == []
@@ -229,7 +271,7 @@ def test_an_open_request_that_names_a_slip_does_not_stand_for_it_in_the_next_fil
     assert [q["who"] for q in k.pending(log, RULES)] == ["agent:b", "agent:far"]
 
 
-def test_a_keeper_that_rolls_answers_every_call_as_a_keeper_with_one_file(tmp_path):
+def test_a_keeper_that_rolls_answers_every_call_as_a_keeper_with_one_file(tmp_path, form):
     """keeper_roll_changes_no_answer, on real files: the same calls at the same times on a log
     that rolls every 3 records and on one that never rolls. Every answer, every refusal and every
     list of requests must be the same, request for request (the ids differ: an id is a stamp)."""
@@ -395,21 +437,25 @@ def test_a_log_with_no_limit_is_written_as_it_always_was(tmp_path):
 
 # ---- a keeper from before this change ----
 def test_a_keeper_from_before_this_change_cannot_read_a_file_that_goes_on_from_another(tmp_path):
-    """What the keeper of 0.1 and the TypeScript and Go keepers do today: they ask the file for
-    "log" and "head". A file that goes on from another has no "log", so they refuse it whole,
-    before any record is read as something it is not."""
+    """What the keeper of 0.1 does: it asks the file for "log" and "head". A file that goes on from
+    another has no "log", so it refuses it whole, before any record is read as something it is not.
+    The keepers from 7 to 25 Dec 2026 ask for "log" or "rolled". A carry record of today would tell
+    them of no request that ended three files back, and a key used there would run again: so a file
+    that starts with one has a third name."""
     log = str(tmp_path / "log.json")
     k.init(log, limit=3)
     for n in range(2):
         _note(log, n)
     stored = _stored(log)
-    assert "log" not in stored and isinstance(stored["rolled"], list) and isinstance(stored["head"], str)
-    assert "rolled" not in _stored(log + ".1")
+    assert "log" not in stored and "rolled" not in stored and isinstance(stored["goes_on"], list) and isinstance(stored["head"], str)
+    assert "goes_on" not in _stored(log + ".1")
     # the same links under the old key would be read, and the carry record taken for a bad record
-    with open(str(tmp_path / "as-log.json"), "w", encoding="utf-8") as fh:
-        json.dump({"log": stored["rolled"], "head": stored["head"]}, fh)
-    with pytest.raises(k.KeeperError, match="does not hold a log"):
-        k.load(str(tmp_path / "as-log.json"), rolled=True)
+    for wrong in ({"log": stored["goes_on"]}, {"rolled": stored["goes_on"]}, {"log": [], "goes_on": stored["goes_on"]},
+                  {"rolled": stored["goes_on"], "goes_on": stored["goes_on"]}, {}):
+        with open(str(tmp_path / "as-log.json"), "w", encoding="utf-8") as fh:
+            json.dump({**wrong, "head": stored["head"]}, fh)
+        with pytest.raises(k.KeeperError, match="does not hold a log" if len(wrong) == 1 else "cannot read a log"):
+            k.load(str(tmp_path / "as-log.json"), rolled=True)
 
 
 def _other(name):
@@ -471,7 +517,7 @@ def test_a_writer_killed_at_each_moment_of_a_roll_over_leaves_a_log_that_is_roll
     else:
         assert names == ["log.json", "log.json.1"] and _bytes(log + ".1") == full
     if 2 <= moment < 5:
-        assert os.path.samefile(log, log + ".1") and "rolled" not in _stored(log)  # a second name, which nothing reads
+        assert os.path.samefile(log, log + ".1") and "log" in _stored(log)  # a second name, which nothing reads
     assert k.audit(log, NOTES) == {"ok": True, "at": -1, "reason": ""}
     assert [q["what"] for q in k.requests(log, NOTES)] == ["save-%d" % n for n in range(5 if rolled else 4)]
     assert len(k.parts(log)) == (2 if rolled else 1)
@@ -602,11 +648,12 @@ def _forge(log, change):
     """Rewrite the carry record of the newest file and seal the whole file again, as a tamperer
     who can compute every stamp would."""
     stored = _stored(log)
-    entries = [copy.deepcopy(link["entry"]) for link in stored["rolled"]]
+    name = kit.name_of(stored)
+    entries = [copy.deepcopy(link["entry"]) for link in stored[name]]
     change(entries[0]["detail"])
     links = chain.build(entries)
     with open(log, "w", encoding="utf-8") as fh:
-        json.dump({"rolled": list(links), "head": chain.head(links), "limit": stored["limit"]}, fh)
+        json.dump({name: list(links), "head": chain.head(links), "limit": stored["limit"]}, fh)
 
 
 def _checker(log, rules):
@@ -614,7 +661,7 @@ def _checker(log, rules):
     return out.returncode, json.loads(out.stdout)
 
 
-def test_the_checker_accepts_a_log_in_several_files_and_reports_its_last_stamp(tmp_path):
+def test_the_checker_accepts_a_log_in_several_files_and_reports_its_last_stamp(tmp_path, form):
     log, rules, _ = _rolled(tmp_path)
     code, verdict = _checker(log, rules)
     assert code == 0 and verdict == {"checker": "python", "ok": True, "reason": "", "records": 12, "head": _stored(log)["head"], "files": 3}
@@ -624,19 +671,28 @@ def test_the_checker_accepts_a_log_in_several_files_and_reports_its_last_stamp(t
     assert code == 0 and verdict["records"] == 5 and "files" not in verdict
 
 
+def _ended(rid, how="done", **more):
+    return dict({"id": rid, "who": "agent:a", "rule": "notes", "how": how}, **more)
+
+
 FORGERIES = [
-    ("a finished key the old file does not hold",
-     lambda d, wire: d["finished"]["notes"]["done"].append("f" * 64),
+    ("a finished request the old file does not hold",
+     lambda d, wire: d["ended"].append(_ended("f" * 64)),
      "claims a finished request the file before it does not show"),
-    ("an open request moved to finished: the wire called done",
-     lambda d, wire: (d["open"].clear(), d["finished"].setdefault("wires", {}).setdefault("done", []).append(wire)),
+    ("an open request moved to the finished: the wire called done",
+     lambda d, wire: (d["open"].clear(), d["ended"].append(_ended(wire, rule="wires"))),
      "claims a finished request the file before it does not show"),
-    ("a finished key left out",
-     lambda d, wire: d["finished"]["notes"]["done"].pop(0),
+    ("a finished request left out",
+     lambda d, wire: d["ended"].pop(0),
      "leaves out a finished request of the file before it"),
-    ("a finished request filed under another ending",
-     lambda d, wire: d["finished"]["notes"].update(failed=[d["finished"]["notes"]["done"].pop(0)]),
+    ("a finished request of the file before that one, put here again",
+     lambda d, wire: d["ended"].insert(0, _ended("d" * 64)),
      "claims a finished request the file before it does not show"),
+    ("another ending", lambda d, wire: d["ended"][0].update(how="failed"), "claims a finished request the file before it does not show"),
+    ("another asker", lambda d, wire: d["ended"][0].update(who="agent:z"), "alters a finished request of the file before it"),
+    ("a key", lambda d, wire: d["ended"][0].update(key="k1"), "alters a finished request of the file before it"),
+    ("a machine", lambda d, wire: d["ended"][0].update(machine="run"), "alters a finished request of the file before it"),
+    ("a slip", lambda d, wire: d["ended"][0].update(slip="a" * 64), "alters a finished request of the file before it"),
     ("an open request dropped",
      lambda d, wire: d["open"].clear(),
      "drops an open request of the file before it"),
@@ -655,23 +711,71 @@ FORGERIES = [
     ("an open request nobody asked for",
      lambda d, wire: d["open"].append(dict(d["open"][0], id="e" * 64, status="allowed")),
      "holds an open request the file before it does not"),
-    ("a slip claimed as taken",
-     lambda d, wire: d["slips"].append("a" * 64),
-     "does not hold the slips the file before it took"),
     ("the count of records changed",
      lambda d, wire: d.update(records=d["records"] + 1),
      "does not count the records before it rightly"),
 ]
+OLD_FORGERIES = [
+    ("a finished key the old file does not hold",
+     lambda d, wire: d["finished"]["notes"]["done"].append("f" * 64),
+     "claims a finished request the file before it does not show"),
+    ("an open request moved to finished: the wire called done",
+     lambda d, wire: (d["open"].clear(), d["finished"].setdefault("wires", {}).setdefault("done", []).append(wire)),
+     "claims a finished request the file before it does not show"),
+    ("a finished key left out",
+     lambda d, wire: d["finished"]["notes"]["done"].pop(0),
+     "leaves out a finished request of the file before it"),
+    ("a finished request filed under another ending",
+     lambda d, wire: d["finished"]["notes"].update(failed=[d["finished"]["notes"]["done"].pop(0)]),
+     "claims a finished request the file before it does not show"),
+    ("a slip claimed as taken",
+     lambda d, wire: d["slips"].append("a" * 64),
+     "does not hold the slips the file before it took"),
+]
+
+
+def _is_refused(log, rules, reason):
+    assert gate.audit(RULES, k.load(log, rolled=True))["ok"]  # the forged file is a good log taken alone
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["ok"] is False and reason in verdict["reason"] and verdict["reason"].endswith(f"(in {log})")
+    assert k.audit(log, RULES) == {"ok": False, "at": 0, "reason": verdict["reason"]}
 
 
 @pytest.mark.parametrize("name,change,reason", FORGERIES, ids=[f[0] for f in FORGERIES])
 def test_the_checker_refuses_a_carry_record_that_is_not_what_the_old_file_gives(tmp_path, name, change, reason):
     log, rules, wire = _rolled(tmp_path)
     _forge(log, lambda d: change(d, wire))
-    assert gate.audit(RULES, k.load(log, rolled=True))["ok"]  # the forged file is a good log taken alone
-    code, verdict = _checker(log, rules)
-    assert code == 1 and verdict["ok"] is False and reason in verdict["reason"] and verdict["reason"].endswith(f"(in {log})")
-    assert k.audit(log, RULES)["ok"] is False
+    _is_refused(log, rules, reason)
+
+
+@pytest.mark.parametrize("name,change,reason", OLD_FORGERIES, ids=[f[0] for f in OLD_FORGERIES])
+def test_the_checker_refuses_a_forged_carry_record_of_the_old_form(tmp_path, old_form, name, change, reason):
+    log, rules, wire = _rolled(tmp_path)
+    _forge(log, lambda d: change(d, wire))
+    _is_refused(log, rules, reason)
+
+
+@pytest.mark.parametrize("name,change", [
+    ("the finished requests as an object", lambda d: d.update(ended={})),
+    ("no finished requests", lambda d: d.pop("ended")),
+    ("the record of the old form added to it", lambda d: d.update(finished={}, slips=[], keys={}, machines={})),
+    ("slips", lambda d: d.update(slips=[])),
+    ("a row with one field more", lambda d: d["ended"][0].update(what="note-3")),
+    ("a row with one field less", lambda d: d["ended"][0].pop("who")),
+    ("an id that is no id", lambda d: d["ended"][0].update(id="k1")),
+    ("a request that did not end", lambda d: d["ended"][0].update(how="allowed")),
+    ("a key that is a number", lambda d: d["ended"][0].update(key=7)),
+    ("a slip that is no id", lambda d: d["ended"][0].update(slip="mine")),
+    ("nobody asked", lambda d: d["ended"][0].update(who="")),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_finished_requests_that_are_not_well_formed_are_not_a_log(tmp_path, name, change):
+    log, rules, _ = _rolled(tmp_path)
+    _forge(log, change)
+    with pytest.raises(k.KeeperError, match="does not hold a log"):
+        k.load(log, rolled=True)
+    if name != "slips":  # those are the keeper's own business
+        assert not gate.audit(RULES, chain.build([link["entry"] for link in _records(log)]))["ok"]
+    assert k.audit(log, RULES)["ok"] is False and _checker(log, rules)[1]["ok"] is False
 
 
 def test_the_checker_refuses_a_missing_file(tmp_path):
@@ -689,9 +793,9 @@ def test_the_checker_refuses_a_wrong_link(tmp_path):
     good = _bytes(log + ".2")
     # the file before, cut by one record and sealed again: a good log, with another last stamp
     stored = _stored(log + ".2")
-    links = chain.build([link["entry"] for link in stored["rolled"][:-1]])
+    links = chain.build([link["entry"] for link in stored["goes_on"][:-1]])
     with open(log + ".2", "w", encoding="utf-8") as fh:
-        json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
+        json.dump({"goes_on": list(links), "head": chain.head(links)}, fh)
     code, verdict = _checker(log, rules)
     assert code == 1 and verdict["reason"] == f"keeper: {log}.2 does not end at the stamp the file after it names: it was changed, cut or replaced"
     with open(log + ".2", "wb") as fh:
@@ -768,17 +872,19 @@ def test_a_carry_record_that_names_a_request_twice_is_not_well_formed(tmp_path):
     twice = copy.deepcopy(carry)
     twice["detail"]["open"].append(copy.deepcopy(twice["detail"]["open"][0]))
     assert gate.audit(RULES, chain.build([twice])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
-    both = copy.deepcopy(carry)
-    both["detail"]["finished"].setdefault("wires", {})["done"] = [wire]
-    assert gate.audit(RULES, chain.build([both])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
+    for rows in ([_ended(wire, rule="wires")], [_ended("a" * 64), _ended("a" * 64)]):  # open and finished at once; finished twice
+        both = copy.deepcopy(carry)
+        both["detail"]["ended"] += rows
+        assert gate.audit(RULES, chain.build([both])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
     assert gate.audit(RULES, chain.build([carry]))["ok"]
 
 
-# ---- the keys and the machines in the carry record (7 Dec 2026, the second form) ----
-# The carry record names every finished request that was asked with a key, under who asked and
-# the key, with the number of the file it ended in; and for each machine its last step, the file
-# that step was done in and how many steps there are. The toolbox and the kept machine of level 5
-# read them, so that a new process reads the newest file and at most one older file.
+# ---- the keys and the machines in the carry record ----
+# (7 Dec 2026) The carry record of the old form names every finished request that was asked with a
+# key, under who asked and the key, with the number of the file it ended in; and for each machine its
+# last step, the file that step was done in and how many steps there are. (26 Dec 2026) The new form
+# says of each request that ended in the one file before whose it was, its key and its machine. The
+# toolbox and the kept machine of level 5 look both up through the keeper's _Past.
 def _call(log, who, key, n, rule="notes"):
     """One tool call asked with a key and carried out: request, start, done."""
     rid = k.request(log, RULES, who, "call", rule, {"tool": "t", "args": n, "key": key}, at=when(n))
@@ -798,10 +904,80 @@ def _step(log, who, machine, n, key=None):
 
 
 def _carry_of(log):
-    return _stored(log)["rolled"][0]["entry"]["detail"]
+    return _records(log)[0]["entry"]["detail"]
 
 
-def test_the_carry_record_names_the_keys_and_the_machines_with_their_files(tmp_path):
+def _past(log):
+    """What the files before the newest hold, as whoever looks for it finds it."""
+    past, newest = k._Past(log), k.load(log, rolled=True)
+    keys = {(who, key): [] for who, key, _, _, _ in past.with_keys(newest)}
+    for who, key in keys:
+        keys[who, key] = past.keyed(newest, who, key)
+    return keys, lambda who, name: (past.last_step(newest, who, name), past.steps(newest, who, name))
+
+
+def test_what_ended_in_the_file_before_is_named_in_its_order_with_key_machine_and_slip(tmp_path):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log, limit=13)
+    early = k.request(log, RULES, "agent:b", "asked first, done last", "notes", {"key": "e", "n": 1}, at=when(0))
+    a = _call(log, "agent:a", "k1", 0)
+    s = _step(log, "agent:a", "run", 1, key="k1")
+    slip = k.submit(inbox, "agent:far", "from afar", "notes", {"key": "inside", "n": 1}, at=when(1))
+    far = k.ingest(log, RULES, inbox, at=when(2))["taken"][0]["id"]
+    odd = k.request(log, RULES, "agent:a", "odd", "notes", {"key": 7, "machine": None, "slip": "x"}, at=when(3))
+    wire = k.request(log, RULES, "agent:a", "wire", "wires", at=when(3))
+    k.answer(log, RULES, "deny", wire, "person:ana", SK, at=when(4))
+    k.act(log, RULES, odd, lambda q: 1, at=when(4))
+    assert len(k.load(log)) == 13  # full
+    k.update(log, lambda links: gate.start(RULES, links, early, when(5)), rules=RULES)  # rolls over
+    d = _carry_of(log)
+    assert d["ended"] == [{"id": a, "who": "agent:a", "rule": "notes", "how": "done", "key": "k1"},
+                          {"id": s, "who": "agent:a", "rule": "notes", "how": "done", "key": "k1", "machine": "run"},
+                          {"id": odd, "who": "agent:a", "rule": "notes", "how": "done"},
+                          {"id": wire, "who": "agent:a", "rule": "wires", "how": "denied"}]
+    assert [row["id"] for row in d["open"]] == [early, far] and d["open"][1]["data"]["slip"] == slip
+    k.act(log, RULES, far, lambda q: 1, at=when(6))
+    k.update(log, lambda links: gate.done(RULES, links, early, when(7)), rules=RULES)
+    for n in range(8, 12):
+        _note(log, n)
+    d = _carry_of(log)  # the two that were carried open ended in the second file: first, in the order they were asked
+    assert d["file"] == 2 and d["ended"][:2] == [{"id": early, "who": "agent:b", "rule": "notes", "how": "done", "key": "e"},
+                                                 {"id": far, "who": "agent:far", "rule": "notes", "how": "done", "slip": slip}]
+    assert k.audit(log, RULES)["ok"]
+
+
+def test_the_keys_and_the_machines_are_found_with_their_files(tmp_path, form):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=6)
+    a1 = _call(log, "agent:a", "k1", 0)
+    s1 = _step(log, "agent:a", "run", 1, key="k1")  # six records: full
+    b1 = _call(log, "agent:b", "k1", 2)  # the second file: the carry record and three
+    keys, machine = _past(log)
+    assert keys == {("agent:a", "k1"): [[a1, 1], [s1, 1]]} and machine("agent:a", "run") == ((s1, 1), 1)
+    wire = k.request(log, RULES, "agent:a", "pay", "two", {"tool": "pay", "args": 1, "key": "k2"}, at=when(3))
+    s2 = _ask_step(log, "agent:a", "run", 4)  # six records: full, and the step is asked and not done
+    assert k.act(log, RULES, s2, lambda q: {"state": "s4", "context": {}}, at=when(4))["ok"]  # done in the third file
+    keys, machine = _past(log)
+    assert [row["id"] for row in _carry_of(log)["open"]] == [wire, s2]
+    assert keys == {("agent:a", "k1"): [[a1, 1], [s1, 1]], ("agent:b", "k1"): [[b1, 2]]}  # an open request is in `open`
+    assert machine("agent:a", "run") == ((s1, 1), 1)  # a step that is not done is no step yet
+    k.answer(log, RULES, "deny", wire, "person:ana", at=when(5))
+    failed = k.request(log, RULES, "agent:a", "call", "notes", {"tool": "t", "args": 6, "key": "k2"}, at=when(6))
+    assert k.act(log, RULES, failed, lambda q: 1 / 0, at=when(6))["ok"] is False  # its start fills the third file, its failure is in the fourth
+    _step(log, "agent:b", "other", 7)
+    k.request(log, RULES, "agent:a", "pad", "notes", at=when(8))  # six
+    k.request(log, RULES, "agent:a", "pad", "notes", at=when(9))  # the fifth file
+    keys, machine = _past(log)
+    assert keys == {("agent:a", "k1"): [[a1, 1], [s1, 1]], ("agent:a", "k2"): [[wire, 3], [failed, 4]], ("agent:b", "k1"): [[b1, 2]]}
+    assert machine("agent:a", "run") == ((s2, 3), 2) and machine("agent:a", "other") == (None, 0)  # asked in the second file, done in the third
+    assert machine("agent:b", "other")[0][1] == 4 and machine("agent:b", "other")[1] == 1
+    past, newest = k._Past(log), k.load(log, rolled=True)
+    assert past.where(newest, failed) == (None if form == "old" else 4) and past.where(newest, a1) == (1 if form == "new" else None)
+    assert {(rid, how) for rid, _, how, _ in past.starts_with(newest, "")} >= {(wire, "denied"), (failed, "failed"), (a1, "done"), (s2, "done")}
+    assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""} and len(k.parts(log)) == 5
+
+
+def test_the_carry_record_of_the_old_form_names_the_keys_and_the_machines_with_their_files(tmp_path, old_form):
     log = str(tmp_path / "log.json")
     k.init(log, limit=6)
     a1 = _call(log, "agent:a", "k1", 0)
@@ -842,7 +1018,7 @@ def test_the_carry_record_names_the_keys_and_the_machines_with_their_files(tmp_p
 
 def _rolled_with_keys(tmp_path):
     """A log in three files whose newest holds the carry record and one request that nothing
-    refers to. The carry record names two keys, in two files, and a machine of two steps."""
+    refers to. The two files before it hold two keys and a machine of two steps."""
     log = str(tmp_path / "log.json")
     k.init(log, limit=7)
     a1 = _call(log, "agent:a", "k1", 0)
@@ -852,13 +1028,31 @@ def _rolled_with_keys(tmp_path):
     s2 = _step(log, "agent:a", "run", 4)  # the carry record and six: full
     k.request(log, RULES, "agent:a", "last", "notes", at=when(5))
     assert [len(part) for part in k.parts(log)] == [7, 7, 2] and k.audit(log, RULES)["ok"]
-    d = _carry_of(log)
-    assert d["keys"] == {"agent:a": {"k1": [[a1, 1]], "k2": [[a2, 2]]}}
-    assert d["machines"] == {"agent:a": {"run": {"last": s2, "file": 2, "steps": 2}}}
+    keys, machine = _past(log)
+    assert keys == {("agent:a", "k1"): [[a1, 1]], ("agent:a", "k2"): [[a2, 2]]} and machine("agent:a", "run") == ((s2, 2), 2)
     rules = str(tmp_path / "rules.json")
     with open(rules, "w", encoding="utf-8") as fh:
         json.dump(RULES, fh)
     return log, rules, {"a1": a1, "s1": s1, "a2": a2, "s2": s2}
+
+
+ENDED_FORGERIES = [
+    ("a key dropped", lambda rows: rows[0].pop("key"), "alters a finished request"),
+    ("another key", lambda rows: rows[0].update(key="k9"), "alters a finished request"),
+    ("a key given to a step", lambda rows: rows[1].update(key="k1"), "alters a finished request"),
+    ("a machine dropped", lambda rows: rows[1].pop("machine"), "alters a finished request"),
+    ("another machine", lambda rows: rows[1].update(machine="ghost"), "alters a finished request"),
+    ("the steps given to another asker", lambda rows: rows[1].update(who="agent:z"), "alters a finished request"),
+    ("another order", lambda rows: rows.reverse(), "does not hold the finished requests in their order"),
+]
+
+
+@pytest.mark.parametrize("name,change,reason", ENDED_FORGERIES, ids=[f[0] for f in ENDED_FORGERIES])
+def test_the_checker_refuses_a_finished_request_with_another_key_or_machine(tmp_path, name, change, reason):
+    log, rules, ids = _rolled_with_keys(tmp_path)
+    assert [row["id"] for row in _carry_of(log)["ended"]] == [ids["a2"], ids["s2"]]
+    _forge(log, lambda d: change(d["ended"]))
+    _is_refused(log, rules, reason)
 
 
 KEY_FORGERIES = [
@@ -902,7 +1096,7 @@ KEY_FORGERIES = [
 
 
 @pytest.mark.parametrize("name,change,reason", KEY_FORGERIES, ids=[f[0] for f in KEY_FORGERIES])
-def test_the_checker_refuses_forged_keys_and_machines(tmp_path, name, change, reason):
+def test_the_checker_refuses_forged_keys_and_machines(tmp_path, old_form, name, change, reason):
     log, rules, ids = _rolled_with_keys(tmp_path)
     _forge(log, lambda d: change(d, ids))
     assert gate.audit(RULES, k.load(log, rolled=True))["ok"]  # the forged file is a good log taken alone
@@ -924,7 +1118,7 @@ def test_the_checker_refuses_forged_keys_and_machines(tmp_path, name, change, re
     ("the keys as a list", lambda d: d.update(keys=[])),
     ("no machines", lambda d: d.pop("machines")),
 ], ids=lambda x: x if isinstance(x, str) else "")
-def test_keys_or_machines_that_are_not_well_formed_are_not_a_log(tmp_path, name, change):
+def test_keys_or_machines_that_are_not_well_formed_are_not_a_log(tmp_path, old_form, name, change):
     log, rules, _ = _rolled_with_keys(tmp_path)
     _forge(log, change)
     with pytest.raises(k.KeeperError, match="does not hold a log"):
@@ -933,7 +1127,7 @@ def test_keys_or_machines_that_are_not_well_formed_are_not_a_log(tmp_path, name,
     assert _checker(log, rules)[1]["ok"] is False
 
 
-def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused_by_name(tmp_path):
+def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused_by_name(tmp_path, old_form):
     """The carry record gained its keys and machines the day it was made. A log rolled over by
     the keeper of that morning (never in a release) has a carry record without them. It is not
     read: a reader that took it would find no key and no machine in the older files."""
@@ -972,13 +1166,12 @@ def test_a_writer_killed_at_each_moment_of_a_roll_over_leaves_the_keys_and_machi
     if not rolled:
         assert _bytes(log) == full
     k.request(log, RULES, "agent:a", "next", "notes", at=when(9))  # rolls the log over if the dead writer had not
-    d = _carry_of(log)
-    assert d["file"] == 1 and d["keys"] == {"agent:a": {"k1": [[a1, 1], [s1, 1]]}}
-    assert d["machines"] == {"agent:a": {"run": {"last": s1, "file": 1, "steps": 1}}}
+    keys, machine = _past(log)
+    assert keys == {("agent:a", "k1"): [[a1, 1], [s1, 1]]} and machine("agent:a", "run") == ((s1, 1), 1)
     assert k.audit(log, RULES)["ok"] and _bytes(log + ".1") == full
 
 
-def test_a_step_that_failed_is_under_its_key_and_is_not_counted_as_a_step(tmp_path):
+def test_a_step_that_failed_is_under_its_key_and_is_not_counted_as_a_step(tmp_path, form):
     """Found by a planted fault, 7 Dec 2026: the Go keeper counting every finished request of a
     machine went through the Go tests, and only the comparison with the Lean definition saw it."""
     log = str(tmp_path / "log.json")
@@ -990,9 +1183,9 @@ def test_a_step_that_failed_is_under_its_key_and_is_not_counted_as_a_step(tmp_pa
     assert k.act(log, RULES, failed, effect, at=when(0))["ok"] is False
     done = _step(log, "agent:a", "run", 1)  # six records: full
     k.request(log, RULES, "agent:a", "last", "notes", at=when(2))
-    d = _carry_of(log)
-    assert d["keys"] == {"agent:a": {"kf": [[failed, 1]]}}
-    assert d["machines"] == {"agent:a": {"run": {"last": done, "file": 1, "steps": 1}}}
+    keys, machine = _past(log)
+    assert keys == {("agent:a", "kf"): [[failed, 1]]}
+    assert machine("agent:a", "run") == ((done, 1), 1) and machine("agent:a", "other") == (None, 0)
     assert k.audit(log, RULES)["ok"]
 
 
@@ -1016,7 +1209,7 @@ def _refused_unrun(log, rid, reason):
     assert ran == [] and _bytes(log) == before and sorted(os.listdir(os.path.dirname(log))) == names
 
 
-def test_act_refuses_a_request_nobody_asked_for_put_in_the_carry_record(tmp_path):
+def test_act_refuses_a_request_nobody_asked_for_put_in_the_carry_record(tmp_path, form):
     log, _ = _allowed_over_files(tmp_path)
     fake = {"id": "e" * 64, "who": "agent:a", "what": "pay", "rule": "wires", "when": when(1), "data": None,
             "status": "allowed", "approvals": ["person:ana"], "checked": None}
@@ -1077,7 +1270,7 @@ def test_act_on_a_log_in_one_file_reads_it_no_more_than_before(tmp_path, monkeyp
     assert read == ["log.json"] * 2 and len(checks) == 3
 
 
-def test_an_older_file_is_checked_once_by_a_program_that_stays(tmp_path, monkeypatch):
+def test_an_older_file_is_checked_once_by_a_program_that_stays(tmp_path, monkeypatch, form):
     """Every action reads every file, and checked every one anew: 32 seconds on a log of 20 000 calls.
     What a file gives is a function of the rules and its bytes."""
     log, rid = _allowed_over_files(tmp_path)
@@ -1115,7 +1308,7 @@ def test_an_older_file_is_checked_once_by_a_program_that_stays(tmp_path, monkeyp
     assert one_more(5) == few + 1 and one_more(6) == few
 
 
-def test_a_file_that_was_checked_and_then_changed_stops_every_action(tmp_path):
+def test_a_file_that_was_checked_and_then_changed_stops_every_action(tmp_path, form):
     """The same length, the same times, the same place on disk: only the bytes tell."""
     log, rid = _allowed_over_files(tmp_path)
     assert k.act(log, RULES, rid, lambda q: 1, at=when(10))["ok"]
@@ -1195,7 +1388,7 @@ def test_audit_says_what_is_wrong_when_an_older_file_is_an_empty_log(tmp_path):
     _refused_unrun(log, rid, "log.json.2 does not end at the stamp the file after it names")
 
 
-def test_what_is_remembered_says_what_a_check_of_every_file_says(tmp_path, monkeypatch):
+def test_what_is_remembered_says_what_a_check_of_every_file_says(tmp_path, monkeypatch, form):
     """Files changed at random and sealed again, so that each reads as a good file: with what was
     checked before and without it, the answer is the one of the full check, in its words."""
     import random
@@ -1212,9 +1405,13 @@ def test_what_is_remembered_says_what_a_check_of_every_file_says(tmp_path, monke
         entry = json.loads(json.dumps(links[at]["entry"]))
         d = entry["detail"]
         if d["kind"] == "carry":
-            kind = dice.choice(["records", "finished", "keys", "from"])
+            kind = dice.choice(["records", "finished", "keys", "from"] if "finished" in d else ["records", "ended", "key", "from"])
             if kind == "records":
                 d["records"] += 1
+            elif kind == "ended":
+                d["ended"].pop()
+            elif kind == "key":
+                d["ended"][0]["key"] = "another"
             elif kind == "finished":
                 d["finished"]["notes"]["done"].pop()
             elif kind == "keys":
@@ -1260,11 +1457,13 @@ def _with_an_open_request(tmp_path, data):
     return log
 
 
-def test_a_carry_record_that_says_the_same_in_other_words_is_judged_as_the_full_check_judges_it(tmp_path):
+@pytest.mark.parametrize("form", ["new", "old"])
+def test_a_carry_record_that_says_the_same_in_other_words_is_judged_as_the_full_check_judges_it(tmp_path, monkeypatch, form):
     """(25 Dec 2026, evening) The carry record a file starts with is compared with the one the file
     before gives, not looked through again. The text of one is changed here by hand and no stamp is:
     what says the same passes, and what no log may hold is refused though it compares equal."""
     import re
+    kit.write_form(monkeypatch, k, form)
     log = _with_an_open_request(tmp_path, {"n": 1, "f": 0.5})
     file, records = log + ".3", r'"records": (\d+)'
     good, seen = _bytes(file).decode(), []
@@ -1289,9 +1488,11 @@ def test_a_carry_record_that_says_the_same_in_other_words_is_judged_as_the_full_
     for same in ((records, r'"records":\n\1 '), (records, r'"r\\u0065cords": \1'), (records, r'"records": 7, "records": \1'),
                  (r'"n": 1', '"n": 1.0'), (r'"n": 1', '"n": 1e0'), (r'"f": 0.5', '"f": 5e-1')):
         assert put(*same), same
-    for other in ((records, r'"records": \1.0'), (records, r'"records": \1e0'), (records, r'"records": "\1"'), (records, r'"records": \1, "records": 7'),
-                  (records, r'"records": \1, "more": null'), (r'"records": \d+,', ''), (r'"file": 2', '"file": 2.0'), (number, r'\1\2.0\3'), (number, r'\1\2, 1\3'),
-                  (r'"steps": (\d+)', r'"steps": \1.0'), (r'"n": 1', '"n": true'), (r'"n": 1', '"n": 2'), (r'"n": 1', '"n": 1, "\\\\ud800": 1'), (r'"checked": null', '"checked": false')):
+    of_the_form = ((number, r'\1\2.0\3'), (number, r'\1\2, 1\3'), (r'"steps": (\d+)', r'"steps": \1.0')) if form == "old" else (
+        (r'"how": "done"', '"how": "failed"'), (r'"machine": "m"', '"machine": "n"'), (r'"machine": "m"', '"machine": "m", "more": 1'))
+    for other in (*of_the_form, (records, r'"records": \1.0'), (records, r'"records": \1e0'), (records, r'"records": "\1"'), (records, r'"records": \1, "records": 7'),
+                  (records, r'"records": \1, "more": null'), (r'"records": \d+,', ''), (r'"file": 2', '"file": 2.0'),
+                  (r'"n": 1', '"n": true'), (r'"n": 1', '"n": 2'), (r'"n": 1', '"n": 1, "\\\\ud800": 1'), (r'"checked": null', '"checked": false')):
         assert not put(*other), other
     stored = json.loads(good)
 
@@ -1301,7 +1502,7 @@ def test_a_carry_record_that_says_the_same_in_other_words_is_judged_as_the_full_
     assert judged(json.dumps(turned(stored))) and judged(json.dumps(stored, separators=(",", ":")))
     for field in ("prev", "seal"):
         wrong = json.loads(good)
-        wrong["rolled"][0][field] = "a" * 64
+        wrong[kit.name_of(wrong)][0][field] = "a" * 64
         assert not judged(json.dumps(wrong)), field
     assert len(seen) == 24
 
@@ -1319,14 +1520,14 @@ def test_a_carry_record_that_holds_what_no_log_may_hold_is_refused_though_it_fol
         second = gate.done(RULES, gate.start(RULES, k._carry(RULES, first), first[0]["seal"], when(1)), first[0]["seal"], when(1))
         for number, links in ((1, first), (2, second), (None, k._carry(RULES, second))):
             with open(log + (".%d" % number if number else ""), "w") as fh:
-                json.dump({"log" if number == 1 else "rolled": list(links), "head": chain.head(links)}, fh)
+                json.dump({"log" if number == 1 else "goes_on": list(links), "head": chain.head(links)}, fh)
         fits = deep == 105
         k._CHECKED.clear()
         assert k._audited(log, RULES)[0]["ok"] == fits, deep
         assert (k._all_check_out(log, RULES) is not None) == fits and k.audit(log, RULES)["ok"] == fits, deep
 
 
-def test_working_out_a_carry_record_changes_nothing_of_the_old_file(tmp_path):
+def test_working_out_a_carry_record_changes_nothing_of_the_old_file(tmp_path, form):
     """The new record takes over the lists of the one before. A key used in both files adds to one."""
     log = str(tmp_path / "log.json")
     k.init(log, limit=4)
@@ -1338,7 +1539,7 @@ def test_working_out_a_carry_record_changes_nothing_of_the_old_file(tmp_path):
         assert k._carry(RULES, old) == k._carry(RULES, old) and json.dumps(old) == before
 
 
-def test_each_carry_record_is_sealed_once(tmp_path, monkeypatch):
+def test_each_carry_record_is_sealed_once(tmp_path, monkeypatch, form):
     """Each names every request before it. With two seals of each and six walks through each, the
     first action of a program on a log of 20 000 calls took 20 seconds."""
     log = _with_an_open_request(tmp_path, {"n": 1})
@@ -1389,3 +1590,179 @@ def test_what_is_run_is_what_was_checked(tmp_path):
     still(links)
     with pytest.raises(k.KeeperError, match="the log was changed while it was checked, and nothing was run"):
         still([dict(links[0].items(), seal="a" * 64)] + list(links[1:]))
+
+
+# ---- back through the carry records (26 Dec 2026) ----
+def _far_back(tmp_path):
+    """A log in more than ten files, all of them of the new form; the first call has a key."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=5)
+    first = _call(log, "agent:a", "first", 0)
+    for n in range(1, 16):
+        _note(log, n)
+    k.request(log, RULES, "agent:a", "last", "notes", at=when(20))
+    assert len(k.parts(log)) > 10
+    return log, first
+
+
+def test_the_carry_record_does_not_grow_with_the_log(tmp_path):
+    """The old form named every finished request of every file before: on 20 000 calls the carry
+    records were 122 of the 158 MB of the log, and the first action of a program read them all."""
+    log, _ = _far_back(tmp_path)
+    ended = [len(gate.carried(part)["ended"]) for part in k.parts(log)[1:]]
+    assert max(ended) <= 3 and sum(ended) >= 15  # the sixteenth may have ended in the newest file
+    sizes = [len(json.dumps(part[0])) for part in k.parts(log)[1:]]
+    assert max(sizes[2:]) - min(sizes[2:]) < 1200
+
+
+def test_a_log_of_the_old_form_goes_on_in_the_new_one_and_never_back(tmp_path, monkeypatch):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=5)
+    with monkeypatch.context() as m:
+        kit.write_form(m, k, "old")
+        first = _call(log, "agent:a", "first", 0)
+        for n in range(1, 6):
+            _note(log, n)
+    files, names = {n: _bytes(f"{log}.{n}") for n in range(1, len(k.parts(log)))}, [kit.name_of(_stored(log))]
+    for n in range(6, 12):
+        _note(log, n)
+        names.append(kit.name_of(_stored(log)))
+    assert names == sorted(names, reverse=True) and names[0] == "rolled" and names[-1] == "goes_on"
+    assert all(_bytes(f"{log}.{n}") == was for n, was in files.items())  # nothing that was there is rewritten
+    assert k.audit(log, RULES)["ok"] and k._Past(log).keyed(k.load(log, rolled=True), "agent:a", "first") == [[first, 1]]
+    with pytest.raises(k.KeeperError, match="that request is done, not allowed"):
+        k.act(log, RULES, first, lambda q: 1, at=when(30))
+    # a record of the old form after one of the new says it names everything, and nobody could hold it to that
+    parts = k.parts(log)
+    number = gate.carried(parts[-1])["file"]
+    claims = copy.deepcopy(parts[-1][0]["entry"])
+    claims["detail"].pop("ended")
+    claims["detail"].update(finished={"notes": {"done": [row["id"] for row in gate.carried(parts[-1])["ended"]]}}, slips=[], keys={}, machines={})
+    links = chain.build([claims])
+    with open(log, "w", encoding="utf-8") as fh:
+        json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
+    rules = str(tmp_path / "rules.json")
+    with open(rules, "w", encoding="utf-8") as fh:
+        json.dump(RULES, fh)
+    told = k.audit(log, RULES)
+    assert not gate.names_all(gate.carried(parts[number - 1])) and not told["ok"] and "the one of the file before it does not" in told["reason"]
+    assert k._all_check_out(log, RULES) is None and _checker(log, rules)[1]["reason"] == told["reason"]
+
+
+def test_looking_back_reads_the_start_of_each_older_file_and_not_the_file(tmp_path, monkeypatch):
+    log, first = _far_back(tmp_path)
+    newest = k.load(log, rolled=True)
+    older = len(k.parts(log)) - 1
+    read, _ = kit.counted(monkeypatch, k)
+    starts, real = [], k._first_link
+    monkeypatch.setattr(k, "_first_link", lambda file, *a: starts.append(file) or real(file, *a))
+    past = k._Past(log)
+    assert past.keyed(newest, "agent:a", "first") == [[first, 1]] and past.where(newest, first) == 1 and not past.took(newest, "a" * 64)
+    assert read == [] and starts == [f"{log}.{n}" for n in range(older, 1, -1)]  # each once; the first file starts with no carry record
+    assert past.last_step(newest, "agent:a", "none") is None and past.steps(newest, "agent:a", "none") == 0
+    del starts[:]
+    last = gate.carried(newest)["ended"][0]["id"]
+    assert past.where(newest, last) == older and k._Past(log).where(newest, last) == older and starts == []  # no further back than it must
+
+
+def test_looking_back_finds_the_same_in_a_file_that_was_laid_out_by_another_hand(tmp_path):
+    log, first = _far_back(tmp_path)
+    with open(log + ".5", encoding="utf-8") as fh:
+        stored = json.load(fh)
+    for text in (json.dumps(stored), json.dumps(dict(reversed(stored.items())), indent=2), json.dumps(stored, indent=1) + "\n\n"):
+        with open(log + ".5", "w", encoding="utf-8") as fh:
+            fh.write(text)
+        assert k._first_link(log + ".5", 5, stored["head"]) is None  # the whole file is read
+        assert k._Past(log).keyed(k.load(log, rolled=True), "agent:a", "first") == [[first, 1]]
+    # what a keeper writes is read by its start, however long the first record is and wherever it is cut
+    with open(log + ".5", encoding="utf-8") as fh:
+        stored = json.load(fh)
+    stored["goes_on"][0]["entry"]["detail"]["open"][:] = [dict(_open_row("€" * 90001))]
+    links = chain.build([link["entry"] for link in stored["goes_on"]])
+    os.remove(log + ".5")
+    k._write_to(log + ".5", links, 5)
+    assert k._first_link(log + ".5", 5, chain.head(links)) == links[0]
+
+
+def _open_row(text):
+    return {"id": "b" * 64, "who": "agent:a", "what": "wire", "rule": "wires", "when": when(0), "data": text, "status": "waiting", "approvals": [], "checked": None}
+
+
+def test_looking_back_is_stopped_by_an_older_file_that_is_missing_changed_or_not_the_one(tmp_path):
+    log, first = _far_back(tmp_path)
+    newest, good = k.load(log, rolled=True), _bytes(log + ".5")
+
+    def look():
+        return k._Past(log).keyed(newest, "agent:a", "first")
+
+    def refused(data, words):
+        if data is None:
+            os.remove(log + ".5")
+        else:
+            with open(log + ".5", "wb") as fh:
+                fh.write(data)
+        with pytest.raises(k.KeeperError, match=words):
+            look()
+        with open(log + ".5", "wb") as fh:
+            fh.write(good)
+        assert look() == [[first, 1]]
+
+    refused(None, "log.json.5 is missing: the log goes on from it")
+    refused(good.replace(b'"who": "agent:a"', b'"who": "agent:z"', 1), "log.json.5: broken link at its first record")
+    refused(good.replace(b'"file": 4', b'"file": 3', 1), "is not file 5 of the log")
+    refused(good.replace(b'"how": "done"', b'"how": "over"', 1), "does not end at the stamp the file after it names")
+    refused(_bytes(log + ".6"), "does not end at the stamp the file after it names")
+    refused(b"", "log.json.5")
+    refused(good[: len(good) // 2], "log.json.5")
+
+
+def _over_an_old_record(log, **changed):
+    """The newest file of a log whose second file starts with a carry record of the second form, with these fields changed."""
+    def of(**detail):
+        return {"who": "keeper", "what": "carry", "rule": "carry", "when": when(0), "detail": {"kind": "carry", "open": [], **detail}}
+
+    links = chain.build([of(**{"file": 1, "from": "0" * 64, "records": 3, "finished": {"notes": {"done": ["a" * 64, "b" * 64]}},
+                               "slips": [], "keys": {}, "machines": {}, **changed})])
+    if os.path.exists(f"{log}.2"):
+        os.remove(f"{log}.2")
+    k._write_to(f"{log}.2", links)
+    return chain.build([of(**{"file": 2, "from": chain.head(links), "records": 6, "ended": []})])
+
+
+def test_a_record_of_the_second_form_in_an_older_file_is_refused_in_words_when_its_finished_requests_are_not_well_formed(tmp_path):
+    # (26 Dec 2026) The gate is not given an older file, and looking back fell over such a record with an error of Python's own.
+    log, a, b = str(tmp_path / "log.json"), "a" * 64, "b" * 64
+    assert [hit[:3] for hit in k._Past(log).starts_with(_over_an_old_record(log), a)] == [(a, "notes", "done")]
+    for finished in (1.5, [], {"notes": 1.5}, {"notes": {}}, {"": {"done": [a]}}, {"notes": {"over": [a]}}, {"notes": {"done": a}}, {"notes": {"done": []}},
+                     {"notes": {"done": [1]}}, {"notes": {"done": ["x"]}}, {"notes": {"done": [b, a]}}, {"notes": {"done": [a, a]}}):
+        newest = _over_an_old_record(log, finished=finished)
+        for look in (lambda past: past.starts_with(newest, a), lambda past: past.keyed(newest, "agent:a", "k"), lambda past: list(past.with_keys(newest))):
+            with pytest.raises(k.KeeperError, match="log.json.2 does not hold a log" if isinstance(finished, dict) else "log.json.2 does not end at the stamp"):
+                look(k._Past(log))
+    newest = _over_an_old_record(log, keys={"agent:a": {"k": [["c" * 64, 1]]}})
+    with pytest.raises(k.KeeperError, match="names under a key a request the files before it do not show \\(cccccccccccc\\)"):
+        list(k._Past(log).with_keys(newest))
+
+
+def test_a_refusal_of_a_request_that_ended_long_ago_is_told_by_the_start_of_its_id_too(tmp_path, form):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=4)
+    first = _note(log, 0)
+    for n in range(1, 9):
+        _note(log, n)
+    for prefix in (first, first[:12], first[:6]):
+        with pytest.raises(k.KeeperError, match="keeper: that request is done, not allowed"):
+            k.act(log, RULES, prefix, lambda q: 1, at=when(20))
+        with pytest.raises(k.KeeperError, match="gate: no approval needed"):
+            k.answer(log, RULES, "approve", prefix, "person:ana", at=when(20))
+        assert k.find(log, RULES, prefix)["what"] == "note-0"
+    for prefix, words in ((first[:5], "at least 6"), ("0" * 64, "no request starts with"), ("", "at least 6")):
+        with pytest.raises(k.KeeperError) as err:
+            k.act(log, RULES, prefix, lambda q: 1, at=when(20))
+        plain = str(tmp_path / "plain.json")
+        if not os.path.exists(plain):
+            k.init(plain)
+            _note(plain, 0)
+        with pytest.raises(k.KeeperError) as same:
+            k.act(plain, RULES, prefix, lambda q: 1, at=when(20))
+        assert str(err.value) == str(same.value)

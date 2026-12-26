@@ -4,9 +4,9 @@
 //
 // A case with a "limit" is run on a log that goes on in a new file after that many records, with
 // another asker's finished call written before every event (the first of them under the same key).
-// Its row ends with "|ok/<roll-overs>" when the log checks out and the carry record of the newest
-// file names, under the asker and the key, exactly the calls of that key that ended in the files
-// before it, each with a file that holds the record that ended it; "|BAD/..." otherwise.
+// Its row ends with "|ok/<roll-overs>" when the log checks out and the walk back through the carry
+// records finds, for the asker and the key, exactly the calls of that key that ended in the files
+// before the newest, each with a file that holds the record that ended it; "|BAD/..." otherwise.
 package main
 
 import (
@@ -51,32 +51,22 @@ func keysHold(path string, rules gate.Rules, told []toolbox.Story) bool {
 			want[s.ID] = true
 		}
 	}
-	var named []any
-	if carry := gate.Carried(newest); carry != nil {
-		keys, _ := carry["keys"].(map[string]any)
-		by, _ := keys["agent:a"].(map[string]any)
-		named, _ = by["k"].([]any)
-	}
-	if len(named) != len(want) {
+	named, err := keeper.NewPast(path).Keyed(newest, "agent:a", "k")
+	if err != nil || len(named) != len(want) {
 		return false
 	}
-	for _, item := range named {
-		pair, _ := item.([]any)
-		if len(pair) != 2 {
+	for _, one := range named {
+		if !want[one.ID] || one.File < 1 || one.File > len(parts)-1 {
 			return false
 		}
-		id, _ := pair[0].(string)
-		number, _ := pair[1].(float64)
-		if !want[id] || int(number) < 1 || int(number) > len(parts)-1 {
-			return false
-		}
-		rows, err := gate.Requests(rules, parts[int(number)-1]) // the file named holds the record that ended the call
+		delete(want, one.ID)
+		rows, err := gate.Requests(rules, parts[one.File-1]) // the file named holds the record that ended the call
 		if err != nil {
 			return false
 		}
 		found := false
 		for _, q := range rows {
-			found = found || (q.ID == id && ended(q.Status))
+			found = found || (q.ID == one.ID && ended(q.Status))
 		}
 		if !found {
 			return false

@@ -19,12 +19,13 @@ machine on a log that goes on in a new file after 2 to 6 records, with another w
 between the events, so that the machine's last step is often one or more files back.
 `kept_roll_step_is_the_step_on_the_whole_log` (Level5.lean) says a step on a rolled log is the
 step on the whole log, so the answers wanted are the same; the log must also check out and must
-have rolled. At the end of each case the carry record is looked at too (7 Dec 2026): the steps
-it counts for the machine, with the steps done in the newest file, must be the steps the
-definition accepted; its last step must be a step done in the file it names; and a kept machine
+have rolled. At the end of each case the carry records are looked at too (7 Dec 2026): the steps
+of the machine they count, going back from the newest one (26 Dec 2026: each names what ended in the
+file before it), with the steps done in the newest file, must be the steps the
+definition accepted; the last step they name must be a step done in the file named; and a kept machine
 loaded afresh, which knows nothing but the files, must stand in the same state with the same
 context. Python, TypeScript and Go are compared here (Go through scripts/machine_diff_go, which
-checks its carry record itself; TypeScript through scripts/machine_diff_ts.ts). The Rust and
+checks the carry records itself; TypeScript through scripts/machine_diff_ts.ts). The Rust and
 lunna models know no log in several files.
 
 Go runs the entry step of the starting state when a machine is made; TypeScript and Python do not
@@ -79,8 +80,8 @@ def run_python(cases, work):
 
 
 def carry_holds(km, path, rules, state, context, steps):
-    """Whether the carry record of the newest file counts the steps of the machine m of agent:a
-    rightly and names a last step that is done in the file it names; and whether a kept machine
+    """Whether the walk back through the carry records counts the steps of the machine m of agent:a
+    rightly and finds a last step that is done in the file named; and whether a kept machine
     loaded afresh stands where this one stands."""
     cold = load_file(km.__file__)
     again = cold.kept_machine(path, rules, "agent:a", "m", "idle", python_states(), {"n": 1})
@@ -91,12 +92,12 @@ def carry_holds(km, path, rules, state, context, steps):
     def done(log):
         return [q["id"] for q in gate.requests(rules, log)
                 if q["who"] == "agent:a" and q["status"] == "done" and isinstance(q["data"], dict) and q["data"].get("machine") == "m"]
-    carry = gate.carried(parts[-1]) or {"machines": {}}
-    m = carry["machines"].get("agent:a", {}).get("m")
-    if m is None:
-        return len(done(parts[-1])) == steps and not any(done(log) for log in parts[:-1])
-    return m["steps"] + len(done(parts[-1])) == steps and m["last"] in done(parts[m["file"] - 1]) \
-        and not any(done(log) for log in parts[m["file"]:-1])
+    past = km.keeper._Past(path)
+    last, before = past.last_step(parts[-1], "agent:a", "m"), past.steps(parts[-1], "agent:a", "m")
+    if last is None:
+        return before == 0 and len(done(parts[-1])) == steps and not any(done(log) for log in parts[:-1])
+    return before + len(done(parts[-1])) == steps and last[0] in done(parts[last[1] - 1]) \
+        and not any(done(log) for log in parts[last[1]:-1])
 
 
 def run_python_roll(cases, limits, work):
