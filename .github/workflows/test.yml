@@ -104,6 +104,13 @@ jobs:
         with:
           go-version: '1.22'
       - run: sudo env "PATH=$PATH" CI=true bash broker/test_install.sh
+      # The group `verify` runs these two on Linux. Here with Apple's Python 3.9, which the installer takes.
+      - if: runner.os == 'macOS'
+        run: |
+          python=/Library/Developer/CommandLineTools/usr/bin/python3; $python --version
+          sudo env "PATH=$PATH" CI=true $python -B broker/test_ready.py
+      - if: runner.os == 'macOS'
+        run: sudo env "PATH=$PATH" CI=true /Library/Developer/CommandLineTools/usr/bin/python3 -B broker/test_broker.py
 
   nolo:
     runs-on: ubuntu-latest

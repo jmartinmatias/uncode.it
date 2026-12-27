@@ -91,6 +91,9 @@ sudo -iu robo                                   # from here you are robo. It can
 claude mcp add -s user uncode -- uncode mcp     # as robo; then start the agent
 ```
 
+Start it with `sudo -iu`, as here, and not with `su`. The installer tells sudo to give robo a terminal of its own. In
+yours an agent could type `uncode approve` and `yes` for you.
+
 Your key lies in your home, and you say yes without sudo: `uncode approve`. To try how asking works, ask as robo:
 `sudo -u robo uncode ask hello first-try`. If you installed the usual way before, put robo in your place in
 `AGENTS` in the setup and restart; your yes then stays `sudo uncode approve`.
@@ -118,7 +121,7 @@ In both ways a user in the group `docker` can become root without a password. `s
 - **It does not start on an unsafe setup,** such as a file that others can write or an approver without a key.
 
 In `test_broker.py` an agent with a user of its own tries 36 ways past the broker, and the bank sees one payment, the one
-with a yes. `test_install.sh` installs, uses and removes it on Linux and macOS. The tests are in the repository, not in the
+with a yes. `test_install.sh` installs, uses and removes it on Linux and macOS, and lets an agent type into a real terminal. The tests are in the repository, not in the
 package. The code is tested, not proved; the rules underneath are proved in Lean on models.
 
 ## Check the log

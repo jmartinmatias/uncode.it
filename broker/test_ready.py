@@ -6,9 +6,10 @@ Then what an agent may write to get more out of a ready tool than its setup allo
 
   sudo python3 broker/test_ready.py        (it makes no users: it uses three numbers no user has)
 
-Not tried: the real GitHub, Hetzner, Mollie and a real mail server. The stand-ins answer as those services'
-documents and clients say they do. The database is a real PostgreSQL where this machine has one; else case 1
-is NOT TRIED, and the last line says so.
+Not tried: a merge, a delete, a refund or a mail at the real GitHub, Hetzner, Mollie or mail server. The stand-ins
+answer as those services' documents and clients say they do. The database is a real PostgreSQL where this machine
+has one; else case 1 is NOT TRIED, and the last line says so. On GitHub's machines, which run this on Linux and on
+macOS with Apple's Python 3.9, `api` also reads one public page of the real GitHub.
 """
 import base64
 import glob
@@ -208,11 +209,13 @@ class Database:
 
 # ---- the setup: the one that the installer puts there, with the blocks of the page pasted at its end ----
 PLACES = '''
-import socket, ready
+import socket, ssl, ready
 SOCKET, LOG, STARTED = {sock!r}, {state!r} + "/log.json", {state!r} + "/calls"
 ready.SECRETS = {state!r} + "/secrets"
 straight = socket.create_connection
 socket.create_connection = lambda at, *a, **k: straight(("127.0.0.1", {ports!r}[at[1]]), *a, **k)   # to the stand-ins
+trust = ssl.create_default_context
+ssl.create_default_context = lambda: trust(cafile={cert!r})   # said here, because Apple's TLS library does not read SSL_CERT_FILE
 '''
 
 
@@ -288,14 +291,14 @@ def page(top, tls_files):
         def happened(case):
             host = re.search(r'"https://([a-z.]+)/', case[1])
             return 3 - left() if "psql" in case[1] else len(post.mails) if "mail(" in case[1] else sum(d[0] == host[1] for d in Web.done)
-        text = PLACES.format(sock=sock, state=state, ports={443: web.server_port, 465: post.port}) + installed(pub) + "".join(r[1] for r in rows)
+        text = PLACES.format(sock=sock, state=state, cert=tls_files[1], ports={443: web.server_port, 465: post.port}) + installed(pub) + "".join(r[1] for r in rows)
         # the one word of the page that is changed: psql asks the system for the address of the database itself
         served = text.replace("db.shop.example", f"127.0.0.1:{base.port}") if base else text
         put(state + "/setup.py", served)
 
         def start():
             rc, said = out_of(BROKER, program, "check", state + "/setup.py")
-            p = as_user(BROKER, program, "serve", state + "/setup.py", env={"SSL_CERT_FILE": tls_files[1]})
+            p = as_user(BROKER, program, "serve", state + "/setup.py")
             brokers.append(p)
             line = p.stdout.readline()
             ok("the broker finds nothing unsafe in all the blocks together, and starts", rc == 0 and "nothing unsafe" in said and "listening" in line, said + line)
@@ -381,7 +384,8 @@ def attacks(top, web, tls, cert):
     import ready
     straight, ports = socket.create_connection, {443: web.server_port}
     socket.create_connection = lambda at, *a, **k: straight(("127.0.0.1", ports.get(at[1], at[1])), *a, **k)
-    os.environ["SSL_CERT_FILE"] = cert
+    trust = ssl.create_default_context
+    ssl.create_default_context = lambda: trust(cafile=cert)
     ready.SECRETS = top + "/own"
     os.mkdir(ready.SECRETS, 0o700)
 
@@ -563,25 +567,36 @@ def opened(path):
 
 
 def alive(pid):
+    state = subprocess.run(["ps", "-o", "stat=", "-p", pid], stdout=subprocess.PIPE, text=True).stdout.strip()
+    return state != "" and not state.startswith("Z")
+
+
+def real_page():
+    """The certificates of this system and the real GitHub, where no password is needed. A page that says "too many" is an answer too."""
+    import ready
     try:
-        with open(f"/proc/{pid}/stat") as fh:
-            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+        got = json.dumps(ready.api("", "GET", "https://api.github.com/zen")["fn"]({}))
+    except ready.NotDone as err:
+        got = str(err)
+    ok("api: it reaches the real GitHub, whose certificate this system knows", '"status": 200' in got or re.search("answered 4(03|29)", got), got)
 
 
 def main():
     if os.getuid() != 0:
         print("test_ready: this needs root, to run the broker, the agent and the person as different users: sudo python3 broker/test_ready.py")
         return 1
-    top = tempfile.mkdtemp(prefix="ready-test-", dir="/tmp")
+    top = os.path.realpath(tempfile.mkdtemp(prefix="ready-test-", dir="/tmp"))
     os.chmod(top, 0o755)
     try:
+        if os.environ.get("CI"):
+            real_page()
         files = certificate(top, ["api.github.com", "api.hetzner.cloud", "api.mollie.com", "bad.example", "smtp.shop.example"])
         web, _, tls = page(top, files)
         attacks(top, web, tls, files[1])
     finally:
         shutil.rmtree(top, ignore_errors=True)
+    if not_tried and os.environ.get("CI") and sys.platform == "linux":
+        failed.append("GitHub's Linux has a PostgreSQL server, so case 1 has to be tried there")
     print(f"\n{'FAIL' if failed else 'PASS'}  ready tools and CASES.md: {len(failed)} failed" + "".join(f"; NOT TRIED: {n}" for n in not_tried))
     return 1 if failed else 0
 

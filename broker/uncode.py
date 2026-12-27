@@ -311,22 +311,24 @@ def judged(broker):
 
 
 def check(broker, program=None):
-    """Prints what is wrong; True when nothing is. The setup runs as the broker's user, and what only
-    root can see, whether an agent becomes root without being asked, is looked at here."""
+    """Prints what is wrong. Gives the users who ask, or None when something is wrong. The setup runs as the
+    broker's user, and what only root can see, whether an agent becomes root without being asked, is looked at here."""
     if os.geteuid() == 0:
         r = as_user(broker_user(), "check", program=program)
-        lines, bad = r.stdout.splitlines(), r.returncode != 0
+        lines, bad, good = r.stdout.splitlines(), r.returncode != 0, "nothing unsafe was found in this setup"
+        asks = [int(line.split()[2].rstrip(",")) for line in lines if line.startswith("asks    user ")]
         for p in pwd.getpwall():
-            if any(line.startswith(f"asks    user {p.pw_uid}, ") for line in lines):
+            if p.pw_uid in asks:
                 why = root_unasked(p.pw_name)
                 if why:
                     bad = True
                     print("UNSAFE  " + why)
                 for g in grp.getgrall():
                     if g.gr_name in AS_ROOT and (p.pw_name in g.gr_mem or g.gr_gid == p.pw_gid):
+                        good = "the setup itself is good, but read the NOTE above"
                         print(f"NOTE    {p.pw_name} is in the group {g.gr_name}. With `{AS_ROOT[g.gr_name]}` an agent that runs as {p.pw_name} can read every file here, your key too")
-        print("\n".join(line for line in lines if not (bad and line.startswith("ok"))))
-        return not bad
+        print("\n".join([line for line in lines if not line.startswith("ok ")] + ([] if bad else [f"ok      {good}"])))
+        return None if bad else asks
     if os.geteuid() != broker_user().pw_uid:
         raise Stop(f"only root and the broker can read the setup: sudo {me()} check")
     s, bad = judged(broker)
@@ -336,7 +338,7 @@ def check(broker, program=None):
         for uid, who in users.items():
             print(f"{word} user {uid}, " + broker.plain(f"in the log {who}"))
     print(f"{len(bad)} to put right" if bad else "ok      nothing unsafe was found in this setup")
-    return not bad
+    return None if bad else list(s.AGENTS)
 
 
 def root_unasked(name):
@@ -438,10 +440,12 @@ def output(broker):
 
 
 def restart(broker):
-    if not check(broker):
+    asks = check(broker)
+    if asks is None:
         raise Stop("the setup was not taken" + (", and the broker that runs goes on with the one it had" if broker.answers(SOCKET) else "") + f". Put it right: sudo nano {SETUP}")
     if busy(broker):
         raise Stop(busy(broker))
+    tell_sudo(asks)
     if not manager():
         raise Stop(f"the setup is good. This system has neither systemd nor launchd: stop `{me()} serve` where it runs, and start it again")
     start(broker)
@@ -627,14 +631,15 @@ def install(broker, words):
                 raise Stop(f"example_setup.py does not have the line with {old}")
             text = text.replace(old, now)
         put(SETUP, text, 0o600, mine)
-    if not check(broker, program):
+    ask = check(broker, program)
+    if ask is None:
         shutil.rmtree(new)
         raise Stop(("the setup that is there was not taken, so nothing was changed" + (", and the broker that runs goes on" if broker.answers(SOCKET) else "") if kept else "the setup was not taken")
                    + f". Put it right (sudo nano {SETUP}) and run this again")
     if busy(broker):
         shutil.rmtree(new)
         raise Stop(busy(broker))
-    sudo_asks()
+    tell_sudo(ask)
 
     old = CODE + ".old"
     if os.path.lexists(old):
@@ -667,17 +672,20 @@ def install(broker, words):
           f"{give:<31}claude mcp add -s user uncode -- {me()} mcp\nPut in your own tools:         sudo nano {SETUP}, then sudo {me()} restart")
 
 
-def sudo_asks():
-    """sudo remembers a password for some minutes. For this one command it does not, so that every yes takes one."""
+def tell_sudo(asks):
+    """Two things that sudo does not do by itself everywhere. It forgets the password after this one command, so
+    that every yes takes one. And it gives an agent with a user of its own a terminal of its own: in yours it could
+    type `uncode approve` and `yes` for you, as sudo before 1.9.14 lets it."""
     visudo = shutil.which("visudo", path=ENV["PATH"])
     if not visudo or not os.path.isdir(os.path.dirname(SUDOERS)):
         return
     new = SUDOERS + ".new"  # sudo reads no name with a dot in it
-    put(new, f"# Every yes to the uncode broker asks for the password again. sudo goes by the path that was typed, so both are here.\nDefaults!{COMMAND},{LINK} timestamp_timeout=0\n", 0o440)
+    put(new, f"# Every yes to the uncode broker asks for the password again. sudo goes by the path that was typed, so both are here.\nDefaults!{COMMAND},{LINK} timestamp_timeout=0\n"
+             "# An agent that is started with sudo -u gets a terminal of its own, and so cannot type into yours.\n" + "".join(f"Defaults>#{uid} use_pty\n" for uid in asks), 0o440)
     r = run(visudo, "-cf", new)
     if r.returncode:
         os.unlink(new)
-        raise Stop(f"this sudo cannot be told to ask for the password at every yes: {r.stdout.strip()}")
+        raise Stop(f"this sudo cannot be told to ask for the password at every yes, and to keep an agent out of your terminal: {r.stdout.strip()}")
     os.rename(new, SUDOERS)
 
 
@@ -758,7 +766,7 @@ def main(argv):
         if what == "status":
             return status(broker)
         if what == "check":
-            return 0 if check(broker) else 1
+            return 1 if check(broker) is None else 0
         if what == "accept-log":
             return accept_log(broker, words)
         if what in ("approve", "deny"):

@@ -62,10 +62,11 @@ t_verify() { "$PY" verify/selftest.py &&
     # The first program a reader is sent to: an agent, an approval, a restart and the check, in three languages.
     bash examples/first-payment/run.sh && broker; }
 # The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
-# That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
-broker() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"
-    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B broker/test_broker.py
-    else echo "broker: NOT RUN here, it needs Linux and root: sudo python3 broker/test_broker.py"; [ -z "$CI" ]; fi; }
+# Then its ready tools and the five cases to copy (27 Dec 2026). That needs root. Where it cannot run it says so, and in CI it then fails.
+# On a Mac both run in the job `install`, with the Python that the installer takes there.
+broker() { local root="" t; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH CI=$CI"
+    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then for t in test_broker test_ready; do $root "$(command -v "$PY")" -B broker/$t.py || return 1; done
+    else echo "broker: NOT RUN here, it needs Linux and root: sudo python3 broker/test_broker.py, and test_ready.py"; [ -z "$CI" ]; fi; }
 # Each comparison runs the Lean definitions a brick's theorems are about beside its code in every
 # language, on this many random cases: name, cases, options (28 Nov 2026 on; pure is one driver for 42
 # bricks of levels 0 to 2, 7 Dec 2026). They share no file, so they run COMPARE_JOBS at a time: every
