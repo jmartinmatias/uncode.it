@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The agent's side of the broker: this one file, with nothing to install and nothing to keep secret.
+From a shell the same is `uncode ask` and `uncode mcp`; this is for an agent written in Python.
 
   from agent import Broker
-  broker = Broker("/run/uncode/broker.sock")
+  broker = Broker()                                            where the installer puts the socket
   broker.tools()                                               what there is, and whose yes it needs
   broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")    ask; it runs if the rules allow it now
   broker.story("invoice-1042")                                 how that call stands
 
-  agent.py mcp SOCKET     the same for any agent that speaks the Model Context Protocol (over stdin and stdout)
+  agent.py mcp [SOCKET]   the same for any agent that speaks the Model Context Protocol (over stdin and stdout)
 
 The key is your own name for the step. The same key is the same call: ask again as often as you
 like, after a crash too, and it is never done twice. A new key is a new call.
@@ -16,18 +17,24 @@ import json
 import socket
 import sys
 
+SOCKET = "/var/lib/uncode-socket/broker.sock"
+COMMAND = "uncode"  # what a person types to say yes; uncode.py puts its full path here when it is not on everyone's path
+
 
 class BrokerError(Exception):
     """The broker said no, and why."""
 
 
 class Broker:
-    def __init__(self, path):
+    def __init__(self, path=SOCKET):
         self.path = path
 
     def _ask(self, **message):
         with socket.socket(socket.AF_UNIX) as s:
-            s.connect(self.path)
+            try:
+                s.connect(self.path)
+            except OSError as err:
+                raise BrokerError(f"no broker answers at {self.path} ({err.strerror}), so nothing was asked. A person can start it: sudo {COMMAND} restart") from None
             s.sendall(json.dumps(message, allow_nan=False).encode() + b"\n")
             raw = b""
             while not raw.endswith(b"\n"):
@@ -55,7 +62,7 @@ def in_words(s):
     key = json.dumps(s["key"])
     return {
         "done": f"Done. Result: {json.dumps(s['result'], ensure_ascii=False)}",
-        "waiting": f"Not done yet: it waits for a person's yes (request {s['id'][:12]}). Go on with other work. To see the answer, call again with the same key {key}; a new key would ask a second time.",
+        "waiting": f"Not done yet: it waits for a person's yes (request {s['id'][:12]}). Tell them: `{'sudo ' if s.get('by_root') else ''}{COMMAND} approve {s['id'][:12]}` shows it and asks. Go on with other work. To see the answer, call again with the same key {key}; a new key would ask a second time.",
         "allowed": f"Allowed and not run yet. Call again with the same key {key} to run it.",
         "denied": f"A person said no ({s['denied_by']}). It was not done and will not be. Do not ask again under another key.",
         "started": f"It was started and its end is not recorded: it is running now, or the broker stopped in the middle (request {s['id'][:12]}). Ask again with the same key {key} in a while; if it stays so, a person has to find out. Do not do it another way.",
@@ -112,6 +119,6 @@ def mcp(broker, lines, out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "mcp":
+    if sys.argv[1:2] != ["mcp"] or len(sys.argv) > 3:
         sys.exit(__doc__)
-    mcp(Broker(sys.argv[2]), sys.stdin, sys.stdout)
+    mcp(Broker(*sys.argv[2:]), sys.stdin, sys.stdout)

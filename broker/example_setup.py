@@ -1,37 +1,36 @@
-"""An example of a setup. It is a Python file that only the broker's own user can read, because it
-holds the tools and their passwords. Copy it, put your own tools in, and see broker/README.md."""
-import json
-import os
+"""What your agent can ask for, and who says yes. The broker reads this file when it starts. To change it:
 
-SOCKET = "/run/uncode/broker.sock"          # where the agent and the person knock
-LOG = "/var/lib/uncode/log.json"            # the log, out of the agent's reach
-STARTED = "/var/lib/uncode-started/calls"   # what the broker has started: never put this back from a backup
+  sudo nano /var/lib/uncode/setup.py
+  sudo uncode restart        (it checks the file first; when something is wrong it says what, and the old broker goes on)
 
-AGENTS = {"agent": "agent:payer"}           # user of the operating system: name in the log
-PEOPLE = {"ana": "person:ana"}
+Only root and the broker's own user can read it. Keep passwords out of it all the same: `sudo uncode secret NAME`.
+More tools, ready to copy: /opt/uncode/broker/CASES.md. What each part means: /opt/uncode/broker/README.md.
+"""
 
+AGENTS = {"ana": "agent:ana"}                   # who may ask: a user of this machine, and its name in the log
+PEOPLE = {"root": "person:ana"}                 # who may say yes; root here means: with sudo and your password
+KEY = "PUT THE KEY THAT uncode key PRINTS HERE"  # the public half of that person's key
+
+# A rule that was used stays as it is. For a change, add one under a new name and give the tool that one.
 RULES = {
-    "free": {"approval": False, "approvers": []},
-    "money": {"approval": True, "approvers": ["person:ana"],
-              "keys": {"person:ana": "PUT THE KEY THAT keygen PRINTED HERE"}},
+    "free": {"approval": False},                # runs at once; the log has it
+    "ask": {"approval": True, "approvers": list(PEOPLE.values()), "keys": {who: KEY for who in PEOPLE.values()}},
 }
 
-PASSWORD = os.environ.get("BANK_PASSWORD", "not a real password")
-HIDE = [PASSWORD]                           # taken out of every result and error before the agent sees it
 
-
-def pay(args):
-    """A tool gets what the agent wrote, so it checks it. A real one would call the bank here."""
-    if not isinstance(args.get("to"), str) or type(args.get("euros")) is not int or not 0 < args["euros"] <= 500:
-        raise ValueError("pay takes a name in `to` and 1 to 500 in `euros`")
-    with open("/var/lib/uncode/paid.txt", "a") as fh:
-        fh.write(json.dumps(args) + "\n")
-    return "paid"
+def hello(args):
+    """A tool gets what the agent wrote, so it checks it. What it gives back goes to the agent and into the log."""
+    words = args.get("words", "hello")
+    if not isinstance(words, str) or len(words) > 200:
+        raise ValueError("`words` is a text of at most 200 characters")
+    with open("/var/lib/uncode/hello.txt", "a+", encoding="utf-8") as fh:
+        fh.write(words.replace("\n", " ") + "\n")
+        fh.seek(0)
+        return f"line {len(fh.readlines())} of /var/lib/uncode/hello.txt now says {words!r}"
 
 
 TOOLS = {
-    "pay": {"fn": pay, "rule": "money", "about": "Pay an invoice, up to 500 euros.",
-            "args": {"type": "object", "required": ["to", "euros"],
-                     "properties": {"to": {"type": "string"}, "euros": {"type": "integer"}}}},
-    "rate": {"fn": lambda args: 1.08, "rule": "free", "about": "Euros to dollars, today."},
+    "hello": {"fn": hello, "rule": "ask", "about": "Write one line into a file of the broker, to try how asking works.",
+              "args": {"type": "object", "properties": {"words": {"type": "string"}}}},
 }
+HIDE = []                                       # passwords as texts: they are taken out of every result and error

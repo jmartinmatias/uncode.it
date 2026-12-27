@@ -91,6 +91,20 @@ jobs:
       - run: npm ci
       - run: scripts/test_all.sh verify
 
+  # The broker installed as a person does it, with a real systemd and a real launchd (27 Dec 2026).
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: sudo env "PATH=$PATH" CI=true bash broker/test_install.sh
+
   nolo:
     runs-on: ubuntu-latest
     steps:

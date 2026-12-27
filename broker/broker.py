@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The broker: a program that holds an agent's tools, their passwords and the log, so that the agent
-can only ask. Step 8 of LEAN-FOR-AGENTS.md; read broker/README.md first.
+can only ask. Read broker/README.md first. install.sh puts it in its place, and `uncode` is the
+command for every day. This file run by itself is the same broker for a setup of your own making; it
+does not judge the Python that runs it, which `uncode check` does.
 
   broker.py check   SETUP                              say what is unsafe about a setup, and run nothing
   broker.py serve   SETUP                              hold the tools and answer, as a user of its own
@@ -13,7 +15,7 @@ For a person, from their own user:
   broker.py copy    SOCKET FOLDER                      the log and the rules, for verify/verify.sh
 
 Who is calling is never read from a message: the kernel says which user is at the other end of the
-socket. Tried on Linux only.
+socket. It runs on Linux and macOS.
 """
 import collections
 import contextlib
@@ -30,8 +32,10 @@ import struct
 import sys
 import threading
 import time
+import traceback
 
-ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
 BRICKS = os.path.join(ROOT, "implementations", "python")
 MAX_BYTES = 64 * 1024     # the longest message taken
 MAX_WAIT = 10.0           # seconds for a message to arrive
@@ -73,22 +77,34 @@ class DoesNotRun(BaseException):
 
 
 # ---- the setup ----
-def load_setup(path):
+def load_setup(path, **usual):
     """The setup is a Python file of the broker's own user: it holds the tools, and so their
-    passwords. Reading it runs it, so whether others could have written it is asked first."""
-    why = open_to_others(path)
-    if why:
-        raise Refused(f"the setup is not safe to read: {why}")
+    passwords. Reading it runs it, and what it imports from beside this file, so whether others
+    could have written any of that is asked first. usual: what holds for a name the setup leaves out."""
+    for what, where in (("the setup", path), ("the code of the broker", HERE), ("the code of the bricks", BRICKS)):
+        why = open_to_others(where) or where != path and next(filter(None, map(open_to_others, inside(where))), "")
+        if why:
+            raise Refused(f"{what} is not safe to {'read' if where == path else 'run'}: {why}")
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)  # a setup may say `from ready import api`
     spec = importlib.util.spec_from_file_location("broker_setup", path)
     s = importlib.util.module_from_spec(spec)
+    vars(s).update(usual)
     sys.dont_write_bytecode = True
-    spec.loader.exec_module(s)
+    try:
+        spec.loader.exec_module(s)
+    except (Exception, SystemExit) as err:
+        line = err.lineno if isinstance(err, SyntaxError) else next((f.lineno for f in reversed(traceback.extract_tb(err.__traceback__)) if f.filename == path), "?")
+        raise Refused(f"the setup stops at its line {line}: {type(err).__name__}: {err}") from None
     s.FILE = os.path.realpath(path)
     missing = [n for n in ("SOCKET", "LOG", "AGENTS", "PEOPLE", "RULES", "TOOLS") if not hasattr(s, n)]
     if missing:
         raise Refused(f"the setup does not say {', '.join(missing)}")
     hide = getattr(s, "HIDE", [])
     s.HIDE = sorted((t for t in hide if t), key=lambda t: len(str(t)), reverse=True) if isinstance(hide, (list, tuple, set)) else hide
+    odd = [n for n in ("AGENTS", "PEOPLE", "RULES", "TOOLS") if not isinstance(getattr(s, n), dict)]
+    if odd:
+        raise Refused(f"{', '.join(odd)} in the setup must be written with names in braces: {{name: what it stands for}}")
     for name in ("AGENTS", "PEOPLE"):
         setattr(s, name, {uid_of(u): who for u, who in getattr(s, name).items()})
     return s
@@ -241,6 +257,10 @@ def add_line(fh, row):
         if fh.write(line) != len(line):
             raise OSError(errno.ENOSPC, "the line was not written whole")
         os.fsync(fh.fileno())
+        if hasattr(fcntl, "F_FULLFSYNC"):
+            # On a Mac fsync leaves the bytes in the memory of the disk itself, where a power cut takes
+            # them. This empties it, and so what was synced before, such as the start in the log, is safe too.
+            fcntl.fcntl(fh, fcntl.F_FULLFSYNC)
     except OSError as err:
         try:
             fh.truncate(end)  # the tool will not run, so its key may not stay
@@ -407,13 +427,12 @@ def problems(s, accepting=False):
         bad.append("no agent may call: AGENTS is empty")
     for what, path in (("the setup", s.FILE), ("the folder of the log", os.path.dirname(s.LOG) or "."), ("the log", s.LOG),
                        ("the folder of the broker's own record", os.path.dirname(started_file(s)) or "."), ("the broker's own record", started_file(s)),
-                       ("the folder of the socket", os.path.dirname(s.SOCKET) or "."),
-                       ("the broker", os.path.realpath(__file__)), ("the folder of the bricks", BRICKS)):
+                       ("the folder of the socket", os.path.dirname(s.SOCKET) or ".")):
         if not os.path.exists(path):
             if path not in (s.LOG, started_file(s)) or os.path.islink(path):  # these two are made when they are not there yet
                 bad.append(f"{what} is missing: {path}")
             continue
-        why = open_to_others(path) or path == BRICKS and next(filter(None, map(open_to_others, inside(path))), "")
+        why = open_to_others(path)
         if why:
             bad.append(f"{what} is not safe: {why}")
     if os.path.realpath(started_file(s)) == os.path.realpath(s.LOG):
@@ -486,6 +505,34 @@ def problems(s, accepting=False):
 
 
 # ---- the broker ----
+def user_at(conn):
+    """The user at the other end of the socket, as the kernel knew it when they connected. None, whom no
+    setup names, when a macOS to come describes a caller in another form."""
+    if hasattr(socket, "SO_PEERCRED"):
+        return struct.unpack("3I", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+    version, uid = struct.unpack_from("2I", conn.getsockopt(0, 1, 76))  # macOS: SOL_LOCAL, LOCAL_PEERCRED, a struct xucred
+    return uid if version == 0 else None
+
+
+def only_one(s):
+    """An open file that says that this process is the one broker of its log, or None. The system
+    itself lets go of it when the process ends, however it ends. So whoever gets it knows that what
+    the log still calls locked or running was left by a broker that is gone, and clears it. The pid
+    in there cannot tell: after a restart of the machine another program may have it, and only Linux
+    says when a process was started, and only within one container."""
+    fh = open(os.open(started_file(s) + ".broker", os.O_RDWR | os.O_CREAT, 0o600), "r+b", buffering=0)
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    folder, name = os.path.split(keeper._real(s.LOG))
+    for left in os.listdir(folder or "."):
+        if left.startswith((name + ".lock", name + ".running.")):
+            os.unlink(os.path.join(folder, left))
+    return fh
+
+
 class Broker:
     def __init__(self, s):
         self.s, self.lock = s, threading.Lock()
@@ -599,7 +646,7 @@ class Broker:
             raise Refused(RAN_BEFORE)
         self.here.call, self.here.unwritten, self.here.stays = (who, m["key"], m.get("tool")), False, False
         try:
-            return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
+            return dict(self.boxes[who].call(m.get("tool"), m.get("args"), m["key"]), by_root=0 in self.s.PEOPLE)
         except DoesNotRun as err:
             raise Refused(str(err)) from None
         except (keeper.KeeperError, box.ToolboxError):
@@ -646,7 +693,7 @@ class Broker:
         told = self.boxes[who].story(m.get("key"))
         if told["status"] in ("waiting", "allowed", "denied") and self.ran_before(who, told["key"], told["tool"]):
             raise Refused(RAN_BEFORE)
-        return told
+        return dict(told, by_root=0 in self.s.PEOPLE)
 
     # what a person may do
     def pending(self, who, m):
@@ -659,6 +706,10 @@ class Broker:
             return q["status"] != "started" and self.ran_before(q["who"], data.get("key"), data.get("tool"))
         return [{"id": q["id"], "status": q["status"], "approvals": q["approvals"], "entry": links[q["id"]]["entry"], "prev": links[q["id"]]["prev"], "ran_before": ran(q)}
                 for q in keeper.pending(self.s.LOG, self.s.RULES)]
+
+    def mine(self, who, m):
+        """The same list for an agent: its own open requests and nobody else's."""
+        return [q for q in self.pending(who, m) if q["entry"]["who"] == who]
 
     def answer(self, who, m):
         kind, rid, when, sig = m.get("kind"), m.get("id"), m.get("when"), m.get("sig")
@@ -676,7 +727,8 @@ class Broker:
 
     def last(self, who, m):
         log = keeper.load(self.s.LOG, rolled=True)
-        return {"head": chain.head(log), "when": log[-1]["entry"]["when"] if log else "", "you": who}
+        return {"head": chain.head(log), "when": log[-1]["entry"]["when"] if log else "", "you": who,
+                "agent": who in self.s.AGENTS.values(), "by_root": 0 in self.s.PEOPLE}  # by_root: a yes is given with sudo, and whoever tells a person how says so
 
     def resolve(self, who, m):
         q = keeper.find(self.s.LOG, self.s.RULES, m.get("id"))
@@ -701,7 +753,7 @@ class Broker:
         files = {f"log.json.{n}": text(f"{real}.{n}") for n in range(1, (before["file"] if before else 0) + 1)}
         return {"files": dict(files, **{"log.json": newest}), "rules": self.s.RULES}
 
-    AGENT = {"tools": tools, "call": call, "story": story, "last": last}
+    AGENT = {"tools": tools, "call": call, "story": story, "mine": mine, "last": last}
     PERSON = {"pending": pending, "answer": answer, "resolve": resolve, "last": last, "copy": copy}
 
     def handle(self, uid, raw):
@@ -728,7 +780,11 @@ class Broker:
         return may[m["op"]](self, who, m)
 
     def serve_one(self, conn):
-        uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        try:
+            uid = user_at(conn)
+        except OSError:  # they hung up already
+            conn.close()
+            return
         with self.lock:
             self.now_open[uid] += 1
             too_many = self.now_open[uid] > MAX_AT_ONCE
@@ -791,6 +847,32 @@ class Broker:
                     conn.close()
 
 
+def run(s):
+    """Serve a setup that was found good, until this process is stopped."""
+    os.umask(0o077)
+    if answers(s.SOCKET):
+        sys.exit(f"broker: another broker answers at {s.SOCKET}")
+    with only_one(s) or contextlib.nullcontext():
+        Broker(s).serve(lambda: print(f"broker: listening at {s.SOCKET}", flush=True))
+
+
+def accept(s):
+    """accept_log for a person: it says what they have to look at."""
+    os.umask(0o077)
+    if answers(s.SOCKET):
+        raise Refused("a broker answers at the socket of this setup: stop it first")
+    first = not read_started(started_file(s))
+    with only_one(s) or contextlib.nullcontext():
+        head, lost = accept_log(s)
+    print(f"the broker goes on with the log whose head is {head}")
+    if first:
+        print("the broker had no record of its own yet, so if that is not the newest log, nobody can tell which calls ran after it")
+    if lost:
+        print("\n".join([f"calls that ran and are not in it ({len(lost)}):", *(plain("  " + named([c])) for c in lost),
+                         "They are not run again under the same key, unless their tool is repeatable. Look outside at what came of each"]))
+    return 0
+
+
 def answers(where):
     """Whether a broker answers at this socket."""
     try:
@@ -837,11 +919,11 @@ def ask(where, **message):
     return answer["is"]
 
 
-def waiting(where):
+def waiting(where, op="pending"):
     """The open requests, after checking that each id is the seal of the record shown. A program that
     stood in the broker's place could show one request and hand over the id of another; it cannot
     make the two fit."""
-    rows = ask(where, op="pending")
+    rows = ask(where, op=op)
     for q in rows:
         if chain._seal(q["prev"], q["entry"]) != q["id"]:
             raise Refused("what is shown is not what the id stands for: do not sign, and look at who answers at this socket")
@@ -870,9 +952,11 @@ def show(q):
                                    if q.get("ran_before") else [])]))
 
 
-def answer(where, kind, prefix, keyfile):
-    """Sign a yes or a no. The key is read here and never sent; the time is that of this clock."""
+def answer(where, kind, prefix, keyfile, look=lambda q: None):
+    """Sign a yes or a no. The key is read here and never sent; the time is that of this clock.
+    look is handed the request before anything is signed, and stops it by raising Refused."""
     q = one_of(where, prefix)
+    look(q)
     secret, tries = keeper.read_key(keyfile), 5
     while True:
         last = ask(where, op="last")
@@ -896,8 +980,8 @@ def main(argv):
     options = {rest[i]: rest[i + 1] for i in range(1, len(rest) - 1, 2)}
     try:
         if what in ("check", "serve", "accept-log"):
-            if not hasattr(socket, "SO_PEERCRED"):
-                raise Refused("this system does not say which user is at the other end of a socket the way Linux does")
+            if not hasattr(socket, "SO_PEERCRED") and sys.platform != "darwin":
+                raise Refused("the broker knows how to ask Linux and macOS which user is at the other end of a socket, and not this system")
             s = load_setup(where)
             bad = problems(s, accepting=what == "accept-log")
             for line in bad:
@@ -905,20 +989,9 @@ def main(argv):
             if bad or what == "check":
                 print(f"{len(bad)} things to put right" if bad else "ok: nothing unsafe was found in this setup")
                 return 1 if bad else 0
-            os.umask(0o077)
             if what == "accept-log":
-                if answers(s.SOCKET):
-                    raise Refused("a broker answers at the socket of this setup: stop it first")
-                first = not read_started(started_file(s))
-                head, lost = accept_log(s)
-                print(f"the broker goes on with the log whose head is {head}")
-                if first:
-                    print("the broker had no record of its own yet, so if that is not the newest log, nobody can tell which calls ran after it")
-                if lost:
-                    print("\n".join([f"calls that ran and are not in it ({len(lost)}):", *(plain("  " + named([c])) for c in lost),
-                                     "They are not run again under the same key, unless their tool is repeatable. Look outside at what came of each"]))
-                return 0
-            Broker(s).serve(lambda: print(f"broker: listening at {s.SOCKET}", flush=True))
+                return accept(s)
+            run(s)
         elif what == "pending":
             rows = waiting(where)
             print("\n".join(show(q) for q in rows) if rows else "nothing waits")
