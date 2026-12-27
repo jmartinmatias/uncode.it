@@ -143,9 +143,11 @@ def new_user(name, home=None):
 def homebrews(folder):
     """Whether this folder is one that Homebrew has on an Intel Mac, /usr/local/bin. It belongs to a person who may
     become root as it is, and an agent is not one of those."""
-    st, admin = os.stat(folder), grp.getgrnam("admin").gr_gid if MAC else None
+    if not MAC or broker.open_to_others(os.path.dirname(folder)):
+        return False
+    st, admin = os.stat(folder), grp.getgrnam("admin").gr_gid
     owner = pwd.getpwuid(st.st_uid)
-    return MAC and not st.st_mode & 0o002 and (not st.st_mode & 0o020 or st.st_gid == admin) and admin in os.getgrouplist(owner.pw_name, owner.pw_gid)
+    return not st.st_mode & 0o002 and (not st.st_mode & 0o020 or st.st_gid == admin) and admin in os.getgrouplist(owner.pw_name, owner.pw_gid)
 
 
 def user(name):

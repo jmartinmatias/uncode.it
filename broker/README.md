@@ -64,7 +64,8 @@ broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")["status"]   
 
 An agent that speaks the Model Context Protocol needs no code. Give it this as a tool server, and
 run the agent itself as the user that `uncode setup` was given, in a window of its own as
-[OPERATE.md](../OPERATE.md#set-up) says:
+[OPERATE.md](../OPERATE.md#set-up) says. Claude Code is told with `claude mcp add -s user uncode -- uncode mcp`, typed in
+that window, where it also needs a login of its own.
 
 ```json
 {"mcpServers": {"uncode": {"command": "uncode", "args": ["mcp"]}}}

@@ -176,6 +176,7 @@ python3 -m venv ~/uncode && ~/uncode/bin/pip install ./uncode-0.2.0rc1-py3-none-
 ```
 
 Then do [Set up](#set-up). It makes `bot` with a home in `/Users/bot`, no password, and out of sight where people log in.
+macOS may tell you that a background item was added: that is the broker.
 
 ### What to type instead
 

@@ -754,6 +754,24 @@ NOTIFY = [{script!r}]
         if SERVICE == "launchd":
             rc, said = run("plutil", "-lint", operate.UNIT)
             ok("macOS has nothing to say of the service", rc == 0, said)
+            with open(os.path.join(ROOT, "OPERATE.md")) as fh:
+                page = fh.read().split("## On a Mac")[1]
+            for_linux = dict(re.findall(r"^\| `(.+?)` \| `(.+?)`", page, re.M))  # what the page says to type here, typed
+            restart, halt, begin, hear = (for_linux[f"sudo {words}"] for words in ("systemctl restart uncode-broker", "systemctl stop uncode-broker", "systemctl start uncode-broker", "journalctl -u uncode-broker"))
+            was, ends = pid(), [run("sh", "-c", restart)]
+            ok("the page: it starts again", soon(lambda: pid() not in (0, was) and status()[0] == 0, 30), ends)
+            ends += [run("sh", "-c", halt)]
+            ok("the page: it stops", soon(lambda: status()[0] == 2), ends)
+            soon(lambda: not loaded())
+            ends += [run("sh", "-c", begin)]
+            ok("the page: it starts", soon(lambda: status()[0] == 0, 30), ends)
+            ok("the page: what the broker said", "listening" in run("sh", "-c", hear)[1] and not any(rc for rc, _ in ends), ends)
+            rc, said = run("sh", "-c", for_linux["sudoedit FILE"].replace("FILE", operate.SETUP), env={"EDITOR": "/usr/bin/touch"})
+            ok("the page: the setup can be edited, and stays the broker's", rc == 0 and whose()[operate.SETUP] == want[operate.SETUP], said)
+            rc, said = run("sudo", "-iu", BOT, "sh", "-c", "pwd; id -un; command -v uncode; ls ~ >/dev/null && echo home")
+            ok("the page: sudo -iu gives the agent its home and the command", rc == 0 and said.split() == [HOME, BOT, operate.COMMAND, "home"], said)
+            st = os.stat("/usr/local/bin")
+            print(f"     /usr/local/bin belongs to user {st.st_uid}, group {st.st_gid}, mode {st.st_mode & 0o7777:o}; macOS {run('sw_vers', '-productVersion')[1].strip()}, {os.uname().machine}, sudo {run('sudo', '-V')[1].split()[2]}, installed with Python {sys.version.split()[0]}")
             stop()
             ok("status: 2 when the service was stopped", status()[0] == 2, status())
             rc, said = setup()
