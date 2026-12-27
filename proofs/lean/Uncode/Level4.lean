@@ -664,7 +664,7 @@ def rOn (q : RReq) : RRec → Except RNo RReq
                       status := if q.needs ≤ q.approvals.length + 1 then .allowed else .waiting }
   | .deny _ a =>
     if q.needs = 0 then .error .noApprovalNeeded
-    else if q.status ≠ .waiting then .error .alreadyDecided
+    else if q.status ≠ .waiting ∧ q.status ≠ .allowed then .error .alreadyDecided
     else if a = q.who then .error .selfApproval
     else .ok { q with status := .denied }
   | .start _ a =>

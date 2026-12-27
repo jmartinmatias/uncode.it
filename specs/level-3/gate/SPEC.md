@@ -9,14 +9,15 @@ record, so the log alone shows that each action was allowed when it ran.
 ```
 request(rules, log, who, what, rule, when, data?, sig?) → log  (the request's id is the head of this log)
 checked(rules, log, who, id, when, passed, evidence?) → log  (who ran the request's check, and whether it passed)
-approve(rules, log, who, id, when)                 → log
-deny(rules, log, who, id, when)                    → log
+approve(rules, log, who, id, when, sig?, until?)   → log    (until: the last time the approval is good; without it, it has no end)
+deny(rules, log, who, id, when, sig?)              → log    (also takes back an approval, until the action starts)
 start(rules, log, id, when)                        → log    (the requester is about to act on the outside world)
 done(rules, log, id, when, result?)                → log    (the requester carried the action out)
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
-requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp? }
+requests(rules, log, at?)                          → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp?, until? }
+                                                     as they stand at the last record, or at the time `at`
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
@@ -33,7 +34,7 @@ Where:
          log (optional): the name of the one log the rule is for; only with stamped: true
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id, until?, sig? }   { kind: "denial", ref: id, sig? }
     { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
@@ -41,9 +42,19 @@ Where:
 ## Behavior
 - A request under a rule with `approval: false` is allowed at once. Under `approval: true` it waits.
 - `approve` and `deny` are refused when: the request does not exist ("no such request"), its rule
-  needs no approval ("no approval needed"), it was already approved or denied ("already decided"),
+  needs no approval ("no approval needed"), it was already decided ("already decided": see the next two points),
   the approver is the requester ("self approval"), or the rule lists approvers and this one is not
   among them ("not an approver").
+- **An approval may have an end** (27 Dec 2026). `until` is the last time at which it is good: at that
+  second it still counts, a second later it does not. What decides is the time of the record that comes,
+  never a clock the gate reads itself. Before a record on a waiting or allowed request is judged, the
+  approvals whose end is earlier than its time are dropped; with fewer than `needs` left the request
+  waits again, and the same person may approve again. Once the action has started nothing is dropped:
+  what began in time may end later. An `until` that is not a time is "not a gate record"; one that is
+  null is none; a denial has none. Without `until` an approval is good until it is used or taken back,
+  as every approval was before that day.
+- **A no takes a yes back** (27 Dec 2026). `deny` is accepted while the request waits and while it is
+  allowed, until the action starts. Until then a request that was allowed answered "already decided".
 - `done` is refused unless the request is allowed or started ("not allowed"). After `done` the
   request is done, so an action is recorded once.
 - **Acting on the outside world.** `start` is refused unless the request is allowed, and it moves
@@ -72,7 +83,7 @@ Where:
 - A denial is final.
 - **Signed approvals.** When the rule lists keys, `approve` and `deny` take a signature: the level 1
   signature, by the approver, of `["uncode-gate", kind, id, who, when]` with kind "approval" or
-  "denial". It is stored in the record's detail as `sig`. Refused: an approver with no listed key
+  "denial", and with `until` as a sixth part when an approval has an end. It is stored in the record's detail as `sig`. Refused: an approver with no listed key
   ("no key for approver"), a missing or wrong signature ("bad signature"). Because the message
   names the decision, the request, the person and the time, a signature cannot be reused for
   another of any of them. `audit` checks every signature again, so someone who rewrites the whole
@@ -334,7 +345,9 @@ because the gate alone replays a log and so the gate alone can start from a stat
   `{ kind: "carry", open, ended, ... }`, or in the second form `finished` for `ended`. The keeper adds
   fields of its own, which the gate does not read.
 - `open` is a list of the requests that are waiting, allowed or started, oldest first, each
-  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`, with `stamp` when the request carries one.
+  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`, with `stamp` when the request carries one,
+  and with `until` when one of its approvals has an end: a list as long as `approvals` and in its order, each
+  the end of that approval, or null (27 Dec 2026). A list of nulls alone is refused, so there is one way to write it.
 - `ended` (the third form, 26 Dec 2026) is a list with one row for each request that ended in the file
   before: `{ id, who, rule, how }`, and `key`, `machine` or `slip` where there is one. Those that ended
   in older files are not in it: see "The third form" below.
@@ -431,6 +444,12 @@ file before it and no others.
   stamped rule every request names the rule it was asked under, and a checker handed another is
   refused ("A request names its rule", above). Under any other rule, keep the rules where the
   log's keeper cannot change them. A change of rules inside a log is not built.
+- **An end is as good as the clock of whoever writes the log** (27 Dec 2026). The time of a start is not signed.
+  Whoever holds the log can write a start with an earlier time, down to the time of the record before
+  it, and an approval that has just run out then still counts. A clock put forward ends approvals early.
+- **A log with an `until` in it is refused by a gate or a checker of before 27 Dec 2026** when the approval
+  is signed ("bad signature"). When it is not, such a program does not know the end and takes the approval
+  as good for ever.
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.
@@ -461,6 +480,17 @@ permitted to check), `gate_no_self_check`, `gate_no_approval_unchecked`,
 `gate_no_unpermitted_denial`, `gate_only_requester_starts`, `gate_two_approvals_allow` and
 `gate_passing_check_opens` (the gate does open: for two permitted approvers, and for one passing
 check when the rule wants only a check), and the lemmas they rest on: 28 theorems.
+
+For approvals that end and for a no after a yes (27 Dec 2026): `stepHeld` is the step above with a time on
+every event and an end on every approval. `gate_what_counts_is_good` (a request that is allowed at a
+time has as many approvals as its rule asks for, from different people, each good at that time),
+`gate_a_start_rests_on_approvals_that_are_good` (whatever events arrive, the same holds for a start, at
+the time of the start), `gate_a_no_takes_back_a_yes`, `gate_after_a_no_nothing_runs`,
+`gate_a_yes_counts_up_to_its_end` (nothing lapses too early), `gate_held_past_stays` (what has started goes on as before, whatever runs out), and
+`gate_without_ends_nothing_lapses` (when no approval has an end, this is the step of the theorems
+above). 14 theorems with the lemmas. The theorems on a whole log below, and those on a log in several
+files at level 4, are about approvals without an end. The checker compiled from Lean
+(`verify/lean/`) runs `stepHeld`, and what it proves of a log it accepts holds with ends.
 
 For signed requests (13 Dec 2026), on the same model with a key for each person: the keyed gate
 refuses a decision made with the asker's key and a second approval made with one key, and
@@ -507,18 +537,19 @@ and keys are not in this model. A record that asks holds its whole rule there, s
 the rule. In the code it holds the name of the rule, and a stamp of the rule only when the rule is
 `stamped`. So the theorem about a kept head speaks of a checker that was handed the rules the log
 was written under: with other rules for the same log and the same head, only a stamped rule tells
-("A request names its rule", above). The step of each request is the `step` compared with the code
+("A request names its rule", above). The step of each request is the `step` that the code is compared with
 below; the walk through a log of several requests is not compared.
 
 **The code against the definition itself** (28 Nov 2026). The theorems are about `Uncode.L3.step`.
-`scripts/gate_diff.py` runs that very definition, through Lean's interpreter
+`scripts/gate_diff.py` runs that very definition, through `stepHeld`, which gives it times and ends, through Lean's interpreter
 (`proofs/lean/diff/GateDiff.lean`), and the gate in Python, TypeScript, Go, Rust and lunna on the
 same random cases (lunna on the first 1,000, its interpreter is slow): a rule (approval or not, from how many, who may approve, a check or not, who may check) and
-up to ten approvals, denials, checks, starts, dones and failures by four people. Each event must be
+up to ten approvals, denials, checks, starts, dones and failures by four people, and about half of the
+approvals with an end (27 Dec 2026). Each event must be
 accepted or refused alike, and leave the request in the same state. Every event goes through each
 language's own step, by adding it to the log as a record and asking the gate's audit, so even an
 event the public calls cannot make (a start by someone other than the requester) is compared.
-With `--keys` (24 Dec 2026) the same is done for signed requests, against `Uncode.L3.stepKeyed`:
+With `--keys` (24 Dec 2026) the same is done for signed requests, against `Uncode.L3.stepKeyed`, which `stepHeld` runs for each event:
 the rule lists a key for the asker and for each of the four people, one of three keys each, so
 some hold the asker's key; the request and every approval, denial and check are signed by their
 author. 600 cases, of which about one in five is decided by the key rule; Python, TypeScript, Go

@@ -714,5 +714,53 @@ test('a carry record the caller worked out is taken as it is, and the rest is ch
   });
 }
 
+// ---- a yes that ends, and a no that takes a yes back (27 Dec 2026). The same story in every language.
+{
+  const T9 = '2026-11-22T10:09:00Z', T9L = '2026-11-22T10:09:01Z', PAY = 'agent:pay-1', ANA = 'person:ana', BEN = 'person:ben';
+  const ENDS: Rules = { two: { approval: true, approvers: [ANA, BEN], needs: 2 }, one: { approval: true } };
+  const until = sign(approvalMessage('approval', WIRE, ANA, T5, T9), SK);
+  const w5 = approve(SIGNED, W1, ANA, WIRE, T5, until, T9);
+  const e1 = request(ENDS, [], PAY, 'wire 25000 to ACME', 'two', '2026-11-22T10:00:00Z', { amount: 25000 }), id = head(e1);
+  const e3 = approve(ENDS, approve(ENDS, e1, ANA, id, T5), BEN, id, T5, undefined, T9);
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  /** A new file that goes on from log, the one open request of it changed. */
+  const carryOf = (log: Chain, row: object = {}): Chain =>
+    add([], make('keeper', 'carry', 'carry', T9, { kind: 'carry', file: 1, open: requests(ENDS, log).map((q) => ({ ...q, ...row })), ended: [] }));
+
+  test('ends: shared vectors', () => until === 'c50c073f41203c394d2992b0138593bfa99eb66150643a998465556729865caff58293bb39aaff2d53f40de28771b7f0f22be96af5728e80fb52dbe409b43209'
+    && head(w5) === 'a42dfc953b71046af7c4aed977d4fda4568887e527be9d76241b0fd6ae3d146f' && head(start(SIGNED, w5, WIRE, T9)) === '069dd6a943fdf72906ac25ca745f5624c30e5d217f1155981fb1569484ee5690'
+    && head(e3) === '6923c24145f1305c602e101deaadfb5f8fe00beb6af6088963347be539bb273d' && head(carryOf(e3)) === 'b6e6a21b1eb50a8405806de5c0a1c3e00558ef4f082c5d561e688a7a80ecf8a0');
+  test('ends: a yes is good up to its end and not a second longer', () => status(SIGNED, start(SIGNED, w5, WIRE, T9), WIRE) === 'started'
+    && why(() => start(SIGNED, w5, WIRE, T9L)) === 'gate: not allowed' && why(() => done(SIGNED, w5, WIRE, T9L)) === 'gate: not allowed'
+    && is(audit(SIGNED, slip(w5, PAY, 'start', T9L, { kind: 'start', ref: WIRE }, 'wire-transfer')), 2, 'not allowed')
+    && audit(SIGNED, done(SIGNED, start(SIGNED, w5, WIRE, T9), WIRE, '2026-11-22T11:00:00Z')).ok);
+  test('ends: the end of a yes is signed', () => ([[YES, T9], [until, undefined], [until, T9L]] as [string, string | undefined][])
+    .every(([sig, end]) => why(() => approve(SIGNED, W1, ANA, WIRE, T5, sig, end)) === 'gate: bad signature'));
+  test('ends: an end is a time, null is none, and a no has none', () => ['', 'tomorrow', '2026-11-22', '2026-11-22T10:09:00z', 7, true, [], {}]
+    .every((odd) => is(audit(ENDS, slip(e1, ANA, 'approve', T5, { kind: 'approval', ref: id, until: odd }, 'two')), 1, 'not a gate record'))
+    && requests(ENDS, slip(e1, ANA, 'approve', T5, { kind: 'approval', ref: id, until: null }, 'two'))[0].until === undefined
+    && audit(ENDS, slip(e1, ANA, 'deny', T5, { kind: 'denial', ref: id, until: 'tomorrow' }, 'two')).ok);
+  test('ends: after the end the request waits and the same person may say yes again', () => {
+    const [now, then, late] = [requests(ENDS, e3)[0], requests(ENDS, e3, 0, T9)[0], requests(ENDS, e3, 0, T9L)[0]];
+    const again = approve(ENDS, e3, BEN, id, T9L, undefined, T9L);
+    return now.status === 'allowed' && same(now, then) && same(now.until, [null, T9]) && late.status === 'waiting' && same(late.approvals, [ANA]) && late.until === undefined
+      && why(() => approve(ENDS, e3, BEN, id, T9)) === 'gate: already decided' && why(() => approve(ENDS, e3, ANA, id, T9L)) === 'gate: already approved by this person'
+      && status(ENDS, again, id) === 'allowed' && same(requests(ENDS, again)[0].until, [null, T9L]) && status(ENDS, start(ENDS, again, id, T9L), id) === 'started';
+  });
+  test('ends: a carry record holds them', () => {
+    const next = carryOf(e3);
+    return audit(ENDS, next).ok && same(requests(ENDS, next), requests(ENDS, e3)) && status(ENDS, start(ENDS, next, id, T9), id) === 'started' && why(() => start(ENDS, next, id, T9L)) === 'gate: not allowed'
+      && [[], [T9], [null, null], [null, T9, null], [null, 'tomorrow'], [null, 7], { [BEN]: T9 }, T9, 0].every((odd) => is(audit(ENDS, carryOf(e3, { until: odd })), 0, 'carry record is not well formed'));
+  });
+  test('a no takes a yes back until the action starts', () => {
+    const asked = request(ENDS, [], BOT, 'x', 'one', '2026-11-22T10:00:00Z'), rid = head(asked), yes = approve(ENDS, asked, ANA, rid, T5), begun = start(ENDS, yes, rid, T5);
+    return [ANA, BEN].every((who) => {
+      const no = deny(ENDS, yes, who, rid, T5);
+      return status(ENDS, no, rid) === 'denied' && why(() => start(ENDS, no, rid, T5)) === 'gate: not allowed' && why(() => approve(ENDS, no, ANA, rid, T5)) === 'gate: already decided';
+    }) && why(() => deny(ENDS, yes, BOT, rid, T5)) === 'gate: self approval'
+      && [begun, done(ENDS, begun, rid, T5)].every((log) => why(() => deny(ENDS, log, ANA, rid, T5)) === 'gate: already decided');
+  });
+}
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -45,9 +45,10 @@ _sspec.loader.exec_module(_signature)
 Rules = Dict[str, dict]
 
 
-def approval_message(kind: str, request_id: str, who: str, when: str) -> list:
-    """What an approver signs: the decision, the request it answers, who they are, and when."""
-    return ["uncode-gate", kind, request_id, who, when]
+def approval_message(kind: str, request_id: str, who: str, when: str, until: Optional[str] = None) -> list:
+    """What an approver signs: the decision, the request it answers, who they are, and when.
+    until (27 Dec 2026): the last time an approval is good, for one that has an end; it is signed too."""
+    return ["uncode-gate", kind, request_id, who, when] + ([] if until is None else [until])
 
 
 def request_message(after: str, who: str, what: str, rule: str, when: str, data: Any, stamp: Optional[str] = None) -> list:
@@ -180,6 +181,16 @@ def _well_formed(rule: Any) -> bool:
     return all(isinstance(rule[flag], bool) for flag in ("approval", "check", "stamped") if flag in rule)
 
 
+def _lapse(rules: Rules, q: list, when: str) -> None:
+    """Take out the approvals whose end is before `when` (27 Dec 2026). An allowed request that then
+    has too few waits again, and whoever approved it may approve it again. What has started stays."""
+    if q[2] in ("waiting", "allowed") and any(end is not None and end < when for end in q[5]):
+        good = [(who, end) for who, end in zip(q[3], q[5]) if end is None or end >= when]
+        q[3], q[5] = [who for who, _ in good], [end for _, end in good]
+        if len(q[3]) < _count(rules, q[1]):
+            q[2] = "waiting"
+
+
 def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
     """Apply one record to the state. Returns the reason it is refused, or "" when accepted.
     `after` is the seal of the record before this one: the place a signed request is signed for."""
@@ -208,7 +219,7 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
             if not _signature.verify(request_message(after, r["who"], r["what"], r["rule"], r["when"], d.get("data"), stamp), d.get("sig"), askers[r["who"]]):
                 return "bad signature"
         held = _needs(rules, r["rule"]) or _checks(rules, r["rule"])
-        state[seal] = [r["who"], r["rule"], "waiting" if held else "allowed", [], None]
+        state[seal] = [r["who"], r["rule"], "waiting" if held else "allowed", [], None, []]
         return ""
     if kind not in ("approval", "denial", "check", "start", "done", "failure"):
         return "not a gate record"
@@ -219,6 +230,7 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
     # sealed again as a record that reads "deny" under another rule, and the audit passed it.
     if (r["what"], r["rule"]) != (_WORDS[kind], q[1]):
         return "not a gate record"
+    _lapse(rules, q, r["when"])
     if kind in ("start", "done", "failure"):
         ready = {"start": ("allowed",), "done": ("allowed", "started"), "failure": ("started",)}[kind]
         if q[2] not in ready:
@@ -251,18 +263,21 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
         return ""
     if not _needs(rules, q[1]):
         return "no approval needed"
-    if q[2] != "waiting":
+    if q[2] != "waiting" and not (kind == "denial" and q[2] == "allowed"):  # a no counts until the action starts (27 Dec 2026)
         return "already decided"
     if r["who"] == q[0] or _own_key(rules, q[1], r["who"], q[0]):
         return "self approval"
     approvers = rules[q[1]].get("approvers") or []
     if approvers and r["who"] not in approvers:
         return "not an approver"
+    until = d.get("until") if kind == "approval" else None
+    if until is not None and not _record.is_when(until):
+        return "not a gate record"
     keys = rules[q[1]].get("keys") or {}
     if keys:
         if r["who"] not in keys:
             return "no key for approver"
-        if not _signature.verify(approval_message(kind, d["ref"], r["who"], r["when"]), d.get("sig"), keys[r["who"]]):
+        if not _signature.verify(approval_message(kind, d["ref"], r["who"], r["when"], until), d.get("sig"), keys[r["who"]]):
             return "bad signature"
     if kind == "denial":
         q[2] = "denied"
@@ -274,6 +289,7 @@ def _step(rules: Rules, state: dict, r: dict, seal: str, after: str) -> str:
     if _key_used(rules, q[1], r["who"], q[3]):
         return "already approved with this key"
     q[3].append(r["who"])
+    q[5].append(until)
     if len(q[3]) >= _count(rules, q[1]):
         q[2] = "allowed"
     return ""
@@ -342,13 +358,16 @@ def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
             or not (isinstance(ended, dict) and "ended" not in d if all_of_them else known or ended_ok(ended)):
         return _BAD_CARRY
     for row in rows:
-        if not isinstance(row, dict) or tuple(sorted(k for k in row if k != "stamp")) != _ROW or not _is_id(row["id"]) or row["id"] in state:
+        if not isinstance(row, dict) or tuple(sorted(k for k in row if k not in ("stamp", "until"))) != _ROW or not _is_id(row["id"]) or row["id"] in state:
             return _BAD_CARRY
         if not all(isinstance(row[key], str) and row[key] for key in ("who", "what", "rule")) or not _record.is_when(row["when"]):
             return _BAD_CARRY
         names = row["approvals"]
         if row["status"] not in _OPEN or not isinstance(names, list) or not all(isinstance(a, str) and a for a in names) \
                 or len(set(names)) != len(names) or not (row["checked"] is None or isinstance(row["checked"], bool)):
+            return _BAD_CARRY
+        ends = row.get("until", [None] * len(names))  # the end of each approval, or None, in the order of `approvals` (27 Dec 2026)
+        if not isinstance(ends, list) or len(ends) != len(names) or "until" in row and not any(ends) or not all(end is None or _record.is_when(end) for end in ends):
             return _BAD_CARRY
         # An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
         # held to it as on the day it was asked: the carried request is judged by the same rule.
@@ -368,19 +387,19 @@ def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
             return "rule is not well formed"
         elif rule is not None and rule.get("stamped") is True:
             return "no rule stamp"
-        state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"]]
+        state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"], list(ends)]
     if not all_of_them:
         for row in ended:
             if row["id"] in state:
                 return _BAD_CARRY
-            state[row["id"]] = [None, row["rule"], row["how"], [], None]
+            state[row["id"]] = [None, row["rule"], row["how"], [], None, []]
         return ""
     for rule, by in ended.items():
         if not rule or not isinstance(by, dict) or not by:
             return _BAD_CARRY
         for how, ids in by.items():
             if known:
-                state.update(dict.fromkeys(ids, [None, rule, how, [], None]))  # one row for all: nothing changes a finished request
+                state.update(dict.fromkeys(ids, [None, rule, how, [], None, []]))  # one row for all: nothing changes a finished request
                 continue
             if how not in _ENDED or not isinstance(ids, list) or not ids:
                 return _BAD_CARRY
@@ -388,7 +407,7 @@ def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
             for rid in ids:
                 if not _is_id(rid) or rid <= last or rid in state:
                     return _BAD_CARRY
-                state[rid], last = [None, rule, how, [], None], rid
+                state[rid], last = [None, rule, how, [], None, []], rid
     return ""
 
 
@@ -493,12 +512,17 @@ def checked(rules: Rules, log, who: str, request_id: str, when: str, passed: boo
     return _answer(rules, log, who, request_id, when, "check", {"kind": "check", "ref": request_id, "passed": passed, "evidence": evidence}, sig)
 
 
-def approve(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
-    """sig: the approver's signature of approval_message("approval", request_id, who, when), when the rule lists keys."""
-    return _answer(rules, log, who, request_id, when, "approve", {"kind": "approval", "ref": request_id}, sig)
+def approve(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None, until: Optional[str] = None):
+    """sig: the approver's signature of approval_message("approval", request_id, who, when, until), when the rule lists keys.
+    until: the last time at which the approval is good. After it the request waits again; without it the approval has no end."""
+    detail = {"kind": "approval", "ref": request_id}
+    if until is not None:
+        detail["until"] = until
+    return _answer(rules, log, who, request_id, when, "approve", detail, sig)
 
 
 def deny(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
+    """A no. Final, and good until the action starts: it also takes back a yes (27 Dec 2026)."""
     return _answer(rules, log, who, request_id, when, "deny", {"kind": "denial", "ref": request_id}, sig)
 
 
@@ -546,28 +570,35 @@ def approvals(rules: Rules, log, request_id: str) -> list:
     return list(q[3]) if q else []
 
 
-def requests(rules: Rules, log, known: int = 0) -> list:
+def requests(rules: Rules, log, known: int = 0, at: Optional[str] = None) -> list:
     """Every request in the log, oldest first, with where it stands and who has approved it.
     A log that starts with a carry record gives the open requests it carries first; the requests
     that finished in older files are not in it (the keeper's `requests` reads those files).
-    A request that carries the stamp of its rule has it here too, as `stamp`.
+    A request that carries the stamp of its rule has it here too, as `stamp`, and one with approvals
+    that have an end has those as `until`, a list in the order of `approvals`, None for one without an end.
+    at: a time. Given: where each stands then, so an approval whose end is before it no longer counts.
+    Without it: where each stood at the last record about it.
     known: 1 when the log starts with a carry record the caller has worked out itself, from the file
     before it: that record is then taken as it is. Every other record is checked, as always."""
     state = _state(rules, log, known)
     out = []
+
+    def tell(rid, asked, data, stamp):
+        q = state[rid]
+        if at is not None:
+            _lapse(rules, q, at)
+        out.append({"id": rid, **{name: asked[name] for name in ("who", "what", "rule", "when")},
+                    "data": data, "status": q[2], "approvals": list(q[3]), "checked": q[4]})
+        if stamp is not None:
+            out[-1]["stamp"] = stamp
+        if any(q[5]):
+            out[-1]["until"] = list(q[5])
+
     before = carried(log)
     for row in (before["open"] if before else []):
-        q = state[row["id"]]
-        out.append({"id": row["id"], "who": row["who"], "what": row["what"], "rule": row["rule"], "when": row["when"],
-                    "data": row["data"], "status": q[2], "approvals": list(q[3]), "checked": q[4]})
-        if "stamp" in row:
-            out[-1]["stamp"] = row["stamp"]
+        tell(row["id"], row, row["data"], row.get("stamp"))
     for link in log:
         e = link["entry"]
         if isinstance(e["detail"], dict) and e["detail"].get("kind") == "request":
-            q = state[link["seal"]]
-            out.append({"id": link["seal"], "who": e["who"], "what": e["what"], "rule": e["rule"], "when": e["when"],
-                        "data": e["detail"].get("data"), "status": q[2], "approvals": list(q[3]), "checked": q[4]})
-            if e["detail"].get("stamp") is not None:
-                out[-1]["stamp"] = e["detail"]["stamp"]
+            tell(link["seal"], e, e["detail"].get("data"), e["detail"].get("stamp"))
     return out

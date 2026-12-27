@@ -5,7 +5,8 @@
 
 For the person who decides:
   uncode pending                            what waits for an answer
-  uncode approve ID --key FILE              sign a yes      (deny: a no)
+  uncode approve ID --key FILE              show it, ask, and sign a yes that is good for a day (--for 2h: shorter; --yes: do not ask)
+  uncode deny ID --key FILE                 sign a no; it also takes back a yes, until the call starts
   uncode resolve ID --done TEXT             say how a call ended that was left started      (or --failed TEXT)
   uncode copy FOLDER                        the log and the rules, for whoever checks them
   uncode keygen FILE                        make your key; it prints the public half
@@ -40,7 +41,7 @@ TREE = os.path.join(HERE, "_tree") if os.path.isdir(os.path.join(HERE, "_tree"))
 COMMANDS = {  # how many words each takes besides its options, its options with a value, and those of which it needs one
     "demo": (0, (), ()),
     "pending": (0, ("--socket",), ()),
-    "approve": (1, ("--key", "--socket"), ("--key",)),
+    "approve": (1, ("--key", "--for", "--socket"), ("--key",)),
     "deny": (1, ("--key", "--socket"), ("--key",)),
     "resolve": (1, ("--done", "--failed", "--socket"), ("--done", "--failed")),
     "copy": (1, ("--socket",), ()),
@@ -73,7 +74,7 @@ def read(what, args):
         sys.exit(2)
     while left:
         arg = left.pop(0)
-        if arg == "--dry-run" and what == "setup":
+        if (arg, what) in (("--dry-run", "setup"), ("--yes", "approve")):
             options[arg] = True
         elif arg in known:
             if not left or arg in options:
@@ -139,7 +140,7 @@ def main(argv):
     for name, usual in (("--setup", SETUP), ("--socket", SOCKET)):
         if name in COMMANDS[what][1]:
             where = options.pop(name, usual)
-            return part("broker", "broker.py").main([what, where, *words, *(text for option in options.items() for text in option)])
+            return part("broker", "broker.py").main([what, where, *words, *(text for option in options.items() for text in option if text is not True)])
     if what == "keygen":
         return part("implementations", "python", "level-4", "keeper", "__init__.py").main(["keygen", *words])
     options = {name[2:].replace("-", "_"): value for name, value in options.items()}

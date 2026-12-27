@@ -17,7 +17,7 @@ import { hash } from '../../level-0/hash/index';
 import { repaired, validValue } from '../../level-0/valid-text/index';
 import { Chain, GENESIS, Link, append, firstBroken, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
-import { make } from '../../level-2/record/index';
+import { isWhen, make } from '../../level-2/record/index';
 import * as gate from '../../level-3/gate/index';
 
 export class KeeperError extends Error {}
@@ -1466,21 +1466,22 @@ export function count(log: Chain): number {
 
 /** Every request of the log, oldest first. For a log in several files every file is read. */
 export function requests(path: string, rules: Rules): RequestInfo[] {
-  const files = parts(path);
-  if (files.length === 1) return wrap(() => gate.requests(rules, files[0]));
+  const files = parts(path), newestOne = files[files.length - 1], today = now(newestOne);
+  if (files.length === 1) return wrap(() => gate.requests(rules, files[0], 0, today));
   const rows = new Map<string, RequestInfo>();
   for (const log of files) {
     // a request carried on is told again by each file, as it stood at that file's end
-    for (const q of wrap(() => gate.requests(rules, log))) rows.set(q.id, q);
+    for (const q of wrap(() => gate.requests(rules, log, 0, log === newestOne ? today : null))) rows.set(q.id, q);
   }
   return [...rows.values()];
 }
 
 /** The requests that still need something: an approval, to be run, or a person to resolve them.
- *  For a log in several files only the newest is read: every open request is in it. */
-export function pending(path: string, rules: Rules): RequestInfo[] {
+ *  For a log in several files only the newest is read: every open request is in it.
+ *  It tells where they stand now (or at `at`): one whose approval has run out waits again (27 Dec 2026). */
+export function pending(path: string, rules: Rules, at?: string): RequestInfo[] {
   const log = newest(path);
-  return wrap(() => gate.requests(rules, log)).filter((q) => OPEN.includes(q.status));
+  return wrap(() => gate.requests(rules, log, 0, now(log, at))).filter((q) => OPEN.includes(q.status));
 }
 
 /** A request that finished in an older file of the log, as a carry record tells it: its id, its rule and
@@ -1500,9 +1501,9 @@ function judges(log: Chain, id: string, past: Past): Chain {
  *  finished in an older file is found in a carry record (`past`) by its id, its rule and how it ended,
  *  and is given with those and nothing else (who, what, when and data are null): enough to refuse it by
  *  name. Without `past` only this file is looked in. */
-function findIn(rules: Rules, log: Chain, prefix: string, past: Past | null = null): RequestInfo | Ended {
+function findIn(rules: Rules, log: Chain, prefix: string, past: Past | null = null, at?: string): RequestInfo | Ended {
   const known = typeof prefix === 'string' && prefix.length >= 6;
-  const hits: (RequestInfo | Ended)[] = wrap(() => gate.requests(rules, log)).filter((q) => known && q.id.startsWith(prefix));
+  const hits: (RequestInfo | Ended)[] = wrap(() => gate.requests(rules, log, 0, now(log, at))).filter((q) => known && q.id.startsWith(prefix));
   if (known && past !== null && !(hits.length && prefix.length === 64)) { // a whole id is one request's
     for (const { id, rule, how, by } of past.startsWith(log, prefix)) {
       hits.push({ id, who: null, what: null, rule, when: null, data: null, status: how, approvals: [], checked: null, by });
@@ -1514,14 +1515,14 @@ function findIn(rules: Rules, log: Chain, prefix: string, past: Past | null = nu
 
 /** findIn after a change that was written: a request the gate has just written a record for is
  *  open or finished in this very file, never one the carry record tells by its id alone. */
-const found = (rules: Rules, log: Chain, prefix: string): RequestInfo => findIn(rules, log, prefix) as RequestInfo;
+const found = (rules: Rules, log: Chain, prefix: string, at?: string): RequestInfo => findIn(rules, log, prefix, null, at) as RequestInfo;
 
 /** The one request whose id starts with prefix (at least 6 characters). For a request that
  *  finished in an older file of the log, that file is found and read. */
-export function find(path: string, rules: Rules, prefix: string): RequestInfo {
+export function find(path: string, rules: Rules, prefix: string, at?: string): RequestInfo {
   const log = readFile(path).log;
   path = real(path);
-  const q = findIn(rules, log, prefix, new Past(path));
+  const q = findIn(rules, log, prefix, new Past(path), at);
   if (q.who !== null) return q;
   // A carry record of the third form names what ended in the very file before it; one of the second,
   // what ended there or in any file before that. Each file must be the one the file after it names
@@ -1733,30 +1734,33 @@ export const request = (path: string, rules: Rules, who: string, what: string, r
   }, undefined, rules));
 };
 
-/** Approve or deny. With a secret key the answer is signed. */
-export function answer(path: string, rules: Rules, kind: 'approve' | 'deny', prefix: string, who: string, secret?: string, at?: string): RequestInfo {
+/** Approve or deny. With a secret key the answer is signed.
+ *  until: the last time at which an approval is good, as 2026-11-22T10:00:00Z; without it, it has no end. */
+export function answer(path: string, rules: Rules, kind: 'approve' | 'deny', prefix: string, who: string, secret?: string, at?: string, until?: string): RequestInfo {
+  if (until !== undefined && (kind === 'deny' || !isWhen(until))) throw new KeeperError('keeper: only an approval has an end, and it is a time such as 2026-11-22T10:00:00Z');
   const past = new Past(path);
   let id = '';
   const log = update(path, (log) => {
-    const q = findIn(rules, log, prefix, past), when = now(log, at);
+    const q = findIn(rules, log, prefix, past, at), when = now(log, at);
+    if (until !== undefined && until < when) throw new KeeperError(`keeper: that approval would have ended already: it is ${when}`);
     id = q.id;
     let sig: string | undefined;
     if (secret !== undefined) {
       try {
-        sig = sign(gate.approvalMessage(kind === 'approve' ? 'approval' : 'denial', q.id, who, when), secret);
+        sig = sign(gate.approvalMessage(kind === 'approve' ? 'approval' : 'denial', q.id, who, when, until ?? null), secret);
       } catch {
         throw new KeeperError('keeper: that is not a signing key');
       }
     }
-    return (kind === 'approve' ? gate.approve : gate.deny)(rules, judges(log, q.id, past), who, q.id, when, sig);
+    return kind === 'approve' ? gate.approve(rules, judges(log, q.id, past), who, q.id, when, sig, until) : gate.deny(rules, judges(log, q.id, past), who, q.id, when, sig);
   }, undefined, rules);
-  return found(rules, log, id);
+  return found(rules, log, id, at);
 }
 
 /** Run a request's check and record what was seen: run gets the request and returns [passed, evidence].
  *  With a secret key the record is signed. The check runs outside the lock. */
 export function check(path: string, rules: Rules, prefix: string, who: string, run: (q: RequestInfo) => [boolean, unknown], secret?: string, at?: string): RequestInfo {
-  const q = find(path, rules, prefix);
+  const q = find(path, rules, prefix, at);
   const [seen, shown] = run(q);
   const passed = seen === true;
   const evidence = plain(shown ?? null);
@@ -1773,7 +1777,7 @@ export function check(path: string, rules: Rules, prefix: string, who: string, r
     }
     return gate.checked(rules, judges(log, q.id, past), who, q.id, when, passed, evidence, sig);
   }, undefined, rules);
-  return found(rules, log, q.id);
+  return found(rules, log, q.id, at);
 }
 
 /** What an effect that failed said, as text a record can hold: a lone surrogate is read as U+FFFD,
@@ -1819,7 +1823,7 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   let started: Chain, id = '';
   try {
     started = update(path, (log) => {
-      const q = findIn(rules, log, prefix, past);
+      const q = findIn(rules, log, prefix, past, at);
       id = q.id;
       if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
       if (q.status !== 'allowed') throw new KeeperError(`keeper: that request is ${q.status}, not allowed`);
@@ -1956,14 +1960,14 @@ export function resolve(path: string, rules: Rules, prefix: string, who: string,
   const past = new Past(path);
   let id = '';
   const log = update(path, (log) => {
-    const q = findIn(rules, log, prefix, past);
+    const q = findIn(rules, log, prefix, past, at);
     id = q.id;
     if (q.status !== 'started') throw new KeeperError(`keeper: that request is ${q.status}; only a started one with no outcome is resolved`);
     if (q.who === who) throw new KeeperError('keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world');
     return (failed ?? null) === null ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: found_ }])
       : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${failed}`);
   }, undefined, rules);
-  return found(rules, log, id);
+  return found(rules, log, id, at);
 }
 
 // ---- slips: asking from a machine that does not hold the log ----

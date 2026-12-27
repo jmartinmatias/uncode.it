@@ -19,7 +19,8 @@ Built 25 Dec 2026. It is step 8 of [LEAN-FOR-AGENTS.md](../LEAN-FOR-AGENTS.md).
 - **No act without a record.** A tool runs only inside the toolbox, after its request and its start are in the log.
 - **Who is calling is not a typed name.** The kernel tells the broker which user is at the other end of the socket.
 - **A yes is signed.** A rule that needs an approval must list a key for each approver. The key stays with the person; the broker sees the signature.
-- **The person signs what they read.** The id of a request is the seal of its record. The person's own program computes it again from what it shows, and does not sign when the two differ.
+- **The person signs what they read.** The id of a request is the seal of its record. The person's own program computes it again from what it shows, does not sign when the two differ, and signs only after it has shown the request and got a `yes`.
+- **A yes ends, and can be taken back.** It says until when it is good, a day when nothing else is said, and that time is signed with it. A call that has not begun by then waits again. Until it begins, `deny` takes the yes back. Both since 27 Dec 2026.
 - **The same key is the same call.** Asked again after a crash, it is not done twice.
 - **An older copy of the log is noticed.** Before a tool runs, the broker writes its key to a file of its own, outside the log. A key in that file never begins again, whatever the log says, unless its tool is declared `repeatable`. When the log does not have what that file says was started, nothing runs.
 - **It does not start on an unsafe setup.** `check` says what is wrong: the broker run as the agent's own user, a file that others can write or a link they can point somewhere else, an approver without a key, one key under two names, a key or a count of yeses that cannot be meant, a misspelt field in a rule or a tool, a name given twice in one table, of which Python would use the last.
@@ -41,11 +42,11 @@ give the tool that one. `check` says so when a file of the log, an older one too
 fit; every call would then be refused. Reading them all takes `check`, and the start, about 4 seconds for
 each 1,000 signed yeses in the log. Start the broker again after a change.
 
-What was asked before stays under the old rule and its old key: a yes given then still counts, and a
-request that waits can still get one. If someone else may have the old key, say no with it to what
+What was asked before stays under the old rule and its old key: a yes given then still counts until it
+ends, and a request that waits can still get one. If someone else may have the old key, say no with it to what
 waits. If the old key is gone, nobody can answer what waits: the agent asks again with a new key of its
 own. The person signs the name of the tool and the args, not the code: after you change what a tool
-does, a yes given before runs the new code.
+does, a yes given before runs the new code. Take such a yes back with a no.
 
 A rule may name the one log it is for: `"stamped": True, "log": "payments"`. A copy of the log is then
 refused under rules that give another name. Do it before the first call: a name cannot be added to a
@@ -80,7 +81,7 @@ takes only 2026-07-28, and does not go back to an older one, cannot use it.
 - **It guards what it holds.** Give the agent the password some other way, or run it as root or as the broker's user, and there is no gap left to close.
 - **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so give it a function `fits`: the broker asks it before a person is asked, and again before the tool runs. `example_setup.py` has one, and so have the tools that `uncode.ready` makes: one request to an address you wrote.
 - **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow, and bring you a notice every 5 minutes. It cannot act that way.
-- **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
+- **It does not take back what has begun.** A no after that is refused, and says so. And it goes by the clock of its machine: a clock put back keeps a yes good for longer.
 - **It does not notice when the log and its own file are put back together,** as when a whole disk is restored. A call that ran later then runs again when it is asked for with the same key, and without a new yes when the yes is in the copy. So keep the file that `STARTED` names out of the backup. Without `STARTED` it stands beside the log, where a backup of the folder takes both. The same goes when that file is lost and the log that is put in has no call that ran. After a whole restore, compare the head of the log with the last one that `copy` gave you.
 - **An older log may be taken as it is when no tool began after it was made.** It may lack a yes, a no or how the last calls ended. Nothing runs twice: the person is asked again, or finds a call left `started` and says how it ended.
 - **A tool with `repeatable: True` may run again under the same key** when a call of it was left started. That is what the word says, so never give it to a tool that pays.

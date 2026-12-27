@@ -527,3 +527,85 @@ def test_the_ended_rows_of_a_carry_record_have_their_shape():
     # a record is of one form
     assert g.audit(RULES, after(A6, **g.carry_state(RULES, A6))) == not_well_formed
     assert g.audit(RULES, after(A6, finished=g.carry_state(RULES, A6)["finished"], ended=None)) == OK
+
+
+# ---- a yes that ends, and a no that takes a yes back (27 Dec 2026). The same story in every language.
+T9, T9L = "2026-11-22T10:09:00Z", "2026-11-22T10:09:01Z"
+ENDS = {"two": {"approval": True, "approvers": ["person:ana", "person:ben"], "needs": 2}, "one": {"approval": True}}
+UNTIL = g._signature.sign(g.approval_message("approval", WIRE, "person:ana", T5, T9), SK)
+W5 = g.approve(SIGNED, W1, "person:ana", WIRE, T5, UNTIL, T9)
+N1 = g.request(ENDS, (), "agent:pay-1", "wire 25000 to ACME", "two", "2026-11-22T10:00:00Z", {"amount": 25000})
+ENDING = chain.head(N1)
+N3 = g.approve(ENDS, g.approve(ENDS, N1, "person:ana", ENDING, T5), "person:ben", ENDING, T5, until=T9)
+
+
+def carry_of(log, **row):
+    """A new file that goes on from log, the one open request of it changed; None takes a field out."""
+    rows = [{k: v for k, v in {**q, **row}.items() if v is not None or k == "checked"} for q in g.requests(ENDS, log)]
+    return record.add((), record.make("keeper", "carry", "carry", T9, {"kind": "carry", "file": 1, "open": rows, "ended": []}))
+
+
+def test_ends_shared_vectors():
+    assert UNTIL == "c50c073f41203c394d2992b0138593bfa99eb66150643a998465556729865caff58293bb39aaff2d53f40de28771b7f0f22be96af5728e80fb52dbe409b43209"
+    assert chain.head(W5) == "a42dfc953b71046af7c4aed977d4fda4568887e527be9d76241b0fd6ae3d146f"
+    assert chain.head(g.start(SIGNED, W5, WIRE, T9)) == "069dd6a943fdf72906ac25ca745f5624c30e5d217f1155981fb1569484ee5690"
+    assert chain.head(N3) == "6923c24145f1305c602e101deaadfb5f8fe00beb6af6088963347be539bb273d"
+    assert chain.head(carry_of(N3)) == "b6e6a21b1eb50a8405806de5c0a1c3e00558ef4f082c5d561e688a7a80ecf8a0"
+
+
+def test_a_yes_is_good_up_to_its_end_and_not_a_second_longer():
+    assert g.status(SIGNED, g.start(SIGNED, W5, WIRE, T9), WIRE) == "started"
+    assert why(lambda: g.start(SIGNED, W5, WIRE, T9L)) == why(lambda: g.done(SIGNED, W5, WIRE, T9L)) == "gate: not allowed"
+    slipped = slip(W5, "agent:pay-1", "start", T9L, {"kind": "start", "ref": WIRE}, "wire-transfer")
+    assert g.audit(SIGNED, slipped) == {"ok": False, "at": 2, "reason": "not allowed"}
+    # what started in time may end later
+    assert g.audit(SIGNED, g.done(SIGNED, g.start(SIGNED, W5, WIRE, T9), WIRE, "2026-11-22T11:00:00Z")) == OK
+
+
+def test_the_end_of_a_yes_is_signed():
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5, YES, T9)) == "gate: bad signature"
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5, UNTIL)) == "gate: bad signature"
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5, UNTIL, T9L)) == "gate: bad signature"
+
+
+@pytest.mark.parametrize("odd", ["", "tomorrow", "2026-11-22", "2026-11-22T10:09:00z", 7, True, [], {}])
+def test_an_end_is_a_time(odd):
+    assert g.audit(ENDS, slip(N1, "person:ana", "approve", T5, {"kind": "approval", "ref": ENDING, "until": odd}, "two")) == {"ok": False, "at": 1, "reason": "not a gate record"}
+
+
+def test_an_end_of_null_is_none_and_a_no_has_no_end():
+    none = slip(N1, "person:ana", "approve", T5, {"kind": "approval", "ref": ENDING, "until": None}, "two")
+    assert g.audit(ENDS, none) == OK and "until" not in g.requests(ENDS, none)[0]
+    assert g.audit(ENDS, slip(N1, "person:ana", "deny", T5, {"kind": "denial", "ref": ENDING, "until": "tomorrow"}, "two")) == OK
+
+
+def test_after_the_end_the_request_waits_and_the_same_person_may_say_yes_again():
+    assert g.requests(ENDS, N3)[0]["status"] == g.requests(ENDS, N3, at=T9)[0]["status"] == "allowed" and g.requests(ENDS, N3)[0]["until"] == [None, T9]
+    late = g.requests(ENDS, N3, at=T9L)[0]
+    assert (late["status"], late["approvals"], "until" in late) == ("waiting", ["person:ana"], False)
+    assert why(lambda: g.approve(ENDS, N3, "person:ben", ENDING, T9)) == "gate: already decided"
+    assert why(lambda: g.approve(ENDS, N3, "person:ana", ENDING, T9L)) == "gate: already approved by this person"
+    again = g.approve(ENDS, N3, "person:ben", ENDING, T9L, until=T9L)
+    assert g.status(ENDS, again, ENDING) == "allowed" and g.requests(ENDS, again)[0]["until"] == [None, T9L]
+    assert g.status(ENDS, g.start(ENDS, again, ENDING, T9L), ENDING) == "started"
+
+
+def test_a_carry_record_holds_the_ends():
+    new = carry_of(N3)
+    assert g.audit(ENDS, new) == OK and g.requests(ENDS, new) == g.requests(ENDS, N3)
+    assert g.status(ENDS, g.start(ENDS, new, ENDING, T9), ENDING) == "started" and why(lambda: g.start(ENDS, new, ENDING, T9L)) == "gate: not allowed"
+    for odd in ([], [T9], [None, None], [None, T9, None], [None, "tomorrow"], [None, 7], {"person:ben": T9}, T9, 0):
+        assert g.audit(ENDS, carry_of(N3, until=odd)) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
+
+
+def test_a_no_takes_a_yes_back_until_the_action_starts():
+    log = g.request(ENDS, (), BOT, "x", "one", "2026-11-22T10:00:00Z")
+    rid = chain.head(log)
+    yes = g.approve(ENDS, log, "person:ana", rid, T5)
+    for who in ("person:ana", "person:ben"):
+        no = g.deny(ENDS, yes, who, rid, T5)
+        assert g.status(ENDS, no, rid) == "denied" and why(lambda: g.start(ENDS, no, rid, T5)) == "gate: not allowed"
+        assert why(lambda: g.approve(ENDS, no, "person:ana", rid, T5)) == "gate: already decided"
+    assert why(lambda: g.deny(ENDS, yes, BOT, rid, T5)) == "gate: self approval"
+    begun = g.start(ENDS, yes, rid, T5)
+    assert why(lambda: g.deny(ENDS, begun, "person:ana", rid, T5)) == why(lambda: g.deny(ENDS, g.done(ENDS, begun, rid, T5), "person:ana", rid, T5)) == "gate: already decided"

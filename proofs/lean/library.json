@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 109,
-  "theorems": 1586,
-  "definitions": 963,
-  "links_between_bricks": 86
+  "bricks": 110,
+  "theorems": 1600,
+  "definitions": 971,
+  "links_between_bricks": 89
  },
  "bricks": [
   {
@@ -11558,7 +11558,8 @@
     "L3/Signatures and records",
     "L3/Signed requests",
     "L3/A request names its rule",
-    "L3/A whole log"
+    "L3/A whole log",
+    "L3/Approvals that end"
    ]
   },
   {
@@ -11959,7 +11960,9 @@
     "L3/gate",
     "L3/Signatures and records"
    ],
-   "used_by": []
+   "used_by": [
+    "L3/Approvals that end"
+   ]
   },
   {
    "id": "L3/A request names its rule",
@@ -12298,6 +12301,364 @@
     "L1/chain",
     "L3/gate",
     "L3/Signatures and records"
+   ],
+   "used_by": [
+    "L3/Approvals that end"
+   ]
+  },
+  {
+   "id": "L3/Approvals that end",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "Approvals that end",
+   "plain": "The last time a yes is good, and a no that takes it back (27 Dec 2026)",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "lapse",
+     "full": "Uncode.L3.lapse",
+     "says": "Take out the approvals that are over, as long as the request has not started.",
+     "uses": [
+      "Uncode.L3.Req",
+      "Uncode.L3.Status"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Dated",
+     "full": "Uncode.L3.Dated",
+     "says": "An event with its time and, for an approval signed with an end, that end.",
+     "uses": [
+      "Uncode.L3.Ev"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Held",
+     "full": "Uncode.L3.Held",
+     "says": "A request with the end of each approval, the newest first; none for one without an end.",
+     "uses": [
+      "Uncode.L3.Req"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Held.over",
+     "full": "Uncode.L3.Held.over",
+     "says": "Whether this person's approval is over at a time: it is good up to its end, and at it.",
+     "uses": [
+      "Uncode.L3.Held"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Held.at",
+     "full": "Uncode.L3.Held.at",
+     "says": "The request as it stands at a time.",
+     "uses": [
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Req",
+      "Uncode.L3.lapse"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stepHeld",
+     "full": "Uncode.L3.stepHeld",
+     "says": "",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Req",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "runHeld",
+     "full": "Uncode.L3.runHeld",
+     "says": "",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Held",
+      "Uncode.L3.stepHeld"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Holds",
+     "full": "Uncode.L3.Holds",
+     "says": "What holds of a request at every point of such a log, when it was opened as `r0`: `P` holds of each approval that still counts and of its end, and `C` of whoever made the last passing check.",
+     "uses": [
+      "Uncode.L3.Backed",
+      "Uncode.L3.Checked",
+      "Uncode.L3.Req"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_lapse_keeps_what_holds",
+     "full": "Uncode.L3.gate_lapse_keeps_what_holds",
+     "says": "Taking out approvals keeps all of that.",
+     "uses": [
+      "Uncode.L3.Holds",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.lapse"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_held_step_keeps_what_holds",
+     "full": "Uncode.L3.gate_held_step_keeps_what_holds",
+     "says": "And so does an accepted record, when `P` or `C` holds of what it says.",
+     "uses": [
+      "Uncode.L3.Backed",
+      "Uncode.L3.Checked",
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.keyUsed",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Holds",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.gate_keyed_step_keeps_keys_different",
+      "Uncode.L3.gate_keyed_step_keeps_other_keys",
+      "Uncode.L3.gate_lapse_keeps_what_holds",
+      "Uncode.L3.gate_step_keeps_backed",
+      "Uncode.L3.gate_step_keeps_checked",
+      "Uncode.L3.gate_step_keeps_rule",
+      "Uncode.L3.lapse",
+      "Uncode.L3.step",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_held_run_keeps_what_holds",
+     "full": "Uncode.L3.gate_held_run_keeps_what_holds",
+     "says": "",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Holds",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_held_step_keeps_what_holds",
+      "Uncode.L3.runHeld",
+      "Uncode.L3.stepHeld"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_what_counts_is_good",
+     "full": "Uncode.L3.gate_what_counts_is_good",
+     "says": "An approval that counts at a time, on a request that has not started, is good at that time.",
+     "uses": [
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Holds",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_open_holds",
+     "full": "Uncode.L3.gate_open_holds",
+     "says": "A fresh request, before any record about it.",
+     "uses": [
+      "Uncode.L3.Holds",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Rule.opens",
+      "Uncode.L3.Status"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_start_rests_on_approvals_that_are_good",
+     "full": "Uncode.L3.gate_a_start_rests_on_approvals_that_are_good",
+     "says": "When a start is recorded at time `t`, the approvals it rests on are good at `t`.",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Holds",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Rule",
+      "Uncode.L3.Rule.opens",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_held_run_keeps_what_holds",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.gate_lapse_keeps_what_holds",
+      "Uncode.L3.gate_open_holds",
+      "Uncode.L3.gate_what_counts_is_good",
+      "Uncode.L3.lapse",
+      "Uncode.L3.runHeld",
+      "Uncode.L3.step",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_no_takes_back_a_yes",
+     "full": "Uncode.L3.gate_a_no_takes_back_a_yes",
+     "says": "A no takes a yes back: someone who may approve can deny a request that is already allowed.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_held_past_stays",
+     "full": "Uncode.L3.gate_held_past_stays",
+     "says": "What has started stays started, whatever comes to an end later, and does not start again.",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.gate_past_stays",
+      "Uncode.L3.isStart",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_lapse_keeps_who",
+     "full": "Uncode.L3.gate_lapse_keeps_who",
+     "says": "",
+     "uses": [
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.lapse"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_held_begins",
+     "full": "Uncode.L3.gate_held_begins",
+     "says": "Only the asker's own start or done begins an action, on a request that is allowed at that time.",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.gate_lapse_keeps_who",
+      "Uncode.L3.lapse",
+      "Uncode.L3.step",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_held_acts",
+     "full": "Uncode.L3.gate_held_acts",
+     "says": "A record of a start, of its end or of its failure is the asker's, and leaves the request started or ended.",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.gate_lapse_keeps_who",
+      "Uncode.L3.step",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_after_a_no_nothing_runs",
+     "full": "Uncode.L3.gate_after_a_no_nothing_runs",
+     "says": "And after a no nothing happens to the request, whenever it comes.",
+     "uses": [
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_final",
+      "Uncode.L3.gate_keyed_step_is_a_step",
+      "Uncode.L3.step",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_yes_counts_up_to_its_end",
+     "full": "Uncode.L3.gate_a_yes_counts_up_to_its_end",
+     "says": "Up to the end of each approval, and at it, a request stands as it stood: nothing lapses too early.",
+     "uses": [
+      "Uncode.L3.Backed",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Held.over",
+      "Uncode.L3.Past",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.lapse"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_without_ends_nothing_lapses",
+     "full": "Uncode.L3.gate_without_ends_nothing_lapses",
+     "says": "Where no approval has an end, this is the step the theorems above are about.",
+     "uses": [
+      "Uncode.L3.Backed",
+      "Uncode.L3.Dated",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Held",
+      "Uncode.L3.Held.at",
+      "Uncode.L3.Req",
+      "Uncode.L3.gate_a_yes_counts_up_to_its_end",
+      "Uncode.L3.stepHeld",
+      "Uncode.L3.stepKeyed"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L3/gate",
+    "L3/Signed requests",
+    "L3/A whole log"
    ],
    "used_by": []
   },

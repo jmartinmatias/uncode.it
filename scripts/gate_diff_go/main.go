@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -65,7 +66,11 @@ func main() {
 			if i < len(c.Sigs) && c.Sigs[i] != nil {
 				detail["sig"] = *c.Sigs[i]
 			}
-			actor := strings.TrimRight(e[1:], "+-")
+			actor, end, ends := strings.Cut(strings.TrimRight(e[1:], "+-"), "@")
+			if ends {
+				at, _ := strconv.Atoi(end)
+				detail["until"] = when(at)
+			}
 			r, err := record.Make("p"+actor, words[e[0]], "r", when(i+1), detail)
 			var next []chain.Link
 			if err == nil {
@@ -79,7 +84,22 @@ func main() {
 			status, _ := gate.Status(rules, log, id)
 			out = append(out, "y:"+status)
 		}
-		answers[n] = out
+		// how it stands a second after the last event
+		rows, err := gate.RequestsAt(rules, log, when(len(c.Events)+1))
+		if err != nil {
+			panic(err)
+		}
+		given := []string{}
+		for i, who := range rows[0].Approvals {
+			who = strings.TrimPrefix(who, "p")
+			if rows[0].Until != nil && rows[0].Until[i] != "" {
+				var minute, second int
+				fmt.Sscanf(rows[0].Until[i], "2026-11-28T10:%d:%dZ", &minute, &second)
+				who += fmt.Sprintf("@%d", minute*60+second)
+			}
+			given = append(given, who)
+		}
+		answers[n] = append(out, "="+string(rows[0].Status)+":"+strings.Join(given, ","))
 	}
 	json.NewEncoder(os.Stdout).Encode(answers)
 }

@@ -162,3 +162,25 @@ Request by "agent:a": "pay", rule "money", 2026-12-25T00:00:00Z, data {n: 1}, si
 | request id | `7d99112fd98a4e3a03291681ab88b05be7ffc2db6f5665217344c2bc8d6a8b64` |
 | ana's approval signature | `f7fa48eaaebe446406ea20ab63a82855154cea9ca37edf3a41120fc3f217c300124ab98654ea7f2a8d206494b77ad9cbdfd2fa39c0db1e61c63980776c3ded0b` |
 | head after the approval | `5a92c96d686a0d7dad00b369029980ffbab297d57f5d3bd936029ea080d5b1de` |
+
+## S18: A yes that ends, and a no that takes a yes back (27 Dec 2026)
+Rules "wire-transfer" and the request of S12. Ana says yes at 10:05:00, good until 10:09:00, signed with the end as the sixth part.
+- start at 10:09:00: started; done at 11:00:00: the audit passes
+- start or done at 10:09:01: "gate: not allowed"; a start at that time added around the gate: audit fails at 2, "not allowed"
+- her signature without the end, offered with one, or this one offered with no end or another: "gate: bad signature"
+
+Rules: "two": approval by "person:ana" or "person:ben", needs 2; "one": approval by anyone.
+Request by "agent:pay-1": "wire 25000 to ACME", rule "two", 10:00:00, data {amount: 25000}. At 10:05:00 ana says yes without an end, and ben says yes until 10:09:00.
+- requests, as at the last record and as at 10:09:00: allowed, until [null, 10:09:00]; as at 10:09:01: waiting, approvals ["person:ana"], no until
+- ben again at 10:09:00: "gate: already decided"; at 10:09:01 he may, and the request is allowed; ana again at 10:09:01: "gate: already approved by this person"
+- an approval record with until "", "tomorrow", "2026-11-22", "2026-11-22T10:09:00z", 7, true, a list or a table: audit fails at 1, "not a gate record"; null is no end; on a denial it is not read
+- a new file with a carry record for this request answers the same; with `until` empty, one short, one long, all null, holding text that is no time, a number, or a table: "carry record is not well formed"
+- a request under "one" that ana approved: a no by ana or by ben makes it denied, and nothing starts; after the start: "gate: already decided"; by the requester: "gate: self approval"
+
+| What | Value |
+|---|---|
+| ana's signature with the end | `c50c073f41203c394d2992b0138593bfa99eb66150643a998465556729865caff58293bb39aaff2d53f40de28771b7f0f22be96af5728e80fb52dbe409b43209` |
+| head after her yes | `a42dfc953b71046af7c4aed977d4fda4568887e527be9d76241b0fd6ae3d146f` |
+| head after the start at 10:09:00 | `069dd6a943fdf72906ac25ca745f5624c30e5d217f1155981fb1569484ee5690` |
+| head after the two yeses under "two" | `6923c24145f1305c602e101deaadfb5f8fe00beb6af6088963347be539bb273d` |
+| head of the new file that carries that request (file 1, written at 10:09:00, `ended` empty) | `b6e6a21b1eb50a8405806de5c0a1c3e00558ef4f082c5d561e688a7a80ecf8a0` |

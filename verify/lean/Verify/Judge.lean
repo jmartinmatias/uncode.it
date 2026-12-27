@@ -5,21 +5,21 @@ import Verify.Read
 /-!
 # Judging a log: the decision, and what is proved of it
 
-The gate's theorems (`proofs/lean/Uncode/Level3.lean`) are about `stepKeyed`: one request, one event,
-taken or refused. This file runs that definition over a real log, and the theorems in
+The gate's theorems (`proofs/lean/Uncode/Level3.lean`) are about `stepHeld`: one request, one event,
+taken or refused, after the approvals whose end has passed were taken out. This file runs that definition over a real log, and the theorems in
 `Verify/Proved.lean` are about `judge`, the function that runs, not about a model of it.
 
 They speak in the words defined here, and no theorem says that these mean what the spec means. Get one
 wrong and the proofs still build; only the comparison with the other checkers can tell:
 
 - what a rule of the file means (`Clause.of`, `Clause.rule`) and whose key a name has (`Clause.keyOf`);
-- what a record is and means (`fields`, `valid`, `timeOf`, `reading`, `fits`);
+- what a record is and means (`fields`, `valid`, `timeOf`, `reading`, `fits`, `endFits`);
 - which words must be signed or stamped (`askVouched`, `vouched`, `stampFits`), and `sealOf` and `signed`
   (`Verify/Read.lean`).
 
 Outside the theorems altogether: the carry record (`carry`); the head and the limits on numbers and depth
 (`Main.lean`); and the words of a refusal (`askFault`, `fault`). A mistake in those words lets through
-nothing that `stepKeyed`, a signature or a stamp refuses. Three refusals rest on the words alone: a rule
+nothing that `stepHeld`, a signature or a stamp refuses. Three refusals rest on the words alone: a rule
 that asks for more people than it lists, a table of rules that names two logs, and a check whose `passed`
 is not true or false. Lean's compiler is trusted.
 -/
@@ -27,7 +27,7 @@ is not true or false. Lean's compiler is trusted.
 namespace Uncode.Verify
 open Uncode.L1 (Link chainValid)
 open Uncode.L2 (Good)
-open Uncode.L3 (Status Req Ev Rule step run stepKeyed runKeyed Past Backed Checked)
+open Uncode.L3 (Status Req Ev Rule Dated Held stepHeld)
 
 /-! ## The rules -/
 
@@ -123,17 +123,24 @@ partial def valid : Json → Bool
 def isRecord (e : Json) : Bool := (fields e).isSome && valid e
 def time (e : Json) : Nat := ((fields e).bind fun r => timeOf r.when).getD 0
 
-/-- What a record of the gate says: someone asks under a rule, or an event names a request by its id. -/
+def part (r : Rec) (name : String) : Json := (r.detail.get? name).getD .null
+
+/-- What a record of the gate says: someone asks under a rule, or an event names a request by its id. The event comes
+with the time of its record and, for an approval, with the end it was given, if it was given one. -/
 inductive Said where
   | ask (r : Rec) (c : Clause)
-  | on (r : Rec) (id : String) (e : Ev String)
+  | on (r : Rec) (id : String) (x : Dated String)
+
+/-- An approval has no end, or one that is a time. -/
+def endFits (r : Rec) (e : Ev String) : Bool :=
+  !(e matches .approve _) || match part r "until" with | .null => true | .str s => (timeOf s).isSome | _ => false
 
 def reading (law : Law) (entry : Json) : Except String Said :=
   match fields entry with
   | none => .error "not a record"
   | some r =>
-    let on := fun e => match r.detail.get? "ref" with
-      | some (.str id) => .ok (.on r id e)
+    let on := fun (e : Ev String) => match r.detail.get? "ref" with
+      | some (.str id) => .ok (.on r id ⟨time entry, e, match e with | .approve _ => (part r "until").text?.bind timeOf | _ => none⟩)
       | _ => .error "no such request"
     match (r.detail.get? "kind").bind Json.text? with
     | some "request" => match law.lookup r.rule with
@@ -149,8 +156,6 @@ def reading (law : Law) (entry : Json) : Except String Said :=
 
 /-! ## Signatures -/
 
-private def part (r : Rec) (name : String) : Json := (r.detail.get? name).getD .null
-
 /-- Whether a request is signed as its rule asks: by its asker, for this place in the log (`before` is the stamp before it). -/
 def askVouched (c : Clause) (before : String) (r : Rec) : Bool :=
   let stamp := match part r "stamp" with | .null => [] | s => [s]
@@ -165,19 +170,22 @@ def stampFits (c : Clause) (r : Rec) : Bool :=
 def vouched (c : Clause) (r : Rec) (id : String) (e : Ev String) : Bool :=
   let by_ := fun (message : List Json) => c.keys.isEmpty || (c.keys.lookup r.who).any fun key => signed (.arr (.str "uncode-gate" :: message)) (r.detail.get? "sig") key
   match e with
-  | .approve _ => by_ [.str "approval", .str id, .str r.who, .str r.when]
+  | .approve _ => by_ ([.str "approval", .str id, .str r.who, .str r.when] ++ match part r "until" with | .null => [] | s => [s])
   | .deny _ => by_ [.str "denial", .str id, .str r.who, .str r.when]
   | .check _ passed => by_ [.str "check", .str id, .str r.who, .str r.when, .bool passed, part r "evidence"]
   | _ => true
 
 /-! ## The judge -/
 
-/-- A request of the log: where it stands, its rule, the record that asked for it, how its last check went. -/
+/-- A request of the log: where it stands and the ends of its approvals, its rule, the record that asked for it, how
+its last check went. -/
 structure Row where
-  req : Req String
+  held : Held String
   clause : Clause
   asked : Rec
   checked : Option Bool := none
+
+abbrev Row.req (row : Row) : Req String := row.held.req
 
 abbrev Rows := Std.HashMap String Row
 
@@ -198,14 +206,16 @@ def _root_.Uncode.L3.Ev.word : Ev String → String
 def fits (rule : String) (r : Rec) (e : Ev String) : Bool := r.what = e.word && r.rule = rule
 
 /-- What is wrong with an event on a request, in the words of the other checkers and in their order; "" when nothing is. -/
-def fault (row : Row) (r : Rec) (e : Ev String) (vouched : Bool) : String :=
-  let q := row.req
+def fault (row : Row) (r : Rec) (x : Dated String) (vouched : Bool) : String :=
+  let q := row.held.at x.time
+  let e := x.ev
   let c := row.clause
   let decision := fun (wanted : Bool) (none_ self : String) (may : Bool) (not_ noKey : String) =>
     if !wanted then none_
-    else if q.status ≠ .waiting then "already decided"
+    else if q.status ≠ .waiting && !(e matches .deny _ && q.status = .allowed) then "already decided"
     else if r.who = q.who ∨ c.keyOf q.who r.who = c.keyOf q.who q.who then self
     else if !may then not_
+    else if !endFits r e then "not a gate record"
     else if e matches .check .. && !(part r "passed" matches .bool _) then "not a gate record"
     else if !c.keys.isEmpty && (c.keys.lookup r.who).isNone then noKey
     else if !vouched then "bad signature"
@@ -236,18 +246,18 @@ def one (law : Law) (rows : Rows) (l : Link String Json) : Except String Rows :=
   | .ok (.ask r c) =>
     let v := askVouched c l.prev r
     let why := askFault law c r v
-    if c.sound = true ∧ v = true ∧ stampFits c r = true ∧ (rows[l.sealed]?).isNone = true ∧ why = "" then .ok (rows.insert l.sealed ⟨c.rule.opens r.who, c, r, none⟩)
+    if c.sound = true ∧ v = true ∧ stampFits c r = true ∧ (rows[l.sealed]?).isNone = true ∧ why = "" then .ok (rows.insert l.sealed ⟨⟨c.rule.opens r.who, []⟩, c, r, none⟩)
     else .error (if why = "" then "two requests under one stamp" else why)
-  | .ok (.on r id e) =>
+  | .ok (.on r id x) =>
     match rows[id]? with
     | none => .error "no such request"
     | some row =>
-      let v := vouched row.clause r id e
-      let why := fault row r e v
-      match stepKeyed (row.clause.keyOf row.req.who) row.req e with
-      | some req =>
-        if v = true ∧ fits row.asked.rule r e = true ∧ why = "" then
-          .ok (rows.insert id { row with req, checked := e.checked.or row.checked })
+      let v := vouched row.clause r id x.ev
+      let why := fault row r x v
+      match stepHeld (row.clause.keyOf row.req.who) row.held x with
+      | some held =>
+        if v = true ∧ fits row.asked.rule r x.ev = true ∧ endFits r x.ev = true ∧ why = "" then
+          .ok (rows.insert id { row with held, checked := x.ev.checked.or row.checked })
         else .error why
       | none => .error (if why = "" then "refused by the gate" else why)
 
@@ -285,6 +295,13 @@ private def statusName : Status → String
 
 private def isOpen (s : Status) : Bool := s matches .waiting | .allowed | .started
 
+/-- The time whose digits make this number: `timeOf (whenOf n) = some n` for every n that is a time. -/
+private def whenOf (n : Nat) : String :=
+  let digits := (toString n).toList
+  let digits := List.replicate (14 - digits.length) '0' ++ digits
+  let take := fun i k => String.ofList ((digits.drop i).take k)
+  s!"{take 0 4}-{take 4 2}-{take 6 2}T{take 8 2}:{take 10 2}:{take 12 2}Z"
+
 /-- The summary a file must start with (`specs/level-4/keeper/SPEC.md`, "The carry record"), from the file before it:
 its number, its records, how many records stand before those, and the ids of the requests it knew, in their order. -/
 def carry (rows : Rows) (number before : Nat) (old : List (Link String Json)) (ids : List String) : Option Json := do
@@ -294,9 +311,12 @@ def carry (rows : Rows) (number before : Nat) (old : List (Link String Json)) (i
   let known := ids.filterMap fun id => (rows[id]?).map (id, ·)
   let asking := (known.filter fun x => isOpen x.2.req.status).map fun (id, row) =>
     let stamp := match part row.asked "stamp" with | .null => [] | s => [("stamp", s)]
+    let given := row.req.approvedBy.reverse
+    let ends := given.map fun a => (row.held.ends.lookup a).join
+    let until_ := if ends.any (·.isSome) then [("until", Json.arr (ends.map fun e => e.elim .null (.str ∘ whenOf)))] else []
     Json.of ([("id", .str id), ("who", .str row.asked.who), ("what", .str row.asked.what), ("rule", .str row.asked.rule), ("when", .str row.asked.when),
-      ("data", part row.asked "data"), ("status", .str (statusName row.req.status)), ("approvals", .arr (row.req.approvedBy.reverse.map .str)),
-      ("checked", row.checked.elim .null .bool)] ++ stamp)
+      ("data", part row.asked "data"), ("status", .str (statusName row.req.status)), ("approvals", .arr (given.map .str)),
+      ("checked", row.checked.elim .null .bool)] ++ stamp ++ until_)
   let ended := (known.filter fun x => !isOpen x.2.req.status).map fun (id, row) =>
     let r := row.asked
     let data := part r "data"

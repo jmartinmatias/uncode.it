@@ -40,7 +40,7 @@ with Stage(HERE, mail) as s:
 
     s.tell("The answer to a customer she signs. The yes is for these words to this address, and for nothing else.")
     s.agent("send", REPLY, "answer-1", says="waits for a person's yes")
-    s.person("ana", "approve", s.waits("ana", says="Friday"), "--key", "ana.key", says="now allowed")
+    s.person("ana", "approve", s.waits("ana", says="Friday"), "--key", "ana.key", "--yes", says="now allowed")
     s.agent("send", {**REPLY, "to": LEAK["to"]}, "answer-1", says="Refused")
     s.agent("send", REPLY, "answer-1", says="Done.")
     s.agent("send", REPLY, "answer-1", says="Done.")

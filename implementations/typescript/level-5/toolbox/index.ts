@@ -151,17 +151,17 @@ function withKey(path: string, log: Chain, who: string, key: string, past = new 
 
 /** Where a request stands: the status of one that is in `log`, the newest file; how one that finished
  *  in an older file ended (a carry record says); or null. */
-function standing(rules: Rules, log: Chain, id: string, past: keeper.Past): gate.Status | null {
-  for (const q of gate.requests(rules, log)) if (q.id === id) return q.status;
+function standing(rules: Rules, log: Chain, id: string, past: keeper.Past, at?: string): gate.Status | null {
+  for (const q of gate.requests(rules, log, 0, keeper.now(log, at))) if (q.id === id) return q.status;
   return past.startsWith(log, id)[0]?.how ?? null;
 }
 
 /** The stories of the tool calls in these files of one log, oldest first, by request id. A
- *  request carried from one file to the next is told once, as it stands in the last of them. */
-function stories(rules: Rules, files: Chain[], who?: string): Map<string, Story> {
+ *  request carried from one file to the next is told once, as it stands now (or at `at`) in the last of them. */
+function stories(rules: Rules, files: Chain[], who?: string, at?: string): Map<string, Story> {
   const out = new Map<string, Story>();
   for (const log of files) {
-    for (const q of gate.requests(rules, log)) {
+    for (const q of gate.requests(rules, log, 0, log === files[files.length - 1] ? keeper.now(log, at) : null)) {
       const d = callData(q);
       if (!d || (who !== undefined && q.who !== who)) continue;
       const kept = out.get(q.id);
@@ -298,13 +298,13 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   /** The newest file of the log (the whole log, when it is in one file). */
   const newest = (): Chain => guard(() => keeper.load(path, true));
   /** This toolbox's requests that are waiting, allowed or started, oldest first: every one of them is in the newest file. */
-  const open = (): gate.RequestInfo[] => guard(() => keeper.pending(path, rules)).filter(mine);
+  const open = (at?: string): gate.RequestInfo[] => guard(() => keeper.pending(path, rules, at)).filter(mine);
   /** This toolbox's calls with the key in the whole log, oldest first. */
   const keyedCalls = (log: Chain, key: string): Keyed[] =>
     guard(() => withKey(path, log, who, key)).filter((c) => typeof own(c[1], 'tool') === 'string' && kept.has(c[1].tool as string));
-  const statusOf = (id: string): gate.Status => {
+  const statusOf = (id: string, at?: string): gate.Status => {
     const log = newest();
-    const status = guard(() => standing(rules, log, id, new keeper.Past(path)));
+    const status = guard(() => standing(rules, log, id, new keeper.Past(path), at));
     if (status === null) throw new ToolboxError(`toolbox: no request ${id.slice(0, 12)} in ${path}`);
     return status;
   };
@@ -313,7 +313,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
    *  older file is read from that file, which a carry record names; where that is of the second form
    *  and the call has no key, by going back from the newest file. Either way the files before are read
    *  only as far back as its start, or its request when it never started. */
-  const storyOf = (id: string, key: string | null = null): Story => {
+  const storyOf = (id: string, key: string | null = null, at?: string): Story => {
     const files = guard((): Chain[] => {
       const log = keeper.load(path, true);
       const before = carried(log);
@@ -342,7 +342,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       }
       return found;
     });
-    const story = guard(() => stories(rules, files, who)).get(id);
+    const story = guard(() => stories(rules, files, who, at)).get(id);
     if (!story) throw new ToolboxError(`toolbox: no request ${id.slice(0, 12)} of this toolbox in ${path}`);
     return story;
   };
@@ -376,7 +376,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   };
 
   const run = async (id: string, at?: string): Promise<keeper.Outcome> => {
-    const q = guard(() => keeper.find(path, rules, id));
+    const q = guard(() => keeper.find(path, rules, id, at));
     if (!mine(q)) throw new ToolboxError("toolbox: that request is not one of this toolbox's");
     const tool = kept.get(callData(q)!.tool)!;
     if (q.status === 'allowed') refuseUnlessNow(callData(q)!.tool); // before it starts: the request stays allowed, an approval is not used up
@@ -421,18 +421,18 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     run,
     async call(tool, args = null, key = null, at) {
       let id = ask(tool, args, key, at);
-      if (key !== null && kept.get(tool)!.repeatable && statusOf(id) === 'started') id = askAgain(id, tool, args, key, at);
-      if (statusOf(id) === 'allowed') await runIfStillAllowed(id, at);
-      return storyOf(id, key); // with its key, the file a finished call ended in is known from a carry record
+      if (key !== null && kept.get(tool)!.repeatable && statusOf(id, at) === 'started') id = askAgain(id, tool, args, key, at);
+      if (statusOf(id, at) === 'allowed') await runIfStillAllowed(id, at);
+      return storyOf(id, key, at); // with its key, the file a finished call ended in is known from a carry record
     },
     async runAllowed(limit = 2, at) {
-      const ids = open().filter((q) => q.status === 'allowed').map((q) => q.id);
+      const ids = open(at).filter((q) => q.status === 'allowed').map((q) => q.id);
       let next = 0;
       const lane = async (): Promise<void> => {
         while (next < ids.length) await runIfStillAllowed(ids[next++], at, true); // a tool whose onlyIf says no is left allowed, for later
       };
       await Promise.all(Array.from({ length: Math.min(whole(limit), ids.length) }, lane));
-      return ids.map((id) => storyOf(id));
+      return ids.map((id) => storyOf(id, null, at));
     },
     history: all,
     retry(key, at) {
@@ -444,13 +444,13 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       let id = '';
       guard(() => keeper.update(path, (log: Chain) => {
         const [last, data] = withKey(path, log, who, key, past).slice(-1)[0];
-        const status = standing(rules, log, last, past);
+        const status = standing(rules, log, last, past, at);
         if (status !== 'failed') throw new ToolboxError(`toolbox: the newest call with the key '${key}' is ${status}, not failed`);
         const next = file(log, tool, keeper.now(log, at), data);
         id = head(next);
         return next;
       }, undefined, rules));
-      return storyOf(id);
+      return storyOf(id, null, at);
     },
     story(keyOrId) {
       const keyed = typeof keyOrId === 'string' && keyOrId ? keyedCalls(newest(), keyOrId) : [];

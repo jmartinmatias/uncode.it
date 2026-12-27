@@ -41,9 +41,9 @@ with Stage(HERE, bank) as s:
     s.serve()
     s.agent("pay", BILL, "invoice-1042", says="waits for a person's yes")
     bill = s.waits("ana", says="acme")
-    s.person("ana", "approve", bill, "--key", "ana.key", says="now waiting")
+    s.person("ana", "approve", bill, "--key", "ana.key", "--yes", says="now waiting")
     s.agent("pay", BILL, "invoice-1042", says="waits for a person's yes")
-    s.person("ben", "approve", bill, "--key", "ben.key", says="now allowed")
+    s.person("ben", "approve", bill, "--key", "ben.key", "--yes", says="now allowed")
 
     s.tell("The bank takes the payment, and the broker is killed before it hears so.")
     trouble.append("the broker dies")

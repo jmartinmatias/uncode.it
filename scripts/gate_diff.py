@@ -1,6 +1,8 @@
 """Compare the gate's code with its Lean definition, on random cases.
 
-The theorems about the gate (proofs/lean/Uncode/Level3.lean) are about `Uncode.L3.step`. This runs
+The theorems about the gate (proofs/lean/Uncode/Level3.lean) are about `Uncode.L3.step`, and since
+27 Dec 2026, when an approval may have an end, about `stepHeld`, that step after the approvals that are over
+were taken out. This runs
 that very definition, through Lean's interpreter (proofs/lean/diff/GateDiff.lean), and the gate in
 Python, TypeScript, Go, Rust and lunna (the first 1000 cases: its interpreter is slow) on the same cases, and checks that every event is accepted or refused
 alike and leaves the request in the same state. Not a proof that the code is right: a check that
@@ -10,17 +12,19 @@ the code and the definition the proofs are about agree, on every case tried.
     python3 scripts/gate_diff.py [cases] [seed] --keys the same with keys (13 Dec 2026, signed requests)
 
 A case: a rule (whether it needs approval, from how many, who may approve, whether it needs a
-passing check, who may check) and up to 10 events by actors 0 to 3; actor 0 asked.
+passing check, who may check) and up to 10 events by actors 0 to 3, a second apart; actor 0 asked.
+About half of the approvals have an end, which comes from none to three seconds later. After the events the
+request is told as it stands a second later, with the approvals that still count and their ends.
 
 With --keys the rule also lists a key for the asker (`askers`) and for every actor (`keys`); one of
 three keys each, so some actors hold the asker's key. The request and every approval, denial and
 check carry the signature of their author, made here once and handed to every language. The Lean
-side is then `Uncode.L3.stepKeyed`, the definition the nine theorems of 13 Dec 2026 are about: a
+side then compares keys too (`Uncode.L3.stepKeyed`), as the nine theorems of 13 Dec 2026 have it: a
 decision made with the asker's key is refused whatever name it comes under, and since 25 Dec 2026
 so is an approval made with a key that has approved already. What this does not
 try: a wrong or missing signature (the model has no signatures to be wrong; the tests of each
 language and verify/selftest.py do that). Nor stamped rules, so not a rule that names its log
-(`stamped`, 24 Dec 2026; `log`, 25 Dec 2026): the two definitions run here know no stamp, and those
+(`stamped`, 24 Dec 2026; `log`, 25 Dec 2026): the definition run here knows no stamp, and those
 fields are compared by the fixed values in the tests of each language and by verify/selftest.py.
 """
 import os
@@ -42,6 +46,20 @@ def when(i):
     return "2026-11-28T10:%02d:%02dZ" % (i // 60, i % 60)
 
 
+def parts(e):
+    """The actor of an event, and the end of an approval that has one."""
+    a, _, end = e[1:].rstrip("+-").partition("@")
+    return int(a), when(int(end)) if end else None
+
+
+def told(rows):
+    """The request as `requests` gives it, in the words of the Lean side."""
+    q = rows[0]
+    second = lambda end: str(int(end[14:16]) * 60 + int(end[17:19]))
+    ends = q.get("until") or [None] * len(q["approvals"])
+    return "=%s:%s" % (q["status"], ",".join(a[1:] + ("@" + second(end) if end else "") for a, end in zip(q["approvals"], ends)))
+
+
 def with_keys(c, rng, gate):
     """Give every actor one of three keys and sign the request and each decision as its author."""
     sign = gate._signature
@@ -52,9 +70,9 @@ def with_keys(c, rng, gate):
     rid = gate._chain.head(gate.request(rules_of(c), (), "p0", "act", "r", when(0), None, c["sig"]))
     c["sigs"] = []
     for i, e in enumerate(c["events"], 1):
-        a = int(e[1:].rstrip("+-"))
+        a, end = parts(e)
         if e[0] in "ad":
-            c["sigs"].append(sign.sign(gate.approval_message(KINDS[e[0]], rid, "p%d" % a, when(i)), secret(a)))
+            c["sigs"].append(sign.sign(gate.approval_message(KINDS[e[0]], rid, "p%d" % a, when(i), end), secret(a)))
         elif e[0] == "c":
             c["sigs"].append(sign.sign(gate.check_message(rid, "p%d" % a, when(i), e.endswith("+"), None), secret(a)))
         else:
@@ -76,9 +94,10 @@ def some_case(rng):
     may_check = who_may()
     kinds = "a" * 4 + "d" + "c" * (3 if check else 1) + "s" * 2 + "o" * 2 + "f"
     events = []
-    for _ in range(rng.randint(1, 10)):
+    for i in range(1, rng.randint(1, 10) + 1):
         k, a = rng.choice(kinds), rng.choice(ACTORS)
-        events.append(("c%d%s" % (a, rng.choice("+-"))) if k == "c" else "%s%d" % (k, a))
+        end = "@%d" % (i + rng.randint(0, 3)) if k == "a" and rng.random() < 0.5 else ""
+        events.append(("c%d%s" % (a, rng.choice("+-"))) if k == "c" else "%s%d%s" % (k, a, end))
     return {"needs": needs, "need": need, "check": check, "may": may, "may_check": may_check, "events": events}
 
 
@@ -117,7 +136,9 @@ def run_python(cases, gate):
         out = []
         for i, e in enumerate(c["events"], 1):
             detail = {"kind": kinds[e[0]], "ref": rid}
-            actor = int(e[1:].rstrip("+-"))
+            actor, end = parts(e)
+            if end:
+                detail["until"] = end
             if e[0] == "c":
                 detail["passed"], detail["evidence"] = e.endswith("+"), None
             if c.get("sigs") and c["sigs"][i - 1]:
@@ -127,7 +148,7 @@ def run_python(cases, gate):
                 out.append("y:" + gate.status(rules, log, rid))
             except ValueError:
                 out.append("n")
-        answers.append(out)
+        answers.append(out + [told(gate.requests(rules, log, at=when(len(c["events"]) + 1)))])
     return answers
 
 
@@ -151,12 +172,15 @@ def run_lunna(cases):
         out = []
         for i, e in enumerate(c["events"], 1):
             detail = {"kind": kinds[e[0]], "ref": rid}
+            actor, end = parts(e)
+            if end:
+                detail["until"] = end
             if e[0] == "c":
                 detail["passed"], detail["evidence"] = e.endswith("+"), None
             if c.get("sigs") and c["sigs"][i - 1]:
                 detail["sig"] = c["sigs"][i - 1]
             try:
-                nxt = fn("add")(log, fn("make")("p" + e[1:].rstrip("+-"), WORDS[e[0]], "r", when(i), detail))
+                nxt = fn("add")(log, fn("make")("p%d" % actor, WORDS[e[0]], "r", when(i), detail))
                 if fn("audit")(rules, nxt)["ok"] is not True:
                     out.append("n")
                     continue
@@ -164,7 +188,7 @@ def run_lunna(cases):
                 out.append("y:" + fn("status")(rules, log, rid))
             except fn.lunna.LunnaError:
                 out.append("n")
-        answers.append(out)
+        answers.append(out + [told(fn("requests_at")(rules, log, when(len(c["events"]) + 1)))])
     return answers
 
 

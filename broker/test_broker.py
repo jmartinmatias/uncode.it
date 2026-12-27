@@ -10,6 +10,7 @@ import ctypes
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -345,7 +346,7 @@ def main():
         full = json.loads(agent(AGENT, "7")[1]) and next(q for q in json.loads(out_of(ANA, "-c", person("broker.ask(sock, op='pending')"))[1]) if q["id"].startswith(rid))["id"]
 
         # someone who got into ana's user and has not her key; and ana's key used for another request, or for a time to come
-        sign = "broker.ask(sock, op='answer', kind='approve', id=%r, when=%r, sig=broker.signature.sign(broker.gate.approval_message('approval', %r, 'person:ana', %r), %s))"
+        sign = "broker.ask(sock, op='answer', kind='approve', id=%r, when=%r, until='2099-01-01T00:00:00Z', sig=broker.signature.sign(broker.gate.approval_message('approval', %r, 'person:ana', %r, '2099-01-01T00:00:00Z'), %s))"
         hers, now = "broker.keeper.read_key(key)", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         for name, words, line in (("a yes under another key", "signature", sign % (full, now, full, now, repr("ab" * 32))),
@@ -363,7 +364,7 @@ def main():
         running.append(fake)
         fake.stdout.readline()
         time.sleep(0.2)
-        rc, said = out_of(ANA, program, "approve", false, rid, "--key", keyfile)
+        rc, said = out_of(ANA, program, "approve", false, rid, "--key", keyfile, "--yes")
         ok("ana's program does not sign what does not fit its id", rc == 1 and "do not sign" in said, said)
         # one that shows the true requests, and says that it is 2099
         false, rows = run + "/false2.sock", json.loads(out_of(ANA, "-c", person("broker.ask(sock, op='pending')"))[1])
@@ -372,7 +373,7 @@ def main():
                        "while True:\n c, _ = s.accept(); m = json.loads(c.recv(65536)); c.sendall(json.dumps({'ok': True, 'is': say[m['op']]}).encode() + b'\\n'); c.close()", stdout=subprocess.PIPE)
         running.append(fake)
         fake.stdout.readline()
-        rc, said = out_of(ANA, program, "approve", false, rid, "--key", keyfile)
+        rc, said = out_of(ANA, program, "approve", false, rid, "--key", keyfile, "--yes")
         ok("ana's program does not sign for a time to come", rc == 1 and "nothing was signed" in said, said)
         rows[0]["entry"].update(rule="x)\x1b[2A\r  args   {}\x1b[2B")
         rc, said = out_of(ANA, "-c", person(f"broker.show(json.loads({json.dumps(dict(rows[0], status='waiting' + chr(27) + '[1A'))!r}))"))
@@ -388,8 +389,33 @@ def main():
         rc, said = out_of(BROKER, program, "serve", setup)
         ok("a second broker at the same place does not start", rc != 0 and "another broker answers" in said, said)
 
+        # a person sees the whole request before anything is signed, and is asked
+        def at_a_terminal(types, *args):
+            ours, theirs = os.openpty()
+            p = as_user(ANA, program, *args, stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            os.close(theirs)
+            os.write(ours, types)
+            said = p.communicate(timeout=30)[0]
+            os.close(ours)
+            return p.returncode, said
+
+        def signed():
+            with open(log) as fh:
+                return sum(link["entry"]["what"] in ("approve", "deny") for link in json.load(fh)["log"])
+        before = signed()
         rc, said = out_of(ANA, program, "approve", sock, rid, "--key", keyfile)
-        ok("ana signs a yes", rc == 0 and "now allowed" in said, said)
+        ok("without a terminal to ask at, the request is shown and nothing is signed", rc == 1 and '"euros": 80' in said and "nothing was signed" in said and "--yes" in said and signed() == before, said)
+        rc, said = at_a_terminal(b"no\n", "approve", sock, rid, "--key", keyfile)
+        ok("ana reads the request, answers no to the question, and nothing is signed", rc == 1 and '"euros": 80' in said and "nothing was signed" in said and signed() == before, said)
+        for bad in ("2", "h", "-1h", "1w", "0m", "367d", "\u0661h"):
+            rc, said = out_of(ANA, program, "approve", sock, rid, "--key", keyfile, "--yes", "--for", bad)
+            ok(f"--for {bad!a} is not a time, and nothing is signed", rc == 1 and "--for takes a time" in said and signed() == before, said)
+        rc, said = at_a_terminal(b"yes\n", "approve", sock, rid, "--key", keyfile, "--for", "2h")
+        shown, asked, told = said.partition("Sign a yes to this?")
+        ok("ana sees who, what, with which arguments and until when, is asked, and signs a yes", rc == 0 and all(w in shown for w in ("agent:payer", '"euros": 80', "good   until 2")) and "now allowed" in told
+           and signed() == before + 1, said)
+        rc, said = out_of(ANA, program, "pending", sock)
+        ok("what waits to be run shows who said yes, and until when", rc == 0 and re.search(r"yes    1 of 1: person:ana until \d{4}-", said), said)
         attacker.communicate("go on\n", timeout=30)
         rc, said = agent(AGENT, '[b.call("pay", {"to": "acme", "euros": 80}, key="invoice-1")["status"] for _ in range(3)]')
         ok("the approved call is done, and asked three times it is paid once", '["done", "done", "done"]' in said and Bank.paid == [{"to": "acme", "euros": 80}], (said, Bank.paid))
@@ -433,7 +459,7 @@ def main():
         # killed in the middle of a payment
         rc, said = agent(AGENT, 'b.call("pay", {"to": "slow", "euros": 3, "slow": True}, key="invoice-2")')
         slow = json.loads(said)["id"]
-        rc, said = out_of(ANA, program, "approve", sock, slow[:12], "--key", keyfile)
+        rc, said = out_of(ANA, program, "approve", sock, slow[:12], "--key", keyfile, "--yes")
         paying = as_user(AGENT, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import agent; agent.Broker({sock!r}).call('pay', {{'to': 'slow', 'euros': 3, 'slow': True}}, key='invoice-2')", stderr=subprocess.PIPE)
         for _ in range(100):
             time.sleep(0.1)
@@ -469,11 +495,54 @@ def main():
             def pay(i): return b.handle({AGENT}, json.dumps(dict(op="call", tool="pay", args={{}}, key=str(i))).encode())
             for i in range(4):
                 rid, when = pay(i)["id"], broker.keeper.now(())
-                sig = broker.signature.sign(broker.gate.approval_message("approval", rid, "person:ana", when), secret)
-                b.handle({ANA}, json.dumps(dict(op="answer", kind="approve", id=rid, when=when, sig=sig)).encode())
+                sig = broker.signature.sign(broker.gate.approval_message("approval", rid, "person:ana", when, "2099-01-01T00:00:00Z"), secret)
+                b.handle({ANA}, json.dumps(dict(op="answer", kind="approve", id=rid, when=when, until="2099-01-01T00:00:00Z", sig=sig)).encode())
                 assert pay(i)["status"] == "done"
             print("checks", n[0])""")
         ok("four signed payments need four checks of a signature, not one for each look at the log", "checks 4\n" in said, said)
+
+        # a yes with an end, a yes that is taken back, and two people: one process with a clock of its own
+        rc, said = out_of(BROKER, "-c", f"""if True:
+            import sys, json, tempfile; sys.path.insert(0, {code + '/broker'!r}); import broker
+            s = broker.load_setup({setup!r}); s.LOG = tempfile.mkdtemp(dir={state!r}) + "/log.json"; s.STARTED = s.LOG + ".started"
+            keys, paid, clock = {{"person:ana": "11" * 32, "person:ben": "22" * 32}}, [], [0]
+            s.PEOPLE[7] = "person:ben"
+            s.RULES["pay"]["keys"] = {{who: broker.signature.public_key(k) for who, k in keys.items()}}
+            s.RULES["both"] = dict(s.RULES["pay"], approvers=sorted(keys), needs=2)
+            s.TOOLS["pay"]["fn"] = lambda args: paid.append(args["k"]) or "paid"
+            s.TOOLS["big"] = dict(fn=s.TOOLS["pay"]["fn"], rule="both")
+            at = lambda minute: f"2030-01-01T{{minute // 60:02d}}:{{minute % 60:02d}}:00Z"
+            broker.keeper.now = lambda log, t=None: max(at(clock[0]), log[-1]["entry"]["when"] if log else "")
+            b = broker.Broker(s)
+            def call(key, tool="pay"): return b.handle({AGENT}, json.dumps(dict(op="call", tool=tool, args={{"k": key}}, key=key)).encode())
+            def answer(key, kind="approve", minutes=60, uid={ANA}):
+                who, rid, when, until = s.PEOPLE[uid], b.boxes["agent:payer"].story(key)["id"], at(clock[0]), at(clock[0] + minutes) if minutes else None
+                sig = broker.signature.sign(broker.gate.approval_message("approval" if kind == "approve" else "denial", rid, who, when, until), keys[who])
+                try: return b.handle(uid, json.dumps(dict(op="answer", kind=kind, id=rid, when=when, sig=sig, until=until)).encode())
+                except (broker.Refused, broker.keeper.KeeperError) as err: return str(err)
+            def no(key): return answer(key, "deny", 0)
+            def row(key): return next((broker.show(q) for q in b.handle({ANA}, b'{{"op": "pending"}}') if q["entry"]["detail"]["data"]["key"] == key), "").split("yes    ")[1:]
+            call("a"); said = [answer("a")]; clock[0] = 60; said.append(call("a")["status"]); print("[1]", said, paid)
+            call("b"); said = [answer("b")]; clock[0] += 61; said += [b.boxes["agent:payer"].story("b")["status"], call("b")["status"], list(paid), answer("b"), call("b")["status"]]; print("[2]", said, paid)
+            call("c"); said = [answer("c"), no("c"), call("c")["status"]]; print("[3]", said, paid)
+            print("[4]", no("a")); call("d"); print("[5]", answer("d", minutes=0)[:33], call("d")["status"])
+            call("e", "big"); said = [answer("e"), row("e")]; clock[0] += 30; said += [answer("e", uid=7), row("e")]; print("[6]", said)
+            clock[0] += 31; print("[7]", row("e"), call("e", "big")["status"], answer("e", uid=7), answer("e"), call("e", "big")["status"], paid)
+            call("f"); rid = b.boxes["agent:payer"].story("f")["id"]; b.told = {{rid: []}}; b.asked.clear(); call("f"); said = [b.asked.is_set(), answer("f")]; clock[0] += 61
+            print("[8]", said, call("f")["status"], b.asked.is_set())
+            print("[9]", broker.keeper.audit(s.LOG, s.RULES)["ok"])""")
+        for n, name, want in ((1, "a yes is good up to the time it says", "['allowed', 'done'] ['a']"),
+                              (2, "a minute later it is not: nothing runs, the call waits again, and a new yes from the same person counts", "['allowed', 'waiting', 'waiting', ['a'], 'allowed', 'done'] ['a', 'b']"),
+                              (3, "a no after a yes takes it back, and nothing runs", "['allowed', 'denied', 'denied'] ['a', 'b']"),
+                              (4, "a no after the call ran is told so in words", "that request is done: it began before your no, so a no stops nothing"),
+                              (5, "a yes without an end is not taken", "a yes says until when it is good, waiting"),
+                              (6, "a request that needs two shows who has said yes", "['waiting', ['1 of 2: person:ana until 2030-01-01T03:01:00Z'], 'allowed', ['2 of 2: person:ana until 2030-01-01T03:01:00Z, person:ben until 2030-01-01T03:31:00Z']]"),
+                              (7, "when one of the two runs out it waits, only the other counts, and that other may not say yes twice",
+                               "['1 of 2: person:ben until 2030-01-01T03:31:00Z'] waiting gate: already approved by this person allowed done ['a', 'b', 'e']"),
+                              (8, "a request whose yes ran out is told of again", "[False, 'allowed'] waiting True"),
+                              (9, "an audit of that log finds nothing wrong", "True")):
+            got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-600:])
+            ok("a yes: " + name, got == f"[{n}] {want}", got)
 
         # the system is short of files, and then of threads, for a moment: the broker goes on
         rc, said = out_of(BROKER, "-c", f"""if True:
@@ -530,7 +599,7 @@ def main():
         out_of(AGENT, "-c", f"import sys; sys.path.insert(0, {code + '/broker'!r}); import agent; agent.Broker({sock2!r}).call('rate', {{}}, key='r1')")
         pay2()
         said = out_of(ANA, program, "pending", sock2)[1]
-        out_of(ANA, program, "approve", sock2, said.split()[0], "--key", keyfile)
+        out_of(ANA, program, "approve", sock2, said.split()[0], "--key", keyfile, "--yes")
         keep("older")  # with ana's yes in it, and without the payment
         said = pay2()
         ok("a payment with a yes is made", "done" in said and len(Bank.paid) == paid + 1, (line, said))
@@ -729,8 +798,8 @@ def main():
             s, where, ran, b = fresh(); secret = "11" * 32; s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}
             s.TOOLS["again"] = dict(fn=lambda args: ran.append(args["k"]) or 7, rule="pay", repeatable=True); b = broker.Broker(s)
             def yes(b, kind="approve", word="approval"):
-                rid, when = b.boxes["agent:payer"].story("R")["id"], broker.keeper.now(())
-                b.handle({ANA}, json.dumps(dict(op="answer", kind=kind, id=rid, when=when, sig=broker.signature.sign(broker.gate.approval_message(word, rid, "person:ana", when), secret))).encode())
+                rid, when, until = b.boxes["agent:payer"].story("R")["id"], broker.keeper.now(()), ("2099-01-01T00:00:00Z",) if kind == "approve" else ()
+                b.handle({ANA}, json.dumps(dict(op="answer", kind=kind, id=rid, when=when, until=(*until, None)[0], sig=broker.signature.sign(broker.gate.approval_message(word, rid, "person:ana", when, *until), secret))).encode())
             call(b, "R", "again"); yes(b); note = b.note
             def killed(): note(); raise broker.DoesNotRun("the broker was killed here")
             b.note = killed; call(b, "R", "again"); b = broker.Broker(s); said = [call(b, "R", "again")]; yes(b)

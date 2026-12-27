@@ -264,7 +264,7 @@ pub fn r_on(q: &RReq, r: &RRec) -> Result<RReq, RNo> {
         RRec::Deny { a, .. } => {
             if q.needs == 0 {
                 Err(RNo::NoApprovalNeeded)
-            } else if q.status != RStatus::Waiting {
+            } else if q.status != RStatus::Waiting && q.status != RStatus::Allowed {
                 Err(RNo::AlreadyDecided)
             } else if a == q.who {
                 Err(RNo::SelfApproval)
@@ -834,10 +834,10 @@ mod tests {
             (RRec::Start { id: 0, a: 1 }, Some(NotAllowed)),
             (RRec::Approve { id: 0, a: 3 }, None),
             (RRec::Approve { id: 0, a: 4 }, Some(AlreadyDecided)),
-            (RRec::Deny { id: 0, a: 4 }, Some(AlreadyDecided)),
             (RRec::Start { id: 0, a: 2 }, Some(WrongActor)),
             (RRec::Fail { id: 0, a: 1 }, Some(NotStarted)),
             (RRec::Start { id: 0, a: 1 }, None),
+            (RRec::Deny { id: 0, a: 4 }, Some(AlreadyDecided)),
             (RRec::Start { id: 0, a: 1 }, Some(NotAllowed)),
             (RRec::Done { id: 0, a: 2 }, Some(WrongActor)),
             (RRec::Fail { id: 0, a: 2 }, Some(WrongActor)),
@@ -851,6 +851,12 @@ mod tests {
             (RRec::Deny { id: 2, a: 1 }, Some(SelfApproval)),
             (RRec::Deny { id: 2, a: 2 }, None),
             (RRec::Start { id: 2, a: 1 }, Some(NotAllowed)),
+            // a no takes a yes back until the action starts (27 Dec 2026)
+            (RRec::Ask { id: 3, who: 1, needs: 1 }, None),
+            (RRec::Approve { id: 3, a: 2 }, None),
+            (RRec::Deny { id: 3, a: 3 }, None),
+            (RRec::Start { id: 3, a: 1 }, Some(NotAllowed)),
+            (RRec::Deny { id: 3, a: 2 }, Some(AlreadyDecided)),
         ];
         let recs: Vec<RRec> = run.iter().map(|x| x.0).collect();
         let want: Vec<Option<RNo>> = run.iter().map(|x| x.1).collect();
@@ -859,7 +865,7 @@ mod tests {
             assert_eq!(r_writes(limit, &RKeeper::default(), &recs), want); // keeper_roll_changes_no_answer
         }
         let (_, s) = accepted(&RState::new(), &recs);
-        assert_eq!(s.values().map(|q| q.status).collect::<Vec<_>>(), vec![RStatus::Failed, RStatus::Done, RStatus::Denied]);
+        assert_eq!(s.values().map(|q| q.status).collect::<Vec<_>>(), vec![RStatus::Failed, RStatus::Done, RStatus::Denied, RStatus::Denied]);
         assert_eq!(s[&0].approvals, vec![2, 3]);
     }
 

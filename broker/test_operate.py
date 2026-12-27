@@ -308,7 +308,7 @@ def types_a_yes(top, key):
     def tried(name):
         """The two terminals, whether the yes was signed, and what the screen showed."""
         said = run("/usr/bin/python3", top + "/terminal.py", ANA, "echo mine: $(tty)", f"echo bot: $(sudo -n -u {BOT} tty)",
-                   f"sudo -n -u {BOT} /usr/bin/python3 {top}/keyboard.py 'uncode approve {asks(name)} --key {key}'")[1]
+                   f"sudo -n -u {BOT} /usr/bin/python3 {top}/keyboard.py 'uncode approve {asks(name)} --key {key} --yes'")[1]
         return [re.findall(rf"^{who}: (/dev/\S+)", said, re.M) for who in ("mine", "bot")], "signed: approve" in said, said
     with open(operate.SUDOERS) as fh:
         ours = fh.read()
@@ -555,7 +555,7 @@ NOTIFY = [{script!r}]
         ok("ten more requests bring no second notice within the five minutes", len(notes()) == 1, notes())
         rc, said = status()
         ok("status: 1 while requests wait, how many and for how long", rc == 1 and re.search(r"waiting +11, the oldest for 0 h 0 min", said), said)
-        rc, said = run("uncode", "approve", rid, "--key", key, by=ANA)
+        rc, said = run("uncode", "approve", rid, "--key", key, "--yes", by=ANA)
         said = ask("pay", {"to": "CALL ME AT ONCE", "euros": 80}, "invoice-1") + ask("pay", {"to": "CALL ME AT ONCE", "euros": 80}, "invoice-1")
         with open(operate.STATE + "/paid.txt") as fh:
             paid = fh.read()

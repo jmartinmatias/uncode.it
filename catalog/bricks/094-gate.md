@@ -11,14 +11,15 @@ An action runs only when its rule allows it. A rule may demand an approval from 
 ```
 request(rules, log, who, what, rule, when, data?, sig?) → log  (the request's id is the head of this log)
 checked(rules, log, who, id, when, passed, evidence?) → log  (who ran the request's check, and whether it passed)
-approve(rules, log, who, id, when)                 → log
-deny(rules, log, who, id, when)                    → log
+approve(rules, log, who, id, when, sig?, until?)   → log    (until: the last time the approval is good; without it, it has no end)
+deny(rules, log, who, id, when, sig?)              → log    (also takes back an approval, until the action starts)
 start(rules, log, id, when)                        → log    (the requester is about to act on the outside world)
 done(rules, log, id, when, result?)                → log    (the requester carried the action out)
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
-requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp? }
+requests(rules, log, at?)                          → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked, stamp?, until? }
+                                                     as they stand at the last record, or at the time `at`
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
@@ -35,7 +36,7 @@ Where:
          log (optional): the name of the one log the rule is for; only with stamped: true
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "request", data, stamp?, sig? }   { kind: "approval", ref: id, until?, sig? }   { kind: "denial", ref: id, sig? }
     { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
@@ -50,7 +51,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-62 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+76 theorems in `proofs/lean/Uncode/Level3.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `gate_step_keeps_rule`: A step never changes who asked, what the rule demands, or who may approve.
 - `gate_past_needs_approval`: The point of the gate.
@@ -106,6 +107,18 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `gate_in_a_whole_log_nothing_runs_unearned`: The gate's promise for a whole log.
 - `gate_a_whole_pinned_log_shows_only_what_was_earned`: The same for whoever holds the head.
 - `gate_an_id_names_one_request`: An id names one request: two records of a log that ask have the same seal only when they stand at the same place.
+- `gate_lapse_keeps_what_holds`: Taking out approvals keeps all of that.
+- `gate_held_step_keeps_what_holds`: And so does an accepted record, when `P` or `C` holds of what it says.
+- `gate_what_counts_is_good`: An approval that counts at a time, on a request that has not started, is good at that time.
+- `gate_open_holds`: A fresh request, before any record about it.
+- `gate_a_start_rests_on_approvals_that_are_good`: When a start is recorded at time `t`, the approvals it rests on are good at `t`.
+- `gate_a_no_takes_back_a_yes`: A no takes a yes back: someone who may approve can deny a request that is already allowed.
+- `gate_held_past_stays`: What has started stays started, whatever comes to an end later, and does not start again.
+- `gate_held_begins`: Only the asker's own start or done begins an action, on a request that is allowed at that time.
+- `gate_held_acts`: A record of a start, of its end or of its failure is the asker's, and leaves the request started or ended.
+- `gate_after_a_no_nothing_runs`: And after a no nothing happens to the request, whenever it comes.
+- `gate_a_yes_counts_up_to_its_end`: Up to the end of each approval, and at it, a request stands as it stood: nothing lapses too early.
+- `gate_without_ends_nothing_lapses`: Where no approval has an end, this is the step the theorems above are about.
 
 ## How the code is held to the rules
 
@@ -122,7 +135,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-21 rows in `BUGS.md`: 6 failed the spec as it stood, 8 were choices where the spec was silent, 1 were missing parts, 6 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701, 704 to 708, 739 to 740, 766, 863 to 864.
+23 rows in `BUGS.md`: 6 failed the spec as it stood, 10 were choices where the spec was silent, 1 were missing parts, 6 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701, 704 to 708, 739 to 740, 766, 863 to 864, 870 to 871.
 
 ## Limits and open points
 
@@ -139,6 +152,12 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   stamped rule every request names the rule it was asked under, and a checker handed another is
   refused ("A request names its rule", above). Under any other rule, keep the rules where the
   log's keeper cannot change them. A change of rules inside a log is not built.
+- **An end is as good as the clock of whoever writes the log** (27 Dec 2026). The time of a start is not signed.
+  Whoever holds the log can write a start with an earlier time, down to the time of the record before
+  it, and an approval that has just run out then still counts. A clock put forward ends approvals early.
+- **A log with an `until` in it is refused by a gate or a checker of before 27 Dec 2026** when the approval
+  is signed ("bad signature"). When it is not, such a program does not know the end and takes the approval
+  as good for ever.
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.
@@ -158,6 +177,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - Still open: Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Still open: Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Still open: Keeper, toolbox, gate, left at row 865: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
+- Still open: Gate, left at row 871: an approval has an end only when the person gives it one, except at the broker, which takes none without. The keeper's own command and nolo sign approvals without an end. The time of a start is not signed, so whoever writes the log can date a start back to when an approval was still good. The theorems on a whole log of many requests, and on a log in several files, are about approvals without an end; for one request, and for every log the checker compiled from Lean accepts, they hold with ends.
 
 ## Spec
 

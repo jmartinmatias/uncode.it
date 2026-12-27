@@ -41,6 +41,22 @@ const boxWith = (path: string, ran: unknown[], who = 'agent:a', failTimes = 0, e
 };
 
 async function run() {
+  // ---- a yes that ends, and a no that takes a yes back (27 Dec 2026) ----
+  await test('a call whose approval ran out waits again and runs nothing', async () => {
+    const p = fresh(), ran: unknown[] = [], box = boxWith(p, ran), call = async (at: string): Promise<string> => (await box.call('pay', { to: 'bob' }, 'p1', at)).status;
+    const { id } = await box.call('pay', { to: 'bob' }, 'p1', T[0]);
+    keeper.answer(p, RULES, 'approve', id, 'person:ana', SK, T[1], T[2]);
+    const late = await call(T[3]) === 'waiting' && (await box.runAllowed(2, T[3])).length === 0 && box.history().map((s) => s.status).join() === 'waiting'
+      && (await why(() => box.run(id, T[3]))).includes('not allowed') && ran.length === 0;
+    keeper.answer(p, RULES, 'approve', id, 'person:ana', SK, T[4], T[5]);
+    return late && await call(T[5]) === 'done' && await call(T[6]) === 'done' && ran.length === 1;
+  });
+  await test('a no after the yes stops the call', async () => {
+    const p = fresh(), ran: unknown[] = [], box = boxWith(p, ran), { id } = await box.call('pay', { to: 'bob' }, 'p1');
+    for (const kind of ['approve', 'deny'] as const) keeper.answer(p, RULES, kind, id, 'person:ana', SK);
+    return (await box.call('pay', { to: 'bob' }, 'p1')).status === 'denied' && (await box.runAllowed()).length === 0 && ran.length === 0;
+  });
+
   // toolbox_ask_twice_is_once, toolbox_ask_files_the_key, toolbox_keys_are_never_asked_twice
   await test('rule: asking twice with one key is one request', () => {
     const p = fresh(); const box = boxWith(p, []);

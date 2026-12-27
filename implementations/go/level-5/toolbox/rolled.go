@@ -181,8 +181,8 @@ func withKey(path string, log []chain.Link, who, key string, past *keeper.Past) 
 
 // standing says where a request stands: the status of one that is in log, the newest file; how one
 // that finished in an older file ended (a carry record says); or "".
-func standing(rules gate.Rules, log []chain.Link, id string, past *keeper.Past) (string, error) {
-	requests, err := gate.Requests(rules, log)
+func standing(rules gate.Rules, log []chain.Link, id string, past *keeper.Past, at ...string) (string, error) {
+	requests, err := gate.RequestsAt(rules, log, keeper.Now(log, at...))
 	if err != nil {
 		return "", err
 	}
@@ -290,12 +290,16 @@ func filesOf(path string, rules gate.Rules, who, id, key string) ([][]chain.Link
 }
 
 // stories gives the stories of the tool calls in these files of one log, oldest first. A request
-// carried from one file to the next is told once, as it stands in the last of them.
-func stories(rules gate.Rules, files [][]chain.Link, who string) ([]Story, error) {
+// carried from one file to the next is told once, as it stands now (or at the time at) in the last of them.
+func stories(rules gate.Rules, files [][]chain.Link, who string, at ...string) ([]Story, error) {
 	index := map[string]int{}
 	out := []Story{}
-	for _, log := range files {
-		requests, err := gate.Requests(rules, log)
+	for n, log := range files {
+		when := ""
+		if n == len(files)-1 {
+			when = keeper.Now(log, at...)
+		}
+		requests, err := gate.RequestsAt(rules, log, when)
 		if err != nil {
 			return nil, err
 		}

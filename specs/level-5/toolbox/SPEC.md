@@ -40,7 +40,8 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
   it is approved, a denied call never runs, and no call runs twice.
 - **`call` is safe to repeat.** It asks, and runs the tool only if the request is allowed now.
   A call that is done, failed, denied, waiting or left started is not run; `call` gives its story.
-  After an approval, the next `call` with the same key runs it.
+  After an approval, the next `call` with the same key runs it. When the approval had an end and it
+  is over, the call waits again; when a person has taken it back with a no, it is denied (27 Dec 2026).
 - **A repeatable tool gets past a death by itself** (25 Nov 2026). `repeatable` is the tool
   author's promise that the tool may safely run more than once for one call, even at the same
   moment: reading, checking, sending something the receiver takes only once. When `call` with a

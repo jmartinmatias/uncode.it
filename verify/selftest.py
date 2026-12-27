@@ -303,6 +303,101 @@ def one_key():
 one_key()
 
 
+# ---- a yes that ends, and a no after a yes (27 Dec 2026; specs/level-3/gate/SPEC.md) ----
+# Signed and sealed by those who hold the keys, so nothing but the rule can object, except where the signature must.
+def yes_that_ends():
+    keeper = brick(4, "keeper")
+    gate = keeper.gate
+    sign = gate._signature
+    secrets = {"person:ana": "11" * 32, "person:ben": "22" * 32}  # test keys, used nowhere else
+    keys = {who: sign.public_key(secret) for who, secret in secrets.items()}
+    rules = {"one": {"approval": True, "keys": keys}, "two": {"approval": True, "needs": 2, "keys": keys}}
+    at = "2026-12-27T10:00:%02dZ".__mod__
+
+    def story(rule, *steps):
+        """A request at second 0, and after it each step: (second, who, kind, end of a yes or None)."""
+        asked = {"who": "agent:a", "what": "pay", "rule": rule, "when": at(0), "detail": {"kind": "request"}}
+        rid, out = resealed([asked])["head"], [asked]
+        for second, who, kind, *until in steps:
+            word = {"approval": "approve", "denial": "deny"}.get(kind, kind)
+            detail = {"kind": kind, "ref": rid, **({"until": until[0]} if until and until[0] is not None else {})}
+            if who in secrets:
+                detail["sig"] = sign.sign(gate.approval_message(kind, rid, who, at(second), detail.get("until")), secrets[who])
+            out.append({"who": who, "what": word, "rule": rule, "when": at(second), "detail": detail})
+        return out
+
+    def changed(entries, i, **detail):
+        out = copy.deepcopy(entries)
+        for name, value in detail.items():
+            out[i]["detail"].pop(name) if value is None else out[i]["detail"].update({name: value})
+        return resealed(out)
+
+    ana, ben, bot = "person:ana", "person:ben", "agent:a"
+    good = story("one", (1, ana, "approval", at(5)), (5, bot, "start"), (9, bot, "done"))
+    late = story("one", (1, ana, "approval", at(5)), (6, bot, "start"))
+    run("a yes is good up to its end, and what started by then may end later", resealed(good), rules, True)
+    run("a start a second after the end of the yes", resealed(late), rules, False, why="not allowed")
+    run("the end of that yes moved, seals recomputed", changed(late, 1, until=at(9)), rules, False, why="bad signature")
+    run("the end of that yes taken away, seals recomputed", changed(late, 1, until=None), rules, False, why="bad signature")
+    run("an end put on a yes that has none", changed(story("one", (1, ana, "approval")), 1, until=at(9)), rules, False, why="bad signature")
+    run("a yes whose end is no time, signed as it stands", resealed(story("one", (1, ana, "approval", "tomorrow"))), rules, False, why="not a gate record")
+    run("a done without a start, after the end of the yes", resealed(story("one", (1, ana, "approval", at(5)), (6, bot, "done"))), rules, False, why="not allowed")
+    run("the same person says yes again after the end", resealed(story("one", (1, ana, "approval", at(5)), (6, ana, "approval", at(9)), (9, bot, "start"))), rules, True)
+    run("and again before it, while the request waits for a second person", resealed(story("two", (1, ana, "approval", at(5)), (5, ana, "approval", at(9)))), rules, False, why="already approved by this person")
+    run("one of two yeses is over at the start", resealed(story("two", (1, ana, "approval", at(5)), (2, ben, "approval", at(9)), (6, bot, "start"))), rules, False, why="not allowed")
+    run("both yeses are good at one time, the first given anew", resealed(story("two", (1, ana, "approval", at(5)), (2, ben, "approval", at(9)), (6, ana, "approval"), (9, bot, "start"))), rules, True)
+    run("a no takes a yes back", resealed(story("one", (1, ana, "approval"), (2, ben, "denial"))), rules, True)
+    run("a start after that no", resealed(story("one", (1, ana, "approval"), (2, ben, "denial"), (3, bot, "start"))), rules, False, why="not allowed")
+    run("a no after the start", resealed(story("one", (1, ana, "approval"), (2, bot, "start"), (3, ben, "denial"))), rules, False, why="already decided")
+
+    # the same in a log of two files: the carry record holds the ends
+    checkers = {"python": ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT)}
+    checkers.update({lang: (cmd, cwd) for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items() if there()})
+
+    def ends(change):
+        return lambda detail: detail["open"][0].update(until=change(detail["open"][0]["until"]))
+
+    for name, change, later, says in [
+            ("carried to a new file, it is good up to its end", None, 0, ""),
+            ("carried to a new file, it is over after it", None, 1, "not allowed"),
+            ("its end moved in the carry record", ends(lambda until: [None, at(50)]), 0, "alters an open request"),
+            ("its end taken out of the carry record", lambda detail: detail["open"][0].pop("until"), 0, "alters an open request"),
+            ("its end put on the other yes", ends(lambda until: until[::-1]), 0, "alters an open request"),
+            ("an end too few in the carry record", ends(lambda until: until[1:]), 0, None),
+            ("ends that are all missing", ends(lambda until: [None, None]), 0, None),
+            ("an end that is no time in the carry record", ends(lambda until: [None, "tomorrow"]), 0, None)]:
+        with tempfile.TemporaryDirectory() as tmp:
+            log, rules_path = os.path.join(tmp, "log.json"), os.path.join(tmp, "rules.json")
+            keeper.init(log, limit=3)
+            rid = keeper.request(log, rules, bot, "pay", "two", at=at(0))
+            keeper.answer(log, rules, "approve", rid, ana, secret=secrets[ana], at=at(1))
+            keeper.answer(log, rules, "approve", rid, ben, secret=secrets[ben], at=at(2), until=at(40))
+            keeper.act(log, rules, rid, lambda q: "paid", at=at(40))
+            with open(log) as fh:
+                entries = [link["entry"] for link in json.load(fh)["goes_on"]]
+            if later:
+                for entry in entries[1:]:
+                    entry["when"] = at(40 + later)
+            if change:
+                change(entries[0]["detail"])
+            links = chain.build(entries)
+            with open(log, "w") as fh:
+                json.dump({"goes_on": list(links), "head": chain.head(links)}, fh)
+            with open(rules_path, "w") as fh:
+                json.dump(rules, fh)
+            got = {}
+            for lang, (cmd, cwd) in checkers.items():
+                r = subprocess.run(cmd + [log, rules_path], cwd=cwd, capture_output=True, text=True)
+                lines = [line for line in r.stdout.splitlines() if line.startswith("{")]
+                got[lang] = dict(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-200:]}, exit=r.returncode)
+        first = got["python"]
+        good = (first["ok"] is (says == "") and (says or "") in first["reason"] and first["exit"] == (0 if says == "" else 1)
+                and all(alike(first, one) for one in got.values()))
+        results.append(good)
+        print(("ok   " if good else "FAIL ") + f"a yes that ends, in two files: {name}  [{', '.join(got)}]" + ("" if good else f"\n     {got}"))
+
+
+
 # ---- a request names its rule (24 Dec 2026; specs/level-3/gate/SPEC.md) ----
 # Under a stamped rule every checker must refuse a log handed over with a changed rule, and a
 # stamp written in afterwards where the asker signed the old one.
@@ -646,6 +741,7 @@ def rolled_cases():
 
 
 rolled_cases()
+yes_that_ends()
 
 
 # ---- stamps kept earlier (25 Dec 2026; "A stamp kept earlier" in README.md) ----
