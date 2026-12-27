@@ -9,7 +9,7 @@ most of that work was done by agents.
 ## 1. The checker is the proved definition (built 27 Dec 2026)
 
 - **What you can do.** Check a log with a program compiled from the Lean definitions the theorems are about, not only with code tested against them. [verify/README.md](verify/README.md), "The Lean checker", says what is proved, what is only tested and what is not checked.
-- **The test.** It must agree with the three other checkers on every log of `verify/selftest.py` and `verify/forge.py`. It did: all 341 checks of the first, and 3 000 logs of the second, 1 638 of them good. 100 000 unsigned records took it 2.5 to 2.8 s, the others 3.0 to 3.8 s.
+- **The test.** It must agree with the three other checkers on every log of `verify/selftest.py` and `verify/forge.py`. It did: all 342 checks of the first, and 3 000 logs of the second, 1 638 of them good. 100 000 unsigned records took it 2.5 to 2.8 s, the others 3.0 to 3.8 s.
 - **What it found.** The three others took a rules file that gives a name twice, and used the last without a word. Fixed, with tests.
 - **We would have stopped if** a theorem had needed an axiom of ours or a `sorry`. None did.
 - **Size.** Under two hours of one agent, about 1 330 lines of Lean, 470 of them proofs.

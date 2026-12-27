@@ -110,6 +110,11 @@ other_key = copy.deepcopy(RULES)
 other_key["wires"]["keys"]["person:ana"] = flip(other_key["wires"]["keys"]["person:ana"])
 run("the same log against a different public key", GOOD, other_key, False)
 
+# (27 Dec 2026) Under the key 01 00 .. 00 the signature 01 00 .. 00 fits every text: anyone could sign.
+anyone = copy.deepcopy(RULES)
+anyone["wires"]["keys"]["person:ana"] = "01" + "00" * 31
+run("an approval that nobody signed, under a key that fits every text", resealed(edited(ENTRIES, 4, lambda e: e["detail"].update(sig="01" + "00" * 63))), anyone, False, why="bad signature")
+
 stricter = copy.deepcopy(RULES)
 stricter["notes"] = {"approval": True, "approvers": ["person:ana"], "keys": RULES["wires"]["keys"]}
 run("the same log against a rule that wanted approval", GOOD, stricter, False)
