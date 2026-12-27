@@ -422,10 +422,14 @@ def start(broker):
 
 
 def halt():
+    """Stop the service, and come back when it is gone: launchd can say so while the broker still ends."""
     if manager() == "systemd":
         run("systemctl", "stop", "uncode")
     elif manager() == "launchd":
         run("launchctl", "bootout", f"system/{LABEL}")
+        until = time.monotonic() + 30
+        while run("launchctl", "print", f"system/{LABEL}").returncode == 0 and time.monotonic() < until:
+            time.sleep(0.1)
 
 
 def output(broker):
