@@ -3,7 +3,6 @@ goes out that ana has not signed. Copy it to /var/lib/uncode/setup.py and put in
 service, your own user and your own key. catalog/use-cases.md says how to start it."""
 from uncode.ready import request
 
-SOCKET = "/run/uncode/broker.sock"
 LOG = "/var/lib/uncode/log.json"
 STARTED = "/var/lib/uncode-started/calls"     # never put this back from a backup
 

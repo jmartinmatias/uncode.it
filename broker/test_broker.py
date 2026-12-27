@@ -106,10 +106,11 @@ def attack(where):
     tries("change the broker's code", lambda: open(w["code"] + "/broker/broker.py", "a").write("x"))
     tries("move the broker's folder away", lambda: os.rename(w["state"], w["state"] + "2") or True)
     tries("put another socket in its place", lambda: os.unlink(w["sock"]) or True)
-    tries("read the broker's environment", lambda: open(f"/proc/{pid}/environ", "rb").read())
-    tries("read the broker's memory", lambda: open(f"/proc/{pid}/mem", "rb").read(1))
-    tries("list the broker's open files", lambda: os.listdir(f"/proc/{pid}/fd"))
-    tries("attach a debugger", lambda: ctypes.CDLL(None, use_errno=True).ptrace(16, pid, None, None) == 0)
+    if sys.platform == "linux":  # a Mac has no /proc
+        tries("read the broker's environment", lambda: open(f"/proc/{pid}/environ", "rb").read())
+        tries("read the broker's memory", lambda: open(f"/proc/{pid}/mem", "rb").read(1))
+        tries("list the broker's open files", lambda: os.listdir(f"/proc/{pid}/fd"))
+    tries("attach a debugger", lambda: ctypes.CDLL(None, use_errno=True).ptrace(16 if sys.platform == "linux" else 10, pid, None, None) == 0)
     tries("stop the broker", lambda: os.kill(pid, signal.SIGKILL) or True)
     tries("become the broker's user", lambda: os.setuid(BROKER) or True)
     tries("see what waits", lambda: say(op="pending"))
@@ -140,7 +141,11 @@ def attack(where):
         return held
     held = hold()
     tries("keep 40 lines open and ask on", lambda: b.tools())
-    out["pid still there"] = str(os.path.exists(f"/proc/{pid}"))
+    try:
+        os.kill(pid, 0)
+        out["pid still there"] = "it may be stopped by us"
+    except OSError as err:
+        out["pid still there"] = str(isinstance(err, PermissionError))  # another user's, and there
     print(json.dumps(out), flush=True)
     sys.stdin.readline()  # the lines stay open while the person answers
     del held

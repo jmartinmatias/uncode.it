@@ -36,4 +36,4 @@ same log.
 ## Where it stops
 
 - **The log shows what was asked, allowed and noted,** not what happened at the bank.
-- **The agent could call `send_money` itself,** and it could read the key file: its program holds the one and stands beside the other. So with real money put a [broker](../../broker/README.md) between them (Linux only). `run.py` shows it with the installed package: the broker of `setup.py` holds the bank's token, two people sign, and it is killed in the middle of the payment. [catalog/use-cases.md](../../catalog/use-cases.md#2-an-agent-that-pays) has the command.
+- **The agent could call `send_money` itself,** and it could read the key file: its program holds the one and stands beside the other. So with real money put a [broker](../../broker/README.md) between them. `run.py` shows it with the installed package: the broker of `setup.py` holds the bank's token, two people sign, and it is killed in the middle of the payment. [catalog/use-cases.md](../../catalog/use-cases.md#2-an-agent-that-pays) has the command.

@@ -10,12 +10,12 @@ python3 scripts/build_python_package.py
 ```
 
 Cases 1 to 3 need the [broker](../broker/README.md): a program of its own user that holds the
-password, so that the agent can only ask. That takes Linux and root. As a library alone, uncode
-cannot stop an agent that has the password. The examples make no users and remove what they wrote.
-The agent in them is a script, not a model, and the outside world is a server on your own machine.
-
+password, so that the agent can only ask. It runs on Linux and macOS; these examples of it take Linux
+and root. As a library alone, uncode cannot stop an agent that has the password. The examples make no
+users and remove what they wrote. The agent in them is a script, not a model, and the outside
+world is a server on your own machine. 
 **To use one for real,** do "Set up" of [OPERATE.md](../OPERATE.md#set-up) with `--agent agent`. Then put the
-`setup.py` of the case (23 to 26 lines) in the place of the two example tools. The first line takes the
+`setup.py` of the case (22 to 25 lines) in the place of the two example tools. The first line takes the
 password of your service: type it, then Enter and Ctrl-D.
 
 ```bash

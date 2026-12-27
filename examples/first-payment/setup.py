@@ -3,7 +3,6 @@
 catalog/use-cases.md says how to start it."""
 from uncode.ready import request
 
-SOCKET = "/run/uncode/broker.sock"
 LOG = "/var/lib/uncode/log.json"
 STARTED = "/var/lib/uncode-started/calls"     # never put this back from a backup
 

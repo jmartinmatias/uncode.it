@@ -2,7 +2,7 @@
 """The agent's side of the broker: this one file, with nothing to install and nothing to keep secret.
 
   from agent import Broker
-  broker = Broker("/run/uncode/broker.sock")
+  broker = Broker()
   broker.tools()                                               what there is, and whose yes it needs
   broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")    ask; it runs if the rules allow it now
   broker.story("invoice-1042")                                 how that call stands
@@ -16,6 +16,7 @@ import json
 import socket
 import sys
 
+SOCKET = "/var/lib/uncode-socket/broker.sock" if sys.platform == "darwin" else "/run/uncode/broker.sock"  # where uncode setup puts it
 VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")  # of the Model Context Protocol, the newest last
 
 
@@ -24,7 +25,7 @@ class BrokerError(Exception):
 
 
 class Broker:
-    def __init__(self, path):
+    def __init__(self, path=SOCKET):
         self.path = path
 
     def _ask(self, **message):
