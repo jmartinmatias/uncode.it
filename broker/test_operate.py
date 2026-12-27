@@ -331,8 +331,8 @@ def operates(top):
         rc, said = run("unshare", "--mount", "sh", "-c", 'mount -t tmpfs -o mode=777 none /opt && "$@"', "sh", mine, "setup", *first)
         ok("setup refuses to put its code where others can write, and makes nothing", rc == 1 and "others may write to /opt" in said and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
         everyone = "import os, struct; os.setxattr('/opt', 'system.posix_acl_default', struct.pack('<I', 2) + b''.join(struct.pack('<HHI', who, 7, 2**32 - 1) for who in (1, 4, 32)))"
-        rc, said = run("unshare", "--mount", "sh", "-c", 'mount -t tmpfs none /opt && chmod 755 /opt && "$0" -c "$1" && mkdir /opt/open && shift && "$@"; echo "exit $?"; find /opt -perm /022',
-                       "/usr/bin/python3", everyone, mine, "setup", *first)  # on GitHub the Python of this test is itself in /opt
+        rc, said = run("unshare", "--mount", "sh", "-c", 'mount -t tmpfs none /opt && chmod 755 /opt && { [ ! -d /run/systemd ] || mount -t tmpfs none /run/systemd; } && "$0" -c "$1" && mkdir /opt/open && shift && "$@"; echo "exit $?"; find /opt -perm /022',
+                       "/usr/bin/python3", everyone, mine, "setup", *first)  # no service: systemd does not see this /opt. On GitHub the Python of this test is in the other
         ok("setup keeps its code closed where a default ACL opens all that is new", "nothing unsafe" in said and said.endswith("exit 0\n/opt/open\n"), said)
         take_away()
         rc, said = run("unshare", "--mount", "sh", "-c", """mount -t tmpfs -o size=4k,mode=755 none /usr/local/bin && head -c 4096 /dev/zero > /usr/local/bin/full
