@@ -10,33 +10,41 @@ import socket
 import sys
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ready  # noqa: E402
 
-SECRET = "token-4711"
+SECRET = "a-made-up-token-4711"
 KEY = {"Authorization": "Bearer " + SECRET}
 
 
 class World(http.server.BaseHTTPRequestHandler):
-    """A server that writes down what it hears. /elsewhere sends its caller to another server."""
-    heard, other = [], ""
+    """A server that writes down what it hears. /elsewhere sends its caller to another server, and
+    /echo and /echo-no send back `before` and then the password, twice."""
+    heard, other, before = [], "", 0
 
     def do(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         self.heard.append((self.command, self.path, body, self.headers.get("Authorization")))
         if self.path == "/hangs-up":
             return
-        code = {"/elsewhere": 302, "/after": 303, "/no": 403, "/breaks": 503}.get(self.path, 200)
-        out = b"x" * 40_000 if self.path == "/long" else b"you sent " + (self.headers.get("Authorization") or "nothing").encode() if code >= 400 else b'{"ok": 1}'
+        code = {"/elsewhere": 302, "/after": 303, "/no": 403, "/echo-no": 403, "/breaks": 503, "/stops": 503}.get(self.path, 200)
+        out = b"x" * 40_000 if self.path == "/long" else b"you sent " + body.encode() if code >= 400 else b'{"ok": 1}'
+        if self.path.startswith("/echo"):
+            out = b"x" * self.before + f"{self.headers['Authorization']} {self.headers['X-Key']} {SECRET}".encode() + b"y" * 99
         self.send_response(code)
         if code in (302, 303):
             self.send_header("Location", self.other)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
+        if self.path == "/stops":  # in the middle of saying why
+            self.wfile.write(out[:5])
+            return self.go_on.wait(20)
         self.wfile.write(out)
 
     do_GET = do_POST = do_DELETE = do
+    go_on = threading.Event()
     log_message = lambda self, *a: None
 
 
@@ -62,12 +70,18 @@ class Ready(unittest.TestCase):
         return ready.request(method, self.at + path, args, headers, rule="r")["fn"]
 
     def refused(self, given, args, path="/pay", method="POST"):
-        with self.assertRaises(ValueError):
-            self.tool(method, path, args)(given)
+        tool = ready.request(method, self.at + path, args, KEY, rule="r")
+        for step in ("fits", "fn"):  # the broker asks fits before a person is asked
+            with self.assertRaises(ValueError):
+                tool[step](given)
         self.assertEqual(World.heard, [], given)
 
     def test_one_request_with_the_password_and_the_args(self):
-        got = self.tool("POST", "/people/{who}?note={note}", {"who": ".+", "note": ".*", "euros": range(1, 501)})({"who": "a/b?c#d%2e", "note": "x&y=1", "euros": 80})
+        tool = ready.request("POST", self.at + "/people/{who}?note={note}", {"who": ".+", "note": ".*", "euros": range(1, 501)}, KEY, rule="r")
+        given = {"who": "a/b?c#d%2e", "note": "x&y=1", "euros": 80}
+        self.assertIs(tool["fits"](given), True)
+        self.assertEqual(World.heard, [])
+        got = tool["fn"](given)
         self.assertEqual(got, {"status": 200, "answer": '{"ok": 1}'})
         self.assertEqual(World.heard, [("POST", "/people/a%2Fb%3Fc%23d%252e?note=x%26y%3D1", '{"euros": 80}', KEY["Authorization"])])
 
@@ -102,6 +116,9 @@ class Ready(unittest.TestCase):
             self.tool(path="/no")({})
         with self.assertRaisesRegex(RuntimeError, "answered 503; it may have been done"):
             self.tool(path="/breaks")({})
+        with mock.patch.object(ready, "SECONDS", 0.2), self.assertRaisesRegex(RuntimeError, "answered 503; it may have been done"):
+            self.tool(path="/stops")({})
+        World.go_on.set()
         with self.assertRaisesRegex(RuntimeError, "no whole answer came .*may have been done"):
             self.tool(path="/hangs-up")({})
         with socket.socket() as s:
@@ -110,6 +127,21 @@ class Ready(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "nothing was sent"):
                 shut({})
 
+    def test_no_part_of_a_password_comes_back(self):
+        """Wherever the cut falls. A password that was cut first was left with its beginning (27 Dec 2026)."""
+        for path, most in (("/echo", 100), ("/echo-no", 500)):
+            with mock.patch.object(ready, "MAX_ANSWER", 100):
+                send = self.tool("GET", path, headers={**KEY, "X-Key": "k-" + SECRET})
+                for World.before in range(most - 75, most + 2):
+                    try:
+                        said = send({})["answer"]
+                    except RuntimeError as err:
+                        said = str(err).partition("403: ")[2]
+                    self.assertRegex(said, r"^x+(\[hidden\] ?)*y*$", (path, World.before))
+                    self.assertLessEqual(len(said), most)
+        World.before = 0
+        self.assertEqual(self.tool("GET", "/echo", headers={**KEY, "X-Key": "short"})({})["answer"], "[hidden] short [hidden]" + "y" * 99)
+
     def test_a_long_answer_is_cut(self):
         got = self.tool("GET", "/long")({})
         self.assertEqual((len(got["answer"]), got["cut"]), (ready.MAX_ANSWER, True))
@@ -117,13 +149,16 @@ class Ready(unittest.TestCase):
     def test_what_the_owner_may_not_write(self):
         for method, url, args in (("GET", "http://bank.example/x", {}), ("GET", "ftp://bank.example/x", {}), ("GET", "https://{who}.example/", {"who": ".*"}),
                                   ("GET", "https://me:pw@bank.example/", {}), ("GET", "https:///x", {}), ("GET", "https://bank.example/{id}", {}),
-                                  ("GET", "https://bank.example/", {"id": ".*"}), ("POST", "https://bank.example/", {"id": 7})):
+                                  ("GET", "https://bank.example/", {"id": ".*"}), ("POST", "https://bank.example/", {"id": 7}),
+                                  ("DELETE", "https://bank.example/{the-id}", {"the-id": ".*"}), ("GET", "https://bank.example/{{id}}", {"id": ".*"}),
+                                  ("GET", "https://bank.example/a b", {}), ("GET", "https://bank.example/a\nb", {}), ("GET", "https://bank.example/\u00e4", {}),
+                                  ("GET", "https://bank.example/#{id}", {"id": ".*"})):
             with self.assertRaises(ValueError, msg=url):
                 ready.request(method, url, args, rule="r")
 
     def test_the_agent_reads_what_the_args_are(self):
         tool = ready.request("POST", "https://bank.example/", {"to": "[a-z]+", "euros": range(1, 501)}, rule="money", about="Pay.")
-        self.assertEqual({k: v for k, v in tool.items() if k != "fn"}, {"rule": "money", "about": "Pay.", "args": {
+        self.assertEqual({k: v for k, v in tool.items() if k not in ("fn", "fits")}, {"rule": "money", "about": "Pay.", "args": {
             "type": "object", "required": ["to", "euros"], "additionalProperties": False,
             "properties": {"to": {"type": "string", "description": "matches [a-z]+"}, "euros": {"type": "integer", "minimum": 1, "maximum": 500}}}})
         json.dumps(tool["args"])

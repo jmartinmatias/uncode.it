@@ -65,7 +65,7 @@ t_verify() { "$PY" verify/selftest.py &&
 # The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026), and
 # the use cases, each run from the package (27 Dec 2026).
 # That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
-as_root() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"
+as_root() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH CI=$CI"
     if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B "$1"
     else echo "$1: NOT RUN here, it needs Linux and root: sudo python3 $1"; [ -z "$CI" ]; fi; }
 # Each comparison runs the Lean definitions a brick's theorems are about beside its code in every

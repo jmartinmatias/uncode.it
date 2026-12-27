@@ -7,6 +7,7 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ try:
 except ImportError:
     sys.exit("install the package first: catalog/use-cases.md begins with how")
 
+for by in (signal.SIGTERM, signal.SIGHUP):  # the same way out as Ctrl-C
+    signal.signal(by, lambda *_: sys.exit("stopped"))
 os.chdir(tempfile.mkdtemp(prefix="uncode-example-"))
 atexit.register(shutil.rmtree, os.getcwd(), True)
 
@@ -49,7 +52,7 @@ for key, euros in (("invoice-1", 80), ("invoice-2", 450)):
 with open("log.json") as fh:
     text = fh.read()
 head = json.loads(text)["head"]
-print(f"The auditor gets the last stamp of the log on the day itself, and keeps it: {head[:16]}...")
+print(f"The auditor has the rules with ana's public key from ana, and gets the last stamp on the day itself: {head[:16]}...")
 check("log.json", "--head", head, says="ok: 8 records")
 
 print("\nSomeone changes the amount.")

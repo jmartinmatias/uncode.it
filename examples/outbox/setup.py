@@ -17,7 +17,6 @@ RULES = {
 
 with open("/var/lib/uncode/token") as fh:
     TOKEN = fh.read().strip()
-HIDE = [TOKEN]
 MAIL, SIGNED_IN = "https://api.mail.example/", {"Authorization": "Bearer " + TOKEN}
 
 TOOLS = {

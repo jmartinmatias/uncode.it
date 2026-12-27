@@ -1,4 +1,4 @@
-"""A ready tool for a setup file: one HTTP request, with a password that the agent never sees.
+"""A ready tool for a setup file: one HTTP request, with a password that the agent does not get.
 
   from uncode.ready import request
   TOOLS = {"pay": request("POST", "https://bank.example/payments", {"to": "[a-z0-9-]{1,40}", "euros": range(1, 501)},
@@ -6,9 +6,14 @@
 
 The agent fills in the args that are named here, and chooses nothing else: not the server, not a
 header, not one more field. An arg is a text that matches its pattern whole, or a whole number in its
-range. One that stands in the address as {name} goes there, encoded; the others are sent as JSON.
-Put the password in HIDE too: a server may send it back.
+range. One that stands in the address as {name} goes there, encoded; the others are sent as one flat
+JSON object. For a form, a field inside a field, a fixed field or a header made from an arg, write the
+tool as a function, as broker/example_setup.py does.
+
+Put the password in a header. A header value of 8 characters or more is taken out of whatever the
+server says, unless it comes back encoded.
 """
+import contextlib
 import http.client
 import json
 import re
@@ -20,6 +25,7 @@ import urllib.request
 
 SECONDS = 30              # how long the server may be silent
 MAX_ANSWER = 16 * 1024    # bytes of an answer that go into the log
+MAX_WHY = 500             # and of an answer that says no
 PERHAPS = "it may have been done all the same: look there before anyone asks again under a new key"
 
 
@@ -41,13 +47,25 @@ def request(method, url, args=None, headers=None, *, rule, about=""):
     for name, value in headers.items():  # http.client would say so too, and show the password while it does
         if not re.fullmatch("[ -~]+", value) or value != value.strip():
             raise ValueError(f"the header {name} is empty, or has a line break or a space at its end: strip() what you read from a file")
+    if re.search("[^!-~]|[{}#]", re.sub(r"\{\w+\}", "", url)):
+        raise ValueError("the address has a space, a letter that is not ASCII, a # or a brace that is not around a {name}")
     if any(not isinstance(may, (str, range)) for may in args.values()):
         raise ValueError("an arg is given a pattern (a text) or a range")
     rules = {name: re.compile(may) if isinstance(may, str) else may for name, may in args.items()}
     here = [urllib.request.ProxyHandler({})] if at.scheme == "http" else []
     opener = urllib.request.build_opener(_Stay, *here)
+    hidden = sorted({part for value in headers.values() for part in (value, value.partition(" ")[2]) if len(part) >= 8}, key=len, reverse=True)
+    hide = re.compile("|".join(map(re.escape, hidden)).encode() or b"(?!)")
 
-    def send(given):
+    def said(answer, most):
+        """What the server said, and whether there was more. A password that stands across the end is
+        read whole, and the text ends before it: its first half alone would not be recognised."""
+        text = answer.read(most + max(map(len, hidden), default=1))
+        end = next((m.start() for m in hide.finditer(text) if m.start() < most < m.end()), most)
+        return hide.sub(b"[hidden]", text[:end]).decode("utf-8", "replace"), len(text) > most
+
+    def made(given):
+        """The request with these args, or a ValueError that says what does not fit. The broker asks it before a person is asked."""
         if not isinstance(given, dict) or set(given) != set(rules):
             raise ValueError(f"the args are {', '.join(rules) or 'none'}, all of them and no others")
         for name, may in rules.items():
@@ -61,18 +79,23 @@ def request(method, url, args=None, headers=None, *, rule, about=""):
         where = re.sub(r"\{(\w+)\}", lambda m: urllib.parse.quote(str(given[m[1]]), safe=""), url)
         rest = {name: value for name, value in given.items() if name not in named}
         body = json.dumps(rest).encode() if rest else None
-        ask = urllib.request.Request(where, body, {**({"Content-Type": "application/json"} if rest else {}), **headers}, method=method)
+        return urllib.request.Request(where, body, {**({"Content-Type": "application/json"} if rest else {}), **headers}, method=method)
+
+    def send(given):
+        ask = made(given)
         try:
             with opener.open(ask, timeout=SECONDS) as answer:
-                text = answer.read(MAX_ANSWER + 1)
-                return {"status": answer.status, "answer": text[:MAX_ANSWER].decode("utf-8", "replace"), **({"cut": True} if len(text) > MAX_ANSWER else {})}
+                text, more = said(answer, MAX_ANSWER)
+                return {"status": answer.status, "answer": text, **({"cut": True} if more else {})}
         except urllib.error.HTTPError as err:
             with err:
                 why = f"the server answered {err.code}"
                 if err.code < 400:
                     why += f" and points to another place, which is not followed; {PERHAPS}"
                 else:  # the log keeps 300 characters of a reason, so what the server said comes last
-                    why += (f"; {PERHAPS}" if err.code >= 500 else "") + f": {err.read(500).decode('utf-8', 'replace')}"
+                    why += f"; {PERHAPS}" if err.code >= 500 else ""
+                    with contextlib.suppress(OSError, http.client.HTTPException):  # it may stop in the middle of saying why
+                        why += f": {said(err, MAX_WHY)[0]}"
         except (OSError, http.client.HTTPException) as err:
             cause = getattr(err, "reason", err)
             never = isinstance(cause, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError))
@@ -81,4 +104,4 @@ def request(method, url, args=None, headers=None, *, rule, about=""):
 
     schema = {name: {"type": "string", "description": f"matches {may}"} if isinstance(may, str) else {"type": "integer", "minimum": may[0], "maximum": may[-1]}
               for name, may in args.items()}
-    return {"fn": send, "rule": rule, "about": about, "args": {"type": "object", "properties": schema, "required": list(args), "additionalProperties": False}}
+    return {"fn": send, "fits": lambda given: bool(made(given)), "rule": rule, "about": about, "args": {"type": "object", "properties": schema, "required": list(args), "additionalProperties": False}}

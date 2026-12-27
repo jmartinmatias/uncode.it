@@ -428,9 +428,12 @@ def problems(s, accepting=False):
     if len(logs) > 1:
         bad.append(f"the rules name more than one log, {', '.join(map(repr, logs))}: every call under them would be refused")
     for name, tool in s.TOOLS.items():
-        odd = sorted(set(tool) - {"fn", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
-        if odd or not callable(tool.get("fn")):
-            bad.append(f"tool {name!r} has something the broker does not know: {odd}" if odd else f"tool {name!r} has no function as its fn")
+        odd = sorted(set(tool) - {"fn", "fits", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
+        if odd:
+            bad.append(f"tool {name!r} has something the broker does not know: {odd}")
+        for part in ("fn", "fits"):
+            if (part == "fn" or part in tool) and not callable(tool.get(part)):
+                bad.append(f"tool {name!r} has no function as its {part}")
         rule = s.RULES.get(tool.get("rule"))
         if rule is None:
             bad.append(f"tool {name!r} names the rule {tool.get('rule')!r}, which RULES does not have")
@@ -485,6 +488,12 @@ def problems(s, accepting=False):
     return bad
 
 
+def must_fit(tool, args):
+    """Ask the tool's `fits`, a function that gives True for args that fit. Anything else is a no, and it may raise to say why."""
+    if "fits" in tool and tool["fits"](args) is not True:
+        raise ValueError("these args do not fit the tool")
+
+
 # ---- the broker ----
 class Broker:
     def __init__(self, s):
@@ -502,7 +511,7 @@ class Broker:
             self.learn()
         self.here = threading.local()  # the call this thread carries out, until its line is in the broker's own record
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
-        tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t["fn"])) for name, t in s.TOOLS.items()}
+        tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t)) for name, t in s.TOOLS.items()}
         self.boxes = {who: box.toolbox(s.LOG, s.RULES, who, tools) for who in s.AGENTS.values()}
 
     def clean(self, value):
@@ -565,7 +574,7 @@ class Broker:
                 raise
         self.here.call, self.here.unwritten = None, False
 
-    def guarded(self, fn):
+    def guarded(self, tool):
         def run(args):
             try:
                 self.note()
@@ -573,7 +582,8 @@ class Broker:
                 print(f"broker: {NOT_BEGUN}: {type(err).__name__}: {self.clean(str(err))}", file=sys.stderr, flush=True)
                 raise RuntimeError(f"{NOT_BEGUN} ({type(err).__name__})") from None
             try:
-                result = fn(args)
+                must_fit(tool, args)  # again: `fits` may have been changed since the call was asked
+                result = tool["fn"](args)
             except BaseException as err:  # SystemExit too: a library that calls sys.exit ends its call, and nothing else
                 if isinstance(err, SystemExit) and err.code in (None, 0):  # how a command ends that went well
                     return {"result_not_recorded": "the tool ended with sys.exit and exit code 0, which stands for success, and gave nothing back"}
@@ -597,6 +607,11 @@ class Broker:
             raise Refused(f"{MAX_OPEN} of your requests wait for a person already")
         if self.ran_before(who, m["key"], m.get("tool")):
             raise Refused(RAN_BEFORE)
+        try:
+            must_fit(self.s.TOOLS.get(m["tool"], {}) if isinstance(m.get("tool"), str) else {}, m.get("args"))
+        except Exception as err:  # before it is asked, so that no person signs what cannot run
+            if not self.known(who, m["key"]):
+                raise Refused(f"{err or type(err).__name__}. Nothing was asked, and the key is free") from None
         self.here.call, self.here.unwritten, self.here.stays = (who, m["key"], m.get("tool")), False, False
         try:
             return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])

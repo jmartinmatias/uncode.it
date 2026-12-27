@@ -5,17 +5,23 @@ at the first answer that is not the expected one; here is checked what it leaves
 
   sudo python3 examples/test_cases.py
 
+Then one person follows the written steps of broker/README.md for real use, for case 1. That is done at the
+real places, in a view of the file system of its own, which ends with the test.
 With the official Python SDK of the Model Context Protocol installed (pip install mcp), case 1 is
 also done by a client of that SDK.
 """
 import glob
+import http.server
 import importlib.util
+import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -42,8 +48,79 @@ def installed(top):
 
 
 def run(*command, env=None, **who):
-    p = subprocess.run([command[0], "-B", *command[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=100, env={"PATH": os.environ["PATH"], **(env or {})}, **who)
+    p = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=100, env={"PATH": os.environ["PATH"], **(env or {})}, **who)
     return p.returncode, p.stdout
+
+
+def stopped(python, case, line, by):
+    """End an example with a signal once it has printed that line: its last words, and which of its programs live on."""
+    with subprocess.Popen([python, "-B", "-u", f"{HERE}/{case}/run.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={"PATH": os.environ["PATH"]}) as p:
+        next((said for said in p.stdout if line in said), None)
+        with open(f"/proc/{p.pid}/task/{p.pid}/children") as fh:
+            children = fh.read().split()
+        p.send_signal(by)
+        return p.communicate(timeout=60)[0].rstrip().split("\n")[-1], [c for c in children if os.path.exists("/proc/" + c)]
+
+
+def written_steps(top):
+    """What broker/README.md says, in its order, from no users to a signed call, with the setup of case 1. The
+    reader types the commands as they stand and changes what the text tells them to: the setup, the id."""
+    def mount(*how):
+        subprocess.run(["mount", *how], check=True)
+
+    def as_user(user, *command, **more):
+        clean = ["env", "-i", f"HOME=/home/{user}", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+        return subprocess.run(["runuser", "-u", user, "--", *clean, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90, **more).stdout
+
+    def types(command, **more):
+        said = as_user("ana", "bash", "-c", "cd ~/uncode.it\n" + command, **more)
+        print("$ " + command.strip() + "\n" + said, flush=True)
+        return said
+
+    mount("-t", "tmpfs", "t", top)
+    for n, place in enumerate(("/etc", "/opt", "/home", "/var/lib")):
+        os.makedirs(f"{top}/{n}/new"), os.makedirs(f"{top}/{n}/work")
+        mount("-t", "overlay", "o", "-o", f"lowerdir={place},upperdir={top}/{n}/new,workdir={top}/{n}/work", place)
+    mount("-t", "tmpfs", "-o", "mode=755", "t", "/run")
+    subprocess.run(["useradd", "--create-home", "ana"], check=True)
+    with open("/etc/sudoers.d/ana", "w") as fh:
+        fh.write("ana ALL=(ALL) NOPASSWD: ALL\n")
+    os.mkdir("/home/ana/uncode.it")
+    subprocess.run(["cp", "-r", "--parents", "LICENSE", "NOTICE", "scripts", "specs", "implementations/python", "broker", "command", "verify", "examples", "/home/ana/uncode.it"], cwd=ROOT, check=True)
+    subprocess.run(["chown", "-R", "ana:", "/home/ana/uncode.it"], check=True)
+    deleted = []
+
+    class Host(http.server.BaseHTTPRequestHandler):
+        def do_DELETE(self):
+            deleted.append((self.path, self.headers["Authorization"]))
+            self.send_response(200)
+            self.end_headers()
+    server = http.server.HTTPServer(("127.0.0.1", 0), Host)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    with open(ROOT + "/broker/README.md", encoding="utf-8") as fh:
+        page = fh.read()
+    with open(ROOT + "/catalog/use-cases.md", encoding="utf-8") as fh:
+        token = re.search(r"^sudo install .*/token$", fh.read(), re.M)[0]
+
+    def blocks(title):
+        return re.findall(r"^```\w+\n(.*?)^```", page.split(f"\n## {title}\n")[1].split("\n## ")[0], re.M | re.S)
+    *setting_up, serve = blocks("Set it up (Linux)")
+    key = ""
+    for command in setting_up:
+        if " check" in command:
+            types(token, input="the-password\n")
+            types(f"sudo sed -i 's/THE KEY OF ana/{key}/; s#https://api.host.example#http://127.0.0.1:{server.server_port}#' /var/lib/uncode/setup.py")
+        said = types(command.replace("broker/example_setup.py", "examples/production/setup.py"))
+        key = said.partition("public key: ")[2][:64] or key
+    types(serve.strip() + " > ~/broker.out 2>&1 &\nuntil grep . ~/broker.out; do sleep 0.1; done")
+    client = json.loads(blocks("The agent's side")[-1])["mcpServers"]["uncode"]
+    ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_volume", "arguments": {"args": {"name": "staging-db"}, "key": "k"}}}) + "\n"
+    print(as_user("agent", client["command"], *client["args"], input=ask, cwd="/"))
+    pending, approve = blocks("The person's side")
+    types(approve.replace("1a2b3c4d5e6f", types(pending)[:12]))
+    print(as_user("agent", client["command"], *client["args"], input=ask * 2, cwd="/"))
+    print("deleted", deleted)
 
 
 def with_the_sdk():
@@ -98,6 +175,13 @@ def main():
         if not good:
             failed.append(name)
 
+    def not_run(name, needs):
+        """Left out on a machine that cannot, and never without a word in CI."""
+        if os.environ.get("CI"):
+            ok(name, False, f"in CI it has to run, and it needs {needs}")
+        else:
+            print(f"NOT RUN  {name}: it needs {needs}")
+
     os.umask(0o022)
     top = tempfile.mkdtemp(prefix="uncode-cases-", dir="/tmp")
     os.chmod(top, 0o755)
@@ -108,24 +192,36 @@ def main():
             page = fh.read()
         ok("the page has the four cases, in the order they are run here", re.findall(r"examples/([a-z-]+)/run\.py$", page, re.M) == list(CASES), page[:300])
         for case, (end, words) in CASES.items():
-            code, said = run(python, f"{HERE}/{case}/run.py")
+            code, said = run(python, "-B", f"{HERE}/{case}/run.py")
             ok(f"{case}: does what the page says", code == 0 and said.rstrip().endswith(end) and all(w in said for w in words), (code, said))
         shutil.copytree(HERE, top + "/examples", ignore=shutil.ignore_patterns("__pycache__"))
         subprocess.run(["chmod", "-R", "a+rX", top + "/examples"], check=True)
         ordinary = {"user": NOBODY, "group": NOBODY, "extra_groups": [], "cwd": "/"}
-        code, said = run(python, top + "/examples/audit/run.py", **ordinary)
+        code, said = run(python, "-B", top + "/examples/audit/run.py", **ordinary)
         ok("audit: an ordinary user can run it", code == 0 and said.rstrip().endswith(CASES["audit"][0]), said)
-        code, said = run(python, top + "/examples/production/run.py", **ordinary)
+        code, said = run(python, "-B", top + "/examples/production/run.py", **ordinary)
         ok("production: without root it says what it needs", code == 1 and "needs Linux and root" in said and "sudo" in said, said)
+        for case, line, by in (("production", "cat /var/lib/uncode/token", signal.SIGTERM), ("first-payment", "is killed before", signal.SIGHUP), ("audit", "WITH UNCODE", signal.SIGTERM)):
+            said, left = stopped(python, case, line, by)
+            ok(f"{case}: ended by {by.name} it stops what it started", said == "stopped" and not left, (said, left))
+        steps, apart = "the written steps lead from nothing to a signed call", ("unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--mount-proc", "--kill-child")
+        if run(*apart, "true")[0]:
+            not_run(steps, "a kernel that lets root make a mount namespace")
+        else:
+            os.mkdir(top + "/view")
+            code, said = run(*apart, sys.executable, "-B", os.path.realpath(__file__), "steps", top + "/view")
+            ok(steps, code == 0 and "nothing unsafe was found" in said and "waits for a person" in said and "now allowed" in said
+               and said.endswith("deleted [('/volumes/staging-db', 'Bearer the-password')]\n"), said)
+        client = "production: a client of the official SDK goes through the whole case"
         if importlib.util.find_spec("mcp"):
-            library = run(python, "-c", "import os, uncode; print(os.path.dirname(os.path.dirname(uncode.__file__)))")[1].strip()
-            code, said = run(sys.executable, os.path.realpath(__file__), "sdk", env={**os.environ, "PYTHONPATH": library})
+            library = run(python, "-B", "-c", "import os, uncode; print(os.path.dirname(os.path.dirname(uncode.__file__)))")[1].strip()
+            code, said = run(sys.executable, "-B", os.path.realpath(__file__), "sdk", env={**os.environ, "PYTHONPATH": library})
             left = said
             for words in ("tools ['volumes', 'delete_volume']", "Done.", "waits for a person's yes", "now allowed", "Done.", "Done.", "deleted ['/volumes/staging-db']"):
                 left = left.partition(words)[2]  # each after the one before it, and nothing left when one is missing
-            ok("production: a client of the official SDK goes through the whole case", code == 0 and left == "\n", said)
+            ok(client, code == 0 and left == "\n", said)
         else:
-            print("NOT RUN  the client of the official SDK: pip install mcp")
+            not_run(client, f"pip install mcp for {sys.executable}")
         ok("nothing is left behind", set(glob.glob("/tmp/uncode-example-*")) == before, glob.glob("/tmp/uncode-example-*"))
     finally:
         shutil.rmtree(top, ignore_errors=True)
@@ -134,4 +230,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(with_the_sdk() if sys.argv[1:] == ["sdk"] else main())
+    sys.exit(with_the_sdk() if sys.argv[1:] == ["sdk"] else written_steps(sys.argv[2]) if sys.argv[1:2] == ["steps"] else main())

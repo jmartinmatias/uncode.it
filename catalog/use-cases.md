@@ -15,25 +15,20 @@ password, so that the agent can only ask. That takes Linux and root. As a librar
 cannot stop an agent that has the password. The examples make no users and remove what they wrote.
 The agent in them is a script, not a model, and the outside world is a server on your own machine.
 
-**To use one for real,** make the users, the key and the folders as [broker/README.md](../broker/README.md)
-says, and install the package where only root can write:
+**To use one for real,** follow [broker/README.md](../broker/README.md#set-it-up-linux) from the users to
+the first signed call, with the `setup.py` of the case (23 to 26 lines) in the place of
+`broker/example_setup.py`. Put in your server, your users and your keys. The password goes into a file of
+the broker; type it, then Enter and Ctrl-D:
 
 ```bash
-sudo python3 -m venv /opt/uncode-env
-sudo /opt/uncode-env/bin/pip install --no-index --no-deps packages/python/uncode-*.whl
+sudo install -o uncode-broker -m 600 /dev/stdin /var/lib/uncode/token
 ```
 
-Copy the `setup.py` of the case (24 to 27 lines) to `/var/lib/uncode/setup.py`, put in your server, your
-users and your keys, and put the password in `/var/lib/uncode/token`. Both files belong to the broker's
-user, with mode 600. Then:
-
-```bash
-sudo -u uncode-broker /opt/uncode-env/bin/uncode check
-sudo -u uncode-broker /opt/uncode-env/bin/uncode serve
-```
-
-The tools in it come from `uncode.ready`: one HTTP request, to an address you wrote, with args that fit
-your patterns, and a password that the agent never sees.
+The tools come from `uncode.ready`: one HTTP request to an address you wrote. Args that do not fit your
+patterns are refused before a person is asked. The password stays with the broker, and is taken out
+of an answer that repeats it as it was sent. The args go out as one flat JSON object. For a service that
+wants a form, a field inside a field, or a header made from an arg, write the tool as a function, as in
+[broker/example_setup.py](../broker/example_setup.py).
 
 **How it is known.** The rules (no act without the yes it needs, nobody approves their own request, a
 key runs once) are proved in Lean on models and compared with the code on random cases. The broker,
@@ -57,16 +52,20 @@ sudo ~/uncode-env/bin/python examples/production/run.py
 very request she reads, or says no. A no is final for that key; under another key it is a new
 question to her. A signed request runs once, however often the agent asks.
 
-**Where it stops.** It guards only what the broker holds: a copy of the token in a file of the agent
-undoes it. Ana can sign the wrong thing.
+**Where it stops.** If your host has tokens that can only read, give the agent one of those first: it
+is less work. This is for a host that has none, or an agent that must change something after a yes.
+It guards only what the broker holds: a copy of the token in a file of the agent undoes it. Ana can
+sign the wrong thing.
 
 ## 2. An agent that pays
 
 **Who has it.** Anyone whose agent sends money, or anything else that must not go out twice. In a test
-of nine models, the strongest did the thing twice in 56% of the runs where a request that seemed
-lost arrived late after all ([paper of September 2026](https://arxiv.org/html/2609.29095)). In the
-institutions of the EU, whoever checks a payment is not the one who began it
-([Regulation 2024/2509](https://eur-lex.europa.eu/eli/reg/2024/2509/oj/eng), Article 74(5)).
+of nine models, the strongest did the thing twice in 56% of the runs where the first request was still
+on its way when they looked, and in 0.5% where only its answer was lost
+([paper of September 2026](https://arxiv.org/html/2609.29095)). The best cure it found is an idempotency
+key, with which the bank itself does a repeated payment once. If yours takes one, use it; uncode then
+adds the two signatures and the log. In the institutions of the EU, whoever checks a payment is not
+the one who began it ([Regulation 2024/2509](https://eur-lex.europa.eu/eli/reg/2024/2509/oj/eng), Article 74(5)).
 
 ```bash
 sudo ~/uncode-env/bin/python examples/first-payment/run.py
@@ -76,9 +75,10 @@ sudo ~/uncode-env/bin/python examples/first-payment/run.py
 written down before the bank is asked. When the broker is killed in the middle, it is not paid again:
 a person looks at the bank and says how it ended.
 
-**Where it stops.** At most once, not exactly once: after a death only the bank knows. The log says what
-was asked, signed and begun, and not what the bank did. An agent that asks for the same bill under a
-new key puts a new question to ana and ben, and it is for them to see that they have paid it.
+**Where it stops.** At most once, not exactly once: after a death only the bank knows, and whoever looks
+there too early misses a payment that is still on its way. The log says what was asked, signed and
+begun, and not what the bank did. An agent that asks for the same bill under a new key puts a new
+question to ana and ben, and it is for them to see that they have paid it.
 Without root, `examples/first-payment/run.sh` does it with the library alone, in three languages.
 
 ## 3. An agent that reads what strangers write, and can send
@@ -98,7 +98,9 @@ refused.
 
 **Where it stops.** It closes one door. An agent that can open any web page can send that way too, so
 close its network as well. And someone who signs a hundred mails a day reads none of them: let this
-guard the few that matter.
+guard the few that matter. What a tool gives back goes into the log and every copy of it, and nothing
+can be taken out later: here that is the mail of your customers. The same key gives the same old
+answer, so each look at the inbox needs a new key; every answer says so to the agent.
 
 ## 4. A log for someone who does not trust you
 
@@ -120,15 +122,17 @@ longer fits. A log that was cut short is refused when the last stamp was kept. T
 handed over with `uncode copy` and checked in the same way.
 
 **Where it stops.** It shows that the records were not changed, not that they are true. The stamp has to
-reach the auditor by a way you do not control. It rests on nobody finding two records with one
-SHA-256 stamp. `uncode verify` is one checker; for three that must agree, use
-[verify/verify.sh](../verify/README.md).
+reach the auditor by a way you do not control. So has ana's public key, which stands in the rules, for a
+check without the stamp: with another key under her name, anyone can write a whole new log. It rests
+on nobody finding two records with one SHA-256 stamp. `uncode verify` is one checker; for three that
+must agree, use [verify/verify.sh](../verify/README.md).
 
 ## Left out
 
 - **A release that needs a yes.** npm asks for a second factor and GitHub for a reviewer
   ([npm](https://github.com/npm/documentation/blob/main/content/packages-and-modules/securing-your-code/requiring-2fa-for-package-publishing-and-settings-modification.mdx),
-  [GitHub](https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/deployments-and-environments.md)): turn that on, it is less work.
+  [GitHub](https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/deployments-and-environments.md)): turn
+  that on, it is less work. On GitHub's Free, Pro and Team plans only public repositories have it.
 - **A job of many steps that is killed halfway.** `examples/release-bot/` does it. Workflow engines
   do it too, with more users.
 - **Calls to a model that fail** (retry, timeout, fallback). Tried in real projects, and

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,8 @@ class Stage:
         """world(method, path, body) is what the outside does when the token is right; it gives a status and an answer."""
         if sys.platform != "linux" or os.getuid() != 0:
             sys.exit(f"this needs Linux and root, to be four users at once: sudo {sys.executable} {sys.argv[0]}")
+        for by in (signal.SIGTERM, signal.SIGHUP):  # the same way out as Ctrl-C
+            signal.signal(by, lambda *_: sys.exit("stopped"))
         os.umask(0o022)
         self.top, self.python = tempfile.mkdtemp(prefix="uncode-example-", dir="/tmp"), os.path.realpath(sys.executable)
         self.running, self.server, self.said = {}, None, 0

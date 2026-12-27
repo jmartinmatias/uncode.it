@@ -38,32 +38,39 @@ sudo useradd --system uncode-broker
 sudo useradd --create-home agent
 ```
 
-The code goes where only root can change it:
+Build the package from a checkout, and install it where only root can change it:
 
 ```bash
-sudo mkdir -p /opt/uncode/implementations && sudo cp -r broker /opt/uncode/ && sudo cp -r implementations/python /opt/uncode/implementations/ && sudo chmod -R go=rX /opt/uncode
+python3 scripts/build_python_package.py
+sudo python3 -m venv /opt/uncode-env
+sudo /opt/uncode-env/bin/pip install --no-index --no-deps packages/python/uncode-*.whl
+sudo chmod -R go=rX /opt/uncode-env
 ```
 
 Make your key. It prints the public half, which goes into the setup:
 
 ```bash
-python3 /opt/uncode/implementations/python/level-4/keeper/__init__.py keygen ~/approver.key
+/opt/uncode-env/bin/uncode keygen ~/approver.key
 ```
 
-Give the broker its folders and its setup, then put your tools, your user and your key in it:
+Give the broker its folders and its setup:
 
 ```bash
 sudo install -d -o uncode-broker -m 700 /var/lib/uncode /var/lib/uncode-started && sudo install -d -o uncode-broker -m 755 /run/uncode && sudo install -o uncode-broker -m 600 broker/example_setup.py /var/lib/uncode/setup.py
 ```
 
+Put your tools, your user and your key in it with `sudoedit /var/lib/uncode/setup.py`. See what is unsafe
+about it, then start:
+
 ```bash
-sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py check /var/lib/uncode/setup.py
+sudo -u uncode-broker /opt/uncode-env/bin/uncode check
 ```
 
 ```bash
-sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py serve /var/lib/uncode/setup.py
+sudo -u uncode-broker /opt/uncode-env/bin/uncode serve
 ```
 
+It stays in that terminal. Go on with [the agent's side](#the-agents-side) and [the person's side](#the-persons-side).
 Stop it when you like: a call that ran at that moment stays `started` until you say how it ended.
 A broker stopped while it wrote leaves the lock of the log behind. The next start removes that lock
 when it can tell that its process is gone. In a new container it cannot tell. Then every call says
@@ -85,7 +92,7 @@ If the newest log is lost for good, go on with the older one. Stop every broker 
 in another container too:
 
 ```bash
-sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py accept-log /var/lib/uncode/setup.py
+sudo -u uncode-broker /opt/uncode-env/bin/uncode accept-log
 ```
 
 It lists every call that is in the broker's file and not in that log: look outside at what came of
@@ -114,7 +121,7 @@ rule that was used.
 
 ## The agent's side
 
-`agent.py` is one file with nothing to install and nothing secret in it.
+`agent.py` is one file with nothing to install and nothing secret in it. Copy it beside the agent's program.
 
 ```python
 from agent import Broker
@@ -126,7 +133,7 @@ An agent that speaks the Model Context Protocol needs no code. Give it this as a
 run the agent itself as the user `agent`:
 
 ```json
-{"mcpServers": {"uncode": {"command": "python3", "args": ["/opt/uncode/broker/agent.py", "mcp", "/run/uncode/broker.sock"]}}}
+{"mcpServers": {"uncode": {"command": "/opt/uncode-env/bin/uncode", "args": ["mcp"]}}}
 ```
 
 Tried on 27 Dec 2026. The protocol's official Python SDK (2.4.1 and 1.30.0) went through a whole case:
@@ -137,13 +144,13 @@ takes only 2026-07-28, and does not go back to an older one, cannot use it.
 ## The person's side
 
 ```bash
-python3 /opt/uncode/broker/broker.py pending /run/uncode/broker.sock
+/opt/uncode-env/bin/uncode pending
 ```
 
 It shows who asks, for which tool and with which args. To sign a yes (or `deny` for a no), give the first characters of the id:
 
 ```bash
-python3 /opt/uncode/broker/broker.py approve /run/uncode/broker.sock 1a2b3c4d5e6f --key ~/approver.key
+/opt/uncode-env/bin/uncode approve 1a2b3c4d5e6f --key ~/approver.key
 ```
 
 The agent's next call with the same key runs the tool. `copy` gives you the log and the rules for
@@ -152,7 +159,7 @@ The agent's next call with the same key runs the tool. `copy` gives you the log 
 ## What it does not do
 
 - **It guards what it holds.** Give the agent the password some other way, or run it as root or as the broker's user, and there is no gap left to close.
-- **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so it must check it. `ready.py` makes tools that do (`from uncode.ready import request` with the package installed): one request to an address you wrote.
+- **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so give it a function `fits`: the broker asks it before a person is asked, and again before the tool runs. `example_setup.py` has one, and so have the tools that `uncode.ready` makes: one request to an address you wrote.
 - **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow. It cannot act that way.
 - **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
 - **It does not notice when the log and its own file are put back together,** as when a whole disk is restored. A call that ran later then runs again when it is asked for with the same key, and without a new yes when the yes is in the copy. So keep the file that `STARTED` names out of the backup. Without `STARTED` it stands beside the log, where a backup of the folder takes both. The same goes when that file is lost and the log that is put in has no call that ran. After a whole restore, compare the head of the log with the last one that `copy` gave you.

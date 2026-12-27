@@ -17,7 +17,6 @@ RULES = {
 
 with open("/var/lib/uncode/token") as fh:
     TOKEN = fh.read().strip()
-HIDE = [TOKEN]
 VOLUMES, SIGNED_IN = "https://api.host.example/volumes", {"Authorization": "Bearer " + TOKEN}
 
 TOOLS = {

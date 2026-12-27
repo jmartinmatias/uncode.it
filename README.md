@@ -97,7 +97,7 @@ Four problems where that is worth its trouble today, each with an example that r
 | can change production | it finds no token, and deletes nothing that was not signed for | a copy of the token elsewhere undoes it |
 | pays | two people sign, and a crash in the middle does not pay again | after a crash only the bank knows how it ended |
 | reads strangers' mail and can send | a mail fools it, and what it sends waits for a person | its other ways to the network stay open |
-| is asked later what it did | a log changed, rebuilt or cut short is refused | it shows what was written, not that it is true |
+| is asked later what it did | a log changed, rebuilt or cut short is refused | the last stamp and the signer's public key must not come through you; it shows what was written, not that it is true |
 
 [catalog/use-cases.md](catalog/use-cases.md) has the commands, the sources and what is known how.
 

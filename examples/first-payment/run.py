@@ -11,12 +11,14 @@ sys.path.insert(0, os.path.dirname(HERE))
 from stage import TOKEN, Stage  # noqa: E402
 
 BILL = {"to": "acme", "euros": 480, "invoice": "1042"}
-paid, trouble = [], ["the answer is lost"]
+paid, late, trouble = [], [], ["it is still on its way"]
 
 
 def bank(method, path, body):
-    paid.append(body)
+    if method == "GET":
+        return 200, f"{len(paid)} payments"
     what = trouble.pop() if trouble else ""
+    (late if what == "it is still on its way" else paid).append(body)
     if what == "the broker dies":
         s.kill()
     return (None, "") if what else (200, "paid")
@@ -27,10 +29,12 @@ def at_the_bank():
 
 
 with Stage(HERE, bank) as s:
-    s.tell("WITHOUT UNCODE. The agent pays, the answer is lost, and it tries again.")
+    s.tell("WITHOUT UNCODE. The agent pays and gets no answer. It looks at the bank, sees nothing, and pays again.")
     s.outside("POST", "/payments", BILL, TOKEN, says="no answer")
+    s.outside("GET", "/payments?invoice=1042", token=TOKEN, says="0 payments")
     s.outside("POST", "/payments", BILL, TOKEN, says="paid")
-    s.tell(at_the_bank())
+    paid.extend(late)
+    s.tell("The first payment was only slow, and arrives after all. " + at_the_bank())
 
     paid.clear()
     s.tell("WITH UNCODE. The broker, another user of the machine, holds the token. The rule wants two signatures.")

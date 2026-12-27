@@ -16,7 +16,6 @@ RULES = {
 
 with open("/var/lib/uncode/token") as fh:
     TOKEN = fh.read().strip()
-HIDE = [TOKEN]
 
 TOOLS = {
     "pay": request("POST", "https://api.bank.example/payments", {"to": "[a-z0-9-]{1,40}", "euros": range(1, 501), "invoice": "[0-9]{1,12}"},
