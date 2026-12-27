@@ -111,6 +111,9 @@ def mcp(broker, lines, out):
         elif method == "tools/call":
             given = params.get("arguments") or {}
             try:
+                odd = sorted(set(given) - {"args", "key"})
+                if odd:
+                    raise ValueError(f"{', '.join(map(ascii, odd))} is not a name here, and nothing was asked. What the tool gets goes into args: {{\"args\": {{...}}, \"key\": \"...\"}}")
                 s = broker.call(params.get("name"), given.get("args"), given.get("key"))
                 text, bad = in_words(s), s["status"] in ("denied", "failed", "started")
             except (BrokerError, OSError, ValueError) as err:

@@ -134,6 +134,8 @@ def main(argv):
         spec = importlib.util.spec_from_file_location("uncode", os.path.join(HERE, "__init__.py"), submodule_search_locations=[HERE])
         sys.modules["uncode"] = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sys.modules["uncode"])
+    if what == "check" and os.geteuid() == 0:
+        return part("broker", "operate.py").main(what, setup=os.path.abspath(options.get("--setup", SETUP)))
     for name, usual in (("--setup", SETUP), ("--socket", SOCKET)):
         if name in COMMANDS[what][1]:
             where = options.pop(name, usual)

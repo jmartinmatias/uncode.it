@@ -30,10 +30,44 @@ import build_python_package as package  # noqa: E402
 import operate  # noqa: E402
 
 ANA, BOT, USER = "uncode-test-ana", "uncode-test-bot", operate.USER
-PLACES = (operate.CODE, operate.COMMAND, operate.UNIT, operate.STATE, operate.RECORD, operate.RUN)
+PLACES = (operate.CODE, operate.COMMAND, operate.UNIT, operate.STATE, operate.RECORD, operate.RUN, *([operate.SUDOERS] if shutil.which("visudo") else []))
 SYSTEMD = os.path.isdir("/run/systemd/system")
 SECRET = "bank-token-4711"
-SUDOERS = "/etc/sudoers.d/uncode-test"
+SUDOERS = "/etc/sudoers.d/00-uncode-test"  # sudo reads it before the one that setup makes
+# A person at a real terminal, who types these lines. What the screen shows is printed.
+TERMINAL = """
+import os, pty, pwd, select, signal, sys
+signal.alarm(60)
+you, lines = pwd.getpwnam(sys.argv[1]), sys.argv[2:]
+pid, fd = pty.fork()
+if not pid:
+    os.initgroups(you.pw_name, you.pw_gid), os.setgid(you.pw_gid), os.setuid(you.pw_uid), os.chdir("/")
+    os.execve("/bin/sh", ["sh", "-i"], {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": you.pw_dir, "PS1": "$ ", "TERM": "dumb"})
+def read(quiet):
+    while select.select([fd], [], [], quiet)[0]:
+        try:
+            seen = os.read(fd, 4096)
+        except OSError:
+            return
+        if not seen:
+            return
+        print(seen.decode("utf-8", "replace").replace("\\r", ""), end="", flush=True)
+read(1)
+for line in lines + ["exit"]:
+    os.write(fd, line.encode() + b"\\n")
+    read(2)
+os.kill(pid, signal.SIGHUP)
+"""
+# An agent that puts keys into the terminal it has, as if the person typed them.
+KEYBOARD = """
+import fcntl, sys, termios
+try:
+    for c in sys.argv[1].encode() + b"\\n":
+        fcntl.ioctl(0, termios.TIOCSTI, bytes([c]))
+    print("bot typed", len(sys.argv[1]), "keys")
+except OSError as err:
+    print("bot typed 0 keys, the system forbids it:", err.strerror)
+"""
 # A run of uncode that is killed just before the Nth thing it does that has this word in it.
 KILLED = """
 import os, signal, sys
@@ -256,6 +290,56 @@ def take_away():
     shutil.rmtree(f"/home/{BOT}", ignore_errors=True)
 
 
+def types_a_yes(top, key):
+    """An agent that is started with sudo -u from the person's terminal, and types the person's yes into it."""
+    with open(SUDOERS, "w") as fh:  # as a sudo before 1.9.14 is without being told
+        fh.write(f"Defaults !use_pty\n{ANA} ALL=({BOT}) NOPASSWD: ALL\n")
+    os.chmod(SUDOERS, 0o440)
+    for name, text in (("terminal.py", TERMINAL), ("keyboard.py", KEYBOARD)):
+        with open(f"{top}/{name}", "w") as fh:
+            fh.write(text)
+        os.chmod(f"{top}/{name}", 0o644)
+
+    def asks(name):
+        rc, said = run("/usr/bin/python3", "-c", "import sys; sys.path.insert(0, '/opt/uncode/_tree/broker'); from agent import Broker; b = Broker('/run/uncode/broker.sock'); "
+                       "print(b.call('pay', {'to': 'acme', 'euros': 5}, key=sys.argv[1])['id'][:12])", name, by=BOT)
+        return said.strip()
+
+    def tried(name):
+        """The two terminals, whether the yes was signed, and what the screen showed."""
+        said = run("/usr/bin/python3", top + "/terminal.py", ANA, "echo mine: $(tty)", f"echo bot: $(sudo -n -u {BOT} tty)",
+                   f"sudo -n -u {BOT} /usr/bin/python3 {top}/keyboard.py 'uncode approve {asks(name)} --key {key}'")[1]
+        return [re.findall(rf"^{who}: (/dev/\S+)", said, re.M) for who in ("mine", "bot")], "signed: approve" in said, said
+    with open(operate.SUDOERS) as fh:
+        ours = fh.read()
+    ok("check of root tries which terminal sudo gives the agent, and finds nothing unsafe", run("uncode", "check")[0] == 0 and "nothing unsafe" in run("uncode", "check")[1], run("uncode", "check"))
+    with open(operate.SUDOERS, "w") as fh:
+        fh.write("# nothing\n")
+    (mine, bots), signed, said = tried("typed-1")
+    print(f"     without setup's line for sudo the agent signs for the person here: {'yes' if signed else 'no'}")
+    rc, words = run("uncode", "check")
+    ok("without setup's line check says that the agent gets the person's terminal", mine and mine == bots and rc == 1 and f"sudo gives {BOT} the terminal of whoever starts it" in words, (said, words))
+    rc, words = run("uncode", "setup")
+    with open(operate.SUDOERS) as fh:
+        ok("setup writes the line again", rc == 0 and fh.read() == ours and f"making  {operate.SUDOERS}" in words, words)
+    (mine, bots), signed, said = tried("typed-2")
+    ok("with it the agent has a terminal of its own", mine and bots and mine != bots, said)
+    ok("and what it types does not reach the person's: " + "".join(re.findall("^bot typed.*", said, re.M)), "bot typed" in said and not signed, said)
+    late = "/etc/sudoers.d/zz-uncode-test"
+    try:
+        with open(late, "w") as fh:
+            fh.write("Defaults !use_pty\n")
+        rc, words = run("uncode", "check")
+        ok("check sees also when a later file of sudo's undoes the line", rc == 1 and "says !use_pty" in words, words)
+        rc, words = run("uncode", "setup")
+        ok("and setup says so, and ends with 1", rc == 1 and "says !use_pty" in words, words)
+    finally:
+        os.remove(late)
+        os.remove(SUDOERS)
+    asks("typed-1")  # so that the one that was signed runs, and the other gets a no: nothing waits for what comes after
+    run("uncode", "deny", asks("typed-2"), "--key", key, by=ANA)
+
+
 def operates(top):
     home, venv, notices = top + "/ana", top + "/venv", operate.STATE + "/notices"
     subprocess.run(["useradd", "--no-create-home", "--home-dir", home, ANA], check=True)
@@ -308,7 +392,9 @@ def operates(top):
     ok("setup --dry-run says each thing and makes nothing", rc == 0 and all(place in said for place in PLACES if SYSTEMD or place != operate.UNIT) and "making" not in said
        and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
     want = {operate.CODE: ("root", "0o755"), operate.COMMAND: ("root", "0o755"), operate.UNIT: ("root", "0o644"), operate.STATE: (USER, "0o700"), operate.RECORD: (USER, "0o700"),
-            operate.RUN: (USER, "0o755"), operate.SETUP: (USER, "0o600")}
+            operate.RUN: (USER, "0o755"), operate.SETUP: (USER, "0o600"), operate.SUDOERS: ("root", "0o440")}
+    if operate.SUDOERS not in PLACES:
+        del want[operate.SUDOERS]
     if not SYSTEMD:
         del want[operate.UNIT]
 
@@ -573,6 +659,11 @@ NOTIFY = [{script!r}]
             ok("systemd: also when setup was killed before it could start the service again", ends[:3] == [-signal.SIGKILL, was, 0] and ends[3] not in (0, was) and status()[0] == 0, (was, ends))
         else:
             ok("without systemd setup says that the broker that runs keeps the old code", "After a change stop it first" in said, said)
+
+        if operate.SUDOERS in PLACES and shutil.which("sudo"):
+            types_a_yes(top, key)
+        else:
+            not_run("an agent that types into the person's terminal", "sudo is not installed here")
 
         unit = top + "/uncode-broker.service"
         with open(unit, "w") as fh:

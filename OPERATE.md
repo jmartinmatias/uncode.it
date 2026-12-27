@@ -36,9 +36,22 @@ Then put your own tools and passwords in the place of the examples:
 
 ```bash
 sudoedit /var/lib/uncode/setup.py
-sudo -u uncode-broker uncode check
+sudo uncode check
 sudo systemctl restart uncode-broker
 ```
+
+`check` also tries which terminal `sudo` gives each agent. After a change of `AGENTS` run `sudo uncode setup` first.
+
+Start the agent in a window of its own:
+
+```bash
+sudo -iu bot
+```
+
+Not with `su` or `runuser`: then the agent shares your terminal, and can type `uncode approve` in it for you. `sudo`
+before 1.9.14 shares it too; `setup` tells it not to, in `/etc/sudoers.d/uncode`. Never type your password in the agent's
+window: a program can draw a prompt that looks like yours. An agent that ran before an upgrade keeps the terminal it had,
+so start it again.
 
 [How the agent asks](broker/README.md#the-agents-side), and [how to change a rule](broker/README.md#change-a-rule-or-a-tool) that was used.
 
@@ -135,7 +148,7 @@ The last line removes the log, the setup and its passwords for good. The agent's
 
 ```bash
 sudo systemctl disable --now uncode-broker
-sudo rm -r /etc/systemd/system/uncode-broker.service /usr/local/bin/uncode /opt/uncode /run/uncode
+sudo rm -r /etc/systemd/system/uncode-broker.service /etc/sudoers.d/uncode /usr/local/bin/uncode /opt/uncode /run/uncode
 sudo rm -r /var/lib/uncode /var/lib/uncode-started && sudo userdel uncode-broker
 ```
 
