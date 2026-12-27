@@ -32,11 +32,11 @@ Where review has found the most; a high number means much was looked at, not tha
 - [api-gateway](bricks/064-api-gateway.md) (L4): 21 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 21 rows
+- [gate](bricks/094-gate.md) (L3): 21 rows
 - [emitter](bricks/041-emitter.md) (L2): 19 rows
 - [registry](bricks/079-registry.md) (L7): 19 rows
 - [empathy](bricks/086-empathy.md) (L10): 19 rows
 - [mirror](bricks/087-mirror.md) (L10): 19 rows
-- [gate](bricks/094-gate.md) (L3): 19 rows
 - [cli-tool](bricks/072-cli-tool.md) (L5): 18 rows
 - [timeout](bricks/037-timeout.md) (L1): 17 rows
 - [governor](bricks/081-governor.md) (L8): 17 rows

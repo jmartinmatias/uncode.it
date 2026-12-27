@@ -360,7 +360,11 @@ def _seed(state: dict, r: dict, rules: Rules, known: bool = False) -> str:
                 return "rule does not match its stamp"
         # (25 Dec 2026) Its rule is asked the same as on that day, too: in a single file the request
         # itself is refused under a rule that cannot be read, and here only its approval came by.
-        elif row["rule"] in rules and not _well_formed(rule):
+        # (27 Dec 2026) And one whose rule is no longer there is refused as there, or what was
+        # approved under a rule could still start after the rule was taken away.
+        elif row["rule"] not in rules:
+            return "unknown rule"
+        elif not _well_formed(rule):
             return "rule is not well formed"
         elif rule is not None and rule.get("stamped") is True:
             return "no rule stamp"

@@ -419,10 +419,29 @@ def test_a_carried_request_is_held_to_a_rule_that_can_be_read():
         for call in (lambda: g.approve(rules, carry, "person:ana", rid, T), lambda: g.start(rules, carry, asked[1]["seal"], T)):
             with pytest.raises(ValueError, match="gate: "):
                 call()
-    gone = {"y": good["y"]}  # the rule is no longer there: the request can be neither approved nor started
-    for call in (lambda: g.approve(gone, carry, "person:anabel", rid, T), lambda: g.start(gone, carry, rid, T)):
-        with pytest.raises(ValueError, match="no approval needed|not allowed"):
-            call()
+
+
+@pytest.mark.parametrize("stamped", [False, True])
+def test_a_carried_request_whose_rule_is_gone_is_refused_as_in_a_single_file(stamped):
+    # 27 Dec 2026: the new file passed the audit, and what was approved under the rule could still be
+    # started after the rule was taken away. Until then the test before this one asked it of a waiting request alone.
+    good = {"x": {"approval": True, "approvers": ["person:anabel"], **({"stamped": True} if stamped else {})}, "y": {"approval": False}}
+    gone = {"y": good["y"]}
+    waiting = g.request(good, (), BOT, "w", "x", T)
+    rid = chain.head(waiting)
+    approved = g.approve(good, waiting, "person:anabel", rid, T)
+    started = g.start(good, approved, rid, T)
+    for log in (waiting, approved, started):
+        carry = record.add((), record.make("keeper", "carry", "carry", T, {"kind": "carry", **g.carry_state(good, log)}))
+        assert g.audit(good, carry) == OK
+        assert g.audit(gone, log) == {"ok": False, "at": 0, "reason": "unknown rule"}
+        assert g.audit(gone, carry) == {"ok": False, "at": 0, "reason": "rule does not match its stamp" if stamped else "unknown rule"}
+        for call in (lambda: g.approve(gone, carry, "person:anabel", rid, T), lambda: g.start(gone, carry, rid, T), lambda: g.done(gone, carry, rid, T),
+                     lambda: g.request(gone, carry, BOT, "w", "y", T)):  # nothing else goes on in this log either
+            assert why(call) == "gate: the log does not check out"
+    done = g.done(good, started, rid, T)  # what has finished needs its rule no more
+    carry = record.add((), record.make("keeper", "carry", "carry", T, {"kind": "carry", **g.carry_state(good, done)}))
+    assert g.audit(gone, carry) == OK
 
 
 def test_every_call_checks_and_replays_the_log_once(monkeypatch):

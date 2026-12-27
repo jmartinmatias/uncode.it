@@ -294,3 +294,123 @@ func testACarryRecordTheCallerWorkedOutIsTakenAsItIsAndTheRestIsChecked(t *testi
 		}
 	}
 }
+
+// carriedOn is the new file a keeper starts after log: the carry record alone.
+func carriedOn(t *testing.T, rules Rules, log []chain.Link, at string) []chain.Link {
+	t.Helper()
+	state, err := CarryState(rules, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := record.Make("keeper", "carry", "carry", at, map[string]any{"kind": "carry", "open": state["open"], "finished": state["finished"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := record.Add(chain.Empty(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return next
+}
+
+// 27 Dec 2026: the new file passed the audit, and what was approved under a rule could still be
+// started after the rule was taken away. A single file refuses the request itself.
+func TestACarriedRequestWhoseRuleIsGoneIsRefusedAsInASingleFile(t *testing.T) {
+	const at, bot = "2026-12-27T10:00:00Z", "agent:bot"
+	for _, stamped := range []bool{false, true} {
+		good := Rules{"x": {Approval: true, Approvers: []string{"person:anabel"}, Stamped: stamped}, "y": {}}
+		gone := Rules{"y": {}}
+		must := func(log []chain.Link, err error) []chain.Link {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return log
+		}
+		want := "unknown rule"
+		if stamped {
+			want = "rule does not match its stamp"
+		}
+		waiting := must(Request(good, chain.Empty(), bot, "w", "x", at, nil))
+		id := waiting[0].Seal
+		approved := must(Approve(good, waiting, "person:anabel", id, at))
+		started := must(Start(good, approved, id, at))
+		for i, log := range [][]chain.Link{waiting, approved, started} {
+			next := carriedOn(t, good, log, at)
+			if found := Audit(good, next); !found.Ok {
+				t.Fatalf("%v %d: refused under its own rule: %v", stamped, i, found)
+			}
+			if found := Audit(gone, log); found.Ok || found.At != 0 || found.Reason != "unknown rule" {
+				t.Errorf("%v %d: one file: %v", stamped, i, found)
+			}
+			if found := Audit(gone, next); found.Ok || found.At != 0 || found.Reason != want {
+				t.Errorf("%v %d: new file: %v", stamped, i, found)
+			}
+			_, a := Approve(gone, next, "person:anabel", id, at)
+			_, b := Start(gone, next, id, at)
+			_, c := Finish(gone, next, id, at)
+			_, d := Request(gone, next, bot, "w", "y", at, nil) // nothing else goes on in this log either
+			for k, err := range []error{a, b, c, d} {
+				if fmt.Sprint(err) != "gate: the log does not check out" {
+					t.Errorf("%v %d, call %d: %v", stamped, i, k, err)
+				}
+			}
+		}
+		// What has finished needs its rule no more.
+		if found := Audit(gone, carriedOn(t, good, must(Finish(good, started, id, at)), at)); !found.Ok {
+			t.Errorf("%v: a finished request: %v", stamped, found)
+		}
+	}
+}
+
+// 27 Dec 2026: the new file passed the audit under a rule that is there and is not well formed, and
+// what was approved under it before could be started. A single file refuses the request itself.
+func TestACarriedRequestUnderARuleThatIsNotWellFormedIsRefused(t *testing.T) {
+	const at, bot = "2026-12-27T10:00:00Z", "agent:bot"
+	ana := []string{"person:anabel"}
+	plain, stamped := Rule{Approval: true, Approvers: ana}, Rule{Approval: true, Approvers: ana, Stamped: true}
+	for _, c := range []struct {
+		name     string
+		was, now Rule
+		want     string
+	}{
+		{"a count too large", plain, Rule{Approval: true, Approvers: ana, Needs: int(maxCount + 1)}, "rule is not well formed"},
+		{"a log on a rule without a stamp", plain, Rule{Approval: true, Approvers: ana, Log: "payments"}, "rule is not well formed"},
+		{"a log that is no name", plain, Rule{Approval: true, Approvers: ana, Stamped: true, Log: "a\uFFFD"}, "rule is not well formed"},
+		// The stamp leaves out a log that is no name, so the stamp of the two rules is one.
+		{"a log that is no name, and the stamp fits", stamped, Rule{Approval: true, Approvers: ana, Stamped: true, Log: "a\uFFFD"}, "rule does not match its stamp"},
+	} {
+		good, bad := Rules{"x": c.was, "y": {}}, Rules{"x": c.now, "y": {}}
+		waiting, _ := Request(good, chain.Empty(), bot, "w", "x", at, nil)
+		id := waiting[0].Seal
+		approved, _ := Approve(good, waiting, "person:anabel", id, at)
+		started, err := Start(good, approved, id, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, log := range [][]chain.Link{waiting, approved, started} {
+			next := carriedOn(t, good, log, at)
+			if found := Audit(good, next); !found.Ok {
+				t.Fatalf("%s %d: refused under its own rule: %v", c.name, i, found)
+			}
+			if found := Audit(bad, log); found.Ok || found.At != 0 || found.Reason != "rule is not well formed" {
+				t.Errorf("%s %d: one file: %v", c.name, i, found)
+			}
+			if found := Audit(bad, next); found.Ok || found.At != 0 || found.Reason != c.want {
+				t.Errorf("%s %d: new file: %v", c.name, i, found)
+			}
+			_, a := Approve(bad, next, "person:anabel", id, at)
+			_, b := Start(bad, next, id, at)
+			_, d := Finish(bad, next, id, at)
+			for k, err := range []error{a, b, d} {
+				if fmt.Sprint(err) != "gate: the log does not check out" {
+					t.Errorf("%s %d, call %d: %v", c.name, i, k, err)
+				}
+			}
+		}
+		done, _ := Finish(good, started, id, at)
+		if found := Audit(bad, carriedOn(t, good, done, at)); !found.Ok {
+			t.Errorf("%s: a finished request: %v", c.name, found)
+		}
+	}
+}

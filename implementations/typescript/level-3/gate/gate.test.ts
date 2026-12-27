@@ -640,12 +640,27 @@ test('a carried request is held to a rule that can be read', () => {
   const carry = add([], make('keeper', 'carry', 'carry', T, { kind: 'carry', ...carryState(good, asked) }));
   const refused = (f: () => unknown): boolean => { try { f(); return false; } catch (e) { return String(e).includes('gate: '); } };
   const odd: unknown[] = [{ approval: true, approvers: 'person:anabel' }, { approval: true, keys: [] }, { Approval: true }, { approval: null }, { approvers: ['person:ana'] }, null];
-  const gone: Rules = { y: good.y };
   return audit(good, carry).ok && odd.every((x) => {
     const rules = { ...good, x } as unknown as Rules, found = audit(rules, carry);
     return found.at === 0 && found.reason === 'rule is not well formed' && refused(() => approve(rules, carry, 'person:ana', asked[0].seal, T))
       && refused(() => start(rules, carry, asked[1].seal, T));
-  }) && refused(() => approve(gone, carry, 'person:anabel', asked[0].seal, T)) && refused(() => start(gone, carry, asked[0].seal, T));
+  });
+});
+
+// 27 Dec 2026: the new file passed the audit, and what was approved under the rule could still be
+// started after the rule was taken away. Until then the test before this one asked it of a waiting request alone.
+for (const stamped of [false, true]) test(`a carried request whose rule is gone is refused as in a single file${stamped ? ', under a stamped rule' : ''}`, () => {
+  const good: Rules = { x: { approval: true, approvers: ['person:anabel'], ...(stamped ? { stamped } : {}) }, y: { approval: false } }, gone: Rules = { y: good.y };
+  const says = (f: () => unknown): string => { try { f(); return ''; } catch (e) { return (e as Error).message; } };
+  const carryOf = (log: Chain): Chain => add([], make('keeper', 'carry', 'carry', T, { kind: 'carry', ...carryState(good, log) }));
+  const waiting = request(good, [], BOT, 'w', 'x', T), id = head(waiting), approved = approve(good, waiting, 'person:anabel', id, T), started = start(good, approved, id, T);
+  return [waiting, approved, started].every((log) => {
+    const next = carryOf(log), alone = audit(gone, log), found = audit(gone, next);
+    return audit(good, next).ok && alone.at === 0 && alone.reason === 'unknown rule'
+      && found.at === 0 && found.reason === (stamped ? 'rule does not match its stamp' : 'unknown rule')
+      && [() => approve(gone, next, 'person:anabel', id, T), () => start(gone, next, id, T), () => done(gone, next, id, T),
+        () => request(gone, next, BOT, 'w', 'y', T)].every((f) => says(f) === 'gate: the log does not check out'); // nothing else goes on in this log either
+  }) && audit(gone, carryOf(done(good, started, id, T))).ok; // what has finished needs its rule no more
 });
 
 // 25 Dec 2026: the keeper works out the carry record a file must start with, compares, and hands on its own
