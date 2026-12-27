@@ -4,11 +4,13 @@
 usage: verify/forge.py [first seed] [how many logs]
 
 Each seed gives one log, written by the Python keeper under rules drawn at random (approvals, checks,
-keys, askers, stamps, the name of the log, one file or several). The log as written must be accepted by all. Then it is
-forged as a tamperer would who can compute every seal again: records dropped, doubled, swapped or
-changed, or the rules changed. The checkers may accept or refuse what comes out, but they must say
-the same: the verdict, the reason, the place, the head and the counts. One difference is allowed: Go
-refuses a whole rules file it cannot read, where the others refuse the rule when a record needs it.
+keys, askers, stamps, the name of the log, one file or several); in three of ten two names have one key.
+The log as written must be accepted by all. Then it is forged as a tamperer would who can compute every
+seal again, and half the time holds every key and signs again: records dropped, doubled, swapped or
+changed, a second person made to decide, or the rules changed. The checkers may accept or refuse what
+comes out, but they must say the same: the verdict, the reason, the place, the head and the counts. One
+difference is allowed: Go refuses a whole rules file it cannot read, where the others refuse the rule
+when a record needs it.
 And of a carry record that is not right the Lean checker says that and no more, where the others say
 what is wrong with it, or name a record after it that does not follow from it.
 
@@ -39,9 +41,10 @@ checker = load("verify/verify.py", "uncode_forge_verify")
 keeper = load("implementations/python/level-4/keeper/__init__.py", "uncode_forge_keeper")
 checker.brick = lambda level, name: keeper  # loaded once
 gate, chain, sign = keeper.gate, keeper._chain, keeper.gate._signature
-SECRET = {who: ("%02x" % (17 + i)) * 32 for i, who in enumerate(["agent:a", "agent:b", "person:ana", "person:ben", "person:cho"])}
-KEY = {who: sign.public_key(secret) for who, secret in SECRET.items()}
-WHO = list(SECRET)
+WHO = ["agent:a", "agent:b", "person:ana", "person:ben", "person:cho"]
+OWN = {who: ("%02x" % (17 + i)) * 32 for i, who in enumerate(WHO)}
+PUBLIC = {secret: sign.public_key(secret) for secret in OWN.values()}
+SECRET, KEY, PAIR = {}, {}, []  # of one log: see hand_out
 ODD = [None, True, False, 0, 1, 2, 2.0, 1.5, -1, 2**53, "", "person:ana", [], ["person:ana"], [None], {}, {"person:ana": None}]
 NAMES = ["approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped", "log"]
 LOGS = ["payments-2026", "payments-2027"]
@@ -54,11 +57,22 @@ def alike(python, other):
     return {k: v for k, v in python.items() if k not in unsaid} == {k: v for k, v in other.items() if k not in unsaid}
 
 
+def hand_out(r):
+    """The keys of one log: everyone has one, and in three logs of ten two names have the same."""
+    SECRET.update(OWN)
+    PAIR[:] = r.sample(WHO, 2) if r.random() < 0.3 else []
+    if PAIR:
+        SECRET[PAIR[0]] = SECRET[PAIR[1]]
+    KEY.update({who: PUBLIC[secret] for who, secret in SECRET.items()})
+
+
 def at(n):
     return "2026-12-01T10:%02d:%02dZ" % (n // 60, n % 60)
 
 
 def a_rule(r, log=None):
+    if PAIR:  # a rule under which the one key could count for two people
+        return {"approval": True, "needs": r.choice([1, 2]), "keys": dict(KEY), "askers": dict(KEY)}
     rule = {"approval": r.random() < 0.6}
     for name, chance, value in (
             ("check", 0.4, lambda: r.random() < 0.8), ("approvers", 0.5, lambda: r.sample(WHO, r.randint(1, 4))),
@@ -106,6 +120,18 @@ def a_log(r, path):
     return rules
 
 
+def sign_again(entry, after):
+    """Sign a changed record as the one it names would, at its new place."""
+    who, when, d = entry["who"], entry["when"], entry["detail"]
+    if d.get("kind") == "request":
+        message = gate.request_message(after, who, entry["what"], entry["rule"], when, d.get("data"), d.get("stamp"))
+    elif d.get("kind") == "check":
+        message = gate.check_message(d.get("ref"), who, when, d.get("passed"), d.get("evidence"))
+    else:
+        message = gate.approval_message(d.get("kind"), d.get("ref"), who, when)
+    d["sig"] = sign.sign(message, SECRET[who])
+
+
 def forge_records(r, path, rules):
     """Change the records of one file and seal it again; a ref follows its request to the new seal."""
     files = [path] + [f"{path}.{n}" for n in range(1, 20) if os.path.exists(f"{path}.{n}")]
@@ -117,7 +143,14 @@ def forge_records(r, path, rules):
     for _ in range(r.choice([1, 1, 2])):
         if not entries:
             break
-        i, what = r.randrange(len(entries)), r.randrange(10)
+        i, what = r.randrange(len(entries)), r.randrange(14)
+        decided = [i for i, (entry, _seal) in enumerate(entries) if entry["detail"].get("kind") in ("approval", "denial", "check")]
+        if what > 9 and decided:  # someone else decides too, just before or after
+            i = r.choice(decided)
+            twin = copy.deepcopy(entries[i])
+            twin[0]["who"] = r.choice(PAIR or WHO)
+            entries.insert(i + r.randrange(2), twin)
+            continue
         entry, _seal = entries[i]
         detail = entry["detail"]
         if what == 0:
@@ -142,11 +175,13 @@ def forge_records(r, path, rules):
         else:
             known = r.choice(list(detail))
             detail[known] = r.choice(ODD + ["0" * 64, entries[0][1]])
-    log, moved = (), {}
+    log, moved, keys = (), {}, r.random() < 0.5
     for entry, old in entries:
         detail = entry["detail"]
         if isinstance(detail.get("ref"), str):
             detail["ref"] = moved.get(detail["ref"], detail["ref"])
+        if keys and "sig" in detail and entry["who"] in SECRET:
+            sign_again(entry, chain.head(log))
         log = chain.append(log, entry)
         moved[old] = chain.head(log)
     with open(name, "w", encoding="utf-8") as fh:
@@ -185,6 +220,7 @@ def main(first=1, count=40):
         go = os.path.join(tmp, "go-checker")
         subprocess.run(["go", "build", "-o", go, "."], cwd=os.path.join(ROOT, "verify", "go"), check=True)
         for seed in range(first, first + count):
+            hand_out(random.Random(seed))
             r = random.Random(seed)
             for kind in ("as written", "records", "rules"):
                 folder = os.path.join(tmp, f"{seed}-{kind[:2]}")

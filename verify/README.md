@@ -1,7 +1,8 @@
-# verify: check a gate log again, with three programs
+# verify: check a gate log again
 
 A gate log says who asked for what, who approved, and what was done. This folder re-checks such a
-log from nothing but two files, with three separate programs that must all agree.
+log from nothing but two files, with three separate programs that must all agree, and a fourth in Lean
+once you build it ("The Lean checker", below).
 
 ```bash
 verify/verify.sh <log.json> <rules.json> --head <the last stamp you expect>
@@ -17,8 +18,7 @@ there) is "not verified", exit code 2 (25 Dec 2026; before, an empty stamp and a
 were passed over, and the log was "verified").
 
 The TypeScript checker needs `npm ci` in this checkout first, and the Go one needs Go. A checker that
-did not run is named, with the reason. A fourth one, in Lean, joins once you have built it ("The Lean
-checker", below). The exit code is 0 for "verified"; 1 for "refused", and
+did not run is named, with the reason. The exit code is 0 for "verified"; 1 for "refused", and
 when fewer than two checkers ran or one of them gave no verdict; 2 when the command cannot be read.
 
 Check a copy of a log that is still being written. The checkers read it one after the other: when a
@@ -35,13 +35,14 @@ It needs no access to the machine that wrote the log, no secret key, and none of
 A keeper whose log was given a limit goes on in a new file when the log is long. `<log>` is then the
 newest file, and `<log>.1`, `<log>.2`, ... stand beside it, oldest first.
 
-- **Copy them all together** and name only `<log>`.
+- **Copy them all together** and name only `<log>`. If it is a link, the older files are those
+  beside the file it leads to.
 - **`--head` is the last stamp of the newest file.** It stands for all the files, because the first
   record of each file seals the last stamp of the file before.
-- All three checkers check every file as a log of its own, by the points below, and believe nothing
+- The checkers check every file as a log of its own, by the points below, and believe nothing
   between the files: what a file says about the ones before it is computed again and compared.
 - The verdict counts the records of all files in `records` and adds `files`. It is "verified" only when
-  the three agree.
+  all agree.
 
 What the files hold, and every reason for a refusal in its exact words, is in
 `specs/level-4/keeper/SPEC.md` ("The carry record" and "Checking").
@@ -61,7 +62,7 @@ verify/verify.sh <log.json> <rules.json> --kept <stamps.txt>
 
 - `stamps.txt` holds one stamp a line, the oldest first or in any order. What follows a space is for
   you. A file with no stamp in it, or with a line that does not start with one, is refused.
-- All three checkers look for every stamp, in all files of the log, and must agree.
+- The checkers look for every stamp, in all files of the log, and must agree.
 - A log that holds the stamp holds the records before it as they were when you kept it. Records after
   the last kept stamp may have been changed or cut off since. The verdict says so, and how many are there.
 - The stamps belong to one log. When you start a new log yourself, start a new file of stamps.
@@ -125,7 +126,7 @@ How independent they are, plainly:
 - Each one calls the keeper and gate bricks of its own language. A log written by the Python keeper (as
   the XenHub tool does) is therefore re-checked in Python by the same code that wrote it. The TypeScript
   and Go verdicts are the ones that come from different code.
-- The Lean checker shares no code with any keeper, nor with the other three.
+- The Lean checker shares no code with any keeper, nor with the other three, but it was written from the same specification.
 
 ## The Lean checker
 
@@ -147,13 +148,15 @@ then on `verify.sh` asks it too. What stands behind its "ok":
   failed is recorded so by the one who asked for it, and the records before it hold the request and all
   its rule asks for (as many approvals as it wants, under different names and different keys, each
   permitted, none by the asker or under the asker's key, and the check), each signed where the rule
-  has keys; and nothing is recorded as started twice. Take the signature out of the decision, or one of the
-  other parts, and it no longer builds.
-- **Tested, not proved.** Reading the JSON (a number of more than 1000 characters is refused) and finding
-  the files, SHA-256, Ed25519, the kept stamps, the refusal of words that no stamp covers, and the reason
-  it gives. So "the stamp" and "signed" above mean what this code works out.
-  The official examples of both run at every build, and `selftest.py` and `forge.py` hold it to the
-  other three. Lean's compiler is trusted.
+  has keys; and nothing is recorded as started twice.
+- **Tested, not proved.** What those words stand for. No theorem says what a rule of the file or a record
+  means, whose key a name has, or which words must be signed: get one of these wrong and the proofs still
+  build. The same goes for SHA-256, Ed25519 and reading the JSON. Outside the theorems altogether: that the
+  carry record is the one the file before it gives, that the head is the last stamp, the limits on numbers
+  and depth (a number of more than 1000 characters is refused), finding the files, the kept stamps, the
+  refusal of words that no stamp covers, and the reason it gives. `selftest.py` and `forge.py` compare it
+  with the other three, and the official examples of SHA-256 and Ed25519 run at every build. Lean's compiler
+  is trusted.
 - **Not checked.** A file under `rolled`, as keepers wrote them from 7 to 25 Dec 2026 and no release did.
   It says "not checked", which is a refusal, so with it `verify.sh` does not verify such a log.
 
@@ -192,7 +195,7 @@ python3 verify/forge.py        # or: verify/forge.py <first seed> <how many logs
 ```
 
 `forge.py` (24 Dec 2026) draws rules and logs at random, changes the records and seals them again, or
-changes the rules, and requires the checkers to say the same about each: the verdict, the reason,
+changes the rules, half the time signing again as one who holds every key (27 Dec 2026), and requires the checkers to say the same about each: the verdict, the reason,
 the place, the head and the counts. That shows that they agree, not that they are right. `selftest.py`
 holds the cases whose answer is known.
 
@@ -201,4 +204,4 @@ borrowed signature, an approval moved before its request, a start recorded twice
 backwards, a different key, a stricter rule, records cut off) with every stamp recomputed, and
 requires every checker to refuse each one. First 13 checks: the good log is accepted with its head and
 without, ten forgeries are refused, and the known limit is shown: with the newest record cut off and no
-`--head`, every checker accepts the log. Three more try a rule with a null or a misspelled name in it, six put words into the file that no stamp covers (25 Dec 2026), two give a name twice in the rules file, and one is an approval that nobody signed under a key that fits every text (27 Dec 2026). Then a log with signed requests (13 Dec 2026): it is accepted, and nine forgeries of it are refused by every checker (the request's signature removed or altered, the amount or the name changed under it, the request copied or moved to another place, and rules that do not list the asker, give the asker the approver's key, or hold a list where the table should be). Then a log under stamped rules (24 Dec 2026): it is accepted, also when another rule is changed or added, and seven forgeries are refused by every checker (the rule with an approver added, with one approval less, without its stamp flag or wanting approval where it did not; a stamp removed or altered; a signed request restamped for the changed rule). It also shows the known limit: an unsigned request restamped and sealed again is accepted unless the head is pinned. Then a log whose rule names it (25 Dec 2026): it is accepted, and fifteen forgeries are refused by every checker, each for the reason expected (the first request, alone or with its approval, copied into a new log of another name; the same for a log whose first record is an unsigned request; the whole log judged by the rules of another; the copied request restamped for the other log; the same rules without the name; one table of rules that names two logs; a name on a rule that is not stamped; an empty name; a name that is not valid text; the name of the field in other letters, on a rule with a name and on one without; the approved request written by hand into a carry record, with its own stamp and with the other one). It shows the known limit too: under the same name the copy is accepted, unless the head was pinned after the log went on. A log in several files whose carried request has a stamp is accepted, and refused against a changed rule or with the carried stamp removed or altered. For a log in several files the carry record is forged and the file sealed again, or an older file is changed or removed: each forgery is to be refused by the TypeScript and the Go checker in the words of the Python one. Last, stamps kept earlier (25 Dec 2026): a log that went on since is accepted by every checker, a log written anew by the rules is refused by every checker in the same words, in one file and in several, and a stamp or a file of stamps that cannot be read is never passed over; and `keep.py` is run through a first time, a longer log, a log written anew and a pipe in its place.
+`--head`, every checker accepts the log. Three more try a rule with a null or a misspelled name in it, six put words into the file that no stamp covers (25 Dec 2026), two give a name twice in the rules file, one is an approval that nobody signed under a key that fits every text, and five are a head that is not the last stamp, a second object after the log, a limit no keeper takes, a time with a figure more, and half a character under the stamp of another (27 Dec 2026). Then a log with signed requests (13 Dec 2026): it is accepted, and nine forgeries of it are refused by every checker (the request's signature removed or altered, the amount or the name changed under it, the request copied or moved to another place, and rules that do not list the asker, give the asker the approver's key, or hold a list where the table should be). Then four short logs (27 Dec 2026): one key approves under two names, the asker approves under a second name, and a denial and a check are signed by nobody. Then a log under stamped rules (24 Dec 2026): it is accepted, also when another rule is changed or added, and seven forgeries are refused by every checker (the rule with an approver added, with one approval less, without its stamp flag or wanting approval where it did not; a stamp removed or altered; a signed request restamped for the changed rule). It also shows the known limit: an unsigned request restamped and sealed again is accepted unless the head is pinned. Then a log whose rule names it (25 Dec 2026): it is accepted, and fifteen forgeries are refused by every checker, each for the reason expected (the first request, alone or with its approval, copied into a new log of another name; the same for a log whose first record is an unsigned request; the whole log judged by the rules of another; the copied request restamped for the other log; the same rules without the name; one table of rules that names two logs; a name on a rule that is not stamped; an empty name; a name that is not valid text; the name of the field in other letters, on a rule with a name and on one without; the approved request written by hand into a carry record, with its own stamp and with the other one). It shows the known limit too: under the same name the copy is accepted, unless the head was pinned after the log went on. A log in several files whose carried request has a stamp is accepted, and refused against a changed rule or with the carried stamp removed or altered. For a log in several files the carry record is forged and the file sealed again, or an older file is changed or removed: each forgery is to be refused by the TypeScript and the Go checker in the words of the Python one. The same log is also handed over through a link (27 Dec 2026). Last, stamps kept earlier (25 Dec 2026): a log that went on since is accepted by every checker, a log written anew by the rules is refused by every checker in the same words, in one file and in several, and a stamp or a file of stamps that cannot be read is never passed over; and `keep.py` is run through a first time, a longer log, a log written anew and a pipe in its place.

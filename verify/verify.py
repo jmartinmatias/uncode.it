@@ -92,7 +92,9 @@ def main(argv):
                 rules = json.load(fh, object_pairs_hook=once)
             except KeyError:  # (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
                 raise ValueError(f"{os.path.basename(argv[1])} gives a name twice in one object, so two readers can read two rules in it") from None
-        with open(argv[0], encoding="utf-8") as fh:
+        keeper = brick(4, "keeper")
+        path = keeper._real(argv[0])  # (27 Dec 2026) the file behind a link, as in the audit: the older files stand beside that one
+        with open(path, encoding="utf-8") as fh:
             stored = json.load(fh)
         # A log may be in several files (7 Dec 2026): the file given is the newest, its records are
         # under "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the
@@ -100,22 +102,21 @@ def main(argv):
         # keeper's audit reads them all and computes every carry record again from the file before it.
         links = records(stored) or []
         out["records"], out["head"] = len(links), str(stored.get("head", ""))
-        keeper = brick(4, "keeper")
         carry = None if "log" in stored else keeper.gate.carried(links)
         if carry is not None:
             out["records"] += carry.get("records", 0) if type(carry.get("records")) is int else 0
             out["files"] = carry.get("file", 0) + 1 if type(carry.get("file")) is int else 0
-        verdict = keeper.audit(argv[0], rules)
+        verdict = keeper.audit(path, rules)
         out["ok"], out["reason"] = bool(verdict["ok"]), verdict["reason"]
         if not verdict["ok"]:
             out["at"] = verdict["at"]
         elif len(argv) == 3:
-            out["kept"], out["reason"] = last_kept(keeper.parts(argv[0]), kept_stamps(argv[2]))
+            out["kept"], out["reason"] = last_kept(keeper.parts(path), kept_stamps(argv[2]))
             out["ok"] = not out["reason"]
-        for path in [argv[0]] + [f"{argv[0]}.{n}" for n in range(1, out.get("files", 1))]:
+        for name in [path] + [f"{path}.{n}" for n in range(1, out.get("files", 1))]:
             if out["ok"]:
                 out["ok"] = False  # until the file was seen to hold nothing else: an error on the way is a refusal
-                out["reason"] = uncovered(path)
+                out["reason"] = uncovered(name)
                 out["ok"] = out["reason"] == ""
     except Exception as err:  # noqa: BLE001 - any failure to read or check is a refusal
         out["ok"], out["reason"] = False, f"could not check: {err}"

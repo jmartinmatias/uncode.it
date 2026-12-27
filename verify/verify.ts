@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { carried } from '../implementations/typescript/level-3/gate/index';
-import { audit, parse, parts, whole } from '../implementations/typescript/level-4/keeper/index';
+import { audit, parse, parts, real, whole } from '../implementations/typescript/level-4/keeper/index';
 
 /** The stamps of a file of stamps kept earlier (see keep.py): the first 64 characters of each line
  *  that is not blank. What follows a space is for people. The line number and the stamp of each. */
@@ -67,12 +67,13 @@ function uncovered(path: string): string {
   return at < 0 ? '' : `${name}: record ${at} holds a field that no stamp covers`;
 }
 
-function check(logPath: string, rulesPath: string, keptPath?: string): boolean {
+function check(given: string, rulesPath: string, keptPath?: string): boolean {
   const out: Record<string, unknown> = { checker: 'typescript', ok: false, records: 0, head: '', reason: '' };
   try {
     const rulesText = readFileSync(rulesPath, 'utf8'), rules = JSON.parse(rulesText);
     // (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
     if (namesTwice(rulesText)) throw new Error(`${basename(rulesPath)} gives a name twice in one object, so two readers can read two rules in it`);
+    const logPath = real(given); // (27 Dec 2026) the file behind a link, as in the audit: the older files stand beside that one
     const stored = parse(readFileSync(logPath, 'utf8')) as Record<string, unknown>; // parse: a count written 2.0 is not a count
     // A log may be in several files (7 Dec 2026): the file given is the newest, its records are under
     // "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the older files

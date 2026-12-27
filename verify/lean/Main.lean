@@ -3,7 +3,7 @@ import Verify.Proved
 /-!
 Check a gate log again, with the gate's Lean definition: `uncode-verify <log.json> <rules.json> [<stamps.txt>]`.
 One line of JSON out, as from `verify/verify.py`, and the exit code: 0 for a log that checks out. See `verify/README.md`.
-What is proved is in `Verify/Judge.lean`; here files are found, read and handed over, which is only tested.
+What is proved is in `Verify/Proved.lean`; here files are found, read and handed over, which is only tested.
 -/
 
 open Uncode.Verify
@@ -128,10 +128,16 @@ structure Verdict where
   reason : String := ""
   records : Int := 0
 
-def check (logPath rulesPath : String) (keptPath : Option String) : IO Verdict := do
+/-- The file behind a link, as the keepers find it: the older files of a log stand beside that one. -/
+def real (path : String) : IO String := do
+  try if (← System.FilePath.symlinkMetadata path).type == .symlink then return (← IO.FS.realPath path).toString else return path
+  catch _ => return path
+
+def check (given rulesPath : String) (keptPath : Option String) : IO Verdict := do
   let law ← match ← read rulesPath with
     | .ok j => pure (lawOf j)
     | .error why => return { reason := if why.startsWith "gives" then s!"could not check: {baseName rulesPath} {why} rules in it" else s!"could not check: the rules: {why}" }
+  let logPath ← real given
   let raw ← match ← read logPath with
     | .ok j => pure j
     | .error why => return { reason := if why.startsWith "gives" then s!"{baseName logPath} {why} logs in it" else s!"could not check: the log: {why}" }
@@ -145,7 +151,7 @@ def check (logPath rulesPath : String) (keptPath : Option String) : IO Verdict :
   let newest : Stored ← match store logPath raw with
     | .ok s => pure s
     | .error why => return { said with reason := why, place := some 0 }
-  let all : List Stored ← match ← older (← IO.FS.realPath logPath).toString newest [newest] with
+  let all : List Stored ← match ← older logPath newest [newest] with
     | .ok all => pure all
     | .error why => return { said with reason := why, place := some 0 }
   if let some s := all.find? (·.second) then

@@ -6,15 +6,22 @@ import Verify.Read
 # Judging a log: the decision, and what is proved of it
 
 The gate's theorems (`proofs/lean/Uncode/Level3.lean`) are about `stepKeyed`: one request, one event,
-taken or refused. This file runs that definition over a real log, and the theorems at the end are
-about `judge`, the function that runs, not about a model of it.
+taken or refused. This file runs that definition over a real log, and the theorems in
+`Verify/Proved.lean` are about `judge`, the function that runs, not about a model of it.
 
-What they take as given: `reading`, which says what a record means, is the one written here;
-`sealOf` and `signed` (`Verify/Read.lean`) are tested, not proved; and Lean's compiler is trusted.
-The words of a refusal (`askFault`, `fault`) are not proved to be the right ones. A mistake in them
-lets no action through that was not earned: a record passes only when `stepKeyed` takes it and it is
-signed. Two refusals rest on the words alone, and are tested: a rule that asks for more people than
-it lists, and a table of rules that names two logs.
+They speak in the words defined here, and no theorem says that these mean what the spec means. Get one
+wrong and the proofs still build; only the comparison with the other checkers can tell:
+
+- what a rule of the file means (`Clause.of`, `Clause.rule`) and whose key a name has (`Clause.keyOf`);
+- what a record is and means (`fields`, `valid`, `timeOf`, `reading`, `fits`);
+- which words must be signed or stamped (`askVouched`, `vouched`, `stampFits`), and `sealOf` and `signed`
+  (`Verify/Read.lean`).
+
+Outside the theorems altogether: the carry record (`carry`); the head and the limits on numbers and depth
+(`Main.lean`); and the words of a refusal (`askFault`, `fault`). A mistake in those words lets through
+nothing that `stepKeyed`, a signature or a stamp refuses. Three refusals rest on the words alone: a rule
+that asks for more people than it lists, a table of rules that names two logs, and a check whose `passed`
+is not true or false. Lean's compiler is trusted.
 -/
 
 namespace Uncode.Verify

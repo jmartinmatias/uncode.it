@@ -106,6 +106,14 @@ long = resealed(edited(ENTRIES[:1], 0, lambda e: e.update(what="wire " + "9" * 1
 run("a remark put beside a log that holds a text of twelve million characters", {**long, "note": "audited"}, RULES, False)
 run("a second name inside a sealed record", json.dumps(GOOD).replace('"who": ', '"who": "person:bob", "who": ', 1), RULES, False)
 
+# (27 Dec 2026) every checker refused these, and no case here held one to it
+run("a head that is not the last stamp", {**GOOD, "head": "0" * 63 + "1"}, RULES, False, why="the log was cut or its head changed")
+run("a second object after the log", json.dumps(GOOD) + " {}", RULES, False)
+run("a limit that no keeper takes", {**GOOD, "limit": 1}, RULES, False, why="cannot read a log")
+run("a time with a figure more", resealed(edited(ENTRIES[:1], 0, lambda e: e.update(when=e["when"] + "0"))), RULES, False, why="not a record")
+half = json.dumps(resealed(edited(ENTRIES[:1], 0, lambda e: e["detail"].update(data="\ufffd"))))
+run("half a character in the place of U+FFFD, which has the same stamp", half.replace("\\ufffd", "\\ud800"), RULES, False)
+
 other_key = copy.deepcopy(RULES)
 other_key["wires"]["keys"]["person:ana"] = flip(other_key["wires"]["keys"]["person:ana"])
 run("the same log against a different public key", GOOD, other_key, False)
@@ -260,6 +268,39 @@ def signed_requests():
 
 
 signed_requests()
+
+
+# ---- one key under two names (27 Dec 2026) ----
+# These are signed and sealed by one who holds the keys, so nothing but the rule that a key is one person can object.
+# The last two are a denial and a check that nobody signed.
+def one_key():
+    gate = brick(4, "keeper").gate
+    sign = gate._signature
+    sa, sb = "11" * 32, "22" * 32  # test keys, used nowhere else
+    pa, pb = sign.public_key(sa), sign.public_key(sb)
+    rules = {"money": {"approval": True, "needs": 2, "keys": {"person:ana": pb, "person:ben": pb, "person:cho": pa}, "askers": {"agent:a": pa}},
+             "parts": {"check": True, "keys": {"person:ana": pb}}}
+    when = "2026-12-27T10:00:00Z"
+
+    def record(who, what, rule, **detail):
+        return {"who": who, "what": what, "rule": rule, "when": when, "detail": detail}
+
+    def about(asked, who, what, **detail):
+        return record(who, what, asked["rule"], ref=resealed([asked])["head"], **detail)
+
+    pay = record("agent:a", "pay", "money", kind="request", sig=sign.sign(gate.request_message("0" * 64, "agent:a", "pay", "money", when, None), sa))
+    order = record("agent:a", "order", "parts", kind="request")
+
+    def approval(who, secret):
+        return about(pay, who, "approve", kind="approval", sig=sign.sign(gate.approval_message("approval", resealed([pay])["head"], who, when), secret))
+
+    run("one key: it approves twice, under two names", resealed([pay, approval("person:ana", sb), approval("person:ben", sb)]), rules, False, why="already approved with this key")
+    run("one key: the asker approves under a second name", resealed([pay, approval("person:cho", sa)]), rules, False, why="self approval")
+    run("a denial that nobody signed", resealed([pay, about(pay, "person:ana", "deny", kind="denial")]), rules, False, why="bad signature")
+    run("a check that passed, and that nobody signed", resealed([order, about(order, "person:ana", "check", kind="check", passed=True)]), rules, False, why="bad signature")
+
+
+one_key()
 
 
 # ---- a request names its rule (24 Dec 2026; specs/level-3/gate/SPEC.md) ----
@@ -466,6 +507,16 @@ def rolled_cases():
                 fh.write(fresh)
         return change
 
+    def behind_a_link(change, copies=False):
+        """The log has another name, and a link to it is handed over; with `copies`, the older files as they were stand beside the link."""
+        def edit(log):
+            real = os.path.join(os.path.dirname(log), "real.json")
+            for part in [""] + [f".{n}" for n in range(1, 9) if os.path.exists(f"{log}.{n}")]:
+                (shutil.copyfile if copies and part else os.rename)(log + part, real + part)
+            change(real)
+            os.symlink("real.json", log)
+        return edit
+
     def older_id(log):  # the request that ended in the first file
         with open(log + ".2") as fh:
             return json.load(fh)["goes_on"][0]["entry"]["detail"]["ended"][0]["id"]
@@ -489,6 +540,11 @@ def rolled_cases():
         ("an amount changed in an older file", old_file_changed(1, lambda links: links[0]["entry"]["detail"]["data"].update(amount=9)), False, "broken link"),
         ("a remark put beside a record of an older file", old_file_changed(1, lambda links: links[0].update(note="agreed")), False, "log.json.1: record 0 holds a field that no stamp covers"),
         ("a name changed in an older file that itself starts with a carry record", old_file_changed(2, lambda links: links[1]["entry"].update(what="wire 999")), False, "broken link"),
+        # (27 Dec 2026) The words beside the records were looked for beside the link, and all else beside the file it leads to:
+        # an honest log was refused, and one whose older file holds such words was verified by three checkers.
+        ("a log in several files behind a link is accepted", behind_a_link(lambda log: None), True),
+        ("a remark in an older file of a log behind a link, with clean copies beside the link", behind_a_link(old_file_changed(1, lambda links: links[0].update(note="never paid")), copies=True), False, "real.json.1: record 0 holds a field that no stamp covers"),
+        ("a count written 8.0 in a log behind a link", behind_a_link(count_respelled), False, "real.json does not hold a log"),
     ]
     of_the_new_form = [
         ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["ended"].append(ended_row(d))), False, "claims a finished request"),

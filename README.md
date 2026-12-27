@@ -108,8 +108,9 @@ one log. Stops at: one writer at a time, on one machine, no server.
 
 **3. An auditor who does not trust your program.**
 You hand over two files, the log and the rules, and one stamp. `verify/verify.sh` checks the log
-again with three separate programs (Python, TypeScript, Go) that must agree, with no access to your
-machine, your keys or your code. A changed, removed or reordered entry shows.
+again with three separate programs (Python, TypeScript, Go) that must agree, and a fourth in Lean once
+you build it, with no access to your machine, your keys or your code. A changed, removed or reordered
+entry shows.
 Stops at: it checks the records, not the outside world; it rests on nobody finding two records with
 the same SHA-256 stamp; the stamp must reach the auditor by a route you do not control, and so
 must the rules file, unless its rules are stamped (24 Dec 2026: each request then names the rule
@@ -453,7 +454,7 @@ docs/                         three pages to open in a browser, no server needed
                               compose.html (a recipe from them), taxonomy.html (a map of the project)
 examples/                     first-payment (start here), errand-runner, agent-harness, release-bot,
                               catalog-on-registry, from-each-language
-verify/                       four separate checkers of a gate log, one compiled from the Lean definitions
+verify/                       three separate checkers of a gate log, and a fourth in Lean once you build it
 broker/                       a program that holds an agent's tools and passwords, so that it can only ask
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
