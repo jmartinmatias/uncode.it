@@ -507,8 +507,12 @@ fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
             Some(Value::Nothing) => return BAD_CARRY,
             Some(Value::Str(s)) if judged.is_some_and(|rule| *s == rule_stamp(rule)) => {}
             Some(_) => return "rule does not match its stamp",
-            None if judged.is_some_and(|rule| rule.stamped) => return "no rule stamp",
-            None => {}
+            // A rule that is gone refuses the log here as it does in a single file (27 Dec 2026).
+            None => match judged {
+                None => return "unknown rule",
+                Some(rule) if rule.stamped => return "no rule stamp",
+                Some(_) => {}
+            },
         }
         state.insert(id.to_string(), q);
     }
@@ -2087,6 +2091,36 @@ mod tests {
             Some(stamp) => m.insert("stamp".to_string(), stamp),
             None => m.remove("stamp"),
         };
+    }
+
+    // 27 Dec 2026: the new file passed the audit, and what was approved under a rule could still be
+    // started after the rule was taken away. A single file refuses the request itself.
+    #[test]
+    fn a_carried_request_whose_rule_is_gone_is_refused_as_in_a_single_file() {
+        for stamped in [false, true] {
+            let rule = Rule { approval: true, approvers: vec![ANA.into()], stamped, ..Rule::default() };
+            let good = Rules::from([("x".to_string(), rule), ("y".to_string(), Rule::default())]);
+            let gone = Rules::from([("y".to_string(), Rule::default())]);
+            let waiting = request(&good, &[], ASKER, "w", "x", D0, Value::Nothing).unwrap();
+            let id = chain::head(&waiting);
+            let approved = approve(&good, &waiting, ANA, &id, D0).unwrap();
+            let started = start(&good, &approved, &id, D0).unwrap();
+            let want = if stamped { "rule does not match its stamp" } else { "unknown rule" };
+            for second in [false, true] {
+                for log in [&waiting, &approved, &started] {
+                    let next = carry_after(&good, log, D1, second);
+                    assert!(audit(&good, &next).ok);
+                    assert_eq!(audit(&gone, log), found(0, "unknown rule"));
+                    assert_eq!(audit(&gone, &next), found(0, want), "{} records", log.len());
+                    // nothing else goes on in this log either
+                    for call in [approve(&gone, &next, ANA, &id, D1), start(&gone, &next, &id, D1), done(&gone, &next, &id, D1), request(&gone, &next, ASKER, "w", "y", D1, Value::Nothing)] {
+                        assert_eq!(why(call), "gate: the log does not check out");
+                    }
+                }
+                // what has finished needs its rule no more
+                assert!(audit(&gone, &carry_after(&good, &done(&good, &started, &id, D0).unwrap(), D1, second)).ok);
+            }
+        }
     }
 
     #[test]

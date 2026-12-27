@@ -510,7 +510,11 @@ func seed(state map[string]*req, r record.Record, rules Rules, known bool) strin
 			if text, isText := stamp.(string); !known || !isText || text != RuleStamp(judged) {
 				return "rule does not match its stamp"
 			}
-		} else if known && judged.Stamped {
+		} else if !known {
+			// (27 Dec 2026) In a single file the request itself is refused under a rule that is no longer
+			// there. Here what was approved under it could still start after it was taken away.
+			return "unknown rule"
+		} else if judged.Stamped {
 			return "no rule stamp"
 		}
 		state[id] = q

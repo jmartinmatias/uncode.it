@@ -348,8 +348,10 @@ because the gate alone replays a log and so the gate alone can start from a stat
 - An open request in it is held to the rule as if it stood in this file: when its rule is there and
   cannot be read, the log is refused, "rule is not well formed" (25 Dec 2026). Until then only the
   record of a request was asked this, so in a new file `"approvers": "person:anabel"`, a text where a
-  list belongs, let `person:ana` approve a request that was carried over. When its rule is gone, the
-  request can be neither approved nor started.
+  list belongs, let `person:ana` approve a request that was carried over. When its rule is gone, the log
+  is refused too, "unknown rule", as it is when the request stands in the file (27 Dec 2026, in
+  all five languages). Until then the new file passed the audit, and a request that was approved before
+  could still be started, and one that was started could be finished.
 - `requests` gives the open requests of the carry record first, then the requests of the log
   itself. A request that finished in an older file is not in the list.
 - A record that names a finished request from the carry record is refused with the reason it

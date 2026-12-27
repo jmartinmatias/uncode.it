@@ -294,3 +294,65 @@ func testACarryRecordTheCallerWorkedOutIsTakenAsItIsAndTheRestIsChecked(t *testi
 		}
 	}
 }
+
+// 27 Dec 2026: the new file passed the audit, and what was approved under a rule could still be
+// started after the rule was taken away. A single file refuses the request itself.
+func TestACarriedRequestWhoseRuleIsGoneIsRefusedAsInASingleFile(t *testing.T) {
+	const at, bot = "2026-12-27T10:00:00Z", "agent:bot"
+	for _, stamped := range []bool{false, true} {
+		good := Rules{"x": {Approval: true, Approvers: []string{"person:anabel"}, Stamped: stamped}, "y": {}}
+		gone := Rules{"y": {}}
+		must := func(log []chain.Link, err error) []chain.Link {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return log
+		}
+		carryOf := func(log []chain.Link) []chain.Link {
+			t.Helper()
+			state, err := CarryState(good, log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := record.Make("keeper", "carry", "carry", at, map[string]any{"kind": "carry", "open": state["open"], "finished": state["finished"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return must(record.Add(chain.Empty(), r))
+		}
+		want := "unknown rule"
+		if stamped {
+			want = "rule does not match its stamp"
+		}
+		waiting := must(Request(good, chain.Empty(), bot, "w", "x", at, nil))
+		id := waiting[0].Seal
+		approved := must(Approve(good, waiting, "person:anabel", id, at))
+		started := must(Start(good, approved, id, at))
+		for i, log := range [][]chain.Link{waiting, approved, started} {
+			next := carryOf(log)
+			if found := Audit(good, next); !found.Ok {
+				t.Fatalf("%v %d: refused under its own rule: %v", stamped, i, found)
+			}
+			if found := Audit(gone, log); found.Ok || found.At != 0 || found.Reason != "unknown rule" {
+				t.Errorf("%v %d: one file: %v", stamped, i, found)
+			}
+			if found := Audit(gone, next); found.Ok || found.At != 0 || found.Reason != want {
+				t.Errorf("%v %d: new file: %v", stamped, i, found)
+			}
+			_, a := Approve(gone, next, "person:anabel", id, at)
+			_, b := Start(gone, next, id, at)
+			_, c := Finish(gone, next, id, at)
+			_, d := Request(gone, next, bot, "w", "y", at, nil) // nothing else goes on in this log either
+			for k, err := range []error{a, b, c, d} {
+				if fmt.Sprint(err) != "gate: the log does not check out" {
+					t.Errorf("%v %d, call %d: %v", stamped, i, k, err)
+				}
+			}
+		}
+		// What has finished needs its rule no more.
+		if found := Audit(gone, carryOf(must(Finish(good, started, id, at)))); !found.Ok {
+			t.Errorf("%v: a finished request: %v", stamped, found)
+		}
+	}
+}
