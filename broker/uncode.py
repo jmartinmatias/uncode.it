@@ -10,7 +10,7 @@ For you:
   uncode copy FOLDER           the log and the rules, so that anyone can check them
 
 For your agent:
-  uncode mcp                   a tool server, over stdin and stdout: claude mcp add uncode -- uncode mcp
+  uncode mcp                   a tool server, over stdin and stdout: claude mcp add -s user uncode -- uncode mcp
   uncode ask                   what can be asked, for an agent that has a shell
   uncode ask TOOL KEY [JSON]   ask, and later see how it stands: the same KEY is the same call
                                (exit code 0: done, 3: waits for a yes, 1: anything else)
@@ -224,6 +224,7 @@ def copy(broker, folder):
     you = os.environ.get("SUDO_USER", "")
     if os.getuid() == 0 and you not in ("", "root"):
         become(account(you, f"there is no user {you}"))
+    os.umask(0o077)
     os.makedirs(folder, exist_ok=True)
     for name, text in dict(got["files"], **{"rules.json": json.dumps(got["rules"], indent=1)}).items():
         with open(os.path.join(folder, os.path.basename(name)), "x", encoding="utf-8") as fh:
@@ -320,9 +321,12 @@ def root_unasked(name):
     sudo, p = shutil.which("sudo", path=ENV["PATH"]), pwd.getpwnam(name)
     if not sudo:
         return ""
+    may = run(sudo, "-l", "-U", name).stdout
+    if "not allowed to run sudo" in may:
+        return ""
     if run(sudo, "-k", "-n", "true", **ids(p)).returncode == 0:
         return f"{name} becomes root with sudo and is asked for no password, so an agent that runs as {name} can too, and could say yes to itself"
-    free = [line.strip() for line in run(sudo, "-l", "-U", name).stdout.splitlines() if "NOPASSWD" in line or "!authenticate" in line]
+    free = [line.strip() for line in may.splitlines() if "NOPASSWD" in line or "!authenticate" in line]
     return f"sudo lets {name} do this without a password, and so an agent that runs as {name}: {free[0]}" if free else ""
 
 
@@ -523,6 +527,8 @@ def install(broker, words):
             raise Stop(f"whoever can change {path} could put another broker there: {why}. Close it first: sudo chmod go-w {path}")
     os.umask(0o022)
     kept, (asks, says) = os.path.lexists(SETUP), ("", "")
+    if kept and words:
+        raise Stop(f"a setup is there already, and AGENTS in {SETUP} says who may ask. Change it there, then: sudo {me()} restart")
     if not kept:
         asks, says = who_is_who(words)
         why = root_unasked(asks)
@@ -588,7 +594,7 @@ def install(broker, words):
         start(broker)
         print(f"uncode {VERSION} runs, and starts by itself with the machine ({manager()})")
     else:
-        print(f"uncode {VERSION} is in place. This system has neither systemd nor launchd, so nothing keeps it running: sudo {me()} serve")
+        print(f"uncode {VERSION} is in place. This system has neither systemd nor launchd, so you start it yourself, after an upgrade too: sudo {me()} serve")
     if kept:
         print(f"your setup, key, secrets and log are as they were. See {me()} status")
         return
@@ -597,7 +603,7 @@ def install(broker, words):
         print(f"NOTE  {asks} is in the group {risky[0]}. With `{AS_ROOT[risky[0]]}` an agent that runs as {asks} can read every file here, your key too")
     first, yes = "" if asks == os.environ.get("SUDO_USER") else f"sudo -u {asks} ", f"{'sudo ' if says == 'root' else ''}{me()} approve"
     print(f"1. Ask, as your agent would:   {first}{me()} ask hello first-try\n2. Read it and say yes:        {yes}\n3. See it done, once:          {first}{me()} ask hello first-try\n"
-          f"Give it to your agent:         claude mcp add uncode -- {me()} mcp\nPut in your own tools:         sudo nano {SETUP}, then sudo {me()} restart")
+          f"Give it to your agent:         claude mcp add -s user uncode -- {me()} mcp\nPut in your own tools:         sudo nano {SETUP}, then sudo {me()} restart")
 
 
 def sudo_asks():

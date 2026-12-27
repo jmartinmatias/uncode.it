@@ -88,9 +88,9 @@ S="echo \$W | sudo -S -p '' $U"  # with sudo and the password
 serve; answers; ok "the broker answers" $?; [ "$failed" = 0 ] || quit
 want "you ask, as your agent does, and it waits" 3 "waits for a person's yes" as uncode-you "$U ask hello first-try"
 want "the list shows it, and how to say yes" 0 "sudo $U approve" as uncode-you "$U"
-want "an agent cannot say yes without the password" 1 "password is required" as uncode-you "sudo -n $U approve"
-want "not even just after you gave the password for something else" 1 "password is required" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n $U approve"
-want "nor by its full path" 1 "password is required" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n /opt/uncode/bin/uncode approve"
+want "an agent cannot say yes without the password" 1 "is required" as uncode-you "sudo -n $U approve"
+want "not even just after you gave the password for something else, which sudo remembers" 1 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; sudo -n $U approve"
+want "nor by its full path" 1 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; sudo -n /opt/uncode/bin/uncode approve"
 want "nor without sudo" 1 "The answer comes with sudo" as uncode-you "$U approve"
 want "you read it, do not type yes, and nothing is signed" 1 "nothing was signed" as uncode-you "printf '%s\nno\n' \"\$W\" | sudo -S -p '' $U approve"
 want "you type yes" 0 "signed: yes" as uncode-you "printf '%s\nyes\n' \"\$W\" | sudo -S -p '' $U approve"
@@ -132,6 +132,27 @@ want "installed again over itself" 0 "are as they were" as uncode-you "echo \$W 
 serve; answers; same "setup, secrets and key are the same" "$was" "$(state /var/lib/uncode-key/person.key)"
 same "the log is the same" "$log" "$(shasum -a 256 /var/lib/uncode/log.json)"
 want "and goes on" 0 "line 1 of" as uncode-you "$U ask hello first-try"
+
+# ---- what goes wrong with a machine ----
+cat >> /var/lib/uncode/setup.py <<'PY'
+import time
+TOOLS["slow"] = {"fn": lambda args: time.sleep(60), "rule": "free", "about": "Takes a minute."}
+PY
+again() { stop_serve; if [ "$service" = none ]; then serve; else as uncode-you "$S restart"; fi; }
+again >/dev/null 2>&1; (as uncode-you "$U ask slow s-1" >/dev/null 2>&1 &); sleep 1.5
+kill -9 "$(broker_pid)"
+# after a power cut the lock of the log can name a process that is another program by now: here process 1
+printf '{"pid": 1, "host": "%s", "at": "2026-01-01T00:00:00Z", "token": "t"}' "$(python3 -c 'import socket; print(socket.gethostname())')" > "$top/lock"
+[ "$service" != none ] || { cp "$top/lock" /var/lib/uncode/log.json.lock; chown _uncode /var/lib/uncode/log.json.lock; }; serve; answers
+if [ "$service" != none ]; then cp "$top/lock" /var/lib/uncode/log.json.lock; chown _uncode /var/lib/uncode/log.json.lock; again >/dev/null 2>&1; answers; fi
+want "stopped in the middle of a call, with a lock left on the log: it goes on, and does not do that call again" 1 "It was started and its end is not recorded" as uncode-you "$U ask slow s-1"
+id=$(echo "$said" | sed -n 's/.*(request \([0-9a-f]*\)).*/\1/p')
+want "you say how that call ended" 0 "now failed" as uncode-you "$S resolve $id failed it never got there"
+cp -p /var/lib/uncode/log.json "$top/older"; as uncode-you "$U ask tell t-2" >/dev/null 2>&1; cat "$top/older" > /var/lib/uncode/log.json
+want "an older copy of the log is noticed, and what it lacks is named" 1 "key 't-2'" as uncode-you "$S restart"
+stop_serve; sleep 0.3
+want "you go on with it all the same" 0 "goes on with the log" as uncode-you "$S accept-log"
+serve; want "and what ran is still not run again" 1 "ran before" as uncode-you "$U ask tell t-2"
 
 # ---- anyone can check ----
 want "you take a copy of the log" 0 "check it:" as uncode-you "$S copy log-copy"

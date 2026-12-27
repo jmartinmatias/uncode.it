@@ -62,7 +62,7 @@ def in_words(s):
     key = json.dumps(s["key"])
     return {
         "done": f"Done. Result: {json.dumps(s['result'], ensure_ascii=False)}",
-        "waiting": f"Not done yet: it waits for a person's yes (request {s['id'][:12]}). Tell them: `{'sudo ' if s.get('by_root') else ''}{COMMAND} approve {s['id'][:12]}` shows it and asks. Go on with other work. To see the answer, call again with the same key {key}; a new key would ask a second time.",
+        "waiting": f"Not done yet: it waits for a person's yes (request {s['id'][:12]}). Ask them to run `{'sudo ' if s.get('by_root') else ''}{COMMAND} approve {s['id'][:12]}`; only they can. Go on with other work. To see the answer, call again with the same key {key}; a new key would ask a second time.",
         "allowed": f"Allowed and not run yet. Call again with the same key {key} to run it.",
         "denied": f"A person said no ({s['denied_by']}). It was not done and will not be. Do not ask again under another key.",
         "started": f"It was started and its end is not recorded: it is running now, or the broker stopped in the middle (request {s['id'][:12]}). Ask again with the same key {key} in a while; if it stays so, a person has to find out. Do not do it another way.",
