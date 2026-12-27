@@ -5,7 +5,7 @@
  *
  * Run it again after a crash, or a hundred times: it asks once and pays once.
  */
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as keeper from '../../implementations/typescript/level-4/keeper/index';
 import { toolbox } from '../../implementations/typescript/level-5/toolbox/index';
@@ -21,7 +21,7 @@ function sendMoney(args: unknown): string { // the call to your bank goes here; 
 
 // In a function, because tsx takes `await` outside one only in a project whose package.json says "type": "module".
 async function main(): Promise<void> {
-  const rules = JSON.parse(readFileSync(join(folder, 'rules.json'), 'utf8'));
+  const rules = keeper.readRules(join(folder, 'rules.json'));
   keeper.openLog(log); // makes the log on the first run, goes on with it on every later one
   const box = toolbox(log, rules, 'agent:a', { send_money: { fn: sendMoney, rule: 'money' } });
   const call = await box.call('send_money', { to: 'bob', amount: 10 }, 'bill-71');

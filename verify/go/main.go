@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,31 +67,6 @@ func lastKept(files [][]chain.Link, stamps []kept) (int, string) {
 	return last, ""
 }
 
-// namesTwice reads one value and says whether an object in it gives a name twice.
-func namesTwice(dec *json.Decoder) (bool, error) {
-	tok, err := dec.Token()
-	delim, opens := tok.(json.Delim)
-	if err != nil || !opens {
-		return false, err
-	}
-	names := map[string]bool{}
-	for dec.More() {
-		if delim == '{' {
-			key, err := dec.Token()
-			name, _ := key.(string)
-			if err != nil || names[name] {
-				return names[name], err
-			}
-			names[name] = true
-		}
-		if twice, err := namesTwice(dec); twice || err != nil {
-			return twice, err
-		}
-	}
-	_, err = dec.Token()
-	return false, err
-}
-
 // uncovered says why the file holds words that no stamp covers, or "". (25 Dec 2026: a remark put
 // beside a sealed record, or a second "entry" in front of the real one, was read past, and the log
 // was verified with its head pinned while the file said something else.)
@@ -102,14 +76,12 @@ func uncovered(path string) string {
 	if err != nil {
 		return err.Error()
 	}
-	if twice, err := namesTwice(json.NewDecoder(bytes.NewReader(data))); err != nil {
-		return err.Error()
-	} else if twice {
-		return name + " gives a name twice in one object, so two readers can read two logs in it"
-	}
 	var stored map[string]json.RawMessage
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return err.Error()
+	}
+	if _, twice := keeper.NamesTwice(data); twice {
+		return name + " gives a name twice in one object, so two readers can read two logs in it"
 	}
 	for field := range stored {
 		if field != "log" && field != "rolled" && field != "goes_on" && field != "head" && field != "limit" {
@@ -174,12 +146,6 @@ func main() {
 		}
 	}
 	rules, err := keeper.ReadRules(os.Args[2])
-	if data, unread := os.ReadFile(os.Args[2]); err == nil && unread == nil {
-		// (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
-		if twice, _ := namesTwice(json.NewDecoder(bytes.NewReader(data))); twice {
-			err = errors.New(filepath.Base(os.Args[2]) + " gives a name twice in one object, so two readers can read two rules in it")
-		}
-	}
 	if err != nil {
 		out["reason"] = "could not check: " + err.Error()
 	} else {

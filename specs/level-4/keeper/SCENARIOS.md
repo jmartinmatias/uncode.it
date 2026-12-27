@@ -77,3 +77,9 @@ Request by "agent:a": "close a task", data {check: "exit 0"}, at 10:00:00.
 - other files in the inbox are left alone; refused slips are not tried again
 - submit without who, what or rule, or with data that is not plain data: an error
 - ingest into a log that cannot be read or was cut: an error, and the slips stay where they are
+
+## S15: A rules file that gives a name twice
+- two rules "pay", the first with approval by two people and the second with none: `read_rules` refuses the file and names "pay"; the command writes nothing
+- the second name written as "p\u0061y": the same refusal
+- one rule with "needs": 2 and "needs": 1, or with two keys for "person:ana": the same refusal, with that name
+- the same names in two rules: accepted

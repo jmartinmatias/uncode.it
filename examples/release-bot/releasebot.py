@@ -22,8 +22,7 @@ class NeedsPerson(Exception):
 
 def bot(shared, sandbox, product, version):
     log = os.path.join(shared, "log.json")
-    with open(os.path.join(shared, "rules.json")) as fh:
-        rules = json.load(fh)
+    rules = keeper.read_rules(os.path.join(shared, "rules.json"))
     who, release = "bot:" + product, product + "@" + version
     os.makedirs(sandbox, exist_ok=True)
     keeper.open_log(log)                    # creates the log if it is missing; safe when two bots start at once
