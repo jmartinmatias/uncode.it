@@ -237,10 +237,15 @@ def setup(agent=None, person=None, key=None, dry_run=False):
 
     def copy():
         shutil.rmtree(staged, ignore_errors=True)
+        os.mkdir(staged, 0o700)  # nobody else gets in before it is whole
         for name, raw in new.items():
             os.makedirs(os.path.dirname(os.path.join(staged, name)), exist_ok=True)
             with open(os.path.join(staged, name), "wb") as fh:
                 fh.write(raw)
+        for at, _, names in os.walk(staged, topdown=False):  # umask is not enough: a folder may have a default ACL, which goes before it
+            for name in names:
+                os.chmod(os.path.join(at, name), 0o644)
+            os.chmod(at, 0o755)
     step(f"{CODE}, the code of {version(new)}" + (f" in place of that of {version(old)}" if old else ""), not code, copy)
     if not dry_run:
         who = user(USER)
