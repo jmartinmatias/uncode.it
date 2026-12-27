@@ -89,6 +89,10 @@ jobs:
         with:
           go-version: '1.22'
       - run: npm ci
+      # a client that somebody else wrote, for `uncode mcp`; without it the test fails here
+      - run: pip install mcp==2.4.1
+      # this image lets everyone write to these two, and `uncode setup` refuses to put its code in such a place
+      - run: sudo chmod go-w /opt /usr/local/bin
       - run: scripts/test_all.sh verify
 
   nolo:

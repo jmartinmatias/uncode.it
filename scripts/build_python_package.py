@@ -32,11 +32,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "implementations", "python")
 OUT = os.path.join(ROOT, "packages", "python")
 LEVELS = (0, 1, 2, 3, 4, 5)
-NAME, VERSION = "uncode", "0.1.1"
+NAME, VERSION = "uncode", "0.2.0rc1"
 # The oldest Python 3 the package says it runs on. It said 3.9 until 25 Dec 2026, where 25 of the 83
 # bricks do not import: dataclass(slots=True) came with 3.10. 3.11 is the oldest it was tried on.
 OLDEST = 11
 TREE = ("_tree", "implementations", "python")
+# What a person installs to run the broker (27 Dec 2026): the command, and the programs it starts, each at its
+# place in the folders, because they find the bricks by it.
+PROGRAMS = {"command/uncode.py": f"{NAME}/__main__.py", "broker/ready.py": f"{NAME}/ready.py", **{f: f"{NAME}/_tree/{f}" for f in (
+    "broker/broker.py", "broker/agent.py", "broker/example_setup.py", "broker/operate.py", "broker/README.md", "verify/verify.py", "OPERATE.md")}}
 
 LOADER = '''"""uncode.it: small building blocks whose rules are proved in Lean on models.
 
@@ -139,6 +143,9 @@ def files(found):
                 rel = os.path.relpath(os.path.join(base, f), SRC).replace(os.sep, "/")
                 with open(os.path.join(base, f), "rb") as fh:
                     out["/".join((NAME,) + TREE) + "/" + rel] = fh.read()
+    for source, place in PROGRAMS.items():
+        with open(os.path.join(ROOT, source), "rb") as fh:
+            out[place] = fh.read()
     return out
 
 
@@ -153,6 +160,7 @@ def build():
     for text in ("LICENSE", "NOTICE"):  # the licence asks that both go with every copy
         with open(os.path.join(ROOT, text), "rb") as fh:
             content[f"{info}/{text}"] = fh.read()
+    content[f"{info}/entry_points.txt"] = b"[console_scripts]\nuncode = uncode.__main__:start\n"
     content[f"{info}/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: uncode build_python_package\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
     record = []
     for path in sorted(content):

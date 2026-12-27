@@ -1,144 +1,141 @@
-# Use cases for agentic systems
+# Use cases
 
-Suppose you have a program that acts on its own: an agent that calls tools, a bot that ships a
-release, a worker that runs jobs. Sooner or later someone asks what it did while nobody was
-looking, and "it passed its tests" is not an answer. This page is about what the bricks give you
-today for that question.
+Four problems that people have now, the most worth for the effort first. Each has an example: first
+the danger, then the same with uncode. An example took 0.4 to 1.5 seconds (27 Dec 2026, one machine
+with 4 cores, Python 3.13). Build and install the package from a checkout:
 
-The cases are ordered by value for the effort, with the order to adopt them in at the end. Each
-case says what you get, what is proved, what is only tested, and where it stops. That last part is
-not small print. It is the part you will want before you depend on anything.
+```bash
+python3 scripts/build_python_package.py
+/usr/bin/python3 -m venv ~/uncode && ~/uncode/bin/pip install packages/python/uncode-*.whl
+```
 
-The strongest part of the library is one column of nine bricks, the audit trail: hash, valid-text,
-chain, signature, record, gate, keeper, toolbox, kept-machine. Cases 1 to 3 are that column. It is
-the part with outside users, the most review, and the most rules.
+Cases 1 to 3 need the [broker](../broker/README.md): a program of its own user that holds the
+password, so that the agent can only ask. That takes Linux and root. As a library alone, uncode
+cannot stop an agent that has the password. The examples make no users and remove what they wrote.
+The agent in them is a script, not a model, and the outside world is a server on your own machine.
 
-## 1. Every tool call goes through a gate
+**To use one for real,** do "Set up" of [OPERATE.md](../OPERATE.md#set-up) with `--agent agent`. Then put the
+`setup.py` of the case (23 to 26 lines) in the place of the two example tools. The first line takes the
+password of your service: type it, then Enter and Ctrl-D.
 
-**The problem.** An agent decides to run a tool. Nothing between the decision and the effect checks
-whether it was allowed, whether someone approved it, or whether it already ran.
+```bash
+sudo install -o uncode-broker -m 600 /dev/stdin /var/lib/uncode/token
+sudo install -o uncode-broker -m 600 examples/production/setup.py /var/lib/uncode/setup.py
+```
 
-**What you use.** [toolbox](bricks/097-toolbox.md) on a [keeper](bricks/095-keeper.md) log, which
-holds a [gate](bricks/094-gate.md).
+Put in your server, your user and your key with `sudoedit`, and go on in OPERATE.md from there.
 
-**What you get.**
-- A tool runs only when its rule allows it. A rule can demand an approval from someone other than the asker.
-- By default a tool is tried once for a request, across crashes, restarts and several processes on one log. A call cut off by a crash is not run again by itself; a person resolves it. A tool declared repeatable, or a call given several tries, may run more than once: that is the caller's promise that a second run is safe.
-- Every request, approval, denial and outcome is a record in a log that shows any later edit.
+The tools come from `uncode.ready`: one HTTP request to an address you wrote. Args that do not fit your
+patterns are refused before a person is asked. The password stays with the broker, and is taken out
+of an answer that repeats it as it was sent. The args go out as one flat JSON object. For a service that
+wants a form, a field inside a field, or a header made from an arg, write the tool as a function, as in
+[broker/example_setup.py](../broker/example_setup.py).
 
-**Proved, on a model.** The gate's rules (an action is allowed only by its rule, an approval is real,
-an action completes once) and the toolbox's whole call (one request for a key, a retry only after a
-failure, nothing tried while refused or waiting). See the sheets for the theorem names.
+**How it is known.** The rules (no act without the yes it needs, nobody approves their own request, a
+key runs once) are proved in Lean on models and compared with the code on random cases. The broker,
+the ready tool and these examples have no model: they are tested. `broker/test_broker.py` lets an
+agent try 36 ways around the broker, and `examples/test_cases.py` runs this page. The code is not proved.
 
-**Tested, not proved.** The code in each language, against those rules, and compared with the Lean
-definitions on random cases in five languages.
+## 1. An agent that can change production
 
-**Start from.** `examples/first-payment/`: one tool, one approval, one restart and the check of the
-log, in Python, TypeScript and Go, 30 to 50 lines each. Then `examples/agent-harness/`: a supervised agent written against the installed Python
-package by an outside user, with a list of what it still had to write itself.
+**Who has it.** Anyone whose agent can reach a token that opens production. In 2026 a coding agent on a task in
+staging used a token that was issued for managing domains and could do far more. In about nine seconds
+a company's production database and all its backups were gone
+([a study of such failures](https://arxiv.org/html/2611.00291), section 4.2.2).
+Financial firms in the EU must keep those who approve a change apart from those who ask for it
+([Regulation 2024/1774](https://eur-lex.europa.eu/eli/reg_del/2024/1774/oj/eng), Article 17(1)(b)).
 
-**Where it stops.** One writer at a time on a log, held by a lock file. The log is written on
-one machine; its lock is not meant for a folder shared over a network, and there is no server.
-Other machines write slips, which a rule that lists `askers` does not take. Who asked is proved only under a
-rule that lists a key for each asker: the asker then signs every request, and no holder of the
-asker's key can approve it (13 Dec 2026). Without that list the asker is a typed name. The start
-and the end of an action are not signed.
+```bash
+sudo ~/uncode/bin/python examples/production/run.py
+```
 
-## 2. A workflow that is where it was after a restart
+**What it holds to.** The agent may look, and can read no token. To delete, it asks, and ana signs the
+very request she reads, or says no. A no is final for that key; under another key it is a new
+question to her. A signed request runs once, however often the agent asks.
 
-**The problem.** A multi-step job dies halfway. On restart it either repeats a step that already had
-an effect, or loses its place. Neither is what you wanted.
+**Where it stops.** If your host has tokens that can only read, give the agent one of those first: it
+is less work. This is for a host that has none, or an agent that must change something after a yes.
+It guards only what the broker holds: a copy of the token in a file of the agent undoes it. Ana can
+sign the wrong thing.
 
-**What you use.** [kept-machine](bricks/096-kept-machine.md), with the toolbox for the steps that
-act on the outside world.
+## 2. An agent that pays
 
-**What you get.** A state machine whose only state is the log. A new process that opens the same log
-finds the machine where the last one left it. Tools can be bound to a stage, and a tool's outcome
-is recorded as a single move of the workflow.
+**Who has it.** Anyone whose agent sends money, or anything else that must not go out twice. In a test
+of nine models, the strongest did the thing twice in 56% of the runs where the first request was still
+on its way when they looked, and in 0.5% where only its answer was lost
+([paper of September 2026](https://arxiv.org/html/2609.29095)). The best cure it found is an idempotency
+key, with which the bank itself does a repeated payment once. If yours takes one, use it; uncode then
+adds the two signatures and the log. In the institutions of the EU, whoever checks a payment is not
+the one who began it ([Regulation 2024/2509](https://eur-lex.europa.eu/eli/reg/2024/2509/oj/eng), Article 74(5)).
 
-**Start from.** `examples/release-bot/`: a bot that ships a version, with a publish that needs a
-signed approval. Its test kills it at random moments and runs two bots on one log.
+```bash
+sudo ~/uncode/bin/python examples/first-payment/run.py
+```
 
-**Where it stops.** A long log can continue in a new file, but only when a limit is set: the limit
-is off by default. One writer at a time on a log.
+**What it holds to.** The rule wants two signatures, of ana and of ben. That the payment begins is
+written down before the bank is asked. When the broker is killed in the middle, it is not paid again:
+a person looks at the bank and says how it ended.
 
-## 3. A log someone else can check without trusting you
+**Where it stops.** At most once, not exactly once: after a death only the bank knows, and whoever looks
+there too early misses a payment that is still on its way. The log says what was asked, signed and
+begun, and not what the bank did. An agent that asks for the same bill under a new key puts a new
+question to ana and ben, and it is for them to see that they have paid it.
+Without root, `examples/first-payment/run.sh` does it with the library alone, in three languages.
 
-**The problem.** You say your agent only did what it was allowed to. The other side has no way to
-check that except by trusting your program, which is the very thing in question.
+## 3. An agent that reads what strangers write, and can send
 
-**What you use.** [record](bricks/093-record.md) on [chain](bricks/091-chain.md) with
-[signature](bricks/092-signature.md), and `verify/verify.sh`.
+**Who has it.** Anyone whose agent reads mail, tickets or web pages and can also send. In 2025
+researchers got private data out of an assistant in wide use with one mail that nobody had to click
+([case study](https://arxiv.org/abs/2509.10540)). OWASP advises that a person approves whatever has a
+high impact ([LLM06](https://github.com/OWASP/www-project-top-10-for-large-language-model-applications/blob/main/2_0_vulns/LLM06_ExcessiveAgency.md)).
 
-**What you get.** `verify/verify.sh <log.json> <rules.json> --head <stamp>` checks a gate log again
-with three separate programs (Python, TypeScript, Go) that must agree. It needs no access to the machine that wrote the log, no secret key, and none of that machine's code. Whoever holds the head of a
-log holds its whole history: a changed entry, a removed entry or a reordered one shows.
+```bash
+sudo ~/uncode/bin/python examples/outbox/run.py
+```
 
-**Where it stops.** The proofs assume the hash does not collide. Signature is checked against the
-official test vectors; it is not proved. `verify/README.md` says exactly what "verified" means.
+**What it holds to.** The agent may be fooled, and then its mail to the stranger waits for ana like any
+other. Her yes is for these words to this address: with another address under the same key it is
+refused.
 
-## 4. Calls to models and tools that fail in known ways
+**Where it stops.** It closes one door. An agent that can open any web page can send that way too, so
+close its network as well. And someone who signs a hundred mails a day reads none of them: let this
+guard the few that matter. What a tool gives back goes into the log and every copy of it, and nothing
+can be taken out later: here that is the mail of your customers. The same key gives the same old
+answer, so each look at the inbox needs a new key; every answer says so to the agent.
 
-**The problem.** A call to a model or an API times out, fails, or is rate limited, and each caller
-handles that by hand, each a little differently.
+## 4. A log for someone who does not trust you
 
-**What you use.** [retry](bricks/032-retry.md), [timeout](bricks/037-timeout.md),
-[fallback](bricks/020-fallback.md), [circuit-breaker](bricks/040-circuit-breaker.md),
-[throttle](bricks/036-throttle.md), and [fetcher](bricks/042-fetcher.md) or
-[api-client](bricks/054-api-client.md), which combine them.
+**Who has it.** Anyone who has to show later what an agent did and who allowed it. Financial firms in the
+EU must protect their logs against tampering
+([Regulation 2024/1774](https://eur-lex.europa.eu/eli/reg_del/2024/1774/oj/eng), Article 12(2)(d)). Who uses a
+high-risk AI system there must keep its logs for six months or more
+([Regulation 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng), Article 26(6)). For the
+systems of its Annex III that begins on [2 December 2027](https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng).
+This helps with those duties and does not fulfil them by itself.
 
-**What you get.** Small functions with stated edge behaviour: how many attempts are made, which error
-comes out, how long is waited in total. The same behaviour in TypeScript, Python and Go, with one
-trap: in Python the circuit-breaker and the fetcher take seconds where TypeScript takes milliseconds.
+```bash
+~/uncode/bin/python examples/audit/run.py
+```
 
-**Where it stops.** In the proofs time is a number, not a clock. The Rust and lunna versions of the
-timing bricks are that model, not a working timer.
+**What it holds to.** The auditor needs the log, the rules and the last stamp, and nothing of yours. A
+changed amount is refused. So is one where every stamp was computed again, because the signature no
+longer fits. A log that was cut short is refused when the last stamp was kept. The log of a broker is
+handed over with `uncode copy` and checked in the same way.
 
-**Why it is here.** It is the cheapest case to adopt: one import, no log, no keys.
+**Where it stops.** It shows that the records were not changed, not that they are true. The stamp has to
+reach the auditor by a way you do not control. So has ana's public key, which stands in the rules, for a
+check without the stamp: with another key under her name, anyone can write a whole new log. It rests
+on nobody finding two records with one SHA-256 stamp. `uncode verify` is one checker; for three that
+must agree, use [verify/verify.sh](../verify/README.md).
 
-## 5. The same ideas as prompts
+## Left out
 
-Not everything here is code.
-
-**What you use.** `implementations/reasoning/level-N/<name>/pattern.md`: each brick written as a
-pattern for a person or a model to think with. `examples/system-prompt/` shows a set of them as a
-system prompt.
-
-**Where it stops.** This is prose. Nothing checks that a model follows it.
-
-## 6. Agents written in a language where a tool call cannot skip the gate
-
-Case 1 leaves it to you to send every tool through the gate. This one takes the choice away.
-
-**What you use.** nolo, `implementations/nolo/`, described in `specs/nolo/`. Every tool call of a
-nolo program goes through the gate; there is no other way to call one.
-
-**Where it stops.** A language of its own, with one runner, written in Python.
-
-## The order to adopt them in
-
-You do not have to take all of it, and the first case on this page is not the first one to try.
-Start where the cost is an import and work up.
-
-| Step | Case | Cost | What it gives |
-|---|---|---|---|
-| 1 | 4, failure handling | an import | fewer hand-written retry loops; a first look at how the bricks read |
-| 2 | 1, the gate under one tool | a log file and a rule table | the riskiest tool is approved, logged and run once |
-| 3 | 1, every tool | the toolbox | one place where the agent's actions are decided |
-| 4 | 2, the workflow | the kept-machine | restarts repeat nothing |
-| 5 | 3, the outside check | keys and `verify.sh` | someone else can check the log |
-
-Each step leaves the earlier ones as they are. Stop where the value stops for you.
-
-## What does not scale yet
-
-Better to read this here than to find it out with a real log.
-
-- **Throughput.** The keeper lets one writer in at a time and rewrites the log file on a save. It is
-  built for approvals and effects, not for request traffic. A first measurement is in `reports/measurements/`: a request grows with the length of the log.
-- **Size.** Without a limit a log is one file and every write reads it whole; with a limit it goes on
-  in new files. See case 2.
-- **Reach.** Nothing is on npm, PyPI or a Go proxy. You start from a checkout or a built package file.
-- **Levels 6 to 10.** They have code, specs, proved rules and tests, and no user. Their scores and
-  similarity measures are heuristics, and their specs say so. Treat them as designs to try, not as
-  parts to depend on.
+- **A release that needs a yes.** npm asks for a second factor and GitHub for a reviewer
+  ([npm](https://github.com/npm/documentation/blob/main/content/packages-and-modules/securing-your-code/requiring-2fa-for-package-publishing-and-settings-modification.mdx),
+  [GitHub](https://github.com/github/docs/blob/main/content/actions/reference/workflows-and-actions/deployments-and-environments.md)): turn
+  that on, it is less work. On GitHub's Free, Pro and Team plans only public repositories have it.
+- **A job of many steps that is killed halfway.** `examples/release-bot/` does it. Workflow engines
+  do it too, with more users.
+- **Calls to a model that fail** (retry, timeout, fallback). Of the small helpers one was
+  tried in a real project, and it was [not worth a dependency](../MOONSHOT.md#what-use-has-taught).
+- **The patterns as prompts, and the language nolo.** Nothing checks the first, and nobody outside uses the second.

@@ -1,0 +1,13 @@
+name = "uncode-verify"
+defaultTargets = ["uncode-verify"]
+
+[[require]]
+name = "uncode"
+path = "../../proofs/lean"
+
+[[lean_lib]]
+name = "Verify"
+
+[[lean_exe]]
+name = "uncode-verify"
+root = "Main"

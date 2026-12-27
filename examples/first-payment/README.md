@@ -19,6 +19,7 @@ that is not on the machine is skipped.
 | `agent.py`, `agent.ts`, `go/main.go` | the agent: opens the log, asks for `send_money` under the key `bill-71`, prints how the call stands |
 | `go/go.mod` | the `replace` line of every brick the toolbox is built on; copy it, with your own path to the checkout |
 | `run.sh` | the person, the restart and the check, as commands |
+| `setup.py`, `run.py` | the same with a broker, see the end of this page |
 
 ## What happens
 
@@ -35,6 +36,4 @@ same log.
 ## Where it stops
 
 - **The log shows what was asked, allowed and noted,** not what happened at the bank.
-- **The agent could call `send_money` itself.** The function is in its own program, so nothing here can stop that. The [broker](../../broker/README.md) can (Linux only): it holds the tool, and the agent can only ask.
-- **A death in the middle of the payment is not in this example.** The call is then left started and is not run again: `box.stuck()` lists it, and a person writes down how it ended with the keeper's `resolve`. `examples/agent-harness/` and `examples/release-bot/` show it.
-- **In real use the person and the agent are on different accounts,** so that the agent cannot read the key file. Here everything is in one folder.
+- **The agent could call `send_money` itself,** and it could read the key file: its program holds the one and stands beside the other. So with real money put a [broker](../../broker/README.md) between them (Linux only). `run.py` shows it with the installed package: the broker of `setup.py` holds the bank's token, two people sign, and it is killed in the middle of the payment. [catalog/use-cases.md](../../catalog/use-cases.md#2-an-agent-that-pays) has the command.

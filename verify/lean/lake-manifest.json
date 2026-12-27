@@ -1,0 +1,13 @@
+{"version": "1.2.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "uncode",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../../proofs/lean",
+   "configFile": "lakefile.toml"}],
+ "name": "«uncode-verify»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

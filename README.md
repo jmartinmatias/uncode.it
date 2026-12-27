@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 857 faults listed in `BUGS.md`: 422 failed the spec as it stood, 314 were choices where the spec was silent, 55 were wrong statements in the specs, 66 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 864 faults listed in `BUGS.md`: 425 failed the spec as it stood, 317 were choices where the spec was silent, 55 were wrong statements in the specs, 67 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -87,45 +87,19 @@ the asker approves it. The start is noted before the act, and by default a reque
 after a crash is never acted on again: a person looks at it. And all of it is written to a log
 that anyone can check again without trusting the machine that wrote it.
 
-Four situations where that is useful today:
+A column is not enough when the agent holds the password itself: it can go around. So the
+[broker](broker/README.md) holds it, as a user of its own, and the agent can only ask.
 
-**1. An agent that pays, sends or publishes.**
-An agent decides at three in the morning to pay an invoice. With the toolbox, the payment tool runs
-only if its rule allows it, and where the rule says so, only after a person other than the asker has
-approved. The start is noted before the payment is tried. If the machine dies in between, the agent
-does not pay again by itself: a person looks at it.
-Start from `examples/agent-harness/`. Stops at: the log records what was asked, allowed and noted,
-not what happened at the bank; who asked is proved only under a rule that lists a key for each
-asker (signed requests, 13 Dec 2026), and otherwise it is a typed name. [Use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate).
+Four problems where that is worth its trouble today, each with an example that runs in seconds:
 
-**2. A job of several steps that is killed halfway.**
-A release bot has built and tested a version and is killed before it publishes. With kept-machine
-the only state is the log, so a new process finds the job at the step where the last one left it,
-and a step that already had an effect is not repeated by itself.
-Start from `examples/release-bot/`, whose test kills the bot at random moments and runs two bots on
-one log. Stops at: one writer at a time, on one machine, no server.
-[Use case 2](catalog/use-cases.md#2-a-workflow-that-is-where-it-was-after-a-restart).
+| The agent | What you see | Where it stops |
+|---|---|---|
+| can change production | it finds no token, and deletes nothing that was not signed for | a copy of the token elsewhere undoes it |
+| pays | two people sign, and a crash in the middle does not pay again | after a crash only the bank knows how it ended |
+| reads strangers' mail and can send | a mail fools it, and what it sends waits for a person | its other ways to the network stay open |
+| is asked later what it did | a log changed, rebuilt or cut short is refused | the last stamp and the signer's public key must not come through you; it shows what was written, not that it is true |
 
-**3. An auditor who does not trust your program.**
-You hand over two files, the log and the rules, and one stamp. `verify/verify.sh` checks the log
-again with three separate programs (Python, TypeScript, Go) that must agree, with no access to your
-machine, your keys or your code. A changed, removed or reordered entry shows.
-Stops at: it checks the records, not the outside world; it rests on nobody finding two records with
-the same SHA-256 stamp; the stamp must reach the auditor by a route you do not control, and so
-must the rules file, unless its rules are stamped (24 Dec 2026: each request then names the rule
-it was asked under). Even then the name of the log you promised must reach the auditor by such a
-route, and be the name in the rules (25 Dec 2026): a copy of the start of a log, handed over with
-that log's own rules, checks out. [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
-
-**4. A call to a model or an API that times out.**
-A model call fails or is rate limited. retry, timeout, fallback and circuit-breaker give stated
-answers: how many attempts, which error comes out, how long is waited in total, the same in
-TypeScript, Python and Go. One import, no log, no keys: the cheapest case to adopt.
-Stops at: in the proofs time is a number, not a clock.
-[Use case 4](catalog/use-cases.md#4-calls-to-models-and-tools-that-fail-in-known-ways).
-
-[catalog/use-cases.md](catalog/use-cases.md) gives each case with what is proved, what is only
-tested and where it stops, and the order to adopt them in.
+[catalog/use-cases.md](catalog/use-cases.md) has the commands, the sources and what is known how.
 
 ## 5. Try it
 
@@ -157,8 +131,11 @@ python3 scripts/build_python_package.py
 ```
 
 ```bash
-pip install packages/python/uncode-0.1.1-py3-none-any.whl
+pip install packages/python/uncode-0.2.0rc1-py3-none-any.whl
 ```
+
+`uncode demo` then shows one payment from asking to checking, in seconds, and leaves nothing behind.
+[OPERATE.md](OPERATE.md) puts the broker on a server. The bricks are there as a library too:
 
 ```python
 from uncode import keeper
@@ -429,7 +406,7 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
+2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. One program is compiled from the Lean definitions themselves, the fourth checker of a log (`verify/lean/`). The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
@@ -451,16 +428,18 @@ proofs/lean/                  the Lean library (Uncode), LIBRARY.md lists every 
 catalog/                      one sheet per brick, indexes, use cases, open work, how to contribute
 docs/                         three pages to open in a browser, no server needed: index.html (the patterns),
                               compose.html (a recipe from them), taxonomy.html (a map of the project)
-examples/                     first-payment (start here), errand-runner, agent-harness, release-bot,
-                              catalog-on-registry, from-each-language
-verify/                       three separate checkers of a gate log
+examples/                     first-payment (start here), production, outbox and audit: the use cases;
+                              errand-runner, agent-harness, release-bot, catalog-on-registry, from-each-language
+verify/                       three separate checkers of a gate log, and a fourth in Lean once you build it
 broker/                       a program that holds an agent's tools and passwords, so that it can only ask
+OPERATE.md                    how to run that program on a server
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog
 BUGS.md                       every fault found, with its class and how it was found
 CHANGELOG.md                  the releases, and what waits
-LEAN-FOR-AGENTS.md            where this is going: an agent proposes, a small checker decides
+MOONSHOT.md                   where this goes, in five steps with a test each; the first is built
+LEAN-FOR-AGENTS.md            the idea behind the audit trail, and the eight steps it was cut into
 council/, council-scores/     the criteria and scores of an AI review panel used while building
 ```
 
