@@ -26,6 +26,7 @@ STATE, RECORD = "/var/lib/uncode", "/var/lib/uncode-started"
 SETUP, OUTPUT = STATE + "/setup.py", STATE + "/output.txt"
 SUDOERS = "/etc/sudoers.d/uncode"
 HALF = ".half-made"  # what a file or a folder is called until it is whole
+MARK = ", made by uncode setup"  # in the long name of a group that it makes on a Mac
 SUDO_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
 # -I: without it Python would look for its own modules, such as queue, beside the bricks of that name.
 STARTS = "#!/bin/sh\nexec {python} -IB " + CODE + '/__main__.py "$@"\n'
@@ -119,6 +120,21 @@ def python():
     return path
 
 
+def may_make(name):
+    """Refuses a name that dscl would take and that would do harm: it writes over a group that is there, and an
+    agent called admin would take the place of the administrators. useradd looks for itself."""
+    if not MAC or user(name):
+        return
+    if not re.fullmatch("[a-z_][a-z0-9_-]{0,30}", name):
+        raise Refused(f"{name!r} cannot be the name of a new user: small letters, digits, - and _")
+    try:
+        grp.getgrnam(name)
+    except KeyError:
+        return
+    if MARK not in subprocess.run(["dscl", ".", "-read", "/Groups/" + name, "RealName"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout:
+        raise Refused(f"a group called {name} is there, and setup did not make it. It would be written over: take another name")
+
+
 def new_user(name, home=None):
     """A user nobody can log in as with a password: the agent's with a home, the broker's without."""
     if not MAC:
@@ -127,7 +143,7 @@ def new_user(name, home=None):
     taken = {p.pw_uid for p in pwd.getpwall()} | {g.gr_gid for g in grp.getgrall()}
     number = str(next(n for n in (range(501, 1000) if home else range(499, 400, -1)) if n not in taken))
     # A group of its own: in `staff`, where macOS puts everyone, it could look into the homes of the others.
-    for what, facts in (("Groups", {"RealName": name, "PrimaryGroupID": number}),
+    for what, facts in (("Groups", {"RealName": name + MARK, "PrimaryGroupID": number}),
                         ("Users", {"RealName": name, "IsHidden": "1", "Password": "*", "NFSHomeDirectory": home or STATE, "UserShell": "/bin/zsh" if home else "/usr/bin/false",
                                    "PrimaryGroupID": number, "UniqueID": number})):  # the number last: without it there is no such user yet
         run("dscl", ".", "-create", f"/{what}/{name}")
@@ -146,7 +162,10 @@ def homebrews(folder):
     if not MAC or broker.open_to_others(os.path.dirname(folder)):
         return False
     st, admin = os.stat(folder), grp.getgrnam("admin").gr_gid
-    owner = pwd.getpwuid(st.st_uid)
+    try:
+        owner = pwd.getpwuid(st.st_uid)
+    except KeyError:  # of a user who is gone, and whose number the next new user may get
+        return False
     return not st.st_mode & 0o002 and (not st.st_mode & 0o020 or st.st_gid == admin) and admin in os.getgrouplist(owner.pw_name, owner.pw_gid)
 
 
@@ -299,6 +318,30 @@ def terminals(agents):
     return list(filter(None, map(in_your_terminal, names)))
 
 
+def window(name):
+    """A shell of the agent's user, in the terminal where this is typed, and apart from the person there. sudo alone is
+    enough on Linux. On a Mac what a program opens runs as the user who logged in, also when sudo made it another one:
+    an agent there could open a script that signs for the person (27 Dec 2026). So it gets a login of its own."""
+    if os.getuid() != 0:
+        raise Refused("it becomes another user: run it with sudo")
+    who = user(name)
+    if not who:
+        raise Refused(f"this system has no user {name!r}")
+    sudo, launchctl = (shutil.which(what, path=SUDO_ENV["PATH"]) for what in ("sudo", "launchctl"))
+    if not sudo:
+        raise Refused("there is no sudo here to do it")
+    why = in_your_terminal(name)
+    if why:
+        raise Refused(why)
+    apart = [launchctl, "asuser", str(who.pw_uid)] if MAC else []
+    if MAC:  # tried and not taken for granted
+        said = subprocess.run([*apart, sudo, "-n", "-u", name, launchctl, "manageruid"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=SUDO_ENV).stdout.strip()
+        if said != str(who.pw_uid):
+            raise Refused(f"macOS did not give {name} a login of its own: {ascii(said)[1:-1]}")
+    command = [*apart, sudo, "-iu", name]
+    os.execv(command[0], command)
+
+
 def check(setup=SETUP):
     """uncode check for root, who sees more than the broker's user: also what sudo gives an agent."""
     if not user(USER) or not os.path.exists(CODE + "/__main__.py"):
@@ -341,6 +384,8 @@ def setup(agent=None, person=None, key=None, dry_run=False):
         with open(SETUP, encoding="utf-8", errors="replace") as fh:
             if not (agent and person and key) or fh.read() != first_setup(agent, person, key):
                 raise Refused(f"{SETUP} is there, and it is not what these options would make. It is never written over: change it by hand, and run setup without them")
+    for name in (*([agent] if first else []), USER):
+        may_make(name)
     os.umask(0o022)
     made = []
     if not dry_run:
@@ -457,7 +502,7 @@ def setup(agent=None, person=None, key=None, dry_run=False):
 
 def main(what, **options):
     try:
-        return {"demo": demo, "setup": setup, "check": check}[what](**options)
+        return {"demo": demo, "setup": setup, "check": check, "as": window}[what](**options)
     except (Refused, OSError) as err:
         print(f"refused: {err}", file=sys.stderr)
         return 1
