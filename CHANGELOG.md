@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-333 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 171 faults fixed, 83 behaviours chosen where the spec was silent,
+335 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 173 faults fixed, 83 behaviours chosen where the spec was silent,
 42 parts added, 33 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -33,7 +33,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
-- Keeper, toolbox, gate, left at row 863: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
+- Keeper, toolbox, gate, left at row 865: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ### Level 0
@@ -240,6 +240,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, TypeScript, Go, Rust, lunna): A signed approval could be sealed again so that its own words said "deny" under another rule, and the audit passed it. [739]
 - spec corrected (spec): The SPEC said that a signed request copied to another log no longer checks out. [740]
 - fixed (Python, TypeScript, lunna): Whether a rule can be read was asked of the record of a request only. [766]
+- fixed (Python, TypeScript, Go, Rust, lunna): An open request carried over into a new file whose rule is no longer in `rules` was let in. [863]
+- fixed (Go, Rust): An open request carried over into a new file was not asked whether its rule, still there, is well formed. [864]
 
 ### Level 3, 4
 
@@ -329,8 +331,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, TypeScript, Go): The first action of a process still grew faster than the log, because each new file named every request finished before it: on a log of 20 000 calls (61 files) the carry records were 122 of the 158 MB. [849]
 - fixed (Python, TypeScript, Go): A writer whose lock was deleted while it worked, and whose log another writer rolled over meanwhile, gave the other's new file the name of the full one. [850]
 - fixed (Python, TypeScript, Go): `find` read the older file a request finished in without asking whether it is the one the log goes on from. [854]
-- chosen (Python, Go): A rules file that gives a name twice in one object was taken, and the last one was used without a word, by the keeper's own command and by Go's `ReadRules`. [863]
-- spec corrected (Python, TypeScript): The SPEC, the README and five examples said to read a rules file with `json.load` or `JSON.parse`, which keep the last of two rules of one name: whoever followed them had the fault of row 863, and TypeScript had no other way. [864]
+- chosen (Python, Go): A rules file that gives a name twice in one object was taken, and the last one was used without a word, by the keeper's own command and by Go's `ReadRules`. [865]
+- spec corrected (Python, TypeScript): The SPEC, the README and five examples said to read a rules file with `json.load` or `JSON.parse`, which keep the last of two rules of one name: whoever followed them had the fault of row 865, and TypeScript had no other way. [866]
 
 **keeper, checkers**
 - fixed (Go, TypeScript, Python): Some damaged log files were read as whole by one language and refused by the others: bytes that are not UTF-8 and half of a surrogate pair (Go, TypeScript), a second seal of null (Go), a log that is no list and a NaN beside it (Python). [737]
@@ -556,7 +558,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): `copy` wrote the log and the rules for everyone on the machine to read (folder 755, files 644). [858]
 - chosen (Python): A slip on the password line of the setup, such as a missing quote, put that line in what `check` and `serve` say, because Python shows the line an error is about. [859]
 - added (Python): The broker had no way to turn down args that cannot run before a person was asked: the request waited, the person signed, the tool failed, and the key was used up. [860]
-- chosen (Python): The setup of the broker is a Python file, and Python keeps the last of two of one name in a table: a rule `money` that asks nobody, below one that asks two people, was served, and `check` said that nothing unsafe was found. [865]
+- chosen (Python): The setup of the broker is a Python file, and Python keeps the last of two of one name in a table: a rule `money` that asks nobody, below one that asks two people, was served, and `check` said that nothing unsafe was found. [867]
 
 ### L3
 

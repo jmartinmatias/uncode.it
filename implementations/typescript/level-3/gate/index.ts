@@ -281,7 +281,10 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
       if (rule === null || row.stamp !== ruleStamp(rule)) return 'rule does not match its stamp';
     // (25 Dec 2026) Its rule is asked the same as on that day, too: in a single file the request
     // itself is refused under a rule that cannot be read, and here only its approval came by.
-    } else if (rule === null && has(rules, row.rule)) return 'rule is not well formed';
+    // (27 Dec 2026) And one whose rule is no longer there is refused as there, or what was
+    // approved under a rule could still start after the rule was taken away.
+    } else if (!has(rules, row.rule)) return 'unknown rule';
+    else if (rule === null) return 'rule is not well formed';
     else if (rule !== null && rule.stamped === true) return 'no rule stamp';
     state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked });
   }

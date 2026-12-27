@@ -108,7 +108,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
 - **On a log in several files, the first call of a process under a key reads one older file for each finished request of that key, and every call under a key reads the start of the older files** (since 26 Dec 2026; Python, TypeScript and Go): see "A log in several files". (Until 7 Dec 2026 this line said "reads every older file once": that was the morning's way of reading, replaced the same afternoon.)
 
-- Still open: Keeper, toolbox, gate, left at row 863: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
+- Still open: Keeper, toolbox, gate, left at row 865: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
 
 ## Spec
 
