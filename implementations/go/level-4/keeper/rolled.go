@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
@@ -692,27 +693,74 @@ func (p *Past) Keyed(log []chain.Link, who, key string) ([]EndedAt, error) {
 	return out, err
 }
 
-// Stamp is the stamp the older file with this number ends at, from the carry record after it; "" when the
-// way ends before it: at a record of the second form, whose file then has only its own word for it.
-func (p *Past) Stamp(log []chain.Link, n int) (stamp string, err error) {
-	err = p.each(log, func(_ chain.Link, d map[string]any) bool {
-		if whole(d["file"]) == n {
-			stamp, _ = d["from"].(string)
-		}
-		return stamp != ""
-	})
-	return stamp, err
+// The last stamp of an older file -> the last stamp of the file before it, for the files whose every seal
+// this process has checked: see Past.Stamp.
+var (
+	endBefore   = map[string]string{}
+	endBeforeMu sync.Mutex
+)
+
+// noteBefore remembers what an older file, whose every seal has been checked, says of the file before it.
+func noteBefore(log []chain.Link) {
+	if from, _ := gate.Carried(log)["from"].(string); from != "" {
+		endBeforeMu.Lock()
+		endBefore[chain.Head(log)] = from
+		endBeforeMu.Unlock()
+	}
 }
 
-// OlderFile is the older file with this number: the function of that name, with the stamp it must end at
-// where one is known.
+// Forget drops what this process has found out about older files: what a new process knows. For tests.
+func Forget() {
+	endBeforeMu.Lock()
+	endBefore = map[string]string{}
+	endBeforeMu.Unlock()
+	checkedFiles.Lock()
+	checkedFiles.seals = map[fileKey]fileSeals{}
+	checkedFiles.Unlock()
+}
+
+// Stamp is the stamp the older file with this number ends at, as the carry record after it names it.
+// (27 Dec 2026) The way back ends at a record of the second form, which does not name the first record of
+// the file before it. Past it each file is read whole: when it ends at the stamp the one after it names and
+// has its seals, the stamp its own first record names holds too. Until then such a file had only its own
+// word, and one written anew, every seal of it, was believed: a machine went on from a state it never was
+// in. What a file with a given last stamp says of the one before it cannot change, so it is read for this
+// once in a process, and not at all once an action has checked the whole log (endBefore). load reads one
+// file, as in OlderFile.
+func (p *Past) Stamp(log []chain.Link, n int, load func(string) ([]chain.Link, error)) (string, error) {
+	at, stamp := 0, ""
+	err := p.each(log, func(_ chain.Link, d map[string]any) bool {
+		at = whole(d["file"])
+		stamp, _ = d["from"].(string)
+		return at == n
+	})
+	if err != nil {
+		return "", err
+	}
+	if n < 1 || at < n {
+		return "", fmt.Errorf("keeper: %s does not go on from a file %d", RealPath(p.path), n)
+	}
+	for ; at > n; at-- {
+		endBeforeMu.Lock()
+		earlier, known := endBefore[stamp]
+		endBeforeMu.Unlock()
+		if !known {
+			part, err := OlderFile(p.path, at, stamp, load)
+			if err != nil {
+				return "", err
+			}
+			earlier, _ = gate.Carried(part)["from"].(string)
+		}
+		stamp = earlier
+	}
+	return stamp, nil
+}
+
+// OlderFile is the older file with this number: the function of that name, with the stamp it must end at.
 func (p *Past) OlderFile(log []chain.Link, n int, load func(string) ([]chain.Link, error)) ([]chain.Link, error) {
-	stamp, err := p.Stamp(log, n)
+	stamp, err := p.Stamp(log, n, load)
 	if err != nil {
 		return nil, err
-	}
-	if stamp == "" {
-		return OlderFile(p.path, n, nil, load)
 	}
 	return OlderFile(p.path, n, stamp, load)
 }
@@ -936,37 +984,34 @@ func LoadRolled(path string) ([]chain.Link, error) {
 }
 
 // OlderFile is the older file with this number of the log at path, for the toolbox and the kept
-// machine, checked by its seals (26 Dec 2026: only its last one was looked at, so a result changed in it
-// was believed). When the stamp it must end at is known (the file after it names it), that is asked too.
+// machine: it must end at this stamp, which the file after it names, and have every seal (26 Dec 2026:
+// only its last one was looked at, so a result changed in it was believed).
 // While a roll-over is under way (inside Update, or after a kill half way through one) the file
 // before the new one still stands at the name of the log, and `<log>.<number>` is not there yet or
 // holds an earlier length: then the file at the name of the log is the one. load reads one file:
 // LoadRolled, or a caller's own that counts.
-func OlderFile(path string, n int, stamp any, load func(string) ([]chain.Link, error)) ([]chain.Link, error) {
+func OlderFile(path string, n int, stamp string, load func(string) ([]chain.Link, error)) ([]chain.Link, error) {
 	path = RealPath(path)
 	name := fmt.Sprintf("%s.%d", path, n)
-	candidates := []string{name}
-	if stamp != nil {
-		candidates = append(candidates, path)
-	}
-	for _, file := range candidates {
+	for _, file := range []string{name, path} {
 		if _, err := os.Lstat(file); err != nil {
 			continue
 		}
 		part, err := load(file)
 		if err != nil {
-			if file == name && stamp != nil {
+			if file == name {
 				continue
 			}
 			return nil, err
 		}
-		if stamp == nil || chain.Head(part) == stamp {
+		if chain.Head(part) == stamp {
 			if whole(gate.Carried(part)["file"]) != n-1 {
 				return nil, fmt.Errorf("keeper: %s is not file %d of the log", file, n)
 			}
 			if at := chain.FirstBroken(part); at >= 0 {
 				return nil, fmt.Errorf("keeper: %s: broken link at record %d: the file was changed", file, at)
 			}
+			noteBefore(part)
 			return part, nil
 		}
 	}

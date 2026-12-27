@@ -279,7 +279,8 @@ func filesOf(path string, rules gate.Rules, who, id, key string) ([][]chain.Link
 		if before == nil {
 			break
 		}
-		part, err := keeper.OlderFile(path, n, before["from"], loadFile)
+		stamp, _ := before["from"].(string)
+		part, err := keeper.OlderFile(path, n, stamp, loadFile)
 		if err != nil {
 			return nil, err
 		}

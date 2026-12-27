@@ -126,7 +126,9 @@ So the first look and the first step of a new process read whole only the newest
 older files, whatever the length of the history: the file of the machine's last step, and for
 a key used before the file of that key. Since 26 Dec 2026 a step also reads the start and the last lines of
 every older file, to count the steps and look for the key in their carry records, and a look those back
-to the last step. Counted (the files read whole) in the tests from a cold start on a log of 20
+to the last step. Past a carry record of the second form, which names a file by its number alone, each file from
+there down to the one needed is read whole, once in a process (27 Dec 2026): see "The third form" in the
+keeper's spec. Counted (the files read whole; for the third form) in the tests from a cold start on a log of 20
 files and more than 110 records, with a limit of 6, each in at most 4 reads of at most 8
 records: a look, a step with a new key and a refused event read the newest file and the file of
 the last step; a look at a machine that never moved read the newest file alone; an event sent
@@ -181,6 +183,9 @@ at every step: every step counted once, and the log checks out after each.
   log in one file.
 - **The older files are trusted**, as the keeper's writers trust them, once they start and end at the stamps
   the file after them names and have their seals ("The older files are trusted by a writer" in the keeper's spec).
+  A step does not check the whole log, as the keeper's `act` does before it runs anything. Until 27 Dec 2026 the last
+  step was believed from a file written anew, every seal of it, when a carry record of the second form named the
+  file: the machine went on from a state it never was in (`BUGS.md`, row 855).
 - **A step takes longer as the log grows,** by the start of each older file: 0.17 s in Python on a log of
   20 000 calls in 61 files, 0.4 s on one of 60 000 in 182 files (26 Dec 2026; 0.7 s on the first with the
   second form of the carry record).

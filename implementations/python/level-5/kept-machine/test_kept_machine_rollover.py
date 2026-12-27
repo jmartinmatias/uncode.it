@@ -208,7 +208,9 @@ def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_old
     key and the file it was done in. So a new process reads the newest file, the one older file of the
     last step, and for an old key the one older file of that key. Until 7 Dec 2026 the first step read
     every older file, and so did a look at a machine that never moved. (Of the others it reads the
-    carry record they start with: the keeper's tests of looking back count that.)"""
+    carry record they start with: the keeper's tests of looking back count that.) Past a carry record of the
+    second form it reads each file down to the one it needs, once: only so is that one known to be the
+    one the log goes on from (27 Dec 2026)."""
     path = new_log(tmp_path, limit=6)
     m = machine(path)
     assert m.send("PROPOSE", key="first", at=when(0))
@@ -226,25 +228,28 @@ def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_old
     assert files(path) == 20 and whole > 110
     assert past.steps(newest, "agent:a", "run") == 2 and 8 <= held <= 10
     assert past.keyed(newest, "agent:a", "first")[0][1] == 1 and past.keyed(newest, "agent:a", "second") == [[rid, held]]
-    last, first = "log.json.%d" % held, "log.json.1"
+    last, both = kit.read_whole(k, path, held), kit.read_whole(k, path, held, 1)
 
     def cold(tag, use, name="run"):
         mod = fresh("kept_machine_roll_cold_" + tag)
         read, _ = kit.counted(monkeypatch, mod.keeper, sizes=True)
         got = use(machine(path, name=name, mod=mod))
         monkeypatch.undo()
-        assert len(read) <= 4 and all(size <= 8 for _, size in read)  # so at most 32 records read, of more than 110
+        names = [name for name, _ in read if name != "log.json"]
+        assert len(names) == len(set(names)) and len(read) <= len(names) + 2 and all(size <= 8 for _, size in read)
         return got, {name for name, _ in read}
 
-    assert cold("look", lambda m: (m.state(), m.context())) == (("acting", {"step": 0, "fails": 1}), {"log.json", last})
+    if form == "new":
+        assert last == {"log.json.%d" % held} and both == last | {"log.json.1"}  # so at most 32 records read, of more than 110
+    assert cold("look", lambda m: (m.state(), m.context())) == (("acting", {"step": 0, "fails": 1}), {"log.json"} | last)
     assert cold("never", lambda m: m.state(), name="never") == ("planning", {"log.json"})  # a machine that never moved
     got, read = cold("old-key", lambda m: m.send("PROPOSE", key="first", at=when(900)))
-    assert got and got.value == "acting" and read == {"log.json", last, first}  # where it is, and what the key was used for
+    assert got and got.value == "acting" and read == {"log.json"} | both  # where it is, and what the key was used for
     assert len(m.events()) == 2
     got, read = cold("refused", lambda m: m.send("PROPOSE", key="new", at=when(901)))
-    assert not got and read == {"log.json", last}
+    assert not got and read == {"log.json"} | last
     got, read = cold("step", lambda m: m.send("FAIL", key="third", at=when(902)))
-    assert got and read == {"log.json", last}
+    assert got and read == {"log.json"} | last
     assert [(e["n"], e["event"], e["key"]) for e in m.events()] == [(0, "PROPOSE", "first"), (1, "FAIL", "second"), (2, "FAIL", "third")]
     other = fresh("kept_machine_roll_cold_other")
     with pytest.raises(other.KeptMachineError, match="the key 'second' was already used for a different event"):
@@ -383,6 +388,44 @@ def test_a_state_changed_in_an_older_file_is_not_gone_on_from(tmp_path, form):
     with open(path + ".1", "w", encoding="utf-8") as fh:
         fh.write(good)
     assert machine(path, mod=cold).state() == "acting"
+
+
+def test_a_state_in_an_older_file_written_anew_is_not_gone_on_from(tmp_path, form):
+    """(27 Dec 2026) Every seal of the file was made again, far behind a carry record of the second form: the machine
+    said it was in a state it never was in, and its next step was written from there. With the old file
+    put back the audit was good."""
+    path = new_log(tmp_path, limit=4)
+    machine(path).send("PROPOSE", at=when(0))
+    notes(path, 8, start=1)
+    assert files(path) >= 7
+    with open(path + ".1", encoding="utf-8") as fh:
+        good = fh.read()
+    seen = []
+
+    def change(d):
+        if isinstance(d.get("result"), dict) and d["result"].get("state") == "acting":
+            seen.append(d["result"].update(state="planning"))
+
+    was_first = k.load(path + ".1")
+    kit.anew(k._chain, path + ".1", change)
+    cold, was = fresh("kept_machine_roll_anew"), k.load(path, rolled=True)
+    assert len(seen) == 1 and cold.keeper.load(path + ".1")
+    for use in (lambda m: m.state(), lambda m: m.context(), lambda m: m.events(), lambda m: m.send("PROPOSE", at=when(20))):
+        with pytest.raises(cold.KeptMachineError, match="log.json.1 does not end at the stamp the file after it names"):
+            use(machine(path, mod=cold))
+    assert k.load(path, rolled=True) == was
+    # the file after it, made to name the new one and its seals left as they were, does not vouch for it
+    with open(path + ".2", encoding="utf-8") as fh:
+        second = fh.read()
+    with open(path + ".2", "w", encoding="utf-8") as fh:
+        fh.write(second.replace(k._chain.head(was_first), cold.keeper._chain.head(cold.keeper.load(path + ".1"))))
+    again = fresh("kept_machine_roll_anew_two")
+    with pytest.raises(again.KeptMachineError, match="log.json.2: broken link at"):
+        machine(path, mod=again).state()
+    for name, text in ((".1", good), (".2", second)):
+        with open(path + name, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    assert machine(path, mod=cold).state() == machine(path, mod=again).state() == "acting"
 
 
 def test_two_logs_that_begin_alike_are_two_for_one_process(tmp_path, form):

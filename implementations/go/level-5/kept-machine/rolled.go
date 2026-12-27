@@ -33,7 +33,7 @@ type step struct {
 	ev Event
 }
 
-// The last stamp of the file it ended in (or the name of the file, where no record tells it) and the id of
+// The last stamp of the file it ended in and the id of
 // a finished request -> the step it is, or nil when it is no step of a machine. A finished request does
 // not change, so it is read once for each process. (26 Dec 2026) By the id alone two logs in one process
 // that begin alike were taken for one.
@@ -157,13 +157,10 @@ func stepsOf(links []chain.Link) (fileSteps, error) {
 
 // seen is the step a finished request is, or nil when it is no step of a machine: read from the
 // older file the carry record of log says it ended in. What it gives is the caller's own copy.
-func seen(path string, log []chain.Link, id string, n int, past *keeper.Past) (*step, error) {
-	stamp, err := past.Stamp(log, n)
+func seen(log []chain.Link, id string, n int, past *keeper.Past) (*step, error) {
+	stamp, err := past.Stamp(log, n, loadFile)
 	if err != nil {
 		return nil, err
-	}
-	if stamp == "" {
-		stamp = fmt.Sprintf("%s.%d", keeper.RealPath(path), n)
 	}
 	one := [2]string{stamp, id}
 	seenMu.Lock()
@@ -211,7 +208,7 @@ func (m *Machine) last(log []chain.Link, steps fileSteps, past *keeper.Past) (*E
 	if err != nil || held.File == 0 {
 		return nil, err
 	}
-	s, err := seen(m.path, log, held.ID, held.File, past)
+	s, err := seen(log, held.ID, held.File, past)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +229,7 @@ func (m *Machine) under(log []chain.Link, steps fileSteps, key string, past *kee
 		return nil, err
 	}
 	for _, e := range ended {
-		s, err := seen(m.path, log, e.ID, e.File, past)
+		s, err := seen(log, e.ID, e.File, past)
 		if err != nil {
 			return nil, err
 		}

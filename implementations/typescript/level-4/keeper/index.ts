@@ -675,6 +675,18 @@ function placeOf(list: string[], x: string): number {
 /** A finished request a carry record names, and that record as a log of its own. */
 interface Named { id: string; rule: string; how: gate.Status; by: Chain }
 
+/** The last stamp of an older file -> the last stamp of the file before it, for the files whose every seal
+ *  this process has checked: see Past.stamp. */
+const BEFORE = new Map<string, string>();
+/** Forget what this process has found out about older files: what a new process knows. For tests. */
+export const forget = (): void => { BEFORE.clear(); CHECKED.clear(); };
+
+/** Remember what an older file, whose every seal has been checked, says of the file before it. */
+function noteBefore(log: Chain): void {
+  const d = carriedBy(log);
+  if (d !== null) BEFORE.set(head(log), d.from);
+}
+
 /** What the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
  *  record names what ended in the file before it. So whoever looks for a key, a slip, a machine or a
  *  finished request goes back from the newest file, from one carry record to the one before: that of the
@@ -684,7 +696,7 @@ interface Named { id: string; rule: string; how: gate.Status; by: Chain }
  *
  *  So the newest file, which the gate checks whole, stands for every one of these records: a record
  *  changed in an older file, and sealed again, is not the one named. Without the stamp of the first
- *  record a writer believed it, and a key it no longer named was asked anew. Before anything runs the
+ *  record a writer believed it, and a key it no longer named was asked anew. Before an action runs the
  *  whole log is checked (wholeLog). */
 export class Past {
   private readonly path: string;
@@ -705,14 +717,30 @@ export class Past {
     }
   }
 
-  /** The stamp the older file with this number ends at, from the carry record after it; null when the way ends
-   *  before it: at a record of the second form, whose file then has only its own word for it. */
-  stamp(log: Chain, number: number): string | null {
-    for (const { d } of this.links(log)) if (d.file === number) return d.from;
-    return null;
+  /** The stamp the older file with this number ends at, as the carry record after it names it.
+   *  (27 Dec 2026) The way back ends at a record of the second form, which does not name the first record of
+   *  the file before it. Past it each file is read whole: when it ends at the stamp the one after it names
+   *  and has its seals, the stamp its own first record names holds too. Until then such a file had only its
+   *  own word, and one written anew, every seal of it, was believed: a machine went on from a state it never
+   *  was in. What a file with a given last stamp says of the one before it cannot change, so it is read for
+   *  this once in a process, and not at all once an action has checked the whole log (BEFORE). */
+  stamp(log: Chain, number: number): string {
+    let last: Carry | null = null;
+    for (const { d } of this.links(log)) {
+      if (d.file === number) return d.from;
+      last = d;
+    }
+    const name = real(this.path);
+    if (last === null || !(number >= 1 && number < last.file)) throw new KeeperError(`keeper: ${name} does not go on from a file ${number}`);
+    let stamp = last.from;
+    for (let at = last.file; at > number; at--) {
+      if (!BEFORE.has(stamp)) olderFile(name, at, stamp);
+      stamp = BEFORE.get(stamp)!;
+    }
+    return stamp;
   }
 
-  /** The older file with this number: olderFile, with the stamp it must end at where one is known. */
+  /** The older file with this number: olderFile, with the stamp it must end at. */
   olderFile(log: Chain, number: number): Chain { return olderFile(real(this.path), number, this.stamp(log, number)); }
 
   /** The finished requests whose id starts with prefix, and the carry record that names each. */
@@ -941,28 +969,29 @@ export function parts(path: string): Chain[] {
   return out.reverse();
 }
 
-/** The older file with this number, checked by its seals (26 Dec 2026: only its last one was looked at, so a
- *  result changed in it was believed). When the stamp it must end at is known (the file after it
- *  names it), that is asked too. While a roll-over is under way (inside the keeper's update, or after
+/** The older file with this number: it must end at this stamp, which the file after it names, and have
+ *  every seal (26 Dec 2026: only its last one was looked at, so a result changed in it was
+ *  believed). While a roll-over is under way (inside the keeper's update, or after
  *  a kill half way through one) the file before the new one still stands at the name of the log,
  *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
  *  the log is the one. For the toolbox and the kept machine. */
-export function olderFile(real: string, number: number, stamp: string | null): Chain {
+export function olderFile(real: string, number: number, stamp: string): Chain {
   const name = `${real}.${number}`;
-  for (const file of stamp !== null ? [name, real] : [name]) {
+  for (const file of [name, real]) {
     if (!there(file)) continue;
     let part: Chain;
     try {
       part = load(file, true);
     } catch (e) {
-      if (e instanceof KeeperError && file === name && stamp !== null) continue;
+      if (e instanceof KeeperError && file === name) continue;
       throw e;
     }
-    if (stamp === null || head(part) === stamp) {
+    if (head(part) === stamp) {
       const earlier = carriedBy(part);
       if ((earlier ? earlier.file : 0) !== number - 1) throw new KeeperError(`keeper: ${file} is not file ${number} of the log`);
       const at = firstBroken(part);
       if (at >= 0) throw new KeeperError(`keeper: ${file}: broken link at record ${at}: the file was changed`);
+      noteBefore(part);
       return part;
     }
   }
@@ -1465,11 +1494,11 @@ export function find(path: string, rules: Rules, prefix: string): RequestInfo {
   // what ended there or in any file before that. Each file must be the one the file after it names
   // (26 Dec 2026: a file cut before the end of a request told that it was still waiting).
   const named = carriedBy(q.by)!;
-  let stamp: string | null = named.from;
+  let stamp = named.from;
   for (let number = named.file; number > (isOld(named) ? 0 : named.file - 1); number--) {
     const part = olderFile(path, number, stamp);
     for (const row of wrap(() => gate.requests(rules, part))) if (row.id === q.id) return row;
-    stamp = carriedBy(part)?.from ?? null;
+    stamp = carriedBy(part)?.from ?? '';
   }
   throw new KeeperError(`keeper: the older files of ${path} do not hold the request ${q.id.slice(0, 12)} its carry record names`);
 }
@@ -1517,6 +1546,7 @@ class Checked {
       const link = append([], handedOn(this.rules, this.log, this.known, old))[0];
       this.given.set(old, link);
       this.kept.gives.set(old, link.seal);
+      noteBefore(this.log);
     }
     return this.given.get(old) ?? null;
   }

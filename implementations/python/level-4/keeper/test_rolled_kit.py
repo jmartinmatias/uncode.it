@@ -78,14 +78,27 @@ def die_at(k, log, moment, on):
 """
 
 
-def forge(chain, path, change):
+def read_whole(keeper, path, *numbers):
+    """The names of the older files a process that knows nothing yet reads whole to use records of these: the
+    files themselves and, past a carry record of the second form, each file from there down to them."""
+    end = [d["file"] for d in keeper._Past(path).details(keeper.load(path, rolled=True))][-1]
+    return {"%s.%d" % (os.path.basename(path), n) for number in numbers for n in (number, *range(number + 1, end + 1))}
+
+
+def anew(chain, path, change):
+    """Write a file anew: `change` is given what each record says, and every seal is made again."""
+    forge(chain, path, change, every=True)
+
+
+def forge(chain, path, change, every=False):
     """Rewrite the carry record of the newest file and seal the file again, as a tamperer who can
     compute every stamp would. A request of this file has a new id once the carry record has
     changed, and the records that name it are given the new one."""
     with open(path, encoding="utf-8") as fh:
         stored = json.load(fh)
     name = name_of(stored)
-    change(stored[name][0]["entry"]["detail"])
+    for link in stored[name] if every else stored[name][:1]:
+        change(link["entry"]["detail"])
     links, now = (), {}
     for link in stored[name]:
         detail = link["entry"]["detail"]

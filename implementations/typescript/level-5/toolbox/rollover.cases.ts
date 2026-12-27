@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { build, head, type Chain } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
-import { FORMS, countReads, dieAt, forge, namesRead, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
+import { FORMS, anew, countReads, dieAt, forge, namesRead, readWhole, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
 import { toolbox, history, timeline, forget, ToolboxError, type Rules, type Story, type Tool, type Toolbox } from './index';
 
 const FREE: Rules = { free: { approval: false } } as unknown as Rules;
@@ -351,6 +351,41 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     return same((await boxWith(path, ran).call('note', 'first', 'first', when(21))).result, { did: 'first' }) && ran.filter((a) => a === 'first').length === 1;
   });
 
+  await inForms(FORMS, 'roll: a result in an older file written anew is not handed back', async () => {
+    // (27 Dec 2026) Every seal of the file was made again, far behind a carry record of the second form, which gives
+    // the number of the file and not its last stamp: the toolbox handed back what the file then said.
+    const path = newLog(6), ran: unknown[] = [];
+    const box = boxWith(path, ran);
+    await box.call('note', 'first', 'first', when(0));
+    await fill(box, 11, 1);
+    must(files(path) >= 7, 'the log is too short');
+    const file = `${path}.1`, good = readFileSync(file, 'utf8');
+    let seen = 0;
+    anew(file, (d) => { if (same(d.result, { did: 'first' })) { d.result = { did: 'nothing of the kind' }; seen++; } });
+    must(seen === 1 && keeper.load(file).length === 6, 'the file was not written anew');
+    for (const use of [(b: Toolbox) => b.call('note', 'first', 'first', when(20)), (b: Toolbox) => b.story('first'), (b: Toolbox) => b.history()]) {
+      forget();
+      const said = await why(() => use(boxWith(path, ran)));
+      must(said.includes('log.json.1 does not end at the stamp the file after it names'), said);
+    }
+    writeFileSync(file, good);
+    return same((await boxWith(path, ran).call('note', 'first', 'first', when(21))).result, { did: 'first' }) && times(ran, 'first') === 1;
+  });
+
+  await inForms(FORMS, 'roll: a program that has run a call reads no more for a far one', async () => {
+    // (27 Dec 2026) The check before a tool runs has gone over every file, so nothing is read again on the way
+    // back past a carry record of the second form: only the file the call ended in.
+    const path = newLog(6), ran: unknown[] = [], ran2: unknown[] = [];
+    const box = boxWith(path, ran);
+    await box.call('note', 'first', 'first', when(0));
+    await fill(box, 11, 1);
+    forget();
+    await boxWith(path, ran2).call('note', 'new', 'never-used', when(20));
+    const { got, read } = await counting(path, () => boxWith(path, ran2).call('note', 'first', 'first', when(21)));
+    must(namesRead(read) === 'log.json,log.json.1', `read ${JSON.stringify(read)}`);
+    return same(got.result, { did: 'first' }) && same(ran2, ['new']);
+  });
+
   await test('roll: an older file that was cut is refused at a call of a key that ended in it', async () => {
     // The file before the newest must end at the stamp the carry record names. Here its last
     // record is taken away and the file is made whole again without it: it reads as a good file,
@@ -375,7 +410,8 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     // Counted from a cold start, at 20 files. The carry records name every finished call with its key
     // and the file it ended in, so a new process reads the newest file, and for a key whose call ended
     // in an older file that one file. (Of the others it reads the carry record they start with: the
-    // keeper's cases of looking back count that.)
+    // keeper's cases of looking back count that.) Past a carry record of the second form it reads each file
+    // down to that one, once (27 Dec 2026).
     const path = newLog(6), ran: unknown[] = [];
     const box = boxWith(path, ran);
     const first = await box.call('note', 'first', 'first', when(0));
@@ -391,8 +427,9 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       const ran2: unknown[] = [];
       const { got, read } = await counting(path, () => boxWith(path, ran2).call('note', key, key, when(900)));
       must(same(got, told) && ran2.length === 0, `the call of ${key} was not told as it was`);
-      must(namesRead(read) === `log.json,log.json.${where[key][0][1]}`, `${key} read ${JSON.stringify(read)}`);
-      must(read.length <= 8 && read.every(([, count]) => count <= 7), `${key} read ${JSON.stringify(read)}`); // so at most 56 records read, of more than 110
+      const old = readWhole(path, where[key][0][1]);
+      must(namesRead(read) === ['log.json', ...old].sort().join(), `${key} read ${JSON.stringify(read)}`);
+      must(read.length <= old.length + 7 && read.every(([, count]) => count <= 7), `${key} read ${JSON.stringify(read)}`); // in the new form at most 56 records, of more than 110
     }
     forget();
     const ran2: unknown[] = [];
@@ -417,7 +454,7 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     forget();
     const { got: story, read } = await counting(path, () => toolbox(path, RULES, 'agent:a', tools).call('pay', 7, 'p', when(90)));
     // the file it ended in, and back from there to the file that holds its start: the first
-    const want = ['log.json', ...[...Array(ended).keys()].map((at) => `log.json.${at + 1}`)].sort().join();
+    const want = [...new Set(['log.json', ...[...Array(ended).keys()].map((at) => `log.json.${at + 1}`), ...readWhole(path, ended)])].sort().join();
     return story.status === 'done' && story.resolved_by === 'person:ana' && story.started_at === when(0) && story.asked_at === when(0) && story.ended_at === when(41)
       && ran.length === 0 && namesRead(read) === want;
   });

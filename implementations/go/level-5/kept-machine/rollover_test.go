@@ -68,6 +68,7 @@ func newest(t *testing.T, path string) (*keeper.Past, []chain.Link) {
 
 // forget makes this process as a new one: nothing remembered of any file.
 func forget() {
+	keeper.Forget()
 	seenMu.Lock()
 	seenSteps = map[[2]string]*step{}
 	seenMu.Unlock()
@@ -656,10 +657,38 @@ func testAStepReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
 	}
 }
 
+// wayTo gives the numbers of the older files a process that knows nothing yet reads whole to use records of
+// these: the files themselves and, past a carry record of the second form, each file from there down to them.
+func wayTo(t *testing.T, path string, numbers ...int) (all []int) {
+	t.Helper()
+	_, log := newest(t, path)
+	end := files(t, path) - 1
+	for ; end > 1 && !gate.NamesAll(gate.Carried(log)); end-- {
+		var err error
+		if log, err = keeper.LoadRolled(fmt.Sprintf("%s.%d", path, end)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on := map[int]bool{}
+	for _, number := range numbers {
+		on[number] = true
+		for n := number; n <= end; n++ {
+			on[n] = true
+		}
+	}
+	for n := range on {
+		all = append(all, n)
+	}
+	sort.Ints(all)
+	return all
+}
+
 // Counted from a cold start, at 20 files. The carry records name every step with its machine, its key and
 // the file it was done in. So a new process reads the newest file, the one older file of the last step,
 // and for an old key the one older file of that key. Of the others it reads the carry record they start
-// with, and no more: the rest of them is out of reach meanwhile.
+// with, and no more: the rest of them is out of reach meanwhile. Past a carry record of the second form it
+// reads each file down to the one it needs, once: only so is that one known to be the one the log goes on
+// from (27 Dec 2026).
 func TestTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarryRecordNames(t *testing.T) {
 	inForms(t, testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarryRecordNames)
 }
@@ -696,7 +725,7 @@ func testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarry
 		use(machine(t, path, "agent:a", machineName))
 		back()
 		stop()
-		allowed := map[string]bool{"log.json": true}
+		allowed, times := map[string]bool{"log.json": true}, map[string]int{}
 		for _, k := range keep {
 			allowed[fmt.Sprintf("log.json.%d", k)] = true
 		}
@@ -704,12 +733,15 @@ func testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarry
 			if !allowed[r.name] {
 				t.Fatalf("%s: read %s", what, r.name)
 			}
+			if times[r.name]++; times[r.name] > 1 && r.name != "log.json" {
+				t.Fatalf("%s: read %s twice", what, r.name)
+			}
 		}
-		if len(*read) > 4 || largest(*read) > 8 { // so at most 32 records read, of more than 110
+		if times["log.json"] > 2 || largest(*read) > 8 { // in the new form at most 32 records, of more than 110
 			t.Fatalf("%s: read %+v", what, *read)
 		}
 	}
-	cold("a look", "run", []int{last}, func(m *Machine) {
+	cold("a look", "run", wayTo(t, path, last), func(m *Machine) {
 		if state, context := at(t, m); state != "acting" || !reflect.DeepEqual(context, Context{"step": 0.0, "fails": 1.0}) {
 			t.Fatalf("a look: %s %v", state, context)
 		}
@@ -719,7 +751,7 @@ func testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarry
 			t.Fatalf("it is in %s", state)
 		}
 	})
-	cold("an old key", "run", []int{last, 1}, func(m *Machine) { // where it is, and what the key was used for
+	cold("an old key", "run", wayTo(t, path, last, 1), func(m *Machine) { // where it is, and what the key was used for
 		if state, ok := sendAt(t, m, "PROPOSE", nil, "first", 900); !ok || state != "acting" {
 			t.Fatal(state, ok)
 		}
@@ -727,12 +759,12 @@ func testTheFirstLookAndTheFirstStepOfANewProcessReadAtMostTheOlderFilesTheCarry
 	if len(events(t, m)) != 2 {
 		t.Fatal("the old key was sent again")
 	}
-	cold("a refused event", "run", []int{last}, func(m *Machine) {
+	cold("a refused event", "run", wayTo(t, path, last), func(m *Machine) {
 		if _, ok := sendAt(t, m, "PROPOSE", nil, "new", 901); ok {
 			t.Fatal("PROPOSE was accepted")
 		}
 	})
-	cold("a step", "run", []int{last}, func(m *Machine) {
+	cold("a step", "run", wayTo(t, path, last), func(m *Machine) {
 		if _, ok := sendAt(t, m, "FAIL", nil, "third", 902); !ok {
 			t.Fatal("FAIL was refused")
 		}
@@ -787,6 +819,18 @@ func testAKeyOfAToolCallAndOfAnotherMachineIsNotThisMachines(t *testing.T) {
 // forge rewrites the carry record of the newest file and seals the file again.
 func forge(t *testing.T, path string, change func(d map[string]any)) {
 	t.Helper()
+	rewrite(t, path, 1, change)
+}
+
+// anew writes a file anew: change is given what each record says, and every seal is made again.
+func anew(t *testing.T, path string, change func(d map[string]any)) {
+	t.Helper()
+	rewrite(t, path, -1, change)
+}
+
+// rewrite gives change what the first count records of a file say (all of them: -1) and seals the file again.
+func rewrite(t *testing.T, path string, count int, change func(d map[string]any)) {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -796,11 +840,17 @@ func forge(t *testing.T, path string, change func(d map[string]any)) {
 		t.Fatal(err)
 	}
 	name := "goes_on"
-	if _, old := file["rolled"]; old {
-		name = "rolled"
+	for _, other := range []string{"rolled", "log"} {
+		if _, is := file[other]; is {
+			name = other
+		}
 	}
 	rolled := file[name].([]any)
-	change(rolled[0].(map[string]any)["entry"].(map[string]any)["detail"].(map[string]any))
+	for n, item := range rolled {
+		if count < 0 || n < count {
+			change(item.(map[string]any)["entry"].(map[string]any)["detail"].(map[string]any))
+		}
+	}
 	links, now := chain.Empty(), map[string]string{}
 	for _, item := range rolled { // a request of this file has a new id once the carry record has changed
 		link := item.(map[string]any)
@@ -979,6 +1029,70 @@ func testAStateChangedInAnOlderFileIsNotGoneOnFrom(t *testing.T) {
 		t.Fatal("something was written")
 	}
 	os.WriteFile(file, good, 0o644)
+	if state, _ := at(t, machine(t, path, "agent:a", "run")); state != "acting" {
+		t.Fatalf("it is in %s", state)
+	}
+}
+
+func TestAStateInAnOlderFileWrittenAnewIsNotGoneOnFrom(t *testing.T) {
+	inForms(t, testAStateInAnOlderFileWrittenAnewIsNotGoneOnFrom)
+}
+
+func testAStateInAnOlderFileWrittenAnewIsNotGoneOnFrom(t *testing.T) {
+	// (27 Dec 2026) Every seal of the file was made again, far behind a carry record of the second form: the machine
+	// said it was in a state it never was in, and its next step was written from there. With the old file
+	// put back the audit was good.
+	path := rollLog(t, 4)
+	sendAt(t, machine(t, path, "agent:a", "run"), "PROPOSE", nil, "", 0)
+	notes(t, path, 8, 1)
+	if files(t, path) < 7 {
+		t.Fatal("the log is too short")
+	}
+	text := func(name string) []byte {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	first, second := path+".1", path+".2"
+	good, after, was := text(first), text(second), text(path)
+	old, err := keeper.Load(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	anew(t, first, func(d map[string]any) {
+		if result, _ := d["result"].(map[string]any); result["state"] == "acting" {
+			result["state"] = "planning"
+			seen++
+		}
+	})
+	made, err := keeper.Load(first)
+	if err != nil || seen != 1 {
+		t.Fatal(err, seen)
+	}
+	for _, use := range []func(m *Machine) error{
+		func(m *Machine) error { _, err := m.State(); return err },
+		func(m *Machine) error { _, err := m.Events(); return err },
+		func(m *Machine) error { _, _, _, err := m.Send("PROPOSE", nil, "", when(20)); return err },
+	} {
+		forget()
+		if err := use(machine(t, path, "agent:a", "run")); err == nil || !strings.Contains(err.Error(), "log.json.1 does not end at the stamp the file after it names") {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(text(path), was) {
+		t.Fatal("something was written")
+	}
+	// the file after it, made to name the new one and its seals left as they were, does not vouch for it
+	os.WriteFile(second, bytes.Replace(after, []byte(chain.Head(old)), []byte(chain.Head(made)), 1), 0o644)
+	forget()
+	if _, err := machine(t, path, "agent:a", "run").State(); err == nil || !strings.Contains(err.Error(), "log.json.2: broken link at") {
+		t.Fatal(err)
+	}
+	os.WriteFile(first, good, 0o644)
+	os.WriteFile(second, after, 0o644)
 	if state, _ := at(t, machine(t, path, "agent:a", "run")); state != "acting" {
 		t.Fatalf("it is in %s", state)
 	}
