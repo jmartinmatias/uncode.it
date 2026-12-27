@@ -26,6 +26,7 @@ import importlib.util
 import json
 import os
 import pwd
+import re
 import socket
 import stat
 import struct
@@ -33,6 +34,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -45,6 +47,7 @@ MAX_OPEN = 50             # requests of one agent that wait for a person
 SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
 NOT_BEGUN = "the broker could not write down that it starts this, so the tool did not run"
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")  # printable, says Python, and yet they show nothing
 RAN_BEFORE = "this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look"
 
 
@@ -447,7 +450,9 @@ def problems(s, accepting=False):
     if len(logs) > 1:
         bad.append(f"the rules name more than one log, {', '.join(map(repr, logs))}: every call under them would be refused")
     for name, tool in s.TOOLS.items():
-        odd = sorted(set(tool) - {"fn", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
+        if not isinstance(name, str) or not re.fullmatch("[A-Za-z0-9_-]{1,64}", name):
+            bad.append(f"the tool {name!r} needs a name of letters a to z, digits, _ and -, at most 64: agents take no other")
+        odd = sorted(set(tool) - {"fn", "fits", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
         if odd or not callable(tool.get("fn")):
             bad.append(f"tool {name!r} has something the broker does not know: {odd}" if odd else f"tool {name!r} has no function as its fn")
         rule = s.RULES.get(tool.get("rule"))
@@ -490,7 +495,7 @@ def problems(s, accepting=False):
     if os.path.exists(started_file(s)) and not os.access(started_file(s), os.R_OK | os.W_OK):
         bad.append(f"the broker cannot write to its own record {started_file(s)}, so no tool would run: give it to the broker's user")
     if bad:
-        return bad
+        return list(dict.fromkeys(bad))  # a rule is looked at once for each tool that has it
     if os.path.lexists(s.LOG):
         # Before it runs anything the keeper checks every file of the log, under the rules as they are
         # now: a rule changed under any of them stops every call. So all of them are read here. That
@@ -636,9 +641,24 @@ class Broker:
         return [{"name": n, "about": t.get("about", ""), "args": t.get("args", {}),
                  "approvers": list(self.s.RULES[t["rule"]].get("approvers") or [])} for n, t in self.s.TOOLS.items()]
 
+    def misfit(self, tool, args):
+        """Why this call could never run, or ''. Asked before a person is: they would sign something that then fails."""
+        if not isinstance(tool, str) or tool not in self.s.TOOLS:
+            return f"there is no tool {str(tool)[:60]!r} here; there is: {', '.join(self.s.TOOLS)}"
+        if not isinstance(args, dict):
+            return 'args are an object with names, such as {"words": "good morning"}'
+        try:
+            self.s.TOOLS[tool].get("fits", lambda args: None)(args)
+        except Exception as err:
+            return f"nobody was asked, because this could not run: {err}"
+        return ""
+
     def call(self, who, m):
         if not isinstance(m.get("key"), str) or not m["key"]:
             raise Refused("give the call a key, a name of your own for this step: the same key is the same call, so asking again never does it twice")
+        why = self.misfit(m.get("tool"), m.get("args"))
+        if why and not self.known(who, m["key"]):  # what was asked before keeps its answer, whatever the setup says now
+            raise Refused(why)
         if sum(q["who"] == who and q["status"] == "waiting" for q in keeper.pending(self.s.LOG, self.s.RULES)) >= MAX_OPEN \
                 and not self.known(who, m["key"]):
             raise Refused(f"{MAX_OPEN} of your requests wait for a person already")
@@ -760,7 +780,7 @@ class Broker:
         """One message of one user, and the answer to it."""
         may, who = (self.AGENT, self.s.AGENTS[uid]) if uid in self.s.AGENTS else (self.PERSON, self.s.PEOPLE.get(uid))
         if who is None:
-            raise Refused(f"user {uid} is not known here")
+            raise Refused(f"user {uid} is not known here: AGENTS in the setup says who may ask, and PEOPLE who may say yes")
         if may is self.AGENT:
             with self.lock:
                 seen, now = self.recent[uid], time.monotonic()
@@ -773,6 +793,8 @@ class Broker:
             m = json.loads(raw.decode("utf-8"), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
         except (ValueError, RecursionError):
             raise Refused("a message is one line of JSON")
+        if may is self.PERSON and isinstance(m, dict) and m.get("op") in ("tools", "call", "story"):
+            raise Refused(f"here you are {who}, who says yes. Only an agent asks for this, as the user it runs as")
         if not isinstance(m, dict) or not isinstance(m.get("op"), str) or m["op"] not in may:
             raise Refused(f"there is no such thing to ask; there is: {', '.join(may)}")
         if m["op"] in ("call", "answer", "resolve"):
@@ -939,17 +961,50 @@ def one_of(where, prefix):
 
 
 def plain(text):
-    """Text for the screen, with anything that could move the cursor or write over another line spelled out."""
-    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(text))
+    """Text for the screen: the letters of every script as they are, and spelled out what could mislead,
+    such as a sign that moves the cursor, turns the direction or shows nothing, and a fourth mark on one letter."""
+    out, marks = [], 0
+    for c in str(text):
+        marks = marks + 1 if unicodedata.category(c)[0] == "M" else 0
+        out.append(c if c.isprintable() and not UNSEEN.match(c) and marks < 4 else ascii(c)[1:-1])
+    return "".join(out)
+
+
+def room(text):
+    """The columns that a text takes at most: a terminal gives some signs two."""
+    return sum(0 if unicodedata.category(c)[0] == "M" else 2 if unicodedata.east_asian_width(c) in "WFA" else 1 for c in text)
+
+
+def rows(label, text):
+    """One line of a request, cut into rows here and not by the screen, and also after each \\n in it. Every
+    row but the first begins with a bar, so that nothing an agent wrote can pass for a line of its own."""
+    try:
+        wide = max(40, os.get_terminal_size(1).columns) - 1
+    except OSError:
+        wide = 79  # no terminal
+    out, used, last = [label], len(label), ""
+    for bit in re.findall(r"\\U[0-9a-f]{8}|\\u[0-9a-f]{4}|\\x[0-9a-f]{2}|\\.|.", plain(text)):
+        if last == "\\n" or used + room(bit) > wide:
+            out.append("       | ")
+            used = 9
+        out[-1] += bit
+        used, last = used + room(bit), bit
+    return out
 
 
 def show(q):
+    """A request as the person signs it. The agent chose the key and the args: the key is cut, and the args are whole."""
     e = q["entry"]
     data = e["detail"].get("data") or {}
-    return "\n".join(map(plain, [f"{q['id'][:12]}  {q['status']}", f"  who    {e['who']}, {e['when']}", f"  tool   {data.get('tool')}   (rule {e['rule']}, key {data.get('key')!r})",
-                                 f"  args   {json.dumps(data.get('args'), ensure_ascii=True)}",
-                                 *(["  ran    before an older log was put back, and it never runs again: look outside at what came of it. A no only takes it off this list"]
-                                   if q.get("ran_before") else [])]))
+    key, args = str(data.get("key")), json.dumps(data.get("args"), ensure_ascii=False)
+    others = sorted({unicodedata.name(c, "?").split()[0] for c in args if c > "\u024f" and c.isalnum()})
+    lines = [(f"{q['id'][:12]}  ", q["status"]), ("  who    ", f"{e['who']}, {e['when']}"),
+             ("  tool   ", f"{data.get('tool')}   (rule {e['rule']}, key {key[:60]!r}{' and more' if len(key) > 60 else ''})"), ("  args   ", args)]
+    if others:
+        lines.append(("  note   ", f"it has letters of {', '.join(others)}: some look like Latin ones"))
+    if q.get("ran_before"):
+        lines.append(("  ran    ", "before an older log was put back, and it never runs again: look outside at what came of it. A no only takes it off this list"))
+    return "\n".join(row for line in lines for row in rows(*line))
 
 
 def answer(where, kind, prefix, keyfile, look=lambda q: None):

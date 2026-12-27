@@ -20,7 +20,7 @@ For whoever looks after the machine, with sudo:
   uncode restart               check the setup and, only when it is good, start the broker again with it
   uncode secret NAME           keep a password where only the broker can read it
   uncode key                   make your key for saying yes, and print its public half for the setup
-  uncode accept-log            go on with an older log (read /opt/uncode/broker/README.md first)
+  uncode accept-log            go on with an older log (read /opt/uncode/broker/UPKEEP.md first)
   uncode serve                 run the broker here, on a system without systemd or launchd
   uncode remove                take the program away and keep the log
 """
@@ -71,7 +71,7 @@ def library():
         sys.path.insert(0, HERE)
     import agent
     import broker
-    agent.COMMAND = me()
+    agent.COMMAND, agent.START = me(), starts()
     return broker, agent
 
 
@@ -104,6 +104,14 @@ def must(*argv):
 def need_root(what):
     if os.geteuid() != 0:
         raise Stop(f"this needs root: sudo {me()} {what}")
+
+
+def forget():
+    """sudo remembers a password for some minutes, and an agent in the same terminal could use that for
+    anything. So whenever this command runs with sudo, sudo forgets it, before anything else is done."""
+    sudo, you = shutil.which("sudo", path=ENV["PATH"]), os.environ.get("SUDO_USER", "")
+    if sudo and os.geteuid() == 0 and you not in ("", "root"):
+        run(sudo, "-K", **ids(account(you, f"there is no user {you}")))
 
 
 def account(name, otherwise):
@@ -147,7 +155,7 @@ def last(broker):
         raise Stop(f"the setup does not know the user {name}. " + (f"Say yes as yourself, without sudo: {me()} approve" if os.getuid() == 0 else
                    f"AGENTS and PEOPLE in {SETUP} say who may ask and who may say yes; then sudo {me()} restart")) from None
     except OSError as err:
-        raise Stop(f"no broker answers at {SOCKET} ({err.strerror}). This starts it, or says why it does not start: sudo {me()} restart") from None
+        raise Stop(f"no broker answers at {SOCKET} ({err.strerror}). This starts it, or says why it does not start: sudo {me()} {starts()}") from None
 
 
 def my_key():
@@ -172,7 +180,7 @@ def waiting(broker, known):
 
 def shown(broker, known, q):
     more = f"  yes    {sudo_yes(known)} {q['id'][:12]}" if q["status"] == "waiting" else ""
-    if q["status"] == "started" and not known["agent"]:
+    if q["status"] == "started" and (known["by_root"] or not known["agent"]):
         more = f"  ends?  it runs now, or was cut short. Then look outside, and: {sudo_yes(known, 'resolve')} {q['id'][:12]} done|failed WORDS"
     return "\n".join(filter(None, [broker.show(q), more]))
 
@@ -207,9 +215,11 @@ def answer(broker, kind, words):
         raise Stop("nothing waits" if not rows else f"{len(rows)} requests wait: say which one, by the start of its id ({', '.join(q['id'][:12] for q in rows[:10])})")
 
     def look(q):
+        if q["status"] != "waiting":
+            raise broker.Refused(f"that request is {q['status']} already, so there is nothing to answer")
         print(broker.show(q), flush=True)
-        if kind == "approve":
-            print("Type yes to sign this: ", end="", flush=True)
+        if kind == "approve":  # what it is stands here again, below all that the agent wrote, however long that is
+            print(broker.plain(f"Type yes to sign this, {q['entry']['detail']['data']['tool']} {q['id'][:12]}: "), end="", flush=True)
             if sys.stdin.readline().strip().lower() != "yes":
                 raise broker.Refused("nothing was signed, and the request still waits")
     status = broker.answer(SOCKET, kind, words[0] if words else rows[0]["id"], my_key(), look)[1]
@@ -218,7 +228,7 @@ def answer(broker, kind, words):
 
 def resolve(broker, words):
     if len(words) < 3 or words[1] not in ("done", "failed"):
-        raise Stop(f'say how it ended: {me()} resolve ID done "seen at the bank", or failed "never arrived"')
+        raise Stop(f'say how it ended: {"sudo " if os.getuid() == 0 else ""}{me()} resolve ID done "seen at the bank", or failed "never arrived"')
     person(broker, "resolve", *words)
     q = broker.one_of(SOCKET, words[0])
     print(broker.plain(f"the request is now {broker.ask(SOCKET, op='resolve', id=q['id'], **{words[1]: ' '.join(words[2:])})}"))
@@ -233,12 +243,15 @@ def copy(broker, folder):
         become(account(you, f"there is no user {you}"))
     os.umask(0o077)
     os.makedirs(folder, exist_ok=True)
+    if os.path.lexists(os.path.join(folder, "log.json")):
+        raise Stop(f"{folder} has a copy already: name a new folder")
     for name, text in dict(got["files"], **{"rules.json": json.dumps(got["rules"], indent=1)}).items():
         with open(os.path.join(folder, os.path.basename(name)), "x", encoding="utf-8") as fh:
             fh.write(text)
     at = shlex.quote(os.path.abspath(folder))
-    print(f"the log and the rules are in {folder}, copied by {known['you']}. Keep this head somewhere the machine cannot change it:\n{broker.plain(head)}\n"
-          f"check it:  bash {CODE}/verify/verify.sh {at}/log.json {at}/rules.json --head {broker.plain(head)}")
+    print(f"the log and the rules are in {folder}, copied by {known['you']}. Keep this head somewhere the machine cannot change it, or give it to whoever may check later:\n{broker.plain(head)}\n"
+          f"check it:  bash {CODE}/verify/verify.sh {at}/log.json {at}/rules.json --head {broker.plain(head)}\n"
+          "This needs Go. On another machine it needs Go, Python and the repository of uncode, and there it is verify/verify.sh, with the same head")
 
 
 def status(broker):
@@ -264,7 +277,7 @@ def ask(agent, words):
             print(f"{t['name']}  {t['about']}" + (f" Needs a yes from {', '.join(t['approvers'])}." if t["approvers"] else "") + f"\n    {json.dumps(t['args'])}")
         return 0
     if len(words) not in (2, 3):
-        raise Stop(f"""a call has a tool, a key of your own for this step, and its args as JSON: {me()} ask hello first-try '{{"words": "good morning"}}'""")
+        raise Stop(f"""a call has a tool, a key of your own for this step, and its args as JSON in single quotes: {me()} ask hello first-try '{{"words": "good morning"}}'""")
     try:
         args = json.loads(words[2]) if len(words) == 3 else {}
     except ValueError as err:
@@ -294,7 +307,7 @@ def judged(broker):
     if why:
         return None, [why]
     s = load(broker)
-    return s, broker.problems(s)
+    return s, [line.replace("use accept-log", f"use sudo {me()} accept-log") for line in broker.problems(s)]
 
 
 def check(broker, program=None):
@@ -303,12 +316,15 @@ def check(broker, program=None):
     if os.geteuid() == 0:
         r = as_user(broker_user(), "check", program=program)
         lines, bad = r.stdout.splitlines(), r.returncode != 0
-        for line in lines:
-            found = re.match(r"asks    user (\d+), ", line)
-            why = found and root_unasked(pwd.getpwuid(int(found[1])).pw_name)
-            if why:
-                bad = True
-                print("UNSAFE  " + why)
+        for p in pwd.getpwall():
+            if any(line.startswith(f"asks    user {p.pw_uid}, ") for line in lines):
+                why = root_unasked(p.pw_name)
+                if why:
+                    bad = True
+                    print("UNSAFE  " + why)
+                for g in grp.getgrall():
+                    if g.gr_name in AS_ROOT and (p.pw_name in g.gr_mem or g.gr_gid == p.pw_gid):
+                        print(f"NOTE    {p.pw_name} is in the group {g.gr_name}. With `{AS_ROOT[g.gr_name]}` an agent that runs as {p.pw_name} can read every file here, your key too")
         print("\n".join(line for line in lines if not (bad and line.startswith("ok"))))
         return not bad
     if os.geteuid() != broker_user().pw_uid:
@@ -349,6 +365,8 @@ def secret(name):
     with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
         fh.write(text.rstrip("\r\n"))
     os.replace(new, f"{SECRETS}/{name}")
+    if not text.rstrip("\r\n").isascii() or not text.rstrip("\r\n").isprintable():
+        print("NOTE  the tools of ready.py take a secret only when it is one line of plain letters, digits and signs, and this one is not")
     print(f"kept as {SECRETS}/{name}. The broker reads it when it starts: sudo {me()} restart")
 
 
@@ -365,6 +383,20 @@ def key(broker):
 # ---- the service that keeps it running ----
 def manager():
     return "launchd" if MAC else "systemd" if os.path.isdir("/run/systemd/system") else ""
+
+
+def starts():
+    """The word that starts the broker on this machine."""
+    return "restart" if manager() else "serve"
+
+
+def busy(broker):
+    """What a person reads when a call runs now, or ''. A stop would cut it off, and the log could not say how it ended."""
+    name = "log.json.running."
+    runs = [n[len(name):] for n in (os.listdir(STATE) if os.path.isdir(STATE) else ()) if n.startswith(name)]
+    runs = [rid[:12] for rid in runs if broker.keeper.running(STATE + "/log.json", rid) is True]
+    return (f"a call runs now ({', '.join(runs)}), and this would cut it off, so nothing was changed. Try again when it has ended. "
+            f"If it cannot wait: sudo pkill -u {USER}, then look at what came of it and say so with {me()} resolve") if runs else ""
 
 
 def start(broker):
@@ -404,6 +436,8 @@ def output(broker):
 def restart(broker):
     if not check(broker):
         raise Stop("the setup was not taken" + (", and the broker that runs goes on with the one it had" if broker.answers(SOCKET) else "") + f". Put it right: sudo nano {SETUP}")
+    if busy(broker):
+        raise Stop(busy(broker))
     if not manager():
         raise Stop(f"the setup is good. This system has neither systemd nor launchd: stop `{me()} serve` where it runs, and start it again")
     start(broker)
@@ -422,15 +456,23 @@ def serve(broker):
     broker.run(s)
 
 
-def accept_log(broker):
+def accept_log(broker, words):
+    """Looked at first, as the broker's own user, and only then is a broker stopped."""
+    p = broker_user()
+    if os.geteuid() not in (0, p.pw_uid):
+        raise Stop(f"this needs root: sudo {me()} accept-log")
     if os.geteuid() == 0:
+        r = as_user(p, "accept-log", "look")
+        why = r.stdout.strip() + "\nNothing was stopped or changed" if r.returncode else busy(broker)
+        if why:
+            raise Stop(why)
         halt()
         if broker.answers(SOCKET):
             raise Stop(f"a broker still runs: stop `{me()} serve` first")
-        r = as_user(broker_user(), "accept-log")
+        r = as_user(p, "accept-log")
         print(r.stdout, end="")
         if r.returncode:
-            return 1
+            raise Stop(f"no broker runs now. When that is put right, again: sudo {me()} accept-log")
         if manager():
             start(broker)
             print("the broker runs with this log")
@@ -439,6 +481,10 @@ def accept_log(broker):
     bad = broker.problems(s, accepting=True)
     if bad:
         raise Stop("\n".join("UNSAFE  " + broker.plain(line) for line in bad))
+    if words:
+        if not broker.older(s):
+            raise Stop("there is nothing to accept: the log is not older than what the broker has started")
+        return 0
     os.umask(0o077)
     return broker.accept(s)
 
@@ -562,6 +608,10 @@ def install(broker, words):
     for path, mode, owner in ((STATE, 0o700, mine), (SECRETS, 0o700, mine), (STARTED, 0o700, mine), (DOOR, 0o755, mine)):
         folder(path, mode, owner)
     if not kept:
+        there = ROOT_KEY if says == "root" else os.path.join(pwd.getpwnam(says).pw_dir, ".uncode.key")
+        if os.path.lexists(there):
+            print(f"NOTE    this takes the key that is there already, {there} of {time.strftime('%d %b %Y', time.localtime(os.lstat(there).st_mtime))}. "
+                  f"If an agent could ever read it: sudo {CODE}/bin/uncode remove, delete it with what that names, and install again")
         made = as_user(pwd.getpwnam(says), "key", program=program)
         if made.returncode:
             raise Stop(f"no key could be made for {says}: {made.stdout.strip()}")
@@ -577,6 +627,9 @@ def install(broker, words):
         shutil.rmtree(new)
         raise Stop(("the setup that is there was not taken, so nothing was changed" + (", and the broker that runs goes on" if broker.answers(SOCKET) else "") if kept else "the setup was not taken")
                    + f". Put it right (sudo nano {SETUP}) and run this again")
+    if busy(broker):
+        shutil.rmtree(new)
+        raise Stop(busy(broker))
     sudo_asks()
 
     old = CODE + ".old"
@@ -604,12 +657,10 @@ def install(broker, words):
     if kept:
         print(f"your setup, key, secrets and log are as they were. See {me()} status")
         return
-    risky = [g.gr_name for g in grp.getgrall() if g.gr_name in AS_ROOT and (asks in g.gr_mem or g.gr_gid == pwd.getpwnam(asks).pw_gid)]
-    if risky:
-        print(f"NOTE  {asks} is in the group {risky[0]}. With `{AS_ROOT[risky[0]]}` an agent that runs as {asks} can read every file here, your key too")
+    give = "Give it to your agent:" if asks == os.environ.get("SUDO_USER") else f"As {asks}, for the agent:"
     first, yes = "" if asks == os.environ.get("SUDO_USER") else f"sudo -u {asks} ", f"{'sudo ' if says == 'root' else ''}{me()} approve"
     print(f"1. Ask, as your agent would:   {first}{me()} ask hello first-try\n2. Read it and say yes:        {yes}\n3. See it done, once:          {first}{me()} ask hello first-try\n"
-          f"Give it to your agent:         claude mcp add -s user uncode -- {me()} mcp\nPut in your own tools:         sudo nano {SETUP}, then sudo {me()} restart")
+          f"{give:<31}claude mcp add -s user uncode -- {me()} mcp\nPut in your own tools:         sudo nano {SETUP}, then sudo {me()} restart")
 
 
 def sudo_asks():
@@ -641,6 +692,8 @@ def link():
 
 
 def remove(broker):
+    if busy(broker):
+        raise Stop(busy(broker))
     halt()
     if manager() == "systemd":
         run("systemctl", "disable", "--quiet", "uncode")
@@ -654,9 +707,13 @@ def remove(broker):
         shutil.rmtree(CODE)
     if broker.answers(SOCKET):
         print("a broker that nobody but you started still runs: stop `uncode serve` where it runs")
+    you = os.environ.get("SUDO_USER", "")
+    keys = [os.path.dirname(ROOT_KEY)] + ([os.path.join(account(you, f"there is no user {you}").pw_dir, ".uncode.key")] if you else [])
     print(f"the program is gone. The log is {STATE}/log.json; the setup and the secrets are beside it, and the user {USER} owns them.\n"
-          f"To go on with them, install again. To delete them too, for good:\n"
-          f"  sudo rm -r {STATE} {STARTED} {DOOR}{' ' + os.path.dirname(ROOT_KEY) if os.path.isdir(os.path.dirname(ROOT_KEY)) else ''}")
+          f"If you gave it to Claude Code: claude mcp remove uncode -s user\n"
+          f"To go on with the log, install again. To delete all of it, for good:\n"
+          f"  sudo rm -r {' '.join([STATE, STARTED, DOOR, *filter(os.path.lexists, keys)])}\n"
+          + ("  sudo dscl . -delete /Users/{0}; sudo dscl . -delete /Groups/{0}" if MAC else "  sudo userdel {0}").format(USER))
 
 
 # ---- the command ----
@@ -668,16 +725,21 @@ def main(argv):
     if what == "--version":
         print(VERSION)
         return 0
-    takes = {"pending": (0, 0), "approve": (0, 1), "deny": (0, 1), "watch": (0, 0), "status": (0, 0), "resolve": (0, 99), "copy": (1, 1), "mcp": (0, 0), "ask": (0, 3), "check": (0, 0),
-             "restart": (0, 0), "secret": (1, 1), "key": (0, 0), "accept-log": (0, 0), "serve": (0, 0), "remove": (0, 0), "python": (0, 0), "install": (0, 2)}
-    if what not in takes or not takes[what][0] <= len(words) <= takes[what][1]:
-        print(__doc__ if what not in takes else next((line for line in __doc__.splitlines() if line.startswith(f"  uncode {what} ")), __doc__), file=sys.stderr)
+    takes = {"pending": (0, 0), "approve": (0, 1), "deny": (0, 1), "watch": (0, 0), "status": (0, 0), "resolve": (0, 99), "copy": (1, 1), "mcp": (0, 0), "ask": (0, 99), "check": (0, 0),
+             "restart": (0, 0), "secret": (1, 1), "key": (0, 0), "accept-log": (0, 1), "serve": (0, 0), "remove": (0, 0), "python": (0, 0), "install": (0, 2)}
+    if what not in takes:
+        print(f"there is no `uncode {ascii(what)[1:-1]}`. What there is: {me()} help", file=sys.stderr)
+        return 2
+    if not takes[what][0] <= len(words) <= takes[what][1]:
+        print(next((line for line in __doc__.splitlines() if line.startswith(f"  uncode {what} ")), __doc__), file=sys.stderr)
         return 2
     if sys.version_info < (3, 9):
         print(f"{sys.executable} is Python {sys.version.split()[0]}, and uncode needs 3.9 or later", file=sys.stderr)
         return 1
     broker, agent = library()
+    sys.stdout.reconfigure(errors="backslashreplace")  # a letter that this terminal does not have
     try:
+        forget()
         if what in ("restart", "secret", "remove"):
             need_root(" ".join([what, *words]))
         if what == "python":
@@ -694,7 +756,7 @@ def main(argv):
         if what == "check":
             return 0 if check(broker) else 1
         if what == "accept-log":
-            return accept_log(broker)
+            return accept_log(broker, words)
         if what in ("approve", "deny"):
             answer(broker, what, words)
         elif what == "resolve":

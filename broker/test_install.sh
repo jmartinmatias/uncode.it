@@ -79,7 +79,7 @@ want "an agent whose user is not there: it says how to make one" 1 "uncode-nobod
 untouched "and nothing was left behind"
 
 # ---- the agent runs as you ----
-want "one command installs it" 0 "1. Ask, as your agent would" as uncode-you "echo \$W | sudo -S -p '' $install"
+want "one command installs it, and sudo has forgotten the password by then" 0 "1. Ask, as your agent would" as uncode-you "echo \$W | sudo -S -p '' $install && ! sudo -n true 2>/dev/null"
 echo "$said" | sed 's/^/       /'
 U=uncode; [ "$(readlink /usr/local/bin/uncode)" = /opt/uncode/bin/uncode ] || U=/opt/uncode/bin/uncode
 [ "$(echo "$said" | sed -n '/^1\. /,$p' | wc -l | tr -d ' ')" = 5 ]; ok "its last words are five lines" $?
@@ -91,8 +91,10 @@ want "the list shows it, and how to say yes" 0 "sudo $U approve" as uncode-you "
 want "an agent cannot say yes without the password" 1 "is required" as uncode-you "sudo -n $U approve"
 want "not even just after you gave the password for something else, which sudo remembers" 1 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; sudo -n $U approve"
 want "nor by its full path" 1 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; sudo -n /opt/uncode/bin/uncode approve"
+want "and after a command of uncode sudo has forgotten it for everything else too" 0 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; $S status; ! sudo -n true"
 want "nor without sudo" 1 "This is for the person: sudo $U approve" as uncode-you "$U approve"
 want "you read it, do not type yes, and nothing is signed" 1 "nothing was signed" as uncode-you "printf '%s\nno\n' \"\$W\" | sudo -S -p '' $U approve"
+want "the last line before your answer says what you sign" 1 "Type yes to sign this, hello " as uncode-you "printf '%s\nno\n' \"\$W\" | sudo -S -p '' $U approve"
 want "you type yes" 0 "signed: yes" as uncode-you "printf '%s\nyes\n' \"\$W\" | sudo -S -p '' $U approve"
 want "asked again it is done" 0 "line 1 of" as uncode-you "$U ask hello first-try"
 want "and asked once more it is not done again" 0 "line 1 of" as uncode-you "$U ask hello first-try"
@@ -102,6 +104,12 @@ for f in /var/lib/uncode/setup.py /var/lib/uncode/log.json /var/lib/uncode-key/p
 talk='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hello","arguments":{"args":{"words":"by MCP"},"key":"second"}}}\n'
 want "a tool server for an agent: it asks, and is told how you say yes" 0 "sudo $U approve" as uncode-you "printf '$talk' | $U mcp"
 want "you say no" 0 "signed: no" as uncode-you "$S deny"
+want "a word that is not there" 2 "there is no \`uncode bogus\`" as uncode-you "$U bogus"
+want "quotes that were forgotten" 1 "in single quotes" as uncode-you "$U ask hello third {words: good morning}"
+want "accept-log without sudo" 1 "sudo $U accept-log" as uncode-you "$U accept-log"
+if [ -z "$mac" ]; then
+    usermod -aG disk uncode-you; want "check names a group of your agent that can read every file" 0 "is in the group disk" as uncode-you "$S check"; gpasswd -d uncode-you disk >/dev/null
+fi
 want "and the agent is told so" 1 "A person said no" as uncode-you "$U ask hello second '{\"words\": \"by MCP\"}'"
 
 # ---- a secret, a new tool, and a setup that is broken ----
@@ -116,6 +124,7 @@ want "the new tool runs, and the secret is taken out of what it says" 0 "I know 
 want "after a restart what was done is still done once" 0 "line 1 of" as uncode-you "$U ask hello first-try"
 was=$(broker_pid); cp -p /var/lib/uncode/setup.py "$top/setup.tool"; echo 'TOOLS["tell"]["rule"] = no_such_name' >> /var/lib/uncode/setup.py
 want "a broken setup is not taken, and the line is named" 1 "stops at its line" as uncode-you "$S restart"
+want "accept-log does not stop it for such a setup either" 1 "Nothing was stopped" as uncode-you "$S accept-log"
 same "the broker that ran goes on" "$was" "$(broker_pid)"
 want "installing over it is refused too" 1 "nothing was changed" as uncode-you "echo \$W | sudo -S -p '' $install"
 same "and the broker still goes on" "$was" "$(broker_pid)"; want "and answers" 0 "line 1 of" as uncode-you "$U ask hello first-try"
@@ -139,7 +148,11 @@ import time
 TOOLS["slow"] = {"fn": lambda args: time.sleep(60), "rule": "free", "about": "Takes a minute."}
 PY
 again() { stop_serve; if [ "$service" = none ]; then serve; else as uncode-you "$S restart"; fi; }
-again >/dev/null 2>&1; (as uncode-you "$U ask slow s-1" >/dev/null 2>&1 &); sleep 1.5
+again >/dev/null 2>&1; was=$(broker_pid)
+want "accept-log with nothing to accept" 1 "there is nothing to accept" as uncode-you "$S accept-log"
+(as uncode-you "$U ask slow s-1" >/dev/null 2>&1 &); sleep 1.5
+for what in "$S restart" "$S remove" "echo \$W | sudo -S -p '' $install"; do want "a call runs, so this is refused: ${what##* }" 1 "a call runs now" as uncode-you "$what"; done
+same "and the broker was not stopped" "$was" "$(broker_pid)"
 kill -9 "$(broker_pid)"
 # after a power cut the lock of the log can name a process that is another program by now: here process 1
 printf '{"pid": 1, "host": "%s", "at": "2026-01-01T00:00:00Z", "token": "t"}' "$(python3 -c 'import socket; print(socket.gethostname())')" > "$top/lock"
@@ -158,7 +171,11 @@ serve; want "and what ran is still not run again" 1 "ran before" as uncode-you "
 want "your agent does not, and is told whose it is" 1 "This is for the person: sudo $U copy log-copy" as uncode-you "$U copy log-copy"
 want "you take a copy of the log" 0 "check it:" as uncode-you "$S copy log-copy"
 copy=$(as uncode-you pwd)/log-copy; head=$(echo "$said" | sed -n 's/.*--head //p')
+want "a second copy into the same folder is refused" 1 "name a new folder" as uncode-you "$S copy log-copy"
 want "the copy is yours" 0 "person:uncode-you" as uncode-you "cat log-copy/rules.json"
+mkdir "$top/no-go"; for tool in bash dirname basename python3; do printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v $tool)" > "$top/no-go/$tool"; done; chmod 755 "$top"/no-go/*
+want "without Go it is not verified, and the last line says what to install" 1 "Install Go, then run this again." env PATH="$top/no-go" bash /opt/uncode/verify/verify.sh "$copy/log.json" "$copy/rules.json" --head "$head"
+[[ "$said" != *npm* ]]; ok "and nothing is asked for that this copy could not use" $?
 if command -v go >/dev/null; then
     want "two checkers agree that it is good" 0 "RESULT verified by" bash /opt/uncode/verify/verify.sh "$copy/log.json" "$copy/rules.json" --head "$head"
     sed 's/first-try/first-lie/' "$copy/log.json" > "$copy/changed.json"
@@ -169,8 +186,9 @@ else
 fi
 
 # ---- remove ----
-stop_serve
+stop_serve; as uncode-you "$U key" >/dev/null  # a key made while an agent runs as you
 want "one command removes it" 0 "The log is /var/lib/uncode/log.json" as uncode-you "$S remove"
+[[ "$said" == *"/.uncode.key"*"_uncode"* ]]; ok "and names what stays: your key and the user too" $?
 said=$(ls -d /opt/uncode* /usr/local/bin/uncode /etc/sudoers.d/uncode /etc/systemd/system/uncode.service /Library/LaunchDaemons/it.uncode.broker.plist 2>/dev/null; broker_pid); [ -z "$said" ]; ok "the program, its service and its line for sudo are gone" $?
 [ -s /var/lib/uncode/log.json ]; ok "the log is still there" $?
 want "installed after that it goes on with the old log" 0 "are as they were" as uncode-you "echo \$W | sudo -S -p '' $install"
@@ -179,7 +197,7 @@ stop_serve; as uncode-you "$S remove" >/dev/null 2>&1; wipe
 
 # ---- the agent has a user of its own ----
 want "installed for an agent with a user of its own" 0 "sudo -u uncode-bot" as uncode-you "echo \$W | sudo -S -p '' $install --agent-user uncode-bot"
-echo "$said" | sed 's/^/       /'; serve
+echo "$said" | sed 's/^/       /'; [[ "$said" == *"takes the key that is there already"* ]]; ok "it says that it takes the key that was made earlier" $?; serve
 want "the agent asks" 3 "waits for a person's yes" as uncode-bot "$U ask hello first-try"
 want "it cannot say yes" 1 "run it as their user" as uncode-bot "$U approve"
 want "it cannot read your key" 1 "ermission denied" as uncode-bot "cat $(as uncode-you pwd)/.uncode.key"

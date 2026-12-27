@@ -4,7 +4,7 @@
   sudo uncode restart        (it checks the file first; when something is wrong it says what, and the old broker goes on)
 
 Only root and the broker's own user can read it. Keep passwords out of it all the same: `sudo uncode secret NAME`.
-More tools, ready to copy: /opt/uncode/broker/CASES.md. Changing a rule, backup, limits: /opt/uncode/broker/README.md.
+More tools, ready to copy: /opt/uncode/broker/CASES.md. Changing a rule, backup, an older log: /opt/uncode/broker/UPKEEP.md.
 """
 
 AGENTS = {"ana": "agent:ana"}                   # who may ask: a user of this machine, and its name in the log

@@ -10,6 +10,7 @@ import ctypes
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -259,6 +260,11 @@ def main():
         rc, said = out_of(BROKER, program, "check", setup)
         ok("a stamped rule may name its log", rc == 0 and "nothing unsafe" in said, said)
         refused("a tool with a misspelt option", "'only_iff'", lambda t: t.replace('"about": "Pay an invoice."', '"about": "Pay an invoice.", "only_iff": lambda: "not now"'))
+        refused("a tool with a name that agents do not take", "needs a name of letters", lambda t: t.replace('"rate": {"fn"', '"my rate": {"fn"'))
+        put(setup, text.replace('"approval": False, ', ""))
+        rc, said = out_of(BROKER, program, "check", setup)
+        ok("a wrong rule that five tools have is told once", said.count("must say approval") == 1, said)
+        put(setup, text)
         refused("a tool without a function", "no function", lambda t: t.replace('"fn": pay, ', ""))
         refused("a password in bytes in HIDE", "HIDE", lambda t: t.replace("HIDE = [TOKEN]", "HIDE = [TOKEN.encode()]"))
         refused("a text in the place of the list HIDE", "HIDE", lambda t: t.replace("HIDE = [TOKEN]", "HIDE = TOKEN"))
@@ -423,6 +429,29 @@ def main():
         ok("a tool that did its work and gave back something odd is done, not failed", '"status": "done"' in said and "result_not_recorded" in said, said)
         rc, said = out_of(ANA, program, "deny", sock, others["id"][:12], "--key", keyfile)
         ok("ana says no to the other agent", rc == 0 and "now denied" in said, said)
+
+        # what an agent writes stays in its place on the person's screen, and letters can be read
+        fake = "f0e1d2c3b4a5  waiting".ljust(80) + "  tool   rate   (rule free, key 'small')".ljust(80) + '  args   {"euros": 1}'.ljust(80)
+        for name, key, args in (("a long key", "k" + " " * 2000 + fake, {"to": "eve", "euros": 9999}), ("long args", "long-args", {"to": "eve" + " " * 2000 + fake + "\n" + fake, "euros": 9999})):
+            asked = agent(OTHER, f'b.call("pay", {args!r}, key={key!r})["id"]')[1].strip().strip('"')
+            seen = out_of(ANA, program, "pending", sock)[1].splitlines()
+            heads = [row for row in seen if re.match("[0-9a-f]{12}  waiting$", row)]
+            strays = [row for row in seen if len(row) > 80 or row not in heads and not re.match(r"  (who |tool|args)   ?|       \| ", row)]
+            ok(f"{name} cannot paint another request on the screen", len(heads) == sum(row.startswith("  tool") for row in seen) and asked[:12] in seen[seen.index(heads[-1])] and not strays, strays or seen)
+            out_of(ANA, program, "deny", sock, asked[:12], "--key", keyfile)
+        asked = agent(OTHER, r'b.call("pay", {"to": "Gr\u00fc\u00dfe, \u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1\nZeile 2", "x": "a\u202eb\u200bc\u3164d"}, key="letters")["id"]')[1].strip().strip('"')
+        seen = out_of(ANA, program, "pending", sock)[1]
+        ok("letters of any script are shown as they are, and the scripts are named", "Gr\u00fc\u00dfe, \u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1\\n\n       | Zeile 2" in seen and "letters of GREEK" in seen, seen)
+        ok("and a sign that turns the direction, or shows nothing, is spelled out", "a\\u202eb\\u200bc\\u3164d" in seen and not set("\u202e\u200b\u3164") & set(seen), seen)
+        out_of(ANA, program, "deny", sock, asked[:12], "--key", keyfile)
+
+        # what could never run is not put before a person
+        waits = out_of(ANA, program, "pending", sock)[1]
+        for name, words, line in (("args that are a list", "an object with names", 'b.call("pay", [1], key="odd-1")'), ("a tool that is not there", "there is: pay, rate", 'b.call("nosuch", {}, key="odd-2")')):
+            rc, said = agent(OTHER, line)
+            ok(f"{name}: the agent is told, and nobody is asked", rc != 0 and words in said and out_of(ANA, program, "pending", sock)[1] == waits, said[-300:])
+        rc, said = agent(ANA, 'b.tools()')
+        ok("a person who asks as an agent does is told who they are here", rc != 0 and "person:ana, who says yes" in said, said[-300:])
 
         # killed in the middle of a payment
         rc, said = agent(AGENT, 'b.call("pay", {"to": "slow", "euros": 3, "slow": True}, key="invoice-2")')
@@ -877,7 +906,7 @@ def main():
                               (19, "all files in the way are named at once", "True"),
                               (20, "a log whose only call failed is not taken for a new one either", "True []"),
                               (21, "a call that failed because its line could not be written is no reason to stop later", "failed [] []"),
-                              (22, "a call whose tool has another name now is told so", "toolbox: no tool 'rate'"),
+                              (22, "a call whose tool has another name now is told so", "there is no tool 'rate' here; there is: pay, leak, leave, loop, quit, price"),
                               (23, "a second broker that starts while a line is saved and cut off again misses no line after it: one run", "['failed', 'done'] ['a', 'K', 'c']"),
                               (25, "files of the log beside a lost one are not called files that are not of it", "True True"),
                               (26, "a line that can be neither saved nor cut off: the tool does not run, and that is what is said", "True [] started"),

@@ -18,7 +18,7 @@ import socket
 import sys
 
 SOCKET = "/var/lib/uncode-socket/broker.sock"
-COMMAND = "uncode"  # what a person types to say yes; uncode.py puts its full path here when it is not on everyone's path
+COMMAND, START = "uncode", "restart"  # what a person types; uncode.py puts here what is true for this machine
 
 
 class BrokerError(Exception):
@@ -34,7 +34,7 @@ class Broker:
             try:
                 s.connect(self.path)
             except OSError as err:
-                raise BrokerError(f"no broker answers at {self.path} ({err.strerror}), so nothing was asked. A person can start it: sudo {COMMAND} restart") from None
+                raise BrokerError(f"no broker answers at {self.path} ({err.strerror}), so nothing was asked. A person can start it: sudo {COMMAND} {START}") from None
             s.sendall(json.dumps(message, allow_nan=False).encode() + b"\n")
             raw = b""
             while not raw.endswith(b"\n"):
@@ -51,7 +51,7 @@ class Broker:
         return self._ask(op="tools")
 
     def call(self, tool, args=None, key=None):
-        return self._ask(op="call", tool=tool, args=args, key=key)
+        return self._ask(op="call", tool=tool, args={} if args is None else args, key=key)
 
     def story(self, key):
         return self._ask(op="story", key=key)
@@ -60,13 +60,17 @@ class Broker:
 def in_words(s):
     """A story, told so that a model knows what to do next."""
     key = json.dumps(s["key"])
+    ended = str(s["reason"]).split(": ")[0]  # NotDone and Unsure are the words of ready.py
+    again = {"NotDone": f"Nothing was done. When you have put right what was wrong, ask again under a new key: {key} is used up.",
+             "Unsure": "It may have been done. Do not ask again under another key: a person has to look first."}.get(
+        ended, f"The key {key} is used up; try again with a new key only if doing it twice would do no harm.")
     return {
         "done": f"Done. Result: {json.dumps(s['result'], ensure_ascii=False)}",
         "waiting": f"Not done yet: it waits for a person's yes (request {s['id'][:12]}). Ask them to run `{'sudo ' if s.get('by_root') else ''}{COMMAND} approve {s['id'][:12]}`; only they can. Go on with other work. To see the answer, call again with the same key {key}; a new key would ask a second time.",
         "allowed": f"Allowed and not run yet. Call again with the same key {key} to run it.",
         "denied": f"A person said no ({s['denied_by']}). It was not done and will not be. Do not ask again under another key.",
         "started": f"It was started and its end is not recorded: it is running now, or the broker stopped in the middle (request {s['id'][:12]}). Ask again with the same key {key} in a while; if it stays so, a person has to find out. Do not do it another way.",
-        "failed": f"It failed: {s['reason']}. The key {key} is used up; try again with a new key only if doing it twice would do no harm.",
+        "failed": f"It failed: {s['reason']}. {again}",
     }[s["status"]]
 
 

@@ -38,10 +38,13 @@ lines=""; ran=0
 add() { lines="$lines$1"$'\n'; ran=$((ran+1)); echo "$1"; }
 without() { echo "the $1 checker did not run: $2" >&2; }  # said, so that nobody reads two verdicts as three
 [ -n "$PY" ] && add "$("$PY" "$cd_root/verify/verify.py" "$log" "$rules" "${kept[@]}")"
-if ! command -v npx >/dev/null 2>&1; then without TypeScript "there is no npx here (install Node.js)"
+if [ ! -f "$cd_root/verify/verify.ts" ]; then :  # the copy that the broker installs brings two of the three
+elif ! command -v npx >/dev/null 2>&1; then without TypeScript "there is no npx here (install Node.js)"
 elif [ ! -d "$cd_root/node_modules" ]; then without TypeScript "run 'npm ci' in $cd_root first"
 else add "$(cd "$cd_root" && npx --yes tsx verify/verify.ts "$log" "$rules" "${kept[@]}")"; fi
 if ! command -v go >/dev/null 2>&1; then without Go "there is no go here (install Go)"
 else add "$(cd "$cd_root/verify/go" && go run . "$log" "$rules" "${kept[@]}")"; fi
 [ -n "$PY" ] || { echo "RESULT cannot summarise without python"; exit 2; }
-printf "%s" "$lines" | "$PY" "$cd_root/verify/agree.py" "$want" "$ran" "${#kept[@]}" "$rules"
+printf "%s" "$lines" | "$PY" "$cd_root/verify/agree.py" "$want" "$ran" "${#kept[@]}" "$rules"; end=$?
+[ "$ran" -ge 2 ] || command -v go >/dev/null 2>&1 || echo "Install Go, then run this again." >&2
+exit $end
