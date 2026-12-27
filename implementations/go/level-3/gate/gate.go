@@ -507,13 +507,16 @@ func seed(state map[string]*req, r record.Record, rules Rules, known bool) strin
 			if stamp == nil {
 				return badCarry
 			}
-			if text, isText := stamp.(string); !known || !isText || text != RuleStamp(judged) {
+			// (27 Dec 2026) A stamp leaves out a log that is no name, so it can fit a rule that is not well formed.
+			if text, isText := stamp.(string); !known || !judged.wellFormed() || !isText || text != RuleStamp(judged) {
 				return "rule does not match its stamp"
 			}
 		} else if !known {
 			// (27 Dec 2026) In a single file the request itself is refused under a rule that is no longer
 			// there. Here what was approved under it could still start after it was taken away.
 			return "unknown rule"
+		} else if !judged.wellFormed() {
+			return "rule is not well formed" // (27 Dec 2026) as in a single file, for the same reason
 		} else if judged.Stamped {
 			return "no rule stamp"
 		}

@@ -505,11 +505,14 @@ fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
         let judged = rules.get(&q.rule);
         match row_stamp(row) {
             Some(Value::Nothing) => return BAD_CARRY,
-            Some(Value::Str(s)) if judged.is_some_and(|rule| *s == rule_stamp(rule)) => {}
+            // (27 Dec 2026) A stamp leaves out a log that is no name, so it can fit a rule that is not well formed.
+            Some(Value::Str(s)) if judged.is_some_and(|rule| rule.well_formed() && *s == rule_stamp(rule)) => {}
             Some(_) => return "rule does not match its stamp",
-            // A rule that is gone refuses the log here as it does in a single file (27 Dec 2026).
+            // A rule that is gone, or is not well formed, refuses the log here as it does in a single
+            // file (27 Dec 2026).
             None => match judged {
                 None => return "unknown rule",
+                Some(rule) if !rule.well_formed() => return "rule is not well formed",
                 Some(rule) if rule.stamped => return "no rule stamp",
                 Some(_) => {}
             },
@@ -2119,6 +2122,43 @@ mod tests {
                 }
                 // what has finished needs its rule no more
                 assert!(audit(&gone, &carry_after(&good, &done(&good, &started, &id, D0).unwrap(), D1, second)).ok);
+            }
+        }
+    }
+
+    // 27 Dec 2026: the new file passed the audit under a rule that is there and is not well formed,
+    // and what was approved under it before could be started. A single file refuses the request itself.
+    #[test]
+    fn a_carried_request_under_a_rule_that_is_not_well_formed_is_refused() {
+        let plain = Rule { approval: true, approvers: vec![ANA.into()], ..Rule::default() };
+        let stamped = Rule { stamped: true, ..plain.clone() };
+        let no_name = Rule { log: Some("a\u{FFFD}".into()), ..stamped.clone() };
+        let cases = [
+            (plain.clone(), Rule { needs: MAX_COUNT as usize + 1, ..plain.clone() }, "rule is not well formed"),
+            (plain.clone(), Rule { log: Some("payments".into()), ..plain.clone() }, "rule is not well formed"),
+            (plain, no_name.clone(), "rule is not well formed"),
+            // the stamp leaves out a log that is no name, so the stamp of the two rules is one
+            (stamped, no_name, "rule does not match its stamp"),
+        ];
+        for (n, (was, now, want)) in cases.into_iter().enumerate() {
+            let rules = |x: Rule| Rules::from([("x".to_string(), x), ("y".to_string(), Rule::default())]);
+            let (good, bad) = (rules(was), rules(now));
+            let waiting = request(&good, &[], ASKER, "w", "x", D0, Value::Nothing).unwrap();
+            let id = chain::head(&waiting);
+            let approved = approve(&good, &waiting, ANA, &id, D0).unwrap();
+            let started = start(&good, &approved, &id, D0).unwrap();
+            for second in [false, true] {
+                for log in [&waiting, &approved, &started] {
+                    let next = carry_after(&good, log, D1, second);
+                    assert!(audit(&good, &next).ok);
+                    assert_eq!(audit(&bad, log), found(0, "rule is not well formed"), "case {n}");
+                    assert_eq!(audit(&bad, &next), found(0, want), "case {n}, {} records", log.len());
+                    for call in [approve(&bad, &next, ANA, &id, D1), start(&bad, &next, &id, D1), done(&bad, &next, &id, D1)] {
+                        assert_eq!(why(call), "gate: the log does not check out");
+                    }
+                }
+                // what has finished needs its rule no more
+                assert!(audit(&bad, &carry_after(&good, &done(&good, &started, &id, D0).unwrap(), D1, second)).ok);
             }
         }
     }

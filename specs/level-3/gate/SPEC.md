@@ -348,7 +348,9 @@ because the gate alone replays a log and so the gate alone can start from a stat
 - An open request in it is held to the rule as if it stood in this file: when its rule is there and
   cannot be read, the log is refused, "rule is not well formed" (25 Dec 2026). Until then only the
   record of a request was asked this, so in a new file `"approvers": "person:anabel"`, a text where a
-  list belongs, let `person:ana` approve a request that was carried over. When its rule is gone, the log
+  list belongs, let `person:ana` approve a request that was carried over. Go and Rust read a rule through
+  typed fields, and until 27 Dec 2026 did not ask this of a count that is too large or a log that is no
+  name or stands on a rule without a stamp. When its rule is gone, the log
   is refused too, "unknown rule", as it is when the request stands in the file (27 Dec 2026, in
   all five languages). Until then the new file passed the audit, and a request that was approved before
   could still be started, and one that was started could be finished.
