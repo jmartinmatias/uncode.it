@@ -1,7 +1,6 @@
 """An example of a setup. It is a Python file that only the broker's own user can read, because it
-holds the tools and their passwords. Copy it, put your own tools in, and see broker/README.md."""
+holds the tools and their passwords. uncode setup makes yours from it; OPERATE.md says how to go on."""
 import json
-import os
 
 SOCKET = "/run/uncode/broker.sock"          # where the agent and the person knock
 LOG = "/var/lib/uncode/log.json"            # the log, out of the agent's reach
@@ -16,8 +15,11 @@ RULES = {
               "keys": {"person:ana": "PUT THE KEY THAT keygen PRINTED HERE"}},
 }
 
-PASSWORD = os.environ.get("BANK_PASSWORD", "not a real password")
+PASSWORD = "not a real password"
 HIDE = [PASSWORD]                           # taken out of every result and error before the agent sees it
+
+# A command to run when a request starts to wait. Who asks for which tool is its input.
+# NOTIFY = ["/usr/bin/mail", "-s", "uncode: a request waits", "ana"]
 
 
 def pay(args):

@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""The test of what OPERATE.md says: the demo, setup, the notice, status, an upgrade, and the files of a release.
+
+  sudo python3 -B broker/test_operate.py
+
+It installs the package as a person would, and setup then makes the real things: /opt/uncode, /var/lib/uncode, the
+service and users. They are removed at the end. On a machine that has an uncode already it does nothing. Where a piece
+cannot run it says NOT RUN, and fails when the variable CI is set.
+"""
+import contextlib
+import io
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "scripts")]
+import build_python_package as package  # noqa: E402
+import operate  # noqa: E402
+
+ANA, BOT, USER = "uncode-test-ana", "uncode-test-bot", operate.USER
+PLACES = (operate.CODE, operate.COMMAND, operate.UNIT, operate.STATE, operate.RECORD, operate.RUN)
+SYSTEMD = os.path.isdir("/run/systemd/system")
+SECRET = "bank-token-4711"
+SUDOERS = "/etc/sudoers.d/uncode-test"
+# A run of uncode that is killed just before the Nth thing it does that has this word in it.
+KILLED = """
+import os, signal, sys
+word, left = sys.argv[1], int(sys.argv[2])
+def look(event, args):
+    global left
+    if word in f"{event} {args}":
+        left -= 1
+        if not left:
+            os.kill(os.getpid(), signal.SIGKILL)
+from uncode.__main__ import main
+sys.addaudithook(look)
+sys.exit(main(sys.argv[3:]))
+"""
+failed = []
+
+
+def ok(name, good, more=""):
+    print(f"{'ok  ' if good else 'FAIL'} {name}{'' if good else ': ' + str(more)}", flush=True)
+    if not good:
+        failed.append(name)
+
+
+def not_run(what, why):
+    print(f"NOT RUN {what}: {why}")
+    if os.environ.get("CI"):
+        failed.append(what)
+
+
+def run(*command, by=None, **more):
+    """Exit code and output of a command, as this user of the system."""
+    who = pwd.getpwnam(by) if by else None
+    as_who = dict(user=who.pw_uid, group=who.pw_gid, extra_groups=[]) if by else {}
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", **more.pop("env", {})}
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd="/", env=env, timeout=110, **as_who, **more)
+    return done.returncode, done.stdout
+
+
+def soon(what, seconds=15.0):
+    """Whether it becomes true in that time."""
+    until = time.monotonic() + seconds
+    while not what():
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def a_release(top):
+    """scripts/release.py on a copy of what it needs, with a stand-in for the long test."""
+    tree, out = top + "/tree", top + "/release"
+    for part in ("broker", "command", "verify/verify.py", "implementations/python", "scripts/build_python_package.py", "scripts/release.py",
+                 "LICENSE", "NOTICE", "OPERATE.md", *(f"specs/level-{n}" for n in package.LEVELS)):
+        os.makedirs(os.path.dirname(os.path.join(tree, part)), exist_ok=True)
+        if os.path.isdir(os.path.join(ROOT, part)):
+            shutil.copytree(os.path.join(ROOT, part), os.path.join(tree, part), ignore=shutil.ignore_patterns("__pycache__", ".*"))
+        else:
+            shutil.copy(os.path.join(ROOT, part), os.path.join(tree, part))
+
+    def tests_say(text, code=0):
+        with open(tree + "/scripts/test_all.sh", "w") as fh:
+            fh.write(f"cat <<'END'\n{text}\nEND\nexit {code}\n")
+
+    def git(*args):
+        subprocess.run(["git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", *args], check=True, stdout=subprocess.DEVNULL)
+
+    def commit():
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+
+    def release(version=package.VERSION):
+        return run(sys.executable, "-B", tree + "/scripts/release.py", version, out)
+    with open(tree + "/.gitignore", "w") as fh:
+        fh.write("packages/\n")
+    git("init", "-q")
+    tests_say("x: NOT RUN here\n\nPASS  python\nPASS  lean")
+    commit()
+    ok("release: another version than that of the package is refused", release("9.9.9")[0] == 1)
+    with open(tree + "/PAGE.md", "w") as fh:
+        fh.write("pip install uncode-0.0.1-py3-none-any.whl")
+    rc, said = release()
+    ok("release: a file that is not committed is refused", rc == 1 and "not clean" in said, said)
+    commit()
+    rc, said = release()
+    ok("release: a page that names the wheel of another version is refused", rc == 1 and "PAGE.md" in said, said)
+    os.remove(tree + "/PAGE.md")
+    for name, text, code in (("a group that failed", "FAIL  python", 1), ("a group that was left out", "PASS  python\nSKIP  lean (no lake on this machine)", 0)):
+        tests_say(text, code)
+        commit()
+        rc, said = release()
+        ok(f"release: {name} is refused, and nothing is written", rc == 1 and "test_all.sh" in said and not os.path.exists(out), said)
+    tests_say("x: NOT RUN here\n\nPASS  python\nPASS  lean")
+    commit()
+    rc, said = release()
+    names = sorted(os.listdir(out)) if rc == 0 else said
+    ok("release: a clean tree that passes gives three files", names == ["NOTES.md", "SHA256SUMS", f"uncode-{package.VERSION}-py3-none-any.whl"], names)
+    ok("release: the sums are right", subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=out).returncode == 0)
+    with open(out + "/NOTES.md") as fh:
+        notes = fh.read()
+    ok("release: the notes say what was tested and what was not run, on less than a page", "passed: python, lean." in notes and "x: NOT RUN here" in notes and len(notes.split()) < 400, notes)
+    ok("release: a folder that is there is not written over", release()[0] == 1)
+
+
+def no_answer(top):
+    """A broker that goes away in the middle: until 27 Dec 2026 the person got a Python traceback."""
+    where = top + "/gone.sock"
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind(where)
+        s.listen()
+
+        def hang_up():
+            conn = s.accept()[0]
+            conn.recv(1000)
+            conn.close()
+        threading.Thread(target=hang_up, daemon=True).start()
+        rc, said = run(sys.executable, "-B", ROOT + "/command/uncode.py", "pending", "--socket", where)
+    ok("a broker that goes away before it answers is told in a line", rc == 1 and said.startswith("refused: the broker went away") and said.count("\n") == 1, said)
+
+
+def a_call_that_ends(top):
+    """At first status counted a call that ended while it looked as left started: with 8 callers at once, a false alarm in 2 of 8 looks."""
+    b, end = operate.broker, threading.Event()
+    s = types.SimpleNamespace(LOG=top + "/busy.json", STARTED=top + "/busy", HIDE=[], AGENTS={1: "agent:a"}, PEOPLE={}, RULES={"free": {"approval": False, "approvers": []}},
+                              TOOLS={"hold": {"fn": lambda args: end.wait(10), "rule": "free"}})
+    one, running = b.Broker(s), b.keeper.running
+    call = threading.Thread(target=one.handle, args=(1, b'{"op": "call", "tool": "hold", "args": {}, "key": "k"}'))
+    call.start()
+    soon(lambda: one.status("", {})["running"] == 1)
+
+    def ends_first(*args):
+        end.set()
+        call.join()
+        return running(*args)
+    b.keeper.running = ends_first
+    try:
+        told = one.status("", {})
+    finally:
+        b.keeper.running = running
+    ok("status: a call that ends while it looks is not left started", told["left"] == 0, told)
+
+
+def slips():
+    """At first a misspelt option was not named: the whole help came, and for some commands that of broker.py."""
+    def uncode(*args):
+        return run(sys.executable, "-B", ROOT + "/command/uncode.py", *args)
+    commands = re.findall("^  uncode ([a-z-]+)", uncode("help")[1], re.M)
+    told = {what: uncode(what, "--foo", "x") for what in commands}
+    ok("a misspelt option is named in one line, for every command", len(commands) > 12 and all(rc == 2 and "no option --foo" in said and said.count("\n") == 1 for rc, said in told.values()), told)
+    told = [uncode(*args) for args in (("approve", "1a2b3c"), ("approve", "--key", "x"), ("resolve", "1a2b3c"), ("pending", "x"), ("copy", "x", "--socket"), ("nothing",))]
+    ok("and so is what is missing or too much", all(rc == 2 and said.startswith("uncode") and said.count("\n") == 1 for rc, said in told), told)
+
+
+def the_notice(top):
+    """The thread of NOTIFY, with a second in the place of the five minutes and three in that of the thirty seconds."""
+    b, pids, told = operate.broker, top + "/pids", top + "/told"
+    b.NOTICE_GAP, b.NOTICE_TIME = 1.0, 3.0
+    s = types.SimpleNamespace(LOG=top + "/notice.json", STARTED=top + "/started", HIDE=["4711"], AGENTS={1: "agent:a"}, PEOPLE={}, RULES={"m": {"approval": True, "approvers": ["person:ana"]}},
+                              TOOLS={"pay-4711": {"fn": print, "rule": "m"}}, NOTIFY=["/bin/sh", "-c", f"echo $$ >> {pids}; sleep 1000"])
+
+    def lines(path):
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return fh.read().splitlines()
+
+    def call(on, key):
+        return on.handle(1, json.dumps({"op": "call", "tool": "pay-4711", "args": {}, "key": key}).encode())["id"][:12]
+    one, said = b.Broker(s), io.StringIO()
+    with contextlib.redirect_stderr(said):
+        threading.Thread(target=one.tell, daemon=True).start()
+        ids = [call(one, "k")]
+        soon(lambda: lines(pids))
+        ids += [call(one, f"k{n}") for n in range(5)]
+        ok("notice: calls are answered while the command hangs", len(lines(pids)) == 1 and os.path.exists(f"/proc/{lines(pids)[0]}"), lines(pids))
+        ok("notice: it is stopped, the broker says so, and it is tried again", soon(lambda: len(lines(pids)) > 1) and "longer than 3 seconds" in said.getvalue(), said.getvalue())
+        ok("notice: with all that it had started", not os.path.exists(f"/proc/{lines(pids)[0]}") and run("pgrep", "-r", "R,S,D", "-g", lines(pids)[0])[0] == 1)
+        s.NOTIFY = ["/bin/sh", "-c", f"cat >> {told}; echo END >> {told}"]
+        ok("notice: what failed is told once it works", soon(lambda: all(any(i in line for line in lines(told)) for i in ids)), lines(told))
+        ok("notice: a text of HIDE is taken out", "pay-[hidden] for agent:a" in "".join(lines(told)) and "4711" not in "".join(lines(told)), lines(told))
+        time.sleep(1.2)
+        before, begun = lines(told).count("END"), time.monotonic()
+        while time.monotonic() - begun < 3:
+            ids.append(call(one, f"more{len(ids)}")) if len(ids) < 40 else time.sleep(0.1)
+        soon(lambda: ids[-1] in "".join(lines(told)) or "..." in lines(told))
+        sent, spent = lines(told).count("END") - before, time.monotonic() - begun
+        ok("notice: an agent that asks without end brings one in each time, and no more", 1 <= sent <= spent + 1, (sent, spent))
+        b.NOTICE_GAP = 4.0
+        two, before = b.Broker(s), len(lines(told))
+        threading.Thread(target=two.tell, daemon=True).start()
+        time.sleep(0.5)
+        ok("notice: a broker that starts again does not tell at once what waited", len(lines(told)) == before, lines(told)[before:])
+        ok("notice: but after that time", soon(lambda: len(lines(told)) > before), "no notice came")
+    s.NOTIFY = ["/bin/true"]
+
+
+def everything():
+    """All that setup made, as it stands: whose, which mode, when and what."""
+    out = {}
+    for place in filter(os.path.lexists, PLACES):
+        for path in [place, *(os.path.join(at, name) for at, folders, names in os.walk(place) for name in folders + names)]:
+            st = os.lstat(path)
+            data = b""
+            if os.path.isfile(path):
+                with open(path, "rb") as fh:
+                    data = fh.read()
+            out[path] = (st.st_uid, st.st_mode, st.st_mtime_ns, data)
+    return out
+
+
+def take_away():
+    """Remove all that this test made on this machine."""
+    if SYSTEMD:
+        subprocess.run(["systemctl", "disable", "--now", "uncode-broker"], stderr=subprocess.DEVNULL)
+    for place in (*PLACES, *(place + operate.HALF for place in PLACES), SUDOERS):
+        shutil.rmtree(place, ignore_errors=True) if os.path.isdir(place) else os.path.lexists(place) and os.remove(place)
+    if SYSTEMD:
+        subprocess.run(["systemctl", "daemon-reload"])
+    for name in filter(operate.user, (BOT, USER)):
+        subprocess.run(["userdel", name])
+    shutil.rmtree(f"/home/{BOT}", ignore_errors=True)
+
+
+def operates(top):
+    home, venv, notices = top + "/ana", top + "/venv", operate.STATE + "/notices"
+    subprocess.run(["useradd", "--no-create-home", "--home-dir", home, ANA], check=True)
+    ana = pwd.getpwnam(ANA)
+    for folder in (home, home + "/tmp"):
+        os.mkdir(folder, 0o700)
+        os.chown(folder, ana.pw_uid, ana.pw_gid)
+    subprocess.run(["/usr/bin/python3", "-m", "venv", venv], check=True)
+    package.OUT = top + "/wheel"
+    subprocess.run([venv + "/bin/pip", "install", "--quiet", "--no-index", "--no-deps", package.build()[1]], check=True)
+    mine, key = venv + "/bin/uncode", home + "/approver.key"
+
+    rc, said = run(mine, "demo", by=ANA, env={"TMPDIR": home + "/tmp"})
+    ok("demo: as an ordinary user, one payment from asking to checking", rc == 0 and [line.rsplit("  ")[-1].strip()[-40:].split(": ")[-1] for line in said.splitlines()[:6]] == list("001111")
+       and [word in line for word, line in zip(("waiting", "allowed", "done", "done", "ok", "refused"), said.splitlines())] == [True] * 6, said)
+    ok("demo: it leaves nothing", os.listdir(home + "/tmp") == [])
+
+    rc, said = run(mine, "keygen", key, by=ANA)
+    public = said.split("public key: ")[-1].strip()
+
+    def setup(*options, by=None, **more):
+        return run(mine, "setup", *options, by=by, **more)
+    first = ("--agent", BOT, "--person", ANA, "--key", public)
+
+    def refused(name, words, *options, by=None):
+        rc, said = setup(*options, by=by)
+        ok(f"setup refuses {name}, and makes nothing", rc == 1 and words in said and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
+    refused("to run without root", "with sudo", *first, by=ANA)
+    refused("to begin without a person and a key", "the first time it needs", "--agent", BOT)
+    refused("a key that is none", "not a public key", *first[:-1], "PUBLIC")
+    refused("a person that this system does not have", "no user", "--agent", BOT, "--person", "nobody-here", "--key", public)
+    refused("one user as agent and person", "a user each", "--agent", ANA, *first[2:])
+    refused("an agent that is root", "may not be root", "--agent", "root", *first[2:])
+    refused("the broker's own user as the agent", "a user each", "--agent", USER, *first[2:])
+    subprocess.run(["useradd", "--no-create-home", "--groups", "sudo", BOT], check=True)
+    rc, said = setup(*first)
+    ok("setup refuses an agent that can become root", rc == 1 and "group sudo" in said and not any(map(os.path.lexists, PLACES)), said)
+    subprocess.run(["usermod", "--groups", "", BOT], check=True)
+    if shutil.which("sudo"):
+        with open(SUDOERS, "w") as fh:
+            fh.write(f"{BOT} ALL=({ANA}) NOPASSWD: /bin/true\n")
+        rc, said = setup(*first)
+        ok("setup refuses an agent that sudo lets run anything", rc == 1 and "sudo -l -U" in said and not any(map(os.path.lexists, PLACES)), said)
+        os.remove(SUDOERS)
+    else:
+        not_run("the look at sudo", "it is not installed here")
+    subprocess.run(["userdel", BOT], check=True)
+
+    rc, said = setup("--dry-run", *first)
+    ok("setup --dry-run says each thing and makes nothing", rc == 0 and all(place in said for place in PLACES if SYSTEMD or place != operate.UNIT) and "making" not in said
+       and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
+    want = {operate.CODE: ("root", "0o755"), operate.COMMAND: ("root", "0o755"), operate.UNIT: ("root", "0o644"), operate.STATE: (USER, "0o700"), operate.RECORD: (USER, "0o700"),
+            operate.RUN: (USER, "0o755"), operate.SETUP: (USER, "0o600")}
+    if not SYSTEMD:
+        del want[operate.UNIT]
+
+    def whose():
+        return {place: (pwd.getpwuid(os.stat(place).st_uid).pw_name, oct(os.stat(place).st_mode & 0o777)) for place in (*PLACES, operate.SETUP) if os.path.exists(place)}
+
+    def half_made():
+        return [place for place in (*(place + operate.HALF for place in (*PLACES, operate.SETUP)), operate.CODE + ".new", operate.CODE + ".old") if os.path.lexists(place)]
+    # A setup that was stopped left an empty file or a folder of root at first, and the next one said that all was there.
+    ends = [run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "1", "setup", *first)[0]]
+    while ends[-1] == -signal.SIGKILL and len(ends) < 10:  # each does one thing more
+        ends.append(run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "2", "setup", *first)[0])
+    ok("setup killed before each file and folder is given its owner, and run again, makes all of them", ends == [-signal.SIGKILL] * (len(want) - 1) + [0] and whose() == want and not half_made(),
+       (ends, whose(), half_made()))
+    ok("and check has nothing to say", run("uncode", "check", by=USER)[0] == 0, run("uncode", "check", by=USER))
+    take_away()
+    mounts = run("unshare", "--mount", "mount", "-t", "tmpfs", "none", "/mnt")[0] == 0
+    if mounts:
+        rc, said = run("unshare", "--mount", "sh", "-c", """mount -t tmpfs -o size=4k,mode=755 none /usr/local/bin && head -c 4096 /dev/zero > /usr/local/bin/full
+"$@"; echo "first $?"; rm /usr/local/bin/full; "$@"; echo "then $?"; cat /usr/local/bin/uncode""", "sh", mine, "setup", *first)
+        ok("setup without room for a file says so, and makes it when there is", f"{operate.COMMAND} could not be made: No space left on device\nfirst 1" in said and "then 0\n#!/bin/sh" in said and not half_made(), said)
+        take_away()
+    else:
+        not_run("a full disk", "this system does not let the test mount one")
+
+    rc, said = setup(*first, umask=0o077)
+    ok("setup makes them, also where files of root are closed to others", rc == 0 and "nothing unsafe" in said, said)
+    modes = whose()
+    ok("whose they are, and who may open them", modes == want, modes)
+    with open(operate.CODE + "/_tree/OPERATE.md") as fh:
+        links = {link.split("#")[0] for link in re.findall(r"\]\(([^)]+)\)", fh.read()) if "://" not in link}
+    ok("every page that the installed OPERATE.md links to is there", links and all(os.path.exists(f"{operate.CODE}/_tree/{link}") for link in links), links)
+    odd = [path for path, (uid, mode, _, _) in everything().items() if path.startswith(operate.CODE) and (uid != 0 or mode & 0o022 or not mode & 0o004)]
+    ok("everyone can read the code, and only root can change it", not odd, odd)
+
+    # the service, or what stands in for it here
+    stand_in = []
+
+    def start(**env):
+        if SYSTEMD:
+            run("systemctl", "restart", "uncode-broker")
+        else:
+            who = pwd.getpwnam(USER)
+            with open(top + "/broker.out", "a") as out:
+                stand_in.append(subprocess.Popen([operate.COMMAND, "serve"], stdout=out, stderr=out, cwd="/", user=who.pw_uid, group=who.pw_gid, extra_groups=[], env={"PATH": os.defpath, **env}))
+        ok("the broker answers", soon(lambda: operate.broker.answers(operate.SOCKET)), broker_said())
+
+    def broker_said():
+        if SYSTEMD:
+            return run("journalctl", "-u", "uncode-broker", "--no-pager", "-o", "cat")[1]
+        with open(top + "/broker.out") as fh:
+            return fh.read()
+
+    def pid():
+        return int(run("systemctl", "show", "--property", "MainPID", "--value", "uncode-broker")[1]) if SYSTEMD else stand_in[-1].pid
+
+    def stop(how=signal.SIGTERM):
+        if SYSTEMD and how == signal.SIGTERM:
+            run("systemctl", "stop", "uncode-broker")
+        else:
+            os.kill(pid(), how)
+        while stand_in:
+            stand_in.pop().wait()
+    try:
+        if not SYSTEMD:
+            start()
+        before = everything()
+        for options in (first, ()):
+            rc, said = setup(*options)
+            ok(f"setup run again {'as before' if options else 'without a word'} changes nothing", rc == 0 and "nothing was changed" in said and "making" not in said and everything() == before, said)
+        rc, said = setup(*first[:-1], run(mine, "keygen", home + "/other.key", by=ANA)[1].split("public key: ")[-1].strip())
+        ok("setup does not write another key into a setup that is there", rc == 1 and "never written over" in said and everything() == before, said)
+        rc, said = setup("--agent", ANA, "--person", BOT, "--key", public)
+        ok("nor does it take the agent for the person", rc == 1 and "never written over" in said and everything() == before, said)
+        for place in (operate.STATE, operate.RECORD, operate.RUN):
+            os.chown(place, 0, 0)
+            os.chmod(place, 0o755)
+            rc, said = setup()
+            ok(f"check, and so setup, says that {place} is not of the broker's user", rc == 1 and f"write to {place}, which belongs to root. chown {USER}: {place}" in said, said)
+            shutil.chown(place, USER, USER)
+            os.chmod(place, int(modes[place][1], 8))
+
+        def status(by=ANA):
+            return run("uncode", "status", by=by)
+        ok("status: 0 when nothing waits, for the person and for the broker's user", [status()[0], status(USER)[0]] == [0, 0], status())
+        ok("status: not for the agent, nor for a stranger", [status(BOT)[0], status("nobody")[0]] == [2, 2] and "stamp" not in status(BOT)[1], status(BOT))
+
+        # the person puts in a tool and a command for the notices
+        script = operate.STATE + "/tell.sh"
+        with open(operate.SETUP) as fh:
+            text = fh.read()
+        text = text.replace('PASSWORD = "not a real password"', f'PASSWORD = {SECRET!r}') + f"""
+import time
+TOOLS["slow"] = {{"fn": lambda args: time.sleep(60), "rule": "free"}}
+NOTIFY = [{script!r}]
+"""
+
+        def put(path, content, mode):
+            with open(path, "w") as fh:
+                fh.write(content)
+            shutil.chown(path, USER, USER)
+            os.chmod(path, mode)
+
+        def notes():
+            if not os.path.exists(notices):
+                return []
+            with open(notices) as fh:
+                return fh.read().split("END\n")[:-1]
+        put(script, f"#!/bin/sh\n(cat; env; echo END) >> {notices}\n", 0o700)
+        put(operate.SETUP, text, 0o600)
+        for slip in (f'PASSWORD = "{SECRET}', f"PASSWORD = {SECRET}", f'PASSWORD = "\\-{SECRET}"'):  # no end, no quotes, and a warning of Python
+            put(operate.SETUP, text.replace(f"PASSWORD = {SECRET!r}", slip), 0o600)
+            at = text[:text.index("PASSWORD = ")].count("\n") + 1
+            told = [run("uncode", what, by=USER)[1] for what in ("check", "serve", "accept-log")] + [setup()[1]]
+            ok(f"a slip in the line of the password is told by its line number: {slip}", all(f"line {at}" in said and "bank" not in said and "4711" not in said for said in told)
+               and ("\\" in slip or told[0].count("\n") == 1), told)
+        for name, notify, words in (("a command without its path", '["tell.sh"]', "whole path"), ("a function", "print", "must be a list"), ("a command that is not there", '["/nowhere/x"]', "is missing"),
+                                    ("a password in its arguments", f'["/bin/echo", "x{SECRET}"]', "HIDE"), ("a file that the broker cannot run", '["/etc/passwd"]', "cannot run"),
+                                    ("a script of the agent", f'["/bin/sh", "/home/{BOT}/x.sh"]', "belongs to user")):
+            if "/home/" in notify:
+                with open(f"/home/{BOT}/x.sh", "w") as fh:
+                    fh.write("exit 0")
+                shutil.chown(f"/home/{BOT}/x.sh", BOT)
+            put(operate.SETUP, text + f"NOTIFY = {notify}\n", 0o600)
+            rc, said = run("uncode", "check", by=USER)
+            ok(f"check refuses as NOTIFY {name}", rc == 1 and words in said, said)
+        put(operate.SETUP, text, 0o600)
+        stop()
+        ok("status: 2 when no broker runs", status()[0] == 2 and "no broker answers" in status()[1], status())
+        start(BANK=SECRET)
+
+        def ask(tool, args, name):
+            """The agent asks through the tool server, as a model would."""
+            m = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {"args": args, "key": name}}}
+            return run("uncode", "mcp", by=BOT, input=json.dumps(m) + "\n")[1]
+        said = ask("pay", {"to": "CALL ME AT ONCE", "euros": 80}, "invoice-1")
+        ok("the agent asks through uncode mcp, and waits", "waits for a person" in said, said)
+        ok("the notice comes at once", soon(notes), broker_said())
+        rid = run("uncode", "pending", by=ANA)[1][:12]
+        told = notes()[0] if notes() else ""
+        ok("it says who asks for which tool, and which request", f"{rid}  pay for agent:{BOT}" in told, told)
+        ok("it has no word of the agent, no password and nothing of the broker's environment", not any(w in told for w in ("CALL", "invoice", SECRET, "BANK")), told)
+        for n in range(2, 12):
+            ask("pay", {"to": "acme", "euros": n}, f"invoice-{n}")
+        time.sleep(1)
+        ok("ten more requests bring no second notice within the five minutes", len(notes()) == 1, notes())
+        rc, said = status()
+        ok("status: 1 while requests wait, how many and for how long", rc == 1 and re.search(r"waiting +11, the oldest for 0 h 0 min", said), said)
+        rc, said = run("uncode", "approve", rid, "--key", key, by=ANA)
+        said = ask("pay", {"to": "CALL ME AT ONCE", "euros": 80}, "invoice-1") + ask("pay", {"to": "CALL ME AT ONCE", "euros": 80}, "invoice-1")
+        with open(operate.STATE + "/paid.txt") as fh:
+            paid = fh.read()
+        ok("a signed yes, and the example tool pays once", said.count("Done") == 2 and len(paid.splitlines()) == 1, said + paid)
+        for line in run("uncode", "pending", by=ANA)[1].splitlines():
+            if line.endswith("  waiting"):
+                run("uncode", "deny", line[:12], "--key", key, by=ANA)
+
+        # a call that is cut short
+        bot = pwd.getpwnam(BOT)
+        slow = subprocess.Popen(["uncode", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, user=bot.pw_uid, group=bot.pw_gid, extra_groups=[], text=True, cwd="/", env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        slow.stdin.write('{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "slow", "arguments": {"args": {}, "key": "s"}}}\n')
+        slow.stdin.close()
+        ok("status: 0 while a call runs, and it says so", soon(lambda: "1 running now" in status()[1]) and status()[0] == 0, status())
+        with open(operate.STATE + "/log.json") as fh:
+            older = fh.read()
+        killed = pid()
+        os.kill(killed, signal.SIGSTOP)
+        begun = time.monotonic()
+        rc, said = status()
+        ok("status: 2 within 20 seconds when the broker hangs", rc == 2 and time.monotonic() - begun < 20, (rc, said))
+        stop(signal.SIGKILL)
+        slow.wait()
+        if SYSTEMD:
+            ok("systemd: a broker that was killed comes back by itself", soon(lambda: pid() not in (0, killed) and operate.broker.answers(operate.SOCKET), 30), broker_said())
+        else:
+            start()
+        rc, said = status()
+        ok("status: 1 when a call was left started", rc == 1 and re.search("left started +1", said), said)
+        rid = run("uncode", "pending", by=ANA)[1][:12]
+        run("uncode", "resolve", rid, "--failed", "never left", by=ANA)
+        ok("and 0 when a person has said how it ended", status()[0] == 0, status())
+
+        # no room, and a lock that nobody will give back
+        if mounts:
+            who, keep = pwd.getpwnam(USER), top + "/keep"
+            run("cp", "-a", operate.STATE, keep)
+            run("mount", "-t", "tmpfs", "-o", f"size=1m,mode=700,uid={who.pw_uid},gid={who.pw_gid}", "none", operate.STATE)
+            try:
+                run("cp", "-a", keep + "/.", operate.STATE)
+                told = [status()]
+                run("dd", "if=/dev/zero", f"of={operate.STATE}/full", "bs=1k")
+                told += [status(), ask("rate", {}, "no-room")]
+                os.truncate(operate.STATE + "/full", os.path.getsize(operate.STATE + "/full") - 40960)
+                told += [status()]
+                os.remove(operate.STATE + "/full")
+                told += [status()]
+            finally:
+                run("umount", operate.STATE)
+            ok("status: 2 on a full disk, where a call is refused, and with too little room for the log", [told[n][0] for n in (0, 1, 3, 4)] == [0, 2, 2, 0]
+               and all("No space left" in str(told[n]) for n in (1, 2, 3)), told)
+        put(operate.STATE + "/log.json.lock", '{"pid": 1, "host": "a-container-that-is-gone"}', 0o600)
+        rc, said = status()
+        ok("status: 2 when the log is locked and nobody gives the lock back", rc == 2 and "locked" in said, said)
+        os.remove(operate.STATE + "/log.json.lock")
+        ok("status: and 0 without that lock", status()[0] == 0, status())
+
+        # back up, and put back
+        rc, said = run("uncode", "copy", home + "/log", by=ANA)
+        head = said.split()[-1]
+        ok("a copy of the log is for the person alone", [oct(os.stat(home + path).st_mode & 0o777) for path in ("/log", "/log/log.json", "/log/rules.json")] == ["0o700", "0o600", "0o600"])
+        rc, said = run("uncode", "verify", home + "/log/log.json", home + "/log/rules.json", "--head", head, by=ANA)
+        ok("a copy of the log, and its check", rc == 0 and head in said, said)
+        ask("rate", {}, "rate-1")
+        stop()
+        with open(operate.STATE + "/log.json") as fh:
+            newest = fh.read()
+        run("install", "-o", USER, "-m", "600", home + "/log/log.json", operate.STATE)
+        rc, said = run("uncode", "check", by=USER)
+        ok("an older log put back is noticed, and check names what ran since", rc == 1 and "rate-1" in said, said)
+        put(operate.STATE + "/log.json", newest, 0o600)
+        start()
+        put(operate.STATE + "/log.json", older, 0o600)
+        ok("status: 2 when the broker runs and would refuse every call", status()[0] == 2 and "older" in status()[1], status())
+        put(operate.STATE + "/log.json", newest, 0o600)
+
+        # an upgrade
+        installed = run(venv + "/bin/python", "-c", "import uncode, os; print(os.path.dirname(uncode.__file__))")[1].strip()
+        code = installed + "/_tree/broker/broker.py"
+
+        def change(path, old, new):
+            with open(path) as fh:
+                was = fh.read()
+            with open(path, "w") as fh:
+                fh.write(was.replace(old, new, 1))
+        change(installed + "/__init__.py", package.VERSION, "9.9.9")
+        change(code, "    bad, me = [], os.getuid()\n", "    bad, me = ['this version wants more'], os.getuid()\n")
+        before = everything()
+        rc, said = setup()
+        ok("an upgrade that finds something wrong changes nothing", rc == 1 and "wants more" in said and everything() == before and status()[0] == 0 and not os.path.exists(operate.CODE + ".new"), said)
+        change(code, "['this version wants more']", "[]")
+        before = everything()
+        rc, said = setup("--dry-run")
+        ok("an upgrade can be tried with --dry-run", rc == 0 and "would make" in said and everything() == before, said)
+        was = pid()
+        rc, said = setup()
+        after = everything()
+        ok("an upgrade replaces the code, and nothing else", rc == 0 and f"of 9.9.9 in place of that of {package.VERSION}" in said and b"9.9.9" in after[operate.CODE + "/__init__.py"][3]
+           and {p: v[3] for p, v in after.items() if not p.startswith(operate.CODE)} == {p: v[3] for p, v in before.items() if not p.startswith(operate.CODE)}, said)
+        if SYSTEMD:
+            ok("systemd: the service runs the new code", pid() not in (0, was) and status()[0] == 0, status())
+            change(installed + "/__init__.py", "9.9.9", "9.9.10")
+            was = pid()
+            ends = [run(venv + "/bin/python", "-Bc", KILLED, "'restart'", "1", "setup")[0], pid(), setup()[0], pid()]
+            ok("systemd: also when setup was killed before it could start the service again", ends[:3] == [-signal.SIGKILL, was, 0] and ends[3] not in (0, was) and status()[0] == 0, (was, ends))
+        else:
+            ok("without systemd setup says that the broker that runs keeps the old code", "After a change stop it first" in said, said)
+
+        unit = top + "/uncode-broker.service"
+        with open(unit, "w") as fh:
+            fh.write(operate.SERVICE.format(python="/usr/bin/python3"))
+        if shutil.which("systemd-analyze"):
+            rc, said = run("systemd-analyze", "verify", unit)
+            ok("systemd-analyze has nothing to say of the service", "uncode" not in said, said)
+        if SYSTEMD:
+            stop()
+            shutil.rmtree(operate.RUN)  # as a restart of the machine does
+            rc, said = setup()
+            ok("systemd: setup says of a stopped service that it is stopped", rc == 0 and "service is stopped" in said, said)
+            shutil.rmtree(operate.RUN)
+            start()
+            ok("systemd: the service makes the folder of the socket again", modes[operate.RUN] == (USER, oct(os.stat(operate.RUN).st_mode & 0o777)) and status()[0] == 0, status())
+            with open(operate.UNIT, "a") as fh:
+                fh.write("# mine\n")
+            rc, said = setup()
+            ok("systemd: setup leaves a service that a person changed", rc == 0 and "left as it is: " + operate.UNIT in said, said)
+            ok("systemd: the service starts with the machine", run("systemctl", "is-enabled", "uncode-broker")[1].strip() == "enabled")
+            with open(os.path.join(ROOT, "OPERATE.md")) as fh:
+                steps = fh.read().split("## Take away")[1].split("```bash\n")[1].split("```")[0].replace("sudo ", "")
+            rc, said = run("bash", "-e", "-c", steps)
+            ok("systemd: the steps under Take away leave nothing", rc == 0 and not any(map(os.path.lexists, PLACES)) and not operate.user(USER) and not os.path.exists("/etc/systemd/system/multi-user.target.wants/uncode-broker.service"), said)
+        else:
+            not_run("the service", "systemd is not process 1 here")
+        ok("no password is in what the broker said", "listening" in broker_said() and "4711" not in broker_said(), broker_said())
+    finally:
+        for p in stand_in:
+            p.kill()
+            p.wait()
+
+
+def main():
+    top = tempfile.mkdtemp(prefix="operate-test-", dir="/tmp")
+    os.chmod(top, 0o755)
+    try:
+        a_release(top)
+        no_answer(top)
+        a_call_that_ends(top)
+        slips()
+        the_notice(top)
+        if os.getuid() != 0:
+            not_run("setup", "it needs root: sudo python3 -B broker/test_operate.py")
+        elif any(map(os.path.lexists, PLACES)) or any(map(operate.user, (ANA, BOT, USER))):
+            not_run("setup", "this machine has an uncode already, and the test would remove it")
+        else:
+            try:
+                operates(top)
+            finally:
+                take_away()
+                if operate.user(ANA):
+                    subprocess.run(["userdel", ANA])
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+    print(f"\n{'FAIL' if failed else 'PASS'}  operate: {len(failed)} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
