@@ -157,7 +157,7 @@ python3 scripts/build_python_package.py
 ```
 
 ```bash
-pip install packages/python/uncode-0.1.1-py3-none-any.whl
+pip install packages/python/uncode-0.2.0rc1-py3-none-any.whl
 ```
 
 ```python
