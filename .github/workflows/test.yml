@@ -91,6 +91,8 @@ jobs:
       - run: npm ci
       # a client that somebody else wrote, for `uncode mcp`; without it the test fails here
       - run: pip install mcp==2.4.1
+      # this image lets everyone write to /opt, and `uncode setup` refuses to put its code in such a place
+      - run: sudo chmod go-w /opt
       - run: scripts/test_all.sh verify
 
   nolo:

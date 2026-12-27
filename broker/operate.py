@@ -190,6 +190,10 @@ def setup(agent=None, person=None, key=None, dry_run=False):
     if not PACKAGE:
         raise Refused("this is a checkout: install the package and run the uncode of that, as OPERATE.md says")
     path, first, systemd = python(), not os.path.lexists(SETUP), os.path.isdir("/run/systemd/system")
+    for place in (CODE, COMMAND, *([UNIT] if systemd else [])):  # GitHub's machines let everyone write to /opt
+        why = os.path.isdir(os.path.dirname(place)) and broker.open_to_others(os.path.dirname(place))
+        if why:
+            raise Refused(f"{place} would not be safe there: {why}. Close that to others first (chmod go-w)")
     if first:
         text = first_setup(agent, person, key)
     elif agent or person or key:

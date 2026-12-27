@@ -318,15 +318,18 @@ def operates(top):
     def half_made():
         return [place for place in (*(place + operate.HALF for place in (*PLACES, operate.SETUP)), operate.CODE + ".new", operate.CODE + ".old") if os.path.lexists(place)]
     # A setup that was stopped left an empty file or a folder of root at first, and the next one said that all was there.
-    ends = [run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "1", "setup", *first)[0]]
-    while ends[-1] == -signal.SIGKILL and len(ends) < 10:  # each does one thing more
-        ends.append(run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "2", "setup", *first)[0])
+    ends, said = [], ""
+    while not ends or ends[-1] == -signal.SIGKILL and len(ends) < 10:  # each does one thing more
+        rc, said = run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "2" if ends else "1", "setup", *first)
+        ends.append(rc)
     ok("setup killed before each file and folder is given its owner, and run again, makes all of them", ends == [-signal.SIGKILL] * (len(want) - 1) + [0] and whose() == want and not half_made(),
-       (ends, whose(), half_made()))
+       (ends, whose(), half_made(), said))
     ok("and check has nothing to say", run("uncode", "check", by=USER)[0] == 0, run("uncode", "check", by=USER))
     take_away()
     mounts = run("unshare", "--mount", "mount", "-t", "tmpfs", "none", "/mnt")[0] == 0
     if mounts:
+        rc, said = run("unshare", "--mount", "sh", "-c", 'mount -t tmpfs -o mode=777 none /opt && "$@"', "sh", mine, "setup", *first)
+        ok("setup refuses to put its code where others can write, and makes nothing", rc == 1 and "others may write to /opt" in said and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
         rc, said = run("unshare", "--mount", "sh", "-c", """mount -t tmpfs -o size=4k,mode=755 none /usr/local/bin && head -c 4096 /dev/zero > /usr/local/bin/full
 "$@"; echo "first $?"; rm /usr/local/bin/full; "$@"; echo "then $?"; cat /usr/local/bin/uncode""", "sh", mine, "setup", *first)
         ok("setup without room for a file says so, and makes it when there is", f"{operate.COMMAND} could not be made: No space left on device\nfirst 1" in said and "then 0\n#!/bin/sh" in said and not half_made(), said)
