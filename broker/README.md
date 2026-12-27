@@ -120,7 +120,7 @@ In both ways a user in the group `docker` can become root without a password. `s
 - **You sign what you read.** Your side works out the id of the request from what it shows. What the agent wrote cannot look like another request: where it goes on in a new row, a bar stands before it.
 - **It does not start on an unsafe setup,** such as a file that others can write or an approver without a key.
 
-In `test_broker.py` an agent with a user of its own tries 36 ways past the broker, and the bank sees one payment, the one
+In `test_broker.py` an agent with a user of its own tries 36 ways past the broker (33 on a Mac, which has no `/proc`), and the bank sees one payment, the one
 with a yes. `test_install.sh` installs, uses and removes it on Linux and macOS, and lets an agent type into a real terminal. The tests are in the repository, not in the
 package. The code is tested, not proved; the rules underneath are proved in Lean on models.
 

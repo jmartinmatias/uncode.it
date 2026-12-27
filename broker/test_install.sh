@@ -211,8 +211,13 @@ want "it is done" 0 "line 1 of" as uncode-bot "$U ask hello first-try"
 # the terminal that it has. Here you start the agent as the README says, in a real terminal, and it types a yes for you.
 cat > "$top/types.py" <<'PY'
 import fcntl, sys, termios
-for c in sys.argv[1].encode().decode("unicode_escape").encode():
-    fcntl.ioctl(0, termios.TIOCSTI, bytes([c]))
+keys = sys.argv[1].encode().decode("unicode_escape").encode()
+try:
+    for c in keys:
+        fcntl.ioctl(0, termios.TIOCSTI, bytes([c]))
+    print("robo typed", len(keys), "keys")
+except OSError as err:
+    print("robo typed 0 keys, the system forbids it:", err.strerror)
 PY
 cat > "$top/terminal.py" <<'PY'
 import fcntl, os, pty, pwd, select, struct, sys, termios
@@ -236,7 +241,8 @@ PY
 chmod 644 "$top"/*.py
 # as an older sudo has it; in a file that is read before the installer's, like the rest of what a system says to sudo
 [ -n "$mac" ] || { echo 'Defaults:uncode-you !use_pty' > "$top/older" && visudo -cf "$top/older" >/dev/null && install -m 440 "$top/older" /etc/sudoers.d/00-uncode-test; }
-types() { said=$(W="$word" "$PY" "$top/terminal.py" uncode-you "echo \$W | sudo -S -p '' true" "echo yours: \$(tty)" "echo robo: \$(sudo -n -u uncode-bot tty)" "sudo -n -u uncode-bot /usr/bin/python3 $top/types.py '$U approve\\nyes\\n'" 2>&1); }
+python=/usr/bin/python3; [ -z "$mac" ] || python=/Library/Developer/CommandLineTools/usr/bin/python3
+types() { said=$(W="$word" "$PY" "$top/terminal.py" uncode-you "cd /" "echo \$W | sudo -S -p '' true" "echo yours: \$(tty)" "echo robo: \$(sudo -n -u uncode-bot tty)" "sudo -n -u uncode-bot $python $top/types.py '$U approve\\nyes\\n'" 2>&1); }
 want "the agent asks for something that nobody will read" 3 "waits for a person's yes" as uncode-bot "$U ask hello unread"
 cp -p /etc/sudoers.d/uncode "$top/sudo.line"; grep -v use_pty "$top/sudo.line" > /etc/sudoers.d/uncode; types
 [[ "$said" == *"signed: yes"* ]] && open=yes || open=no; echo "     without the installer's line for sudo the agent signs for you here: $open"; echo "$said" | sed 's/^/       /'
@@ -245,7 +251,7 @@ cmp -s "$top/sudo.line" /etc/sudoers.d/uncode; ok "restart tells sudo again, for
 want "the agent asks again, for something else" 3 "waits for a person's yes" as uncode-bot "$U ask hello unread-2"
 types; a=$(echo "$said" | sed -n 's/^yours: //p'); b=$(echo "$said" | sed -n 's/^robo: //p')
 [[ "$a" == /dev/* && "$b" == /dev/* && "$a" != "$b" ]]; ok "with it the agent has a terminal of its own ($b, yours is $a)" $?
-[[ "$said" != *"signed"* ]]; ok "and what it types does not reach yours" $?
+[[ "$said" == *"robo typed "* && "$said" != *"signed"* ]]; ok "and what it types does not reach yours: $(echo "$said" | grep '^robo typed ')" $?
 want "so what it asked for still waits" 3 "waits for a person's yes" as uncode-bot "$U ask hello unread-2"
 
 want "a user nobody named is told where to look" 1 "does not know the user uncode-free" as uncode-free "$U"
