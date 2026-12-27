@@ -11,8 +11,8 @@ one for it, revoke the old one, and look through `.env` files, `~/.pgpass`, the 
 **Put few things here.** A person who is asked all day stops reading: users approve [97% of the permission prompts in Claude Code](https://claude.com/blog/auto-mode-default-in-claude-code).
 The same page still wants a person for this kind of act: "For high-stakes changes to production infrastructure, we still recommend reviewing Claude's actions yourself."
 
-**Try it first on something you can lose.** `test_ready.py`, in the repository, runs the blocks below as they stand here, against a real PostgreSQL
-and stand-ins for Hetzner, GitHub, Mollie and the mail server. None was tried on the real service.
+**Try it first on something you can lose.** `test_ready.py`, in the repository, runs the blocks below as they stand here: on Linux
+against a real PostgreSQL and stand-ins for Hetzner, GitHub, Mollie and the mail server, on macOS all but the first. None was tried on the real service.
 
 \* marks a page of which only a search excerpt was read, on 27 Dec 2026.
 

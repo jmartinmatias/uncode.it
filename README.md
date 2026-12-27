@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 855 faults listed in `BUGS.md`: 420 failed the spec as it stood, 314 were choices where the spec was silent, 55 were wrong statements in the specs, 66 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 862 faults listed in `BUGS.md`: 421 failed the spec as it stood, 318 were choices where the spec was silent, 55 were wrong statements in the specs, 68 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -94,7 +94,8 @@ An agent decides at three in the morning to pay an invoice. With the toolbox, th
 only if its rule allows it, and where the rule says so, only after a person other than the asker has
 approved. The start is noted before the payment is tried. If the machine dies in between, the agent
 does not pay again by itself: a person looks at it.
-Start from `examples/agent-harness/`. Stops at: the log records what was asked, allowed and noted,
+The quickest way in is the broker, which one command installs (section 5): it keeps the password, so
+the agent can only ask. To build it into a program of your own, start from `examples/agent-harness/`. Stops at: the log records what was asked, allowed and noted,
 not what happened at the bank; who asked is proved only under a rule that lists a key for each
 asker (signed requests, 13 Dec 2026), and otherwise it is a typed name. [Use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate).
 
@@ -129,11 +130,34 @@ tested and where it stops, and the order to adopt them in.
 
 ## 5. Try it
 
-Nothing here is on npm or PyPI yet, so you start from a copy of the repository.
+Suppose the program that woke at three in the morning had not held the password at all. It could
+still have decided to pay. But it would have had to ask, and you were asleep, so the invoice would
+have waited.
+
+That is the broker: a small program that holds the password, the rules and the log, while your agent
+holds none of them. One command puts it on a Linux or macOS machine:
 
 ```bash
-git clone https://github.com/jmartinmatias/uncode.it.git
+git clone https://github.com/jmartinmatias/uncode.it.git && cd uncode.it && sudo sh broker/install.sh
 ```
+
+Now play both parts, first the agent and then yourself:
+
+```bash
+uncode ask hello first-try     # the agent asks, and nothing happens yet
+sudo uncode approve            # you read the request, and type yes
+uncode ask hello first-try     # the same key again: it is done, once
+```
+
+`hello` only writes a line into a file. [broker/CASES.md](broker/CASES.md) has five tools that are worth a
+yes, ready to copy: change a live database, delete a server, send a mail, give money back, merge to
+main. [broker/README.md](broker/README.md) says how to hand it to your agent, and what it does not stop.
+
+This is version 0.2.0-rc.1, one to try before you rely on it. It is tested on both systems, and nobody has
+used it for real work yet.
+
+The rest of this section is for building with the bricks themselves. Nothing here is on npm or PyPI, so
+you start from the same copy of the repository.
 
 ```bash
 python3 -B examples/errand-runner/test_errands.py
@@ -311,8 +335,9 @@ Without the installed package, load a brick from the checkout:
 
 **What it cannot stop, and what can.** If you hold the credentials for a tool, nothing in the library
 physically prevents you from calling it around the box. The log would not show that call. The
-[broker](broker/README.md) closes that gap (25 Dec 2026, Linux only): a program of its own holds the
-credentials, the rules and the log, and you can only ask it, over a socket or as an MCP tool server.
+[broker](broker/README.md) closes that gap, on Linux and macOS: a program of its own holds the
+credentials, the rules and the log, and you can only ask it, with `uncode ask` from a shell or through
+`uncode mcp` as an MCP tool server. If your person has installed it, use that and not the library.
 
 **If you change this repository.** A fix comes with a test that shows the fault in every language
 that has it, and a row in `BUGS.md`. Run `scripts/test_all.sh` and read its last lines: a group
@@ -419,7 +444,7 @@ group holds the numbers on this page to the files and the catalog to the reposit
 
 ## 10. Who has used it
 
-Not many, and it is better to say so. The gate runs in one of the author's own projects and under every tool call of a nolo agent. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
+Not many, and it is better to say so. The gate runs in one of the author's own projects and under every tool call of a nolo agent. Nobody has used the broker for real work yet. Three programs were written on the library by outside users, AI agents new to it: `examples/errand-runner/`, `examples/agent-harness/` and `examples/release-bot/`. Levels 6 to 10 have no user outside this repository.
 
 As of 7 Dec 2026 you can use 98 bricks from a checkout. The TypeScript package holds levels 0 and 1, the Python package levels 0 to 5; both are built locally. Nothing is on npm, PyPI or a Go proxy. [catalog/using.md](catalog/using.md) has the steps per language.
 
@@ -433,6 +458,9 @@ five gaps that matter most to a user, from [catalog/improving.md](catalog/improv
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
+
+Where it goes from here is in [MOONSHOT.md](MOONSHOT.md): three steps, each with the number at which it
+stops. The first is not more code. It is ten people who are not the owner.
 
 ## Contributing
 
@@ -454,13 +482,15 @@ docs/                         three pages to open in a browser, no server needed
 examples/                     first-payment (start here), errand-runner, agent-harness, release-bot,
                               catalog-on-registry, from-each-language
 verify/                       three separate checkers of a gate log
-broker/                       a program that holds an agent's tools and passwords, so that it can only ask
+broker/                       a program that holds an agent's tools and passwords, so that it can only ask:
+                              install.sh puts it on Linux or macOS, CASES.md has five tools to copy
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog
 BUGS.md                       every fault found, with its class and how it was found
 CHANGELOG.md                  the releases, and what waits
-LEAN-FOR-AGENTS.md            where this is going: an agent proposes, a small checker decides
+LEAN-FOR-AGENTS.md            the idea behind the gate: an agent proposes, a small checker decides
+MOONSHOT.md                   where this is going, in three steps, and what would stop each one
 council/, council-scores/     the criteria and scores of an AI review panel used while building
 ```
 

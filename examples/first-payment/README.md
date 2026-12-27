@@ -35,6 +35,6 @@ same log.
 ## Where it stops
 
 - **The log shows what was asked, allowed and noted,** not what happened at the bank.
-- **The agent could call `send_money` itself.** The function is in its own program, so nothing here can stop that. The [broker](../../broker/README.md) can (Linux only): it holds the tool, and the agent can only ask.
+- **The agent could call `send_money` itself.** The function is in its own program, so nothing here can stop that. The [broker](../../broker/README.md) can, on Linux and macOS: it holds the tool, and the agent can only ask.
 - **A death in the middle of the payment is not in this example.** The call is then left started and is not run again: `box.stuck()` lists it, and a person writes down how it ended with the keeper's `resolve`. `examples/agent-harness/` and `examples/release-bot/` show it.
 - **In real use the person and the agent are on different accounts,** so that the agent cannot read the key file. Here everything is in one folder.

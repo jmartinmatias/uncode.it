@@ -33,7 +33,11 @@ failure, nothing tried while refused or waiting). See the sheets for the theorem
 **Tested, not proved.** The code in each language, against those rules, and compared with the Lean
 definitions on random cases in five languages.
 
-**Start from.** `examples/first-payment/`: one tool, one approval, one restart and the check of the
+**Ready made.** The [broker](../broker/README.md) is this case as a program that one command installs, on
+Linux and macOS. It holds the tools and their passwords, so an agent cannot go around the gate.
+[broker/CASES.md](../broker/CASES.md) has five tools to copy: a live database, a server, a mail, a refund, a merge.
+
+**Start from,** to build it into a program of your own. `examples/first-payment/`: one tool, one approval, one restart and the check of the
 log, in Python, TypeScript and Go, 30 to 50 lines each. Then `examples/agent-harness/`: a supervised agent written against the installed Python
 package by an outside user, with a list of what it still had to write itself.
 

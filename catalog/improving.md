@@ -61,6 +61,9 @@ about a machine where time is a number. The storage rules (level −2) are prove
 disk; the code's use of the real one is tested on Linux only. The rule for a failed folder sync on
 Windows is written and has never been run on Windows.
 
+Since 27 Dec 2026 the broker is installed, used and removed on a real macOS machine for every push;
+the bricks' own tests still run on Linux only.
+
 **Done when.** The suite runs on macOS and Windows in CI, and the timing tests that can fail on a
 busy machine are listed and made independent of the clock. One such test failed during the work of
 7 Dec 2026 when ten groups ran side by side.

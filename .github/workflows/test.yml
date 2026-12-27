@@ -89,6 +89,8 @@ jobs:
         with:
           go-version: '1.22'
       - run: npm ci
+      # Everyone may write to /usr/share on this machine, and psql lies there: the broker rightly refuses to run it.
+      - run: sudo chmod go-w /usr/share
       - run: scripts/test_all.sh verify
 
   # The broker installed as a person does it, with a real systemd and a real launchd (27 Dec 2026).
