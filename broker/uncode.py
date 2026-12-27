@@ -28,8 +28,10 @@ import getpass
 import grp
 import json
 import os
+import pty
 import pwd
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -310,17 +312,46 @@ def judged(broker):
     return s, [line.replace("use accept-log", f"use sudo {me()} accept-log") for line in broker.problems(s)]
 
 
-def check(broker, program=None):
+def in_your_terminal(name):
+    """Why a program that sudo starts as this user could type into the terminal it is started from, or None. It is
+    tried and not read, because a later line in any of sudo's files can undo ours."""
+    pid, fd = pty.fork()
+    if not pid:
+        os.execve("/bin/sh", ["sh", "-c", 'tty; exec sudo -n -u "$0" tty', name], ENV)
+    seen = b""
+    while select.select([fd], [], [], 10)[0]:
+        try:
+            more = os.read(fd, 4096)
+        except OSError:  # how Linux says that it ended; a Mac reads nothing
+            break
+        if not more:
+            break
+        seen += more
+    os.close(fd)
+    if os.waitpid(pid, os.WNOHANG)[0] == 0:
+        time.sleep(1)
+        if os.waitpid(pid, os.WNOHANG)[0] == 0:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+    terminals = re.findall(r"^/dev/\S+", seen.decode("ascii", "replace"), re.M)
+    if len(terminals) == 2 and terminals[0] != terminals[1]:
+        return None
+    if len(terminals) == 2:
+        return f"sudo gives {name} your own terminal, where it could type `uncode approve` and `yes` for you. Run sudo {me()} restart. If this stays, another line in sudo's files says !use_pty: take it out"
+    return f"sudo does not show which terminal it gives {name}, so it may be yours: {ascii(seen.decode('utf-8', 'replace').strip())[1:-1]}"
+
+
+def check(broker, program=None, terminals=False):
     """Prints what is wrong. Gives the users who ask, or None when something is wrong. The setup runs as the
-    broker's user, and what only root can see, whether an agent becomes root without being asked, is looked at here."""
+    broker's user, and what only root can see is looked at here: whether an agent becomes root without being asked,
+    and, when sudo has been told about the agents already, whether it could type into your terminal."""
     if os.geteuid() == 0:
         r = as_user(broker_user(), "check", program=program)
         lines, bad, good = r.stdout.splitlines(), r.returncode != 0, "nothing unsafe was found in this setup"
         asks = [int(line.split()[2].rstrip(",")) for line in lines if line.startswith("asks    user ")]
         for p in pwd.getpwall():
             if p.pw_uid in asks:
-                why = root_unasked(p.pw_name)
-                if why:
+                for why in filter(None, (root_unasked(p.pw_name), terminals and shutil.which("sudo", path=ENV["PATH"]) and in_your_terminal(p.pw_name))):
                     bad = True
                     print("UNSAFE  " + why)
                 for g in grp.getgrall():
@@ -766,7 +797,7 @@ def main(argv):
         if what == "status":
             return status(broker)
         if what == "check":
-            return 1 if check(broker) is None else 0
+            return 1 if check(broker, terminals=True) is None else 0
         if what == "accept-log":
             return accept_log(broker, words)
         if what in ("approve", "deny"):

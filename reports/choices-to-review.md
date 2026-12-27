@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-207 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+208 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -214,3 +214,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 858 | broker | Python | A call that could never run was put before a person all the same: args that are a list and not an object with names waited for a yes, and would have failed after it. Such a call, and one of a tool that is not there, is refused before anybody is asked, and the agent is told which tools there are. A tool may bring a test of its own args for this (`fits`). | broker README: silent |
 | 859 | broker | Python | A tool whose name agents do not accept, such as one with a space in it, was taken without a word, and the agent then never saw it. `check` says so now. | broker README: silent |
 | 861 | broker | Python | A mistake in the setup, such as a name that is not there, ended `check` with the error of Python and its lines of code. It now says at which line the setup stops, and why. | broker README: silent |
+| 863 | broker | Python | Over the tool server, args that stood beside `args` and not in it were dropped without a word: a payment asked for in that way was put before a person with no args at all. Such a call is refused now, before anybody is asked, and the agent is told where args go. | broker README: silent |

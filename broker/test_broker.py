@@ -939,11 +939,12 @@ def main():
                 {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"},
                 {"id": 3, "method": "tools/call", "params": {"name": "rate", "arguments": {"args": {}, "key": "rate-1"}}},
                 {"id": 4, "method": "tools/call", "params": {"name": "pay", "arguments": {"args": {"to": "bob", "euros": 4}, "key": "invoice-3"}}},
-                {"id": 5, "method": "tools/call", "params": {"name": "pay", "arguments": {"args": {"to": "bob", "euros": 4}}}}, {"id": 6, "method": "no/such"}]
+                {"id": 5, "method": "tools/call", "params": {"name": "pay", "arguments": {"args": {"to": "bob", "euros": 4}}}}, {"id": 6, "method": "no/such"},
+                {"id": 7, "method": "tools/call", "params": {"name": "pay", "arguments": {"to": "bob", "euros": 4, "key": "invoice-4"}}}]
         p = as_user(AGENT, code + "/broker/agent.py", "mcp", sock, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         said, err = p.communicate("".join(json.dumps(dict(jsonrpc="2.0", **m)) + "\n" for m in talk), timeout=60)
         got = {m["id"]: m for m in map(json.loads, said.splitlines())}
-        ok("MCP: six answers, none to the notification", sorted(got) == [1, 2, 3, 4, 5, 6], said + err)
+        ok("MCP: seven answers, none to the notification", sorted(got) == [1, 2, 3, 4, 5, 6, 7], said + err)
         ok("MCP: the tools are listed, and whose yes one needs", [t["name"] for t in got[2]["result"]["tools"]] == ["pay", "rate", "leak", "leave", "loop", "quit"] and "person:ana" in got[2]["result"]["tools"][0]["description"], got[2])
         ok("MCP: a free tool runs", "Result: 7" in got[3]["result"]["content"][0]["text"], got[3])
         ok("MCP: a payment waits and says what to do", "waits for a person's yes" in got[4]["result"]["content"][0]["text"], got[4])
@@ -953,6 +954,7 @@ def main():
         said, err = p.communicate("\n".join(odd) + "\n", timeout=60)
         answers = [(m["id"], m.get("error", {}).get("code")) for m in map(json.loads, said.splitlines())]
         ok("MCP: an odd message is answered with an error, and the next one is still heard", answers == [(1, -32602), (2, -32602), (3, -32602), (None, -32700), (5, None)], (answers, err[-300:]))
+        ok("MCP: args outside of args are refused, and nothing is asked", got[7]["result"]["isError"] and "goes into args" in got[7]["result"]["content"][0]["text"] and "invoice-4" not in out_of(ANA, program, "pending", sock)[1], got[7])
         ok("MCP: a call without a key is refused", got[5]["result"]["isError"] and "key" in got[5]["result"]["content"][0]["text"], got[5])
 
         # an agent that asks without end

@@ -91,14 +91,17 @@ sudo -iu robo                                   # from here you are robo. It can
 claude mcp add -s user uncode -- uncode mcp     # as robo; then start the agent
 ```
 
-Start it with `sudo -iu`, as here, and not with `su`. The installer tells sudo to give robo a terminal of its own. In
-yours an agent could type `uncode approve` and `yes` for you.
+Start it with `sudo -iu`, as here, and not with `su` or `runuser`. The installer tells sudo to give robo a terminal of
+its own. In yours an agent could type `uncode approve` and `yes` for you. An agent that ran before an upgrade keeps the
+terminal it had: start it again.
+
+Keep a window for robo alone, and never type your password in it. A program can draw a prompt that looks like yours.
 
 Your key lies in your home, and you say yes without sudo: `uncode approve`. To try how asking works, ask as robo:
 `sudo -u robo uncode ask hello first-try`. If you installed the usual way before, put robo in your place in
-`AGENTS` in the setup and restart; your yes then stays `sudo uncode approve`.
+`AGENTS` in the setup and run `sudo uncode restart`; your yes then stays `sudo uncode approve`.
 
-In both ways a user in the group `docker` can become root without a password. `sudo uncode check` tells you.
+In both ways a user in the group `docker` can become root without a password. `sudo uncode check` tells you, and also when sudo gives an agent your terminal.
 
 ## What it does not do
 

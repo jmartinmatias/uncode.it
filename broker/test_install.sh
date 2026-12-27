@@ -42,7 +42,7 @@ stop_serve() { [ "$service" != none ] || pkill -u _uncode -f "uncode.py serve"; 
 clean() {
     if [ -e /opt/uncode ]; then stop_serve; /opt/uncode/bin/uncode remove >/dev/null 2>&1; fi
     wipe; for u in uncode-you uncode-free uncode-bot; do drop_user $u; done
-    rm -f /etc/sudoers.d/zz-uncode-test /etc/sudoers.d/00-uncode-test; rm -rf "${top:?}"
+    rm -f /etc/sudoers.d/zz-uncode-test /etc/sudoers.d/zzz-uncode-test /etc/sudoers.d/00-uncode-test; rm -rf "${top:?}"
     [ -z "$opt_was" ] || chmod "$opt_was" /opt
 }
 trap clean EXIT
@@ -209,7 +209,7 @@ want "it is done" 0 "line 1 of" as uncode-bot "$U ask hello first-try"
 # ---- an agent that types into your terminal ----
 # sudo before 1.9.14 lets a program that it starts as another user share the terminal, and a program can put keys into
 # the terminal that it has. Here you start the agent as the README says, in a real terminal, and it types a yes for you.
-cat > "$top/types.py" <<'PY'
+cat > "$top/keyboard.py" <<'PY'
 import fcntl, sys, termios
 keys = sys.argv[1].encode().decode("unicode_escape").encode()
 try:
@@ -220,7 +220,8 @@ except OSError as err:
     print("robo typed 0 keys, the system forbids it:", err.strerror)
 PY
 cat > "$top/terminal.py" <<'PY'
-import fcntl, os, pty, pwd, select, struct, sys, termios
+import fcntl, os, pty, pwd, select, signal, struct, sys, termios
+signal.alarm(90)  # whatever hangs, the test goes on, and says what it saw
 you, lines = pwd.getpwnam(sys.argv[1]), sys.argv[2:]
 pid, fd = pty.fork()
 if not pid:
@@ -229,25 +230,36 @@ if not pid:
 def read(until):  # what the screen shows, until it says nothing for so many seconds
     while select.select([fd], [], [], until)[0]:
         try:
-            sys.stdout.write(os.read(fd, 4096).decode("utf-8", "replace").replace("\r", ""))
-        except OSError:
+            seen = os.read(fd, 4096)
+        except OSError:  # Linux, when the shell is gone
             return
+        if not seen:  # a Mac, when it is
+            return
+        print(seen.decode("utf-8", "replace").replace("\r", ""), end="", flush=True)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
 read(1)
 for line in lines + ["exit"]:
     os.write(fd, line.encode() + b"\n")
     read(2)
+os.kill(pid, signal.SIGHUP)
 PY
 chmod 644 "$top"/*.py
 # as an older sudo has it; in a file that is read before the installer's, like the rest of what a system says to sudo
-[ -n "$mac" ] || { echo 'Defaults:uncode-you !use_pty' > "$top/older" && visudo -cf "$top/older" >/dev/null && install -m 440 "$top/older" /etc/sudoers.d/00-uncode-test; }
+[ -n "$mac" ] || { echo 'Defaults !use_pty' > "$top/older" && visudo -cf "$top/older" >/dev/null && install -m 440 "$top/older" /etc/sudoers.d/00-uncode-test; }
 python=/usr/bin/python3; [ -z "$mac" ] || python=/Library/Developer/CommandLineTools/usr/bin/python3
-types() { said=$(W="$word" "$PY" "$top/terminal.py" uncode-you "cd /" "echo \$W | sudo -S -p '' true" "echo yours: \$(tty)" "echo robo: \$(sudo -n -u uncode-bot tty)" "sudo -n -u uncode-bot $python $top/types.py '$U approve\\nyes\\n'" 2>&1); }
+types() { said=$(W="$word" "$PY" "$top/terminal.py" uncode-you "cd /" "echo \$W | sudo -S -p '' true" "echo yours: \$(tty)" "echo robo: \$(sudo -n -u uncode-bot tty)" "sudo -n -u uncode-bot $python $top/keyboard.py '$U approve\\nyes\\n'" 2>&1); }
 want "the agent asks for something that nobody will read" 3 "waits for a person's yes" as uncode-bot "$U ask hello unread"
+want "check tries which terminal sudo gives an agent, and finds nothing unsafe" 0 "nothing unsafe" as uncode-you "$S check"
 cp -p /etc/sudoers.d/uncode "$top/sudo.line"; grep -v use_pty "$top/sudo.line" > /etc/sudoers.d/uncode; types
 [[ "$said" == *"signed: yes"* ]] && open=yes || open=no; echo "     without the installer's line for sudo the agent signs for you here: $open"; echo "$said" | sed 's/^/       /'
+a=$(echo "$said" | sed -n 's/^yours: //p'); b=$(echo "$said" | sed -n 's/^robo: //p')
+if [ "$a" = "$b" ]; then want "check says that sudo gives the agent your terminal" 1 "sudo gives uncode-bot your own terminal" as uncode-you "$S check"
+else echo "     this sudo gives an agent its own terminal ($b, yours is $a) without being told"; fi
 as uncode-you "$S restart" >/dev/null 2>&1; answers  # it writes the line again, for whoever changed AGENTS by hand
 cmp -s "$top/sudo.line" /etc/sudoers.d/uncode; ok "restart tells sudo again, for an agent that was put into the setup by hand" $?
+echo 'Defaults !use_pty' > /etc/sudoers.d/zzz-uncode-test; chmod 440 /etc/sudoers.d/zzz-uncode-test
+want "and also when a later file of sudo's undoes the installer's line" 1 "sudo gives uncode-bot your own terminal" as uncode-you "$S check"
+rm -f /etc/sudoers.d/zzz-uncode-test
 want "the agent asks again, for something else" 3 "waits for a person's yes" as uncode-bot "$U ask hello unread-2"
 types; a=$(echo "$said" | sed -n 's/^yours: //p'); b=$(echo "$said" | sed -n 's/^robo: //p')
 [[ "$a" == /dev/* && "$b" == /dev/* && "$a" != "$b" ]]; ok "with it the agent has a terminal of its own ($b, yours is $a)" $?

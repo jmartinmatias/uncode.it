@@ -8,12 +8,12 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-330 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 169 faults fixed, 82 behaviours chosen where the spec was silent,
+331 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 169 faults fixed, 83 behaviours chosen where the spec was silent,
 43 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
 
-- Broker 0.2.0-rc.1 (27 Dec 2026): a version to try, with no tag and no package published. No model has called it by itself: Claude Code connects, and the calls were made by a client written for the test. The five cases of `broker/CASES.md` ran against a real PostgreSQL and stand-ins, not against Hetzner, GitHub, Mollie or a mail server. When the agent runs as you, any sudo command other than `uncode` leaves the password with sudo for some minutes, and an agent in the same terminal could use it; `broker/README.md` says how to end that, and the installer does not do it, because it would change sudo for everything. A stop of the service or of the machine cuts off a call that runs. Not tried: a restart of a real machine, Fedora, Alpine, sudo-rs. Not there: Windows.
+- Broker 0.2.0-rc.1 (27 Dec 2026): a version to try, with no tag and no package published. No model has called it by itself: Claude Code connects, and the calls were made by a client written for the test. The five cases of `broker/CASES.md` ran against a real PostgreSQL and stand-ins, not against Hetzner, GitHub, Mollie or a mail server. When the agent runs as you, any sudo command other than `uncode` leaves the password with sudo for some minutes, and an agent in the same terminal could use it; `broker/README.md` says how to end that, and the installer does not do it, because it would change sudo for everything. A stop of the service or of the machine cuts off a call that runs. Not tried: a restart of a real machine, Fedora, Alpine. Not there: Windows.
 - Storage, after the fixes of rows 649 to 654: the rule for Windows has never been run on Windows; `submit` into an inbox that already exists does not sync the folder above it, so an inbox left by a `submit` whose sync above failed is used as if its name were on disk (closing it changes what three tests assert); a lock file whose process number is beyond 2^31 makes Python raise a bare OverflowError, where Go calls the process dead and TypeScript alive for ever.
 - Depth of values, after rows 655 to 660: Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
 - Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
@@ -556,6 +556,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python): A lock left on the log by a dead broker stayed when the process number in it belonged to another program by then, after a restart of the machine or in a new container. [860]
 - chosen (Python): A mistake in the setup, such as a name that is not there, ended `check` with the error of Python and its lines of code. [861]
 - added (Python): `approve` signed first and showed the request afterwards. [862]
+- chosen (Python): Over the tool server, args that stood beside `args` and not in it were dropped without a word: a payment asked for in that way was put before a person with no args at all. [863]
 
 ### L3
 
