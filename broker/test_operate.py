@@ -319,6 +319,9 @@ def types_a_yes(top, key):
     print(f"     without setup's line for sudo the agent signs for the person here: {'yes' if signed else 'no'}")
     rc, words = run("uncode", "check")
     ok("without setup's line check says that the agent gets the person's terminal", mine and mine == bots and rc == 1 and f"sudo gives {BOT} the terminal of whoever starts it" in words, (said, words))
+    rc, words = run("uncode", "setup", "--dry-run")
+    with open(operate.SUDOERS) as fh:
+        ok("setup --dry-run says that it would write the line again, and does not", rc == 0 and f"would make  {operate.SUDOERS}" in words and fh.read() == "# nothing\n", words)
     rc, words = run("uncode", "setup")
     with open(operate.SUDOERS) as fh:
         ok("setup writes the line again", rc == 0 and fh.read() == ours and f"making  {operate.SUDOERS}" in words, words)
@@ -336,8 +339,9 @@ def types_a_yes(top, key):
     finally:
         os.remove(late)
         os.remove(SUDOERS)
-    asks("typed-1")  # so that the one that was signed runs, and the other gets a no: nothing waits for what comes after
-    run("uncode", "deny", asks("typed-2"), "--key", key, by=ANA)
+    for name in ("typed-1", "typed-2"):  # one that was signed runs now, one that waits gets a no, and nothing is left for what comes after
+        run("uncode", "deny", asks(name), "--key", key, by=ANA)
+    ok("nothing of this is left waiting", run("uncode", "pending", by=ANA)[1].count("typed-") == 0, run("uncode", "pending", by=ANA)[1])
 
 
 def operates(top):

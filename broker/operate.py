@@ -188,13 +188,14 @@ def folder(path, mode):
     os.rename(new, path)
 
 
-def look(path, code, setup=SETUP):
+def look(path, code, setup=SETUP, aloud=True):
     """What check says of a setup, asked as the broker's user. It gives the users who may ask, or None when
     something is to be put right."""
     who = user(USER)
-    done = subprocess.run([path, "-IB", code + "/__main__.py", "check", "--setup", setup], stdout=subprocess.PIPE, text=True,
+    done = subprocess.run([path, "-IB", code + "/__main__.py", "check", "--setup", setup], stdout=subprocess.PIPE, stderr=None if aloud else subprocess.DEVNULL, text=True,
                           user=who.pw_uid, group=who.pw_gid, extra_groups=[], cwd="/", env={"PATH": os.defpath})
-    print(done.stdout, end="", flush=True)
+    if aloud:
+        print(done.stdout, end="", flush=True)
     return None if done.returncode else [int(uid) for uid in re.findall(r"^asks    user (\d+),", done.stdout, re.M)]
 
 
@@ -332,8 +333,14 @@ def setup(agent=None, person=None, key=None, dry_run=False):
     step(f"{CODE}, the code of {version(new)}" + (f" in place of that of {version(old)}" if old else ""), not code, copy)
     sudo = shutil.which("visudo", path=SUDO_ENV["PATH"]) and os.path.isdir(os.path.dirname(SUDOERS))
     what_sudo = f"{SUDOERS}, so that sudo gives the agent a terminal of its own"
-    if dry_run:
-        step(what_sudo, not sudo or os.path.lexists(SUDOERS), None)
+    def told(agents):
+        if not os.path.lexists(SUDOERS):
+            return False
+        with open(SUDOERS, encoding="utf-8", errors="replace") as fh:
+            return fh.read() == for_sudo(agents)
+    if dry_run:  # the code that is there reads the setup, since the broker's user may not see the new one
+        agents = look(path, CODE, aloud=False) if user(USER) and os.path.exists(CODE + "/__main__.py") and not first else None
+        step(what_sudo, not sudo or (told(agents) if agents else os.path.lexists(SUDOERS)), None)
     else:
         agents = look(path, staged)
         if agents is None:
@@ -341,8 +348,7 @@ def setup(agent=None, person=None, key=None, dry_run=False):
                 shutil.rmtree(staged)
             raise Refused("the check above says what to put right. The code and the service are as they were: run this again after that")
         if sudo:
-            text = for_sudo(agents)
-            step(what_sudo, os.path.lexists(SUDOERS) and open(SUDOERS, encoding="utf-8", errors="replace").read() == text, lambda: tell_sudo(text))
+            step(what_sudo, told(agents), lambda: tell_sudo(for_sudo(agents)))
         shared = terminals(agents)
         for why in shared:
             print("UNSAFE  " + why, file=sys.stderr, flush=True)
