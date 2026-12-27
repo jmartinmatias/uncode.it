@@ -15,6 +15,8 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+from forge import LEAN, alike
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "specs", "level-4", "keeper")
 
@@ -62,7 +64,7 @@ def run(name, stored, rules, expect_ok, head=None, why=None, says=None):
         with open(log_path, "w") as fh:
             fh.write(stored if isinstance(stored, str) else json.dumps(stored))
         with open(rules_path, "w") as fh:
-            json.dump(rules, fh)
+            fh.write(rules if isinstance(rules, str) else json.dumps(rules))
         cmd = [os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path] + (["--head", head] if head else [])
         r = subprocess.run(cmd, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
@@ -104,13 +106,32 @@ long = resealed(edited(ENTRIES[:1], 0, lambda e: e.update(what="wire " + "9" * 1
 run("a remark put beside a log that holds a text of twelve million characters", {**long, "note": "audited"}, RULES, False)
 run("a second name inside a sealed record", json.dumps(GOOD).replace('"who": ', '"who": "person:bob", "who": ', 1), RULES, False)
 
+# (27 Dec 2026) every checker refused these, and no case here held one to it
+run("a head that is not the last stamp", {**GOOD, "head": "0" * 63 + "1"}, RULES, False, why="the log was cut or its head changed")
+run("a second object after the log", json.dumps(GOOD) + " {}", RULES, False)
+run("a limit that no keeper takes", {**GOOD, "limit": 1}, RULES, False, why="cannot read a log")
+run("a time with a figure more", resealed(edited(ENTRIES[:1], 0, lambda e: e.update(when=e["when"] + "0"))), RULES, False, why="not a record")
+half = json.dumps(resealed(edited(ENTRIES[:1], 0, lambda e: e["detail"].update(data="\ufffd"))))
+run("half a character in the place of U+FFFD, which has the same stamp", half.replace("\\ufffd", "\\ud800"), RULES, False)
+
 other_key = copy.deepcopy(RULES)
 other_key["wires"]["keys"]["person:ana"] = flip(other_key["wires"]["keys"]["person:ana"])
 run("the same log against a different public key", GOOD, other_key, False)
 
+# (27 Dec 2026) Under the key 01 00 .. 00 the signature 01 00 .. 00 fits every text: anyone could sign.
+anyone = copy.deepcopy(RULES)
+anyone["wires"]["keys"]["person:ana"] = "01" + "00" * 31
+run("an approval that nobody signed, under a key that fits every text", resealed(edited(ENTRIES, 4, lambda e: e["detail"].update(sig="01" + "00" * 63))), anyone, False, why="bad signature")
+
 stricter = copy.deepcopy(RULES)
 stricter["notes"] = {"approval": True, "approvers": ["person:ana"], "keys": RULES["wires"]["keys"]}
 run("the same log against a rule that wanted approval", GOOD, stricter, False)
+
+# (27 Dec 2026) Of two rules of one name, and of two counts in one rule, the last was used and nothing
+# was said: whoever read the file from the top saw a rule that asks for two people, and the log was verified.
+two = json.dumps({"approval": True, "needs": 2, "approvers": ["person:ana", "person:bob"]})
+run("a rules file that gives a rule twice, the stricter one first", GOOD, '{"notes": %s, ' % two + json.dumps(RULES)[1:], False, why="gives a name twice in one object")
+run("a rule that says twice how many people it needs", GOOD, json.dumps(RULES).replace('"approvers":', '"needs": 2, "needs": 1, "approvers":', 1), False, why="gives a name twice in one object")
 
 # (25 Dec 2026) null is not "no": the Go checker read both as a rule that needs no approval
 run("the same log against a rule whose approval is null", GOOD, dict(RULES, notes={"approval": None}), False)
@@ -249,6 +270,39 @@ def signed_requests():
 signed_requests()
 
 
+# ---- one key under two names (27 Dec 2026) ----
+# These are signed and sealed by one who holds the keys, so nothing but the rule that a key is one person can object.
+# The last two are a denial and a check that nobody signed.
+def one_key():
+    gate = brick(4, "keeper").gate
+    sign = gate._signature
+    sa, sb = "11" * 32, "22" * 32  # test keys, used nowhere else
+    pa, pb = sign.public_key(sa), sign.public_key(sb)
+    rules = {"money": {"approval": True, "needs": 2, "keys": {"person:ana": pb, "person:ben": pb, "person:cho": pa}, "askers": {"agent:a": pa}},
+             "parts": {"check": True, "keys": {"person:ana": pb}}}
+    when = "2026-12-27T10:00:00Z"
+
+    def record(who, what, rule, **detail):
+        return {"who": who, "what": what, "rule": rule, "when": when, "detail": detail}
+
+    def about(asked, who, what, **detail):
+        return record(who, what, asked["rule"], ref=resealed([asked])["head"], **detail)
+
+    pay = record("agent:a", "pay", "money", kind="request", sig=sign.sign(gate.request_message("0" * 64, "agent:a", "pay", "money", when, None), sa))
+    order = record("agent:a", "order", "parts", kind="request")
+
+    def approval(who, secret):
+        return about(pay, who, "approve", kind="approval", sig=sign.sign(gate.approval_message("approval", resealed([pay])["head"], who, when), secret))
+
+    run("one key: it approves twice, under two names", resealed([pay, approval("person:ana", sb), approval("person:ben", sb)]), rules, False, why="already approved with this key")
+    run("one key: the asker approves under a second name", resealed([pay, approval("person:cho", sa)]), rules, False, why="self approval")
+    run("a denial that nobody signed", resealed([pay, about(pay, "person:ana", "deny", kind="denial")]), rules, False, why="bad signature")
+    run("a check that passed, and that nobody signed", resealed([order, about(order, "person:ana", "check", kind="check", passed=True)]), rules, False, why="bad signature")
+
+
+one_key()
+
+
 # ---- a request names its rule (24 Dec 2026; specs/level-3/gate/SPEC.md) ----
 # Under a stamped rule every checker must refuse a log handed over with a changed rule, and a
 # stamp written in afterwards where the asker signed the old one.
@@ -381,6 +435,7 @@ named_logs()
 ROLLED_CHECKERS = {
     "typescript": (["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT, lambda: shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))),
     "go": (["go", "run", "."], os.path.join(ROOT, "verify", "go"), lambda: shutil.which("go")),
+    "lean": ([LEAN], ROOT, lambda: os.path.exists(LEAN)),  # says of a file under "rolled" that it is not checked, never "ok"
 }
 
 
@@ -452,6 +507,16 @@ def rolled_cases():
                 fh.write(fresh)
         return change
 
+    def behind_a_link(change, copies=False):
+        """The log has another name, and a link to it is handed over; with `copies`, the older files as they were stand beside the link."""
+        def edit(log):
+            real = os.path.join(os.path.dirname(log), "real.json")
+            for part in [""] + [f".{n}" for n in range(1, 9) if os.path.exists(f"{log}.{n}")]:
+                (shutil.copyfile if copies and part else os.rename)(log + part, real + part)
+            change(real)
+            os.symlink("real.json", log)
+        return edit
+
     def older_id(log):  # the request that ended in the first file
         with open(log + ".2") as fh:
             return json.load(fh)["goes_on"][0]["entry"]["detail"]["ended"][0]["id"]
@@ -475,6 +540,11 @@ def rolled_cases():
         ("an amount changed in an older file", old_file_changed(1, lambda links: links[0]["entry"]["detail"]["data"].update(amount=9)), False, "broken link"),
         ("a remark put beside a record of an older file", old_file_changed(1, lambda links: links[0].update(note="agreed")), False, "log.json.1: record 0 holds a field that no stamp covers"),
         ("a name changed in an older file that itself starts with a carry record", old_file_changed(2, lambda links: links[1]["entry"].update(what="wire 999")), False, "broken link"),
+        # (27 Dec 2026) The words beside the records were looked for beside the link, and all else beside the file it leads to:
+        # an honest log was refused, and one whose older file holds such words was verified by three checkers.
+        ("a log in several files behind a link is accepted", behind_a_link(lambda log: None), True),
+        ("a remark in an older file of a log behind a link, with clean copies beside the link", behind_a_link(old_file_changed(1, lambda links: links[0].update(note="never paid")), copies=True), False, "real.json.1: record 0 holds a field that no stamp covers"),
+        ("a count written 8.0 in a log behind a link", behind_a_link(count_respelled), False, "real.json does not hold a log"),
     ]
     of_the_new_form = [
         ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["ended"].append(ended_row(d))), False, "claims a finished request"),
@@ -558,14 +628,18 @@ def rolled_cases():
             for case in cases + stamped_cases:
                 folder = os.path.join(tmp, str(len(asked)))
                 os.mkdir(folder)
-                case[1](make(folder, form, stamped=case in stamped_cases))
-                asked.append((form, case, {lang: pool.submit(told, folder, lang) for lang in checkers}))
-        for form, (name, _, expect_ok, *why), got in asked:
+                log = make(folder, form, stamped=case in stamped_cases)
+                case[1](log)
+                unread = any("rolled" in json.load(open(part)) for part in (log, log + ".2", log + ".3") if os.path.exists(part))
+                asked.append((form, case, unread, {lang: pool.submit(told, folder, lang) for lang in checkers}))
+        for form, (name, _, expect_ok, *why), unread, got in asked:
             got = {lang: one.result() for lang, one in got.items()}
             py = got.pop("python")
             right = py["ok"] is expect_ok and py["exit"] == (0 if expect_ok else 1) and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
             for lang, other in got.items():
-                good = right and all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at", "exit"))
+                good = right and py["exit"] == other["exit"] and alike(py, other)
+                if lang == "lean" and unread:
+                    good = right and not other["ok"] and other["exit"] == 1 and (not expect_ok or other["reason"].startswith("not checked: "))
                 results.append(good)
                 print(("ok   " if good else "FAIL ") + f"several files, {form} form: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
     keeper._carry = in_new_form
@@ -645,13 +719,14 @@ def kept_stamps():
             json.dump(resealed([link["entry"] for link in keeper.load(honest)[:6]]), fh)
         for name, log, options, code, says in [
                 ("a log written anew is verified without a stamp (the known limit)", anew, [], 0, "no --head given"),
-                ("and refused with one kept earlier", anew, ["--kept", kept], 1, "refused by " + ", ".join(checkers) + ": the log does not hold the stamp"),
+                ("and refused with one kept earlier", anew, ["--kept", kept], 1, "refused by {}: the log does not hold the stamp"),
                 ("the honest log, gone on since, is refused with that stamp as --head", honest, ["--head", seals[5].decode()], 1, "records are missing or added"),
                 ("and verified with it as --kept", honest, ["--kept", kept], 0, "the last of them at record 6 (this cannot show whether records after that one, 3 here,"),
                 ("the same log cut back to that stamp is verified, and the verdict says what it cannot show", back, ["--kept", kept], 0, "at record 6 (this cannot show whether records after that one, 0 here, were changed or cut off since)"),
                 ("and with the last stamp as well", honest, ["--kept", kept, "--head", seals[8].decode()], 0, "the last of them at record 6\n")]:
             r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log, rules_path] + options, capture_output=True, text=True)
-            results.append(r.returncode == code and says in r.stdout)
+            ran = [json.loads(line)["checker"] for line in r.stdout.splitlines() if line.startswith("{")]
+            results.append(r.returncode == code and set(checkers) <= set(ran) and says.format(", ".join(ran)) in r.stdout)
             print(("ok   " if results[-1] else "FAIL ") + f"verify.sh: {name}" + ("" if results[-1] else f"\n     exit {r.returncode}: {r.stdout[-300:]}"))
         os.remove(kept)
         live = write(os.path.join(tmp, "live"), [1, 900])

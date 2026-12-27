@@ -260,6 +260,7 @@ def main():
         ok("a stamped rule may name its log", rc == 0 and "nothing unsafe" in said, said)
         refused("a tool with a misspelt option", "'only_iff'", lambda t: t.replace('"about": "Pay an invoice."', '"about": "Pay an invoice.", "only_iff": lambda: "not now"'))
         refused("a tool without a function", "no function", lambda t: t.replace('"fn": pay, ', ""))
+        refused("a tool whose fits is no function", "no function as its fits", lambda t: t.replace('"fn": pay, ', '"fn": pay, "fits": True, '))
         refused("a password in bytes in HIDE", "HIDE", lambda t: t.replace("HIDE = [TOKEN]", "HIDE = [TOKEN.encode()]"))
         refused("a text in the place of the list HIDE", "HIDE", lambda t: t.replace("HIDE = [TOKEN]", "HIDE = TOKEN"))
         refused("a user this system does not have", "does not have", lambda t: t.replace("PEOPLE = {61004", "PEOPLE = {'nobody-here'"))
@@ -858,7 +859,19 @@ def main():
                 try: return b.handle({AGENT}, json.dumps(dict(op="story", key="R")).encode())["status"]
                 except broker.Refused as err: return str(err)
             rows, said = b.handle({ANA}, b'{{"op": "pending"}}'), [told()]; yes(b, "deny", "denial"); said += [told(), call(b, "R", "pay")]
-            print("[35]", ["before an older log" in broker.show(q) for q in rows], ["ran before" in text for text in said], ran)""")
+            print("[35]", ["before an older log" in broker.show(q) for q in rows], ["ran before" in text for text in said], ran)
+
+            s, where, ran, b = fresh(); s.RULES["pay"]["keys"] = {{"person:ana": broker.signature.public_key(secret)}}; most = [500]
+            def fits(args):
+                if args["euros"] > most[0]: raise ValueError(f"euros is at most {{most[0]}}")
+                return True if args["euros"] else None
+            s.TOOLS["pay"] = dict(fn=lambda args: ran.append(args["euros"]) or 7, fits=fits, rule="pay"); b = broker.Broker(s)
+            def pay(euros):
+                try: told = b.handle({AGENT}, json.dumps(dict(op="call", tool="pay", args=dict(euros=euros), key="R")).encode()); return told["reason"] or told["status"]
+                except broker.Refused as err: return str(err)
+            print("[36]", pay(501), pay(0), len(b.handle({ANA}, b'{{"op": "pending"}}')), pay(80))
+            most[0] = 50; said = pay(80); yes(b)
+            print("[37]", said, pay(80), ran)""")
         for n, name, want in ((1, "the last copy put back between a start and its tool: the tool does not run then, and once later", "True [] done done ['a', 'K']"),
                               (2, "accept-log that fails leaves the alarm on", "True True"), ("2b", "an empty record is no record", "True"),
                               (3, "a log accepted without a record: its calls are missed when an older one is put back", "True ['K'] True ['a', 'K']"),
@@ -889,7 +902,9 @@ def main():
                               (32, "accept-log refuses while a call runs: it says to stop every broker, and the call goes on", "[True] done ['a', 'K'] [] []"),
                               (33, "older files are read only for a call that the record lacks, and then name it", "True True  True True"),
                               (34, "a call that begins between the looks of accept-log at the log goes on", "['done'] ['a', 'K'] []"),
-                              (35, "a payment made before an older log was accepted, which waits there: the person sees that it ran, and after their no the agent is not told that it was not done", "[True, False] [True, True, True] ['R']")):
+                              (35, "a payment made before an older log was accepted, which waits there: the person sees that it ran, and after their no the agent is not told that it was not done", "[True, False] [True, True, True] ['R']"),
+                              (36, "args that do not fit are refused before a person is asked, and the key stays free", "euros is at most 500. Nothing was asked, and the key is free these args do not fit the tool. Nothing was asked, and the key is free 0 waiting"),
+                              (37, "a call asked before fits was changed can still be looked up, and does not run past it", "waiting ValueError: euros is at most 50 []")):
             got = next((line for line in said.splitlines() if line.startswith(f"[{n}] ")), said[-400:])
             ok(name, got == f"[{n}] {want}", got)
         put(setup2, text.replace(repr(sock), repr(sock2)).replace(repr(log), repr(state + "/third.json")) + f"\nSTARTED = {own + '/of-root'!r}\n")
@@ -911,7 +926,7 @@ def main():
         got = {m["id"]: m for m in map(json.loads, said.splitlines())}
         ok("MCP: six answers, none to the notification", sorted(got) == [1, 2, 3, 4, 5, 6], said + err)
         ok("MCP: the tools are listed, and whose yes one needs", [t["name"] for t in got[2]["result"]["tools"]] == ["pay", "rate", "leak", "leave", "loop", "quit"] and "person:ana" in got[2]["result"]["tools"][0]["description"], got[2])
-        ok("MCP: a free tool runs", "Result: 7" in got[3]["result"]["content"][0]["text"], got[3])
+        ok("MCP: a free tool runs, and the agent reads that a new look needs a new key", all(w in got[3]["result"]["content"][0]["text"] for w in ("Result: 7.", "use a new key")), got[3])
         ok("MCP: a payment waits and says what to do", "waits for a person's yes" in got[4]["result"]["content"][0]["text"], got[4])
         odd = ['{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [1]}', '{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rate", "arguments": [1]}}',
                '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": "rate"}', "[" * 200_000, '{"jsonrpc": "2.0", "id": 5, "method": "ping"}']
@@ -919,6 +934,27 @@ def main():
         said, err = p.communicate("\n".join(odd) + "\n", timeout=60)
         answers = [(m["id"], m.get("error", {}).get("code")) for m in map(json.loads, said.splitlines())]
         ok("MCP: an odd message is answered with an error, and the next one is still heard", answers == [(1, -32602), (2, -32602), (3, -32602), (None, -32700), (5, None)], (answers, err[-300:]))
+        rc, said = out_of(AGENT, "-c", f"""if True:
+            import io, json, sys; sys.path.insert(0, {code + '/broker'!r}); import agent
+            ask = [{{"id": 1, "method": "initialize", "params": {{"protocolVersion": v}}}} for v in ("2024-11-05", "2099-01-01", ["2025-06-18"])] + [{{"id": 1, "method": "tools/list"}}]
+            out = io.StringIO()
+            agent.mcp(agent.Broker("/nowhere/broker.sock"), [json.dumps(m) for m in ask], out)
+            told = [json.loads(line) for line in out.getvalue().splitlines()]
+            print([t["result"]["protocolVersion"] for t in told[:3]], told[3]["error"]["message"])
+            import socket, threading
+            def dies():  # a broker that is killed before it has read the whole question
+                conn = door.accept()[0]
+                conn.recv(1)
+                conn.close()
+            with socket.socket(socket.AF_UNIX) as door:
+                door.bind(chr(0) + "uncode-test-dies")
+                door.listen()
+                threading.Thread(target=dies).start()
+                try: agent.Broker(chr(0) + "uncode-test-dies").tools()
+                except agent.BrokerError as err: print(err)""")
+        ok("MCP: a version it does not know is answered with one it does", said.startswith("['2024-11-05', '2025-11-25', '2025-11-25'] "), said)
+        ok("a broker that is not there is named, and one that dies during a call is told apart from a no", said.split("] ")[-1] ==
+           "no broker answers at /nowhere/broker.sock (No such file or directory), so nothing was asked\nthe broker went away before it answered: ask again with the same key\n", said)
         ok("MCP: a call without a key is refused", got[5]["result"]["isError"] and "key" in got[5]["result"]["content"][0]["text"], got[5])
 
         # an agent that asks without end

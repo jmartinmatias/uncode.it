@@ -26,7 +26,7 @@ t_typescript() { local dir t; npx tsc --noEmit -p . || { echo "typescript: the t
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
-    ruff check --select F -q implementations/python examples scripts verify broker || { echo "python: ruff found faults"; return 1; }
+    ruff check --select F -q implementations/python examples scripts verify broker command || { echo "python: ruff found faults"; return 1; }
     # A coroutine never awaited, a file or socket left open, an error in a finaliser: each fails
     # the run (29 Nov 2026; before, a warning at the end of the output said so and nobody looked).
     local W="-W error::ResourceWarning -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning"
@@ -60,12 +60,14 @@ t_verify() { "$PY" verify/selftest.py &&
     # some killed (29 Nov 2026).
     "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6 &&
     # The first program a reader is sent to: an agent, an approval, a restart and the check, in three languages.
-    bash examples/first-payment/run.sh && broker; }
-# The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
+    bash examples/first-payment/run.sh && "$PY" -B broker/test_ready.py &&
+    as_root broker/test_broker.py && as_root broker/test_operate.py && as_root examples/test_cases.py; }
+# The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026), then uncode
+# setup and what else OPERATE.md says, at the real places, and the use cases, run from the package (27 Dec 2026).
 # That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
-broker() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH"
-    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B broker/test_broker.py
-    else echo "broker: NOT RUN here, it needs Linux and root: sudo python3 broker/test_broker.py"; [ -z "$CI" ]; fi; }
+as_root() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH CI=$CI"
+    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B "$1"
+    else echo "$1: NOT RUN here, it needs Linux and root: sudo python3 $1"; [ -z "$CI" ]; fi; }
 # Each comparison runs the Lean definitions a brick's theorems are about beside its code in every
 # language, on this many random cases: name, cases, options (28 Nov 2026 on; pure is one driver for 42
 # bricks of levels 0 to 2, 7 Dec 2026). They share no file, so they run COMPARE_JOBS at a time: every
@@ -84,6 +86,8 @@ COMPARISONS="
     race_diff 300, chain_diff 300, emitter_diff 300, stream_diff 300, circuit_breaker_diff 300, scheduler_diff
     300, pool_diff 300, fetcher_diff 300, pure_diff 300"
 t_lean() { "$PY" scripts/check_proofs.py &&
+    # The checker of a log compiled from those definitions (27 Dec 2026), beside the other three.
+    (cd verify/lean && lake build) && "$PY" verify/selftest.py && "$PY" verify/forge.py 1000 400 &&
     echo "$COMPARISONS" | tr ',\n' '\n ' | sed 's/^ *//; s/ *$//; /^$/d' |
     PY="$PY" xargs -P "${COMPARE_JOBS:-1}" -I{} bash -c 'set -- $1; name=$1; shift
         out=$("$PY" "scripts/$name.py" "$@" 2>&1) && echo "$out" || { echo "$out"; echo "FAILED $name $*"; exit 1; }' _ {}; }
