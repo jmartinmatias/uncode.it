@@ -580,6 +580,18 @@ def _ended_row(row: dict) -> dict:
     return out
 
 
+# The last stamp of an older file -> the last stamp of the file before it, for the files whose every seal this
+# process has checked: see _Past.stamp.
+_BEFORE: dict = {}
+
+
+def _note_before(log) -> None:
+    """Remember what an older file, whose every seal has been checked, says of the file before it."""
+    carry = gate.carried(log)
+    if carry is not None:
+        _BEFORE[_chain.head(log)] = carry["from"]
+
+
 class _Past:
     """What the files before the newest hold of finished requests, for one call. (26 Dec 2026) A carry
     record names what ended in the file before it. So whoever looks for a key, a slip, a machine or
@@ -590,7 +602,7 @@ class _Past:
 
     So the newest file, which the gate checks whole, stands for every one of these records: a record
     changed in an older file, and sealed again, is not the one named. Without the stamp of the first
-    record a writer believed it, and a key it no longer named was asked anew. Before anything runs the
+    record a writer believed it, and a key it no longer named was asked anew. Before an action runs the
     whole log is checked (_whole_log)."""
 
     def __init__(self, path: str):
@@ -611,14 +623,32 @@ class _Past:
     def details(self, log):
         return (link["entry"]["detail"] for link in self.links(log))
 
-    def stamp(self, log, number: int) -> Optional[str]:
-        """The stamp the older file with this number ends at, from the carry record after it; None when the way ends
-        before it: at a record of the second form, whose file then has only its own word for it."""
-        return next((d["from"] for d in self.details(log) if d["file"] == number), None)
+    def stamp(self, log, number: int, older: Optional[dict] = None) -> str:
+        """The stamp the older file with this number ends at, as the carry record after it names it.
+        (27 Dec 2026) The way back ends at a record of the second form, which does not name the first record of
+        the file before it. Past it each file is read whole: when it ends at the stamp the one after it names and
+        has its seals, the stamp its own first record names holds too. Until then such a file had only its
+        own word, and one written anew, every seal of it, was believed: a machine went on from a state it never
+        was in. What a file with a given last stamp says of the one before it cannot change, so it is read
+        for this once in a process, and not at all once an action has checked the whole log (_BEFORE).
+        `older` is as in _older_file; nothing is put in it here."""
+        d = None
+        for d in self.details(log):
+            if d["file"] == number:
+                return d["from"]
+        real = _real(self._path)
+        if d is None or not 1 <= number < d["file"]:
+            raise KeeperError(f"keeper: {real} does not go on from a file {number}")
+        stamp = d["from"]
+        for at in range(d["file"], number, -1):
+            if stamp not in _BEFORE:
+                _older_file(real, at, stamp, dict(older or {}))
+            stamp = _BEFORE[stamp]
+        return stamp
 
     def older_file(self, log, number: int, older: Optional[dict] = None) -> tuple:
-        """The older file with this number: _older_file, with the stamp it must end at where one is known."""
-        return _older_file(_real(self._path), number, self.stamp(log, number), older)
+        """The older file with this number: _older_file, with the stamp it must end at."""
+        return _older_file(_real(self._path), number, self.stamp(log, number, older), older)
 
     def starts_with(self, log, prefix: str) -> list:
         """The finished requests whose id starts with prefix: [(id, rule, how, link)], link being the
@@ -934,38 +964,39 @@ def _rolling(path: str, number: int) -> Optional[tuple]:
     return held[1] if held is not None and held[0] == number else None
 
 
-def _older_file(real: str, number: int, stamp: Optional[str], older: Optional[dict] = None) -> tuple:
-    """The older file with this number, checked by its seals (26 Dec 2026: only its last one was looked at, so a
-    result changed in it was believed). When the stamp it must end at is known (the file after it
-    names it), that is asked too. While a roll-over is under way (inside the keeper's update, or
+def _older_file(real: str, number: int, stamp: str, older: Optional[dict] = None) -> tuple:
+    """The older file with this number: it must end at this stamp, which the file after it names, and
+    have every seal (26 Dec 2026: only its last one was looked at, so a result changed in it was
+    believed). While a roll-over is under way (inside the keeper's update, or
     after a kill half way through one) the file before the new one still stands at the name of
     the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
     the name of the log is the one. For the toolbox and the kept machine: `older` holds the files one of their
     calls has read already, by number; one of them is given again when it ends at the stamp, and
     what is read is put in."""
-    if older is not None and number in older and (stamp is None or _chain.head(older[number]) == stamp):
+    if older is not None and number in older and _chain.head(older[number]) == stamp:
         return older[number]
     part = _read_older(real, number, stamp)
+    _note_before(part)
     if older is not None:
         older[number] = part
     return part
 
 
-def _read_older(real: str, number: int, stamp: Optional[str]) -> tuple:
+def _read_older(real: str, number: int, stamp: str) -> tuple:
     held = _rolling(real, number)  # inside a roll-over: the full file the keeper has just read and checked
-    if held is not None and stamp is not None and _chain.head(held) == stamp:
+    if held is not None and _chain.head(held) == stamp:
         return held
     name = f"{real}.{number}"
-    for file in ((name, real) if stamp is not None else (name,)):
+    for file in (name, real):
         if not os.path.lexists(file):
             continue
         try:
             part = load(file, rolled=True)
         except KeeperError:
-            if file == name and stamp is not None:
+            if file == name:
                 continue
             raise
-        if stamp is None or _chain.head(part) == stamp:
+        if _chain.head(part) == stamp:
             earlier = gate.carried(part)
             if (earlier["file"] if earlier else 0) != number - 1:
                 raise KeeperError(f"keeper: {file} is not file {number} of the log")
@@ -1365,7 +1396,7 @@ def find(path: str, rules, prefix: str) -> dict:
         for row in _gate(lambda: gate.requests(rules, part)):
             if row["id"] == q["id"]:
                 return row
-        stamp = (gate.carried(part) or {"from": None})["from"]
+        stamp = (gate.carried(part) or {"from": ""})["from"]
     raise KeeperError(f"keeper: the older files of {path} do not hold the request {q['id'][:12]} its carry record names")
 
 
@@ -1467,6 +1498,7 @@ class _Checked:
         if second not in self._given and self._log is not None:
             link = self._given[second] = _chain.append((), _handed_on(self._rules, self._log, self._known, second))[0]
             self.kept[2][second] = link["seal"]
+            _note_before(self._log)
         return self._given.get(second)
 
     def seal(self, second: bool) -> str:

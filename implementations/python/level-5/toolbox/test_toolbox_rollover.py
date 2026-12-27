@@ -272,7 +272,8 @@ def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_o
     """Counted from a cold start, at 20 files. The carry records name every finished call with its key
     and the file it ended in, so a new process reads the newest file, and for a key whose call ended
     in an older file that one file. Until 7 Dec 2026 it read every older file. (Of the others it reads
-    the carry record they start with: the keeper's tests of looking back count that.)"""
+    the carry record they start with: the keeper's tests of looking back count that.) Past a carry record
+    of the second form it reads each file down to that one, once (27 Dec 2026): see kit.read_whole."""
     path, ran = new_log(tmp_path, limit=6), []
     box = box_with(path, ran)
     first = box.call("note", "first", key="first", at=when(0))
@@ -293,8 +294,10 @@ def test_the_first_look_of_a_new_process_reads_the_newest_file_and_at_most_one_o
         again, ran2, read = _cold(monkeypatch, "toolbox_roll_cold_%d" % at, path)
         assert again.call("note", key, key=key, at=when(900)) == told and ran2 == []
         monkeypatch.undo()
-        assert {name for name, _ in read} == {"log.json", "log.json.%d" % where[key][0][1]}
-        assert len(read) <= 8 and all(count <= 7 for _, count in read)  # so at most 56 records read, of more than 110
+        old = kit.read_whole(k, path, where[key][0][1])
+        assert form != "new" or old == {"log.json.%d" % where[key][0][1]}  # so at most 56 records read, of more than 110
+        names = sorted(name for name, _ in read if name != "log.json")
+        assert names == sorted(old) and len(read) <= len(old) + 7 and all(count <= 7 for _, count in read)
     new, ran2, read = _cold(monkeypatch, "toolbox_roll_cold_new", path)
     assert new.call("note", "new", key="never-used", at=when(901))["status"] == "done" and ran2 == ["new"]
     monkeypatch.undo()
@@ -328,7 +331,7 @@ def test_a_call_started_in_one_file_and_ended_in_a_later_one_is_told_whole_to_a_
     assert story["status"] == "done" and story["resolved_by"] == "person:ana" and story["started_at"] == when(0)
     assert story["asked_at"] == when(0) and story["ended_at"] == when(41) and ran == [7]
     # the file it ended in, and back from there to the file that holds its start: the first
-    assert {name for name, _ in read} == {"log.json"} | {"log.json.%d" % n for n in range(1, ended + 1)}
+    assert {name for name, _ in read} == {"log.json"} | {"log.json.%d" % n for n in range(1, ended + 1)} | kit.read_whole(k, path, ended)
 
 
 def test_a_key_a_machine_step_was_recorded_under_is_refused_for_a_call_on_a_rolled_log_as_on_one_file(tmp_path, form):
@@ -450,6 +453,47 @@ def test_a_result_changed_in_an_older_file_is_not_handed_back(tmp_path, form):
         box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(20))
     _put_back(path + ".1", good)
     assert box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(21))["result"] == {"did": "first"} and ran.count("first") == 1
+
+
+def test_a_result_in_an_older_file_written_anew_is_not_handed_back(tmp_path, form):
+    """(27 Dec 2026) Every seal of the file was made again, far behind a carry record of the second form, which gives
+    the number of the file and not its last stamp: the toolbox handed back what the file then said."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    box.call("note", "first", key="first", at=when(0))
+    fill(path, box, 11, start=1)
+    assert files(path) >= 7
+    seen = []
+
+    def change(d):
+        if d.get("result") == {"did": "first"}:
+            seen.append(d.update(result={"did": "nothing of the kind"}))
+
+    with open(path + ".1", encoding="utf-8") as fh:
+        good = fh.read()
+    kit.anew(k._chain, path + ".1", change)
+    cold = fresh("toolbox_roll_anew")
+    assert len(seen) == 1 and cold.keeper.load(path + ".1")
+    for use in (lambda b: b.call("note", "first", key="first", at=when(20)), lambda b: b.story("first"), lambda b: b.history()):
+        with pytest.raises(cold.ToolboxError, match="log.json.1 does not end at the stamp the file after it names"):
+            use(box_with(path, ran, mod=cold))
+    _put_back(path + ".1", good)
+    assert box_with(path, ran, mod=cold).call("note", "first", key="first", at=when(21))["result"] == {"did": "first"} and ran.count("first") == 1
+
+
+def test_a_program_that_has_run_a_call_reads_no_more_for_a_far_one(tmp_path, monkeypatch, form):
+    """(27 Dec 2026) The check before a tool runs has gone over every file, so nothing is read again on the way
+    back past a carry record of the second form: only the file the call ended in."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    box.call("note", "first", key="first", at=when(0))
+    fill(path, box, 11, start=1)
+    again, ran2, read = _cold(monkeypatch, "toolbox_roll_warm", path)
+    again.call("note", "new", key="never-used", at=when(20))
+    del read[:]
+    assert again.call("note", "first", key="first", at=when(21))["result"] == {"did": "first"} and ran2 == ["new"]
+    monkeypatch.undo()
+    assert {name for name, _ in read} == {"log.json", "log.json.1"}
 
 
 @pytest.mark.parametrize("change", [lambda row: row.pop("who"), lambda row: row.pop("id"), lambda row: row.pop("data"), lambda row: row.pop("when"), lambda row: row.update(status="done")])

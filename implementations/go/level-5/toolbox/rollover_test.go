@@ -70,6 +70,7 @@ func newest(t *testing.T, path string) (*keeper.Past, []chain.Link) {
 
 // forget makes this process as a new one: nothing remembered of any file.
 func forget() {
+	keeper.Forget()
 	askedMu.Lock()
 	askedData = map[string]any{}
 	askedMu.Unlock()
@@ -687,10 +688,37 @@ func testACallReadsTheNewestFileAndNoMoreHoweverLongTheHistory(t *testing.T) {
 	}
 }
 
+// wayTo gives the numbers of the older files a process that knows nothing yet reads whole to use records of
+// these: the files themselves and, past a carry record of the second form, each file from there down to them.
+func wayTo(t *testing.T, path string, numbers ...int) (all []int) {
+	t.Helper()
+	_, log := newest(t, path)
+	end := files(t, path) - 1
+	for ; end > 1 && !gate.NamesAll(gate.Carried(log)); end-- {
+		var err error
+		if log, err = keeper.LoadRolled(fmt.Sprintf("%s.%d", path, end)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on := map[int]bool{}
+	for _, number := range numbers {
+		on[number] = true
+		for n := number; n <= end; n++ {
+			on[n] = true
+		}
+	}
+	for n := range on {
+		all = append(all, n)
+	}
+	sort.Ints(all)
+	return all
+}
+
 // Counted from a cold start, at 20 files. The carry records name every finished call with its key and
 // the file it ended in, so a new process reads the newest file, and for a key whose call ended in an
 // older file that one file. Of the others it reads the carry record they start with, and no more: the
-// rest of them is out of reach while it calls.
+// rest of them is out of reach while it calls. Past a carry record of the second form it reads each file down
+// to that one, once (27 Dec 2026).
 func TestTheFirstCallOfANewProcessReadsTheNewestFileAndAtMostOneOlderFile(t *testing.T) {
 	inForms(t, testTheFirstCallOfANewProcessReadsTheNewestFileAndAtMostOneOlderFile)
 }
@@ -725,7 +753,8 @@ func testTheFirstCallOfANewProcessReadsTheNewestFileAndAtMostOneOlderFile(t *tes
 		forget()
 		ran2 := &ranList{}
 		read, stop := counting(t)
-		back := hideOlder(t, path, c.file)
+		way := wayTo(t, path, c.file)
+		back := hideOlder(t, path, way...)
 		again := call(t, rollBox(t, path, ran2, 0, false), "note", c.key, c.key, 900)
 		back()
 		stop()
@@ -733,7 +762,12 @@ func testTheFirstCallOfANewProcessReadsTheNewestFileAndAtMostOneOlderFile(t *tes
 		if ran2.len() != 0 {
 			t.Fatal("it ran again")
 		}
-		if want := fmt.Sprintf("log.json log.json.%d", c.file); namesRead(*read) != want || len(*read) > 8 || largest(*read) > 7 {
+		want := []string{"log.json"}
+		for _, n := range way {
+			want = append(want, fmt.Sprintf("log.json.%d", n))
+		}
+		sort.Strings(want)
+		if namesRead(*read) != strings.Join(want, " ") || len(*read) > len(way)+7 || largest(*read) > 7 {
 			t.Fatalf("the key %q: read %+v, want %s", c.key, *read, want)
 		}
 	}
@@ -775,10 +809,17 @@ func testACallStartedInOneFileAndEndedInALaterOneIsToldWholeToANewProcess(t *tes
 	}
 	ended := named[0].File
 	forget()
-	keep := []int{}
-	want := []string{"log.json"}
+	keep, want := []int{}, []string{"log.json"}
 	for n := 1; n <= ended; n++ {
-		keep, want = append(keep, n), append(want, fmt.Sprintf("log.json.%d", n))
+		keep = append(keep, n)
+	}
+	for _, n := range wayTo(t, path, ended) {
+		if n > ended {
+			keep = append(keep, n)
+		}
+	}
+	for _, n := range keep {
+		want = append(want, fmt.Sprintf("log.json.%d", n))
 	}
 	sort.Strings(want)
 	read, stop := counting(t)
@@ -830,6 +871,18 @@ func testAKeyAMachineStepWasRecordedUnderIsRefusedForACallOnARolledLogAsOnOneFil
 // forge rewrites the carry record of the newest file and seals the file again.
 func forge(t *testing.T, path string, change func(d map[string]any)) {
 	t.Helper()
+	rewrite(t, path, 1, change)
+}
+
+// anew writes a file anew: change is given what each record says, and every seal is made again.
+func anew(t *testing.T, path string, change func(d map[string]any)) {
+	t.Helper()
+	rewrite(t, path, -1, change)
+}
+
+// rewrite gives change what the first count records of a file say (all of them: -1) and seals the file again.
+func rewrite(t *testing.T, path string, count int, change func(d map[string]any)) {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -839,11 +892,17 @@ func forge(t *testing.T, path string, change func(d map[string]any)) {
 		t.Fatal(err)
 	}
 	name := "goes_on"
-	if _, old := stored["rolled"]; old {
-		name = "rolled"
+	for _, other := range []string{"rolled", "log"} {
+		if _, is := stored[other]; is {
+			name = other
+		}
 	}
 	rolled := stored[name].([]any)
-	change(rolled[0].(map[string]any)["entry"].(map[string]any)["detail"].(map[string]any))
+	for n, item := range rolled {
+		if count < 0 || n < count {
+			change(item.(map[string]any)["entry"].(map[string]any)["detail"].(map[string]any))
+		}
+	}
 	links, now := chain.Empty(), map[string]string{}
 	for _, item := range rolled { // a request of this file has a new id once the carry record has changed
 		link := item.(map[string]any)
@@ -988,6 +1047,68 @@ func testAResultChangedInAnOlderFileIsNotHandedBack(t *testing.T) {
 	os.WriteFile(file, good, 0o644)
 	if s := call(t, rollBox(t, path, ran, 0, false), "note", "first", "first", 21); !reflect.DeepEqual(s.Result, map[string]any{"did": "first"}) || ran.count("first") != 1 {
 		t.Fatal(s, ran.count("first"))
+	}
+}
+
+func TestAResultInAnOlderFileWrittenAnewIsNotHandedBack(t *testing.T) {
+	inForms(t, testAResultInAnOlderFileWrittenAnewIsNotHandedBack)
+}
+
+func testAResultInAnOlderFileWrittenAnewIsNotHandedBack(t *testing.T) {
+	// (27 Dec 2026) Every seal of the file was made again, far behind a carry record of the second form, which gives
+	// the number of the file and not its last stamp: the toolbox handed back what the file then said.
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	call(t, box, "note", "first", "first", 0)
+	fill(t, box, 11, 1)
+	file := path + ".1"
+	good, err := os.ReadFile(file)
+	if err != nil || files(t, path) < 7 {
+		t.Fatal(err, files(t, path))
+	}
+	seen := 0
+	anew(t, file, func(d map[string]any) {
+		if reflect.DeepEqual(d["result"], map[string]any{"did": "first"}) {
+			d["result"] = map[string]any{"did": "nothing of the kind"}
+			seen++
+		}
+	})
+	if _, err := keeper.Load(file); err != nil || seen != 1 {
+		t.Fatal(err, seen)
+	}
+	for _, use := range []func(b *Toolbox) error{
+		func(b *Toolbox) error { _, err := b.Call("note", "first", "first", when(20)); return err },
+		func(b *Toolbox) error { _, err := b.StoryOf("first"); return err },
+		func(b *Toolbox) error { _, err := b.History(); return err },
+	} {
+		forget()
+		refused(t, use(rollBox(t, path, ran, 0, false)), "log.json.1 does not end at the stamp the file after it names")
+	}
+	os.WriteFile(file, good, 0o644)
+	if s := call(t, rollBox(t, path, ran, 0, false), "note", "first", "first", 21); !reflect.DeepEqual(s.Result, map[string]any{"did": "first"}) || ran.count("first") != 1 {
+		t.Fatal(s, ran.count("first"))
+	}
+}
+
+func TestAProgramThatHasRunACallReadsNoMoreForAFarOne(t *testing.T) {
+	inForms(t, testAProgramThatHasRunACallReadsNoMoreForAFarOne)
+}
+
+func testAProgramThatHasRunACallReadsNoMoreForAFarOne(t *testing.T) {
+	// (27 Dec 2026) The check before a tool runs has gone over every file, so nothing is read again on the way
+	// back past a carry record of the second form: only the file the call ended in.
+	path, ran := rollLog(t, 6), &ranList{}
+	box := rollBox(t, path, ran, 0, false)
+	call(t, box, "note", "first", "first", 0)
+	fill(t, box, 11, 1)
+	forget()
+	ran2 := &ranList{}
+	call(t, rollBox(t, path, ran2, 0, false), "note", "new", "never-used", 20)
+	read, stop := counting(t)
+	s := call(t, rollBox(t, path, ran2, 0, false), "note", "first", "first", 21)
+	stop()
+	if namesRead(*read) != "log.json log.json.1" || !reflect.DeepEqual(s.Result, map[string]any{"did": "first"}) || ran2.len() != 1 {
+		t.Fatalf("%+v, read %s", s, namesRead(*read))
 	}
 }
 

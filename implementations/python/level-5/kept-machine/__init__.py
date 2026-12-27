@@ -50,7 +50,7 @@ class KeptMachineError(Exception):
 # the carry records the older ones start with (the keeper's _Past), and whole from at most the one
 # older file they name: for where it is, that of its last step; for an event under a key, that of
 # the step recorded under the key.
-# (the last stamp of the file it ended in, or the name of the file where no record tells it; the id of a finished
+# (the last stamp of the file it ended in; the id of a finished
 # request) -> the step it is ((who, machine), its record), or None for no step. (26 Dec 2026) By the id alone
 # two logs in one process that begin alike were taken for one.
 _SEEN: Dict[tuple, Any] = {}
@@ -98,11 +98,11 @@ def _steps(links) -> dict:
     return out
 
 
-def _seen(path: str, log, rid: str, number: int, past, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
+def _seen(log, rid: str, number: int, past, older: Optional[Dict[int, tuple]] = None) -> Optional[tuple]:
     """The step a finished request is, ((who, machine), its record), or None when it is no step
     of a machine: read from the older file the carry record of `log` says it ended in. Read once
     for each process: a finished request does not change."""
-    at = (past.stamp(log, number) or f"{keeper._real(path)}.{number}", rid)
+    at = (past.stamp(log, number, older), rid)
     with _SEEN_LOCK:
         if at in _SEEN:
             return copy.deepcopy(_SEEN[at])
@@ -166,7 +166,7 @@ class KeptMachine:
         if held is None:
             return None
         rid, number = held
-        step = _seen(self._path, log, rid, number, past, older)
+        step = _seen(log, rid, number, past, older)
         if step is None or step[0] != me:
             raise keeper.KeeperError(f"keeper: {keeper._real(self._path)}.{number} does not hold the step {rid[:12]} "
                                      f"the carry record names as the last of a machine")
@@ -178,7 +178,7 @@ class KeptMachine:
         then from the newest file."""
         me = (self._who, self._name)
         for rid, number in past.keyed(log, self._who, key):
-            step = _seen(self._path, log, rid, number, past, older)
+            step = _seen(log, rid, number, past, older)
             if step is not None and step[0] == me:
                 return (step[1]["event"], step[1]["payload"])
         return steps["keys"].get((me, key))

@@ -97,14 +97,17 @@ show("three failures in a row", work)
 # ---- point 4: two at a time through the worker, and a flaky tool through the keeper's tries
 work, log, rules, key = setup("worker")
 real, live, tries = harness.make_tools(os.path.join(work, "box")), {"now": 0, "peak": 0}, {"flaky.txt": 0}
-lock = threading.Lock()
+lock, two = threading.Lock(), threading.Event()
 
 
 def slow_flaky_write(path, text):
     with lock:
         live["now"] += 1
         live["peak"] = max(live["peak"], live["now"])
+        if live["now"] == 2:
+            two.set()
     try:
+        two.wait(5)  # for the second one, however slow the disk is; then time for a third, which must not come
         time.sleep(0.15)
         if path in tries:
             tries[path] += 1

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { build, head, type Chain } from '../../level-1/chain/index';
 import { carried } from '../../level-3/gate/index';
-import { forTests } from './index';
+import { forTests, load } from './index';
 
 /** The forms of the carry record. Until 26 Dec 2026 it named every finished request of every file before
  *  it ("rolled"); since then, those that ended in the one file before it ("goes_on"). Logs of both forms
@@ -68,11 +68,24 @@ export function countReads(path: string): { read: [string, number][]; stop: () =
 }
 export const namesRead = (read: [string, number][]): string => [...new Set(read.map(([name]) => name))].sort().join();
 
+/** The names of the older files a process that knows nothing yet reads whole to use records of these: the files
+ *  themselves and, past a carry record of the second form, each file from there down to them. */
+export function readWhole(path: string, ...numbers: number[]): string[] {
+  let log = load(path, true), end = carried(log)!.file as number;
+  while (end > 1 && !('finished' in carried(log)!)) log = load(`${path}.${end--}`, true);
+  const names = new Set<string>();
+  for (const number of numbers) for (let n = Math.max(number, end); n >= number; n--) if (n === number || n <= end) names.add(`${basename(path)}.${n}`);
+  return [...names].sort();
+}
+
+/** Write a file anew: `change` is given what each record says, and every seal is made again. */
+export const anew = (path: string, change: (d: Record<string, unknown>) => void): void => forge(path, change, true);
+
 /** Rewrite the carry record of the newest file and seal the file again. */
-export function forge(path: string, change: (d: Record<string, unknown>) => void): void {
+export function forge(path: string, change: (d: Record<string, unknown>) => void, every = false): void {
   const stored = JSON.parse(readFileSync(path, 'utf8')) as Stored, name = nameOf(stored);
   const entries = stored[name]!.map((link) => JSON.parse(JSON.stringify(link.entry)) as { detail: Record<string, unknown> });
-  change(entries[0].detail);
+  for (const entry of every ? entries : [entries[0]]) change(entry.detail);
   const now = new Map<string, string>(); // a request of this file has a new id once the carry record has changed
   let links: Chain = [];
   entries.forEach((entry, at) => {

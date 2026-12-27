@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import * as gate from '../../level-3/gate/index';
 import type { Context, MachineConfig } from '../../level-3/state-machine/state-machine';
 import * as keeper from '../../level-4/keeper/index';
-import { FORMS, countReads, dieAt, forge, namesRead, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
+import { FORMS, anew, countReads, dieAt, forge, namesRead, readWhole, when, words, writeForm, type Form } from '../../level-4/keeper/rollover.kit';
 import { keptMachine, forget, KeptMachineError, type KeptMachine, type Rules } from './index';
 
 const FREE: Rules = { free: { approval: false } } as unknown as Rules;
@@ -80,6 +80,8 @@ function notes(path: string, count: number, start = 0): void {
   }
 }
 const files = (path: string): number => keeper.parts(path).length;
+/** The files of a log one of whose older files was changed: parts would refuse it. */
+const files2 = (path: string): number => (gate.carried(keeper.load(path, true))!.file as number) + 1;
 const size = (path: string): number => keeper.parts(path).reduce((sum, part) => sum + part.length, 0);
 const plain = (events: object[]): object[] => events.map((e) => Object.fromEntries(Object.entries(e).filter(([name]) => name !== 'id')));
 type Machines = Record<string, Record<string, { last: string; file: number; steps: number }>>;
@@ -252,8 +254,9 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       seen[name] = read.length;
     }
     must(files(join(folder, 'short.json')) >= 3 && files(join(folder, 'long.json')) >= 21, 'the logs did not roll over');
-    // one read for each of the three, and one more when the step is the one that rolls the log over
-    if (!Object.values(seen).every((count) => count >= 3 && count <= 4)) throw new Error(JSON.stringify(seen));
+    // one read for each of the three, and one more when the step is the one that rolls the log over (two when
+    // the new file has a carry record of the second form, for the way back then goes through the full one)
+    if (!Object.values(seen).every((count) => count >= 3 && count <= 5)) throw new Error(JSON.stringify(seen));
     return true;
   });
 
@@ -261,7 +264,9 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     // Counted from a cold start, at 20 files. The carry records name every step with its machine, its
     // key and the file it was done in. So a new process reads the newest file, the one older file of the
     // last step, and for an old key the one older file of that key. (Of the others it reads the carry
-    // record they start with: the keeper's cases of looking back count that.)
+    // record they start with: the keeper's cases of looking back count that.) Past a carry record of the
+    // second form it reads each file down to the one it needs, once: only so is that one known to be the
+    // one the log goes on from (27 Dec 2026).
     const path = newLog(6);
     const m = machine(path);
     must(isOk(m.send('PROPOSE', null, 'first', when(0))), 'the first step');
@@ -272,21 +277,23 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
     const past = older(path), held = past.last('run')!;
     must(files(path) === 20 && size(path) > 110, 'the log is not in 20 files');
     must(past.steps('run') === 2 && held.file >= 8 && held.file <= 10 && past.keyed('first')[0][1] === 1 && same(past.keyed('second'), [[held.last, held.file]]), `the carry records: ${JSON.stringify(held)}`);
-    const last = `log.json.${held.file}`, first = 'log.json.1';
+    const last = readWhole(path, held.file), both = readWhole(path, held.file, 1), all = (names: string[]): string => ['log.json', ...names].sort().join();
+    must(last.length === 1 ? same(both, ['log.json.1', last[0]].sort()) || both.length === 3 : both.length === 19, `the way back: ${both}`); // new: at most 32 records read, of more than 110
     const cold = <T>(use: (m: KeptMachine<C>) => T, name = 'run'): [T, string] => {
       forget();
       const { got, read } = counting(path, () => use(machine(path, 'agent:a', name)));
-      must(read.length <= 4 && read.every(([, records]) => records <= 8), `read ${JSON.stringify(read)}`); // so at most 32 records read, of more than 110
+      const names = read.map(([file]) => file).filter((file) => file !== 'log.json');
+      must(names.length === new Set(names).size && read.length <= names.length + 2 && read.every(([, records]) => records <= 8), `read ${JSON.stringify(read)}`);
       return [got, namesRead(read)];
     };
-    must(same(cold((k) => [k.state(), k.context()]), [['acting', { step: 0, fails: 1 }], `log.json,${last}`]), 'a look');
+    must(same(cold((k) => [k.state(), k.context()]), [['acting', { step: 0, fails: 1 }], all(last)]), 'a look');
     must(same(cold((k) => k.state(), 'never'), ['planning', 'log.json']), 'a machine that never moved');
     let [got, read] = cold((k) => k.send('PROPOSE', null, 'first', when(900)));
-    must(value(got) === 'acting' && read === ['log.json', first, last].sort().join() && m.events().length === 2, `an old key: ${read}`); // where it is, and what the key was used for
+    must(value(got) === 'acting' && read === all(both) && m.events().length === 2, `an old key: ${read}`); // where it is, and what the key was used for
     [got, read] = cold((k) => k.send('PROPOSE', null, 'new', when(901)));
-    must(!isOk(got) && read === `log.json,${last}`, `a refused event: ${read}`);
+    must(!isOk(got) && read === all(last), `a refused event: ${read}`);
     [got, read] = cold((k) => k.send('FAIL', null, 'third', when(902)));
-    must(isOk(got) && read === `log.json,${last}`, `a step: ${read}`);
+    must(isOk(got) && read === all(last), `a step: ${read}`);
     forget();
     return same(m.events().map((e) => [e.n, e.event, e.key]), [[0, 'PROPOSE', 'first'], [1, 'FAIL', 'second'], [2, 'FAIL', 'third']])
       && why(() => machine(path).send('OK', null, 'second', when(903))).includes("the key 'second' was already used for a different event") && keeper.audit(path, RULES).ok;
@@ -322,6 +329,33 @@ export async function rolloverCases(): Promise<{ passed: number; failed: number 
       must(said.includes('log.json.1: broken link at record 2: the file was changed') && readFileSync(path, 'utf8') === was, said);
     }
     writeFileSync(file, good);
+    return machine(path).state() === 'acting';
+  });
+
+  inForms(FORMS, 'roll: a state in an older file written anew is not gone on from', () => {
+    // (27 Dec 2026) Every seal of the file was made again, far behind a carry record of the second form: the machine
+    // said it was in a state it never was in, and its next step was written from there. With the old file
+    // put back the audit was good.
+    const path = newLog(4);
+    machine(path).send('PROPOSE', null, undefined, when(0));
+    notes(path, 8, 1);
+    const file = `${path}.1`, good = readFileSync(file, 'utf8'), was = readFileSync(path, 'utf8'), second = readFileSync(`${path}.2`, 'utf8');
+    const headOf = (text: string): string => (JSON.parse(text) as { head: string }).head;
+    let seen = 0;
+    anew(file, (d) => { const result = d.result as { state?: string } | undefined; if (result?.state === 'acting') { result.state = 'planning'; seen++; } });
+    must(seen === 1 && files2(path) >= 7 && keeper.load(file).length === 4, 'the file was not written anew');
+    for (const use of [(m: KeptMachine<C>) => m.state(), (m: KeptMachine<C>) => m.context(), (m: KeptMachine<C>) => m.events(), (m: KeptMachine<C>) => m.send('PROPOSE', null, undefined, when(20))]) {
+      forget();
+      const said = why(() => use(machine(path)));
+      must(said.includes('log.json.1 does not end at the stamp the file after it names') && readFileSync(path, 'utf8') === was, said);
+    }
+    // the file after it, made to name the new one and its seals left as they were, does not vouch for it
+    writeFileSync(`${path}.2`, second.replace(headOf(good), headOf(readFileSync(file, 'utf8'))));
+    forget();
+    const said = why(() => machine(path).state());
+    must(said.includes('log.json.2: broken link at'), said);
+    writeFileSync(file, good);
+    writeFileSync(`${path}.2`, second);
     return machine(path).state() === 'acting';
   });
 

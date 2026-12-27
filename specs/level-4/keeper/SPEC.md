@@ -434,6 +434,7 @@ log is 31 MB, and what a first action costs grows in step with the history and n
 **Walking back.** What the newest carry record does not name, an older one does. So whoever needs a
 finished request goes from the newest file to the carry record of the file before it, and so on, down to
 the first file. A carry record of the second form names everything before it, and there the way ends.
+(The names are all there. The way to a file goes on: "Past a record of the second form", below.)
 
 - Who walks: the toolbox and the kept machine, for a key, for the last step of a machine and for how many
   steps it made; `ingest`, for a slip; `find`, unless it is given the whole id of a request in the newest file; and a
@@ -455,8 +456,17 @@ the first file. A carry record of the second form names everything before it, an
   Before, its last stamp alone was compared (`BUGS.md`, row 851).
   Of a carry record of the second form found on the way the shape of `finished` is asked too, which for the
   newest file the gate asks: otherwise "does not hold a log".
+- **Past a record of the second form** (27 Dec 2026). Such a record gives the number of the file a request ended
+  in. It does not give that file's last stamp, nor the stamp of the first record of the file before it. So
+  whoever needs a file further back reads each file whole, from there down to it. A file that ends at the stamp
+  the one after it names, and has every seal, is the one the log goes on from, and so the stamp its own first
+  record names is right too. That there is only one such way back is `keeper_roll_the_newest_carry_pins_every_carry`,
+  read for whole files, each naming the last stamp of the one before it. A process keeps those stamps, two for
+  each file, and takes them from the check before an action when there was one. Until then a file so far back had
+  only its own word: written anew, every seal of it, it was believed (`BUGS.md`, row 855).
 - **An older file that is missing now stops a call with a key**, an `ingest`, and a `find` that has to go
-  past it, also when the file has nothing to do with the key; with the second form the newest file told.
+  past it, also when the file has nothing to do with the key; with the second form the newest file told, and
+  since 27 Dec 2026 a missing file stops whoever needs one further back.
   `act` has refused it since 25 Dec 2026.
 - The words of a refusal are those of a log in one file: the gate is asked with the carry record that names
   the request, as a log of its own. A program that hands the gate the newest file alone, without the
@@ -492,6 +502,11 @@ The walk is what a call with a key now pays for. In Python on the log of 20 000 
 key 0.14 s (0.42 s in the second form), a later whole call with a new key 0.22 s (1.6 s), a call whose key
 finished in file 1 0.17 s (0.28 s), a step of a machine 0.17 s (0.68 s). On the log of 60 000 calls: 0.4,
 0.5, 0.4 and 0.4 s. These grow with the number of files.
+
+On a log whose files are all of the second form (20 000 calls, 61 files, 149 MB) the first look at something that
+ended 60 files back takes 3.2 s in Python, 2.9 s in TypeScript and 4.6 s in Go since 27 Dec 2026, and 2.5 s in
+Python for one 30 files back: that is what reading the files in between whole costs. It is paid once in a
+process, and not by one that has carried out an action. The next look takes 0.1 to 0.4 s, as the first did.
 
 **What is still so.** The first action of a process checks every file there is, so it still takes longer
 as the log grows, in step with it. To make it independent of the length, something must be believed that
@@ -906,9 +921,8 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
 - **The first action of a process checks every file** ("The third form", "What is still so").
 - **The older files are trusted by a writer** once the newest file holds, but for two things since 26 Dec
   2026: the first record of each on the way back must be the one the file after it names, and a file whose
-  records are used must have its seals. Neither says that a carry record is right, nor what a record of the
-  second form leaves out: it gives the number of the file a request with a key ended in, and not the stamp of
-  that file. `audit` reads them all, and
+  records are used must have its seals and be the one the log goes on from (since 27 Dec 2026 also past a carry
+  record of the second form). Neither says that a carry record is right. `audit` reads them all, and
   `act` before it runs anything ("Before anything runs", above). So a request, an answer or a
   `resolve` on a log with a carry record written by hand is written, and `find` and `pending` tell
   what that record says. A missing older file is found by `requests`, `find` (for a request in it),

@@ -1270,7 +1270,8 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 	// A carry record of the third form names what ended in the very file before it; one of the second,
 	// what ended there or in any file before that. Each file must be the one the file after it names
 	// (26 Dec 2026: a file cut before the end of a request told that it was still waiting).
-	last, stamp := whole(named["file"]), named["from"]
+	last := whole(named["file"])
+	stamp, _ := named["from"].(string)
 	if gate.NamesAll(named) {
 		last = 1
 	}
@@ -1288,7 +1289,7 @@ func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error
 				return row, nil
 			}
 		}
-		stamp = gate.Carried(part)["from"]
+		stamp, _ = gate.Carried(part)["from"].(string)
 	}
 	return gate.RequestInfo{}, fmt.Errorf("keeper: the older files of %s do not hold the request %s its carry record names", path, q.ID[:12])
 }
@@ -1382,6 +1383,7 @@ func (p *olderPart) give(second bool) *chain.Link {
 		}
 		checkedFiles.seals[p.key] = p.seals
 		checkedFiles.Unlock()
+		noteBefore(p.log)
 	}
 	return p.given[at]
 }

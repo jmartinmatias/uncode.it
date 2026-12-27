@@ -201,6 +201,8 @@ TypeScript and the Go toolbox ("TypeScript" and "In Go" below).
 So the first call of a new process reads whole only the newest file and at most the one older file its
 key's call ended in, whatever the length of the history. Since 26 Dec 2026 it also reads the start and the
 last lines of the older files, to look for the key in their carry records: of all of them for a new key.
+Past a carry record of the second form, which names a file by its number alone, each file from there down to
+that one is read whole, once in a process (27 Dec 2026): see "The third form" in the keeper's spec.
 Counted (the files read whole) in the tests from a cold start
 on a log of 20 files and more than 110 records, with a limit of 6: a call whose key finished in
 the first file, and one whose key finished in the ninth, each read the newest file and that one
@@ -298,10 +300,10 @@ the stamp the carry record names).
 - **The older files are not checked whole for an answer.** Each must start and end
   at the stamps the file after it names, and one whose records are used must have its seals (26 Dec 2026).
   A carry record of the second form gives the number of the file a request ended in and not its stamp, so
-  such a file has only its own word: one written anew, every seal of it, is believed until the log is
-  checked. Tried on 960 logs made at random, one of the older files of each damaged in six ways (Python): `story`,
-  `history` and the state, context and events of a machine told the truth or refused, but for two answers,
-  both from such a file. Before a tool runs the keeper's
+  until 27 Dec 2026 such a file had only its own word, and one written anew, every seal of it, was believed
+  (`BUGS.md`, row 855). Tried on 960 logs made at random, one of the older files of each damaged in six ways
+  (Python), and on 600 with carry records of the second form, a file cut or written anew: `story`,
+  `history` and the state, context and events of a machine told the truth or refused. Before a tool runs the keeper's
   `act` checks all of them; `keeper.audit` does at any time.
 
 ### Rules proved (7 Dec 2026)

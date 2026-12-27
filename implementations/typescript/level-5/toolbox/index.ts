@@ -84,7 +84,7 @@ const callData = (q: gate.RequestInfo): CallData | null => {
 // when the call was started in one file and ended in a later one.
 const ASKED = new Map<string, unknown>(); // the id of a finished request -> the data it was asked with (an id is a stamp: it names one request)
 /** Forget what this process has read of older files: what a new process knows. For tests. */
-export const forget = (): void => ASKED.clear();
+export const forget = (): void => { ASKED.clear(); keeper.forget(); };
 
 type Data = Record<string, unknown>;
 type Entry = { who?: unknown; when?: unknown; what?: unknown; rule?: unknown; detail?: Data };
