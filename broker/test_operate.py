@@ -130,12 +130,17 @@ def add_user(name, home, group=None):
         subprocess.run(["dseditgroup", "-o", "edit", "-a", name, "-t", "user", group], check=True)
 
 
+def there(name):
+    """Whether the system has this user. A process on a Mac goes on seeing one that is gone, so a new one is asked."""
+    return run("id", "-u", name)[0] == 0
+
+
 def drop_user(name):
     if MAC:
         subprocess.run(["dseditgroup", "-o", "edit", "-d", name, "-t", "user", "admin"], stderr=subprocess.DEVNULL)
         for what in ("Users", "Groups"):
             subprocess.run(["dscl", ".", "-delete", f"/{what}/{name}"], stderr=subprocess.DEVNULL)
-        soon(lambda: not operate.user(name))
+        soon(lambda: not there(name))
     else:
         subprocess.run(["userdel", name])
 
@@ -320,7 +325,7 @@ def take_away():
         shutil.rmtree(place, ignore_errors=True) if os.path.isdir(place) else os.path.lexists(place) and os.remove(place)
     if SERVICE == "systemd":
         subprocess.run(["systemctl", "daemon-reload"])
-    for name in filter(operate.user, (BOT, USER)):
+    for name in filter(there, (BOT, USER)):
         drop_user(name)
     shutil.rmtree(HOME, ignore_errors=True)
 
@@ -408,7 +413,7 @@ def operates(top):
 
     def refused(name, words, *options, by=None):
         rc, said = setup(*options, by=by)
-        ok(f"setup refuses {name}, and makes nothing", rc == 1 and words in said and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
+        ok(f"setup refuses {name}, and makes nothing", rc == 1 and words in said and not any(map(os.path.lexists, PLACES)) and not there(BOT) and not there(USER), said)
     refused("to run without root", "with sudo", *first, by=ANA)
     refused("to begin without a person and a key", "the first time it needs", "--agent", BOT)
     refused("a key that is none", "not a public key", *first[:-1], "PUBLIC")
@@ -434,7 +439,7 @@ def operates(top):
 
     rc, said = setup("--dry-run", *first)
     ok("setup --dry-run says each thing and makes nothing", rc == 0 and all(place in said for place in PLACES if SERVICE or place != operate.UNIT) and "making" not in said
-       and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
+       and not any(map(os.path.lexists, PLACES)) and not there(BOT) and not there(USER), said)
     want = {operate.CODE: ("root", "0o755"), operate.COMMAND: ("root", "0o755"), operate.UNIT: ("root", "0o644"), operate.STATE: (USER, "0o700"), operate.RECORD: (USER, "0o700"),
             operate.RUN: (USER, "0o755"), operate.SETUP: (USER, "0o600"), operate.SUDOERS: ("root", "0o440")}
     if operate.SUDOERS not in PLACES:
@@ -462,10 +467,10 @@ def operates(top):
         os.chmod("/opt", 0o777)
         rc, said = setup(*first)
         os.chmod("/opt", was)
-        ok("setup refuses to put its code where others can write, and makes nothing", rc == 1 and "others may write to /opt" in said and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
+        ok("setup refuses to put its code where others can write, and makes nothing", rc == 1 and "others may write to /opt" in said and not any(map(os.path.lexists, PLACES)) and not there(BOT) and not there(USER), said)
     if mounts:
         rc, said = run("unshare", "--mount", "sh", "-c", 'mount -t tmpfs -o mode=777 none /opt && "$@"', "sh", mine, "setup", *first)
-        ok("setup refuses to put its code where others can write, and makes nothing", rc == 1 and "others may write to /opt" in said and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
+        ok("setup refuses to put its code where others can write, and makes nothing", rc == 1 and "others may write to /opt" in said and not any(map(os.path.lexists, PLACES)) and not there(BOT) and not there(USER), said)
         everyone = "import os, struct; os.setxattr('/opt', 'system.posix_acl_default', struct.pack('<I', 2) + b''.join(struct.pack('<HHI', who, 7, 2**32 - 1) for who in (1, 4, 32)))"
         rc, said = run("unshare", "--mount", "sh", "-c", 'mount -t tmpfs none /opt && chmod 755 /opt && { [ ! -d /run/systemd ] || mount -t tmpfs none /run/systemd; } && "$0" -c "$1" && mkdir /opt/open && shift && "$@"; echo "exit $?"; find /opt -perm /022',
                        PYTHON, everyone, mine, "setup", *first)  # no service: systemd does not see this /opt. On GitHub the Python of this test is in the other
@@ -554,7 +559,7 @@ def operates(top):
             os.chown(place, 0, 0)
             os.chmod(place, 0o755)
             rc, said = setup()
-            ok(f"check, and so setup, says that {place} is not of the broker's user", rc == 1 and f"write to {place}, which belongs to root. chown {USER}: {place}" in said, said)
+            ok(f"check, and so setup, says that {place} is not of the broker's user", rc == 1 and f"write to {os.path.realpath(place)}, which belongs to root. chown {USER}: {os.path.realpath(place)}" in said, said)
             shutil.chown(place, USER, USER)
             os.chmod(place, int(modes[place][1], 8))
 
@@ -587,6 +592,8 @@ NOTIFY = [{script!r}]
         put(script, f"#!/bin/sh\n(cat; env; echo END) >> {notices}\n", 0o700)
         put(operate.SETUP, text, 0o600)
         for slip in (f'PASSWORD = "{SECRET}', f"PASSWORD = {SECRET}", f'PASSWORD = "\\-{SECRET}"'):  # no end, no quotes, and a warning of Python
+            if MAC and "\\" in slip:
+                continue  # Apple's Python is 3.9, which does not warn of it
             put(operate.SETUP, text.replace(f"PASSWORD = {SECRET!r}", slip), 0o600)
             at = text[:text.index("PASSWORD = ")].count("\n") + 1
             told = [run("uncode", what, by=USER)[1] for what in ("check", "serve", "accept-log")] + [setup()[1]]
@@ -772,7 +779,7 @@ NOTIFY = [{script!r}]
             with open(os.path.join(ROOT, "OPERATE.md")) as fh:
                 steps = fh.read().split("### Take it away again" if MAC else "## Take away")[1].split("```bash\n")[1].split("```")[0].replace("sudo ", "")
             rc, said = run("bash", "-e", "-c", steps)
-            ok(f"{SERVICE}: the steps under Take away leave nothing", rc == 0 and not any(map(os.path.lexists, PLACES)) and not operate.user(USER) and not os.path.exists("/etc/systemd/system/multi-user.target.wants/uncode-broker.service") and "listening" in said_before, said)
+            ok(f"{SERVICE}: the steps under Take away leave nothing", rc == 0 and not any(map(os.path.lexists, PLACES)) and not there(USER) and not os.path.exists("/etc/systemd/system/multi-user.target.wants/uncode-broker.service") and "listening" in said_before, said)
         else:
             not_run("the service", "systemd is not process 1 here")
         ok("no password is in what the broker said", "listening" in broker_said() and "4711" not in broker_said(), broker_said())
@@ -794,14 +801,14 @@ def main():
         the_notice(top)
         if os.getuid() != 0:
             not_run("setup", "it needs root: sudo python3 -B broker/test_operate.py")
-        elif any(map(os.path.lexists, PLACES)) or any(map(operate.user, (ANA, BOT, USER))):
+        elif any(map(os.path.lexists, PLACES)) or any(map(there, (ANA, BOT, USER))):
             not_run("setup", "this machine has an uncode already, and the test would remove it")
         else:
             try:
                 operates(top)
             finally:
                 take_away()
-                if operate.user(ANA):
+                if there(ANA):
                     drop_user(ANA)
     finally:
         shutil.rmtree(top, ignore_errors=True)

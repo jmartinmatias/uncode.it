@@ -952,16 +952,16 @@ def main():
             agent.mcp(agent.Broker("/nowhere/broker.sock"), [json.dumps(m) for m in ask], out)
             told = [json.loads(line) for line in out.getvalue().splitlines()]
             print([t["result"]["protocolVersion"] for t in told[:3]], told[3]["error"]["message"])
-            import socket, threading
+            import os, socket, tempfile, threading
             def dies():  # a broker that is killed before it has read the whole question
                 conn = door.accept()[0]
                 conn.recv(1)
                 conn.close()
-            with socket.socket(socket.AF_UNIX) as door:
-                door.bind(chr(0) + "uncode-test-dies")
+            with tempfile.TemporaryDirectory(dir="/tmp") as own, socket.socket(socket.AF_UNIX) as door:
+                door.bind(own + "/dies")
                 door.listen()
                 threading.Thread(target=dies).start()
-                try: agent.Broker(chr(0) + "uncode-test-dies").tools()
+                try: agent.Broker(own + "/dies").tools()
                 except agent.BrokerError as err: print(err)""")
         ok("MCP: a version it does not know is answered with one it does", said.startswith("['2024-11-05', '2025-11-25', '2025-11-25'] "), said)
         ok("a broker that is not there is named, and one that dies during a call is told apart from a no", said.split("] ")[-1] ==

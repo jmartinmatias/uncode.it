@@ -124,8 +124,8 @@ class Ready(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             shut = ready.request("POST", f"http://127.0.0.1:{s.getsockname()[1]}/pay", rule="r")["fn"]
-            with self.assertRaisesRegex(RuntimeError, "nothing was sent"):
-                shut({})
+        with self.assertRaisesRegex(RuntimeError, "nothing was sent"):  # the socket is closed: while it is only bound, a Mac does not answer at all
+            shut({})
 
     def test_no_part_of_a_password_comes_back(self):
         """Wherever the cut falls. A password that was cut first was left with its beginning (27 Dec 2026)."""

@@ -1005,7 +1005,7 @@ def status(where):
     s = ask(where, wait=MAX_WAIT, op="status")
     age = ""
     if s["waiting"]:
-        minutes = int((datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s["oldest"])).total_seconds()) // 60
+        minutes = int((datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s["oldest"].replace("Z", "+00:00"))).total_seconds()) // 60
         age = f", the oldest for {minutes // 60} h {minutes % 60} min"
     print("\n".join(map(plain, [f"answers       at {where}", f"waiting       {s['waiting']}{age}",
                                 f"left started  {s['left']}" + (f", and {s['running']} running now" if s["running"] else ""),
