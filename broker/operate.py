@@ -3,6 +3,7 @@ import grp
 import importlib.util
 import json
 import os
+import plistlib
 import pty
 import pwd
 import re
@@ -17,10 +18,12 @@ import time
 HERE = os.path.dirname(os.path.realpath(__file__))
 TREE = os.path.dirname(HERE)
 PACKAGE = os.path.dirname(TREE) if os.path.basename(TREE) == "_tree" else None  # None in a checkout
-USER = "uncode-broker"
-CODE, COMMAND, UNIT = "/opt/uncode", "/usr/local/bin/uncode", "/etc/systemd/system/uncode-broker.service"
-STATE, RECORD, RUN = "/var/lib/uncode", "/var/lib/uncode-started", "/run/uncode"
-SETUP, SOCKET = STATE + "/setup.py", RUN + "/broker.sock"
+MAC = sys.platform == "darwin"
+USER, LABEL = "uncode-broker", "it.uncode.broker"
+CODE, COMMAND = "/opt/uncode", "/usr/local/bin/uncode"
+UNIT = f"/Library/LaunchDaemons/{LABEL}.plist" if MAC else "/etc/systemd/system/uncode-broker.service"
+STATE, RECORD = "/var/lib/uncode", "/var/lib/uncode-started"
+SETUP, OUTPUT = STATE + "/setup.py", STATE + "/output.txt"
 SUDOERS = "/etc/sudoers.d/uncode"
 HALF = ".half-made"  # what a file or a folder is called until it is whole
 SUDO_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
@@ -41,11 +44,16 @@ RuntimeDirectoryPreserve=yes
 [Install]
 WantedBy=multi-user.target
 """
+if MAC:  # launchd starts it with the machine, and again when it ends
+    SERVICE = plistlib.dumps({"Label": LABEL, "UserName": USER, "ProgramArguments": ["{python}", "-IB", CODE + "/__main__.py", "serve"], "RunAtLoad": True, "KeepAlive": True,
+                              "StandardOutPath": OUTPUT, "StandardErrorPath": OUTPUT}).decode()
+USUAL = "/Library/Developer/CommandLineTools/usr/bin/python3" if MAC else "/usr/bin/python3"  # the Python that only root can change
 
 spec = importlib.util.spec_from_file_location("uncode_broker", os.path.join(HERE, "broker.py"))
 broker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(broker)
-Refused = broker.Refused
+Refused, SOCKET = broker.Refused, broker.SOCKET
+RUN = os.path.dirname(SOCKET)
 
 
 # ---- the demo ----
@@ -98,13 +106,48 @@ def demo(check):
 
 # ---- the setup ----
 def python():
-    """The Python that the service will run on. The one of a venv is a link to it."""
-    mine, usual = os.path.realpath(sys.executable), "/usr/bin/python3"
-    path = usual if os.path.realpath(usual) == mine else mine
+    """The Python that the service will run on. The one of a venv is a link to it. On a Mac that is mostly
+    Homebrew's, which belongs to a person, and then Apple's takes its place."""
+    mine = os.path.realpath(sys.executable)
+    path = USUAL if os.path.realpath(USUAL) == mine else mine
     why = broker.open_to_others(path)
+    if why and MAC:
+        path, why = USUAL, broker.open_to_others(USUAL)
     if why:
-        raise Refused(f"the broker would run on {path}, and {why}. Install the package with a Python that only root can change, such as {usual}")
+        raise Refused(f"the broker would run on {path}, and {why}. " + ("Apple's own Python is one that only root can change: xcode-select --install gets it" if MAC else
+                      f"Install the package with a Python that only root can change, such as {USUAL}"))
     return path
+
+
+def new_user(name, home=None):
+    """A user nobody can log in as with a password: the agent's with a home, the broker's without."""
+    if not MAC:
+        run("useradd", *(("--create-home", "--") if home else ("--system", "--user-group", "--no-create-home", "--home-dir", STATE, "--shell", "/usr/sbin/nologin")), name)
+        return
+    taken = {p.pw_uid for p in pwd.getpwall()} | {g.gr_gid for g in grp.getgrall()}
+    number = str(next(n for n in (range(501, 1000) if home else range(499, 400, -1)) if n not in taken))
+    # A group of its own: in `staff`, where macOS puts everyone, it could look into the homes of the others.
+    for what, facts in (("Groups", {"RealName": name, "PrimaryGroupID": number}),
+                        ("Users", {"RealName": name, "IsHidden": "1", "Password": "*", "NFSHomeDirectory": home or STATE, "UserShell": "/bin/zsh" if home else "/usr/bin/false",
+                                   "PrimaryGroupID": number, "UniqueID": number})):  # the number last: without it there is no such user yet
+        run("dscl", ".", "-create", f"/{what}/{name}")
+        for fact, value in facts.items():
+            run("dscl", ".", "-create", f"/{what}/{name}", fact, value)
+    until = time.monotonic() + 10  # macOS knows of it a moment later
+    while not user(name):
+        if time.monotonic() > until:
+            raise Refused(f"the user {name} was made, and this system does not know it")
+        time.sleep(0.1)
+
+
+def homebrews(folder):
+    """Whether this folder is one that Homebrew has on an Intel Mac, /usr/local/bin. It belongs to a person who may
+    become root as it is, and an agent is not one of those."""
+    if not MAC or broker.open_to_others(os.path.dirname(folder)):
+        return False
+    st, admin = os.stat(folder), grp.getgrnam("admin").gr_gid
+    owner = pwd.getpwuid(st.st_uid)
+    return not st.st_mode & 0o002 and (not st.st_mode & 0o020 or st.st_gid == admin) and admin in os.getgrouplist(owner.pw_name, owner.pw_gid)
 
 
 def user(name):
@@ -267,16 +310,30 @@ def check(setup=SETUP):
     return 1 if agents is None or bad else 0
 
 
+def load():
+    """Have launchd start the broker now, and with the machine. One that was stopped a moment ago may not be gone yet."""
+    run("launchctl", "enable", "system/" + LABEL)
+    until = time.monotonic() + 15
+    while True:
+        try:
+            return run("launchctl", "bootstrap", "system", UNIT)
+        except Refused:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.3)
+
+
 def setup(agent=None, person=None, key=None, dry_run=False):
     """Make what is missing and leave what is there, but for the code: that becomes the one of this package."""
     if os.getuid() != 0:
         raise Refused("it makes users, and files that only root can change: run it with sudo")
     if not PACKAGE:
         raise Refused("this is a checkout: install the package and run the uncode of that, as OPERATE.md says")
-    path, first, systemd = python(), not os.path.lexists(SETUP), os.path.isdir("/run/systemd/system")
-    for place in (CODE, COMMAND, *([UNIT] if systemd else [])):  # GitHub's machines let everyone write to /opt
-        why = os.path.isdir(os.path.dirname(place)) and broker.open_to_others(os.path.dirname(place))
-        if why:
+    path, first, service = python(), not os.path.lexists(SETUP), "launchd" if MAC else "systemd" if os.path.isdir("/run/systemd/system") else None
+    for place in (CODE, COMMAND, *([UNIT] if service else [])):  # GitHub's machines let everyone write to /opt
+        above = os.path.dirname(place)
+        why = os.path.isdir(above) and broker.open_to_others(above)
+        if why and not (place == COMMAND and homebrews(above)):
             raise Refused(f"{place} would not be safe there: {why}. Close that to others first (chmod go-w)")
     if first:
         text = first_setup(agent, person, key)
@@ -290,6 +347,8 @@ def setup(agent=None, person=None, key=None, dry_run=False):
         for left in (place + HALF for place in (STATE, RECORD, RUN, SETUP, SUDOERS, COMMAND, UNIT)):  # by a run that was stopped
             if os.path.lexists(left):
                 os.rmdir(left) if os.path.isdir(left) else os.unlink(left)
+        for place in (STATE, CODE, COMMAND):  # a Mac has not all of these folders
+            os.makedirs(os.path.dirname(place), exist_ok=True)
 
     def step(what, there, make):
         if not there:
@@ -307,8 +366,11 @@ def setup(agent=None, person=None, key=None, dry_run=False):
                     print(f"left as it is: {where}, which is not what this version writes", flush=True)
 
     if first:
-        step(f"the user {agent}, for the agent", user(agent), lambda: run("useradd", "--create-home", "--", agent))
-    step(f"the user {USER}", user(USER), lambda: run("useradd", "--system", "--user-group", "--no-create-home", "--home-dir", STATE, "--shell", "/usr/sbin/nologin", USER))
+        step(f"the user {agent}, for the agent", user(agent), lambda: new_user(agent, f"/Users/{agent}"))
+        if MAC:
+            home = user(agent).pw_dir if user(agent) else f"/Users/{agent}"
+            step(f"{home}, the agent's home", os.path.isdir(home), lambda: run("createhomedir", "-c", "-u", agent))
+    step(f"the user {USER}", user(USER), lambda: new_user(USER))
     step(f"{STATE}, for the setup and the log, closed to others", os.path.isdir(STATE), lambda: folder(STATE, 0o700))
     step(f"{RECORD}, for the broker's own record, closed to others", os.path.isdir(RECORD), lambda: folder(RECORD, 0o700))
     step(f"{RUN}, for the socket", os.path.isdir(RUN), lambda: folder(RUN, 0o755))
@@ -359,17 +421,25 @@ def setup(agent=None, person=None, key=None, dry_run=False):
             os.rename(staged, CODE)
     of_root(COMMAND, STARTS.format(python=path), 0o755, "the command for every user")
 
-    if systemd:
+    if service:
+        of_root(UNIT, SERVICE.format(python=path), 0o644, "the service")
+    if service == "launchd":
+        this = "system/" + LABEL
+        ran = enabled = subprocess.run(["launchctl", "print", this], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        step("the service start, now and with the machine", enabled, load)
+        again = lambda: run("launchctl", "kickstart", "-k", this)
+    elif service:
         def is_(what):
             return subprocess.run(["systemctl", "is-" + what, "uncode-broker"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
-        of_root(UNIT, SERVICE.format(python=path), 0o644, "the service")
         ran, enabled = is_("active") in ("active", "activating"), is_("enabled") == "enabled"
         step("the service start, now and with the machine", enabled, lambda: run("systemctl", "enable", "--now", "uncode-broker"))
-        step("the service start again with the new code", not (ran and behind), lambda: run("systemctl", "restart", "uncode-broker"))
+        again = lambda: run("systemctl", "restart", "uncode-broker")
+    if service:
+        step("the service start again with the new code", not (ran and behind), again)
         until = time.monotonic() + 60
         while not dry_run and (ran and behind or not enabled) and not broker.answers(SOCKET):
             if time.monotonic() > until:
-                raise Refused("the broker did not answer within a minute: sudo journalctl -u uncode-broker says why")
+                raise Refused(f"the broker did not answer within a minute: {f'sudo tail {OUTPUT}' if MAC else 'sudo journalctl -u uncode-broker'} says why")
             time.sleep(0.2)
         if enabled and not ran:
             print("The service is stopped: sudo systemctl start uncode-broker")

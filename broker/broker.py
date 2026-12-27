@@ -14,7 +14,7 @@ For a person, from their own user:
   broker.py copy    SOCKET FOLDER                      the log and the rules, for verify/verify.sh
 
 Who is calling is never read from a message: the kernel says which user is at the other end of the
-socket. Tried on Linux only.
+socket. Tried on Linux and macOS.
 """
 import ast
 import collections
@@ -40,6 +40,8 @@ import traceback
 import warnings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+MAC = sys.platform == "darwin"
+SOCKET = "/var/lib/uncode-socket/broker.sock" if MAC else "/run/uncode/broker.sock"  # unless the setup names another; a Mac has no /run
 BRICKS = os.path.join(ROOT, "implementations", "python")
 MAX_BYTES = 64 * 1024     # the longest message taken
 MAX_WAIT = 10.0           # seconds for a message to arrive
@@ -113,7 +115,8 @@ def load_setup(path):
             lines = [err.lineno]
         raise Refused(f"the setup cannot be loaded: {type(err).__name__} in {path}" + (f", line {lines[-1]}" if lines else "")) from None
     s.FILE = os.path.realpath(path)
-    missing = [n for n in ("SOCKET", "LOG", "AGENTS", "PEOPLE", "RULES", "TOOLS") if not hasattr(s, n)]
+    s.SOCKET = getattr(s, "SOCKET", SOCKET)
+    missing = [n for n in ("LOG", "AGENTS", "PEOPLE", "RULES", "TOOLS") if not hasattr(s, n)]
     if missing:
         raise Refused(f"the setup does not say {', '.join(missing)}")
     hide = getattr(s, "HIDE", [])
@@ -121,6 +124,15 @@ def load_setup(path):
     for name in ("AGENTS", "PEOPLE"):
         setattr(s, name, {uid_of(u): who for u, who in getattr(s, name).items()})
     return s
+
+
+def user_at(conn):
+    """The user at the other end of the socket, as the kernel knew it when they connected. None, whom no
+    setup names, if a later macOS describes a caller in another form."""
+    if not MAC:
+        return struct.unpack("3I", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+    form, uid = struct.unpack_from("2I", conn.getsockopt(0, 1, 76))  # SOL_LOCAL, LOCAL_PEERCRED, a struct xucred
+    return uid if form == 0 else None
 
 
 def uid_of(user):
@@ -858,7 +870,7 @@ class Broker:
         return may[m["op"]](self, who, m)
 
     def serve_one(self, conn):
-        uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        uid = user_at(conn)
         with self.lock:
             self.now_open[uid] += 1
             too_many = self.now_open[uid] > MAX_AT_ONCE
@@ -993,7 +1005,7 @@ def status(where):
     s = ask(where, wait=MAX_WAIT, op="status")
     age = ""
     if s["waiting"]:
-        minutes = int((datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s["oldest"])).total_seconds()) // 60
+        minutes = int((datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s["oldest"].replace("Z", "+00:00"))).total_seconds()) // 60
         age = f", the oldest for {minutes // 60} h {minutes % 60} min"
     print("\n".join(map(plain, [f"answers       at {where}", f"waiting       {s['waiting']}{age}",
                                 f"left started  {s['left']}" + (f", and {s['running']} running now" if s["running"] else ""),
@@ -1061,8 +1073,8 @@ def main(argv):
     options = {rest[i]: rest[i + 1] for i in range(1, len(rest) - 1, 2)}
     try:
         if what in ("check", "serve", "accept-log"):
-            if not hasattr(socket, "SO_PEERCRED"):
-                raise Refused("this system does not say which user is at the other end of a socket the way Linux does")
+            if not hasattr(socket, "SO_PEERCRED") and not MAC:
+                raise Refused("this system does not say which user is at the other end of a socket the way Linux and macOS do")
             s = load_setup(where)
             bad = problems(s, accepting=what == "accept-log")
             for line in bad:

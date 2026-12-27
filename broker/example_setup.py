@@ -2,7 +2,6 @@
 holds the tools and their passwords. uncode setup makes yours from it; OPERATE.md says how to go on."""
 import json
 
-SOCKET = "/run/uncode/broker.sock"          # where the agent and the person knock
 LOG = "/var/lib/uncode/log.json"            # the log, out of the agent's reach
 STARTED = "/var/lib/uncode-started/calls"   # what the broker has started: never put this back from a backup
 

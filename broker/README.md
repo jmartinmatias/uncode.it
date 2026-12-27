@@ -26,12 +26,12 @@ Built 25 Dec 2026. It is step 8 of [LEAN-FOR-AGENTS.md](../LEAN-FOR-AGENTS.md).
 
 `test_broker.py` holds it to this with real users of the operating system. An agent with full
 control of its own process tries to pay in 36 ways: read the password, write the log, attach a
-debugger, stop the broker, answer for the person, flood it. Nothing is paid until the person signs,
+debugger, stop the broker, answer for the person, flood it (33 ways on a Mac, which has no `/proc`). Nothing is paid until the person signs,
 and then once. The code is tested, not proved; the rules underneath are proved in Lean on models.
 
 ## Run it
 
-[OPERATE.md](../OPERATE.md) has the steps: install, set up, answer, watch, back up, put a log back, upgrade, take away.
+It runs on Linux and macOS. [OPERATE.md](../OPERATE.md) has the steps: install, set up, answer, watch, back up, put a log back, upgrade, take away.
 
 ## Change a rule or a tool
 
@@ -58,13 +58,14 @@ Copy it beside the agent's program.
 
 ```python
 from agent import Broker
-broker = Broker("/run/uncode/broker.sock")
+broker = Broker()
 broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")["status"]   # waiting
 ```
 
 An agent that speaks the Model Context Protocol needs no code. Give it this as a tool server, and
 run the agent itself as the user that `uncode setup` was given, in a window of its own as
-[OPERATE.md](../OPERATE.md#set-up) says:
+[OPERATE.md](../OPERATE.md#set-up) says. Claude Code is told with `claude mcp add -s user uncode -- uncode mcp`, typed in
+that window, where it also needs a login of its own.
 
 ```json
 {"mcpServers": {"uncode": {"command": "uncode", "args": ["mcp"]}}}
@@ -86,4 +87,4 @@ takes only 2026-07-28, and does not go back to an older one, cannot use it.
 - **A tool with `repeatable: True` may run again under the same key** when a call of it was left started. That is what the word says, so never give it to a tool that pays.
 - **How a call ended that was left started is a person's word, not signed.** `resolve` goes by the user at the socket. A tool that starts another program can still be at work after the broker was stopped: look again before you say that it failed.
 - **Passwords are taken out of results and errors as they are written in `HIDE`.** One that comes back encoded or in pieces is not recognised.
-- **Not there yet:** rules that ask for a check, requests signed by the agent, a second machine, macOS and Windows, a broker in another language.
+- **Not there yet:** rules that ask for a check, requests signed by the agent, a second machine, Windows, a broker in another language.

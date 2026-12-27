@@ -283,7 +283,7 @@ Without the installed package, load a brick from the checkout:
 
 **What it cannot stop, and what can.** If you hold the credentials for a tool, nothing in the library
 physically prevents you from calling it around the box. The log would not show that call. The
-[broker](broker/README.md) closes that gap (25 Dec 2026, Linux only): a program of its own holds the
+[broker](broker/README.md) closes that gap, on Linux and macOS: a program of its own holds the
 credentials, the rules and the log, and you can only ask it, over a socket or as an MCP tool server.
 
 **If you change this repository.** A fix comes with a test that shows the fault in every language

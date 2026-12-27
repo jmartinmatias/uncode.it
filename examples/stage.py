@@ -60,7 +60,7 @@ class Stage:
         self.address = f"http://127.0.0.1:{self.server.server_port}"
         with open(os.path.join(folder, "setup.py"), encoding="utf-8") as fh:
             setup = fh.read()
-        setup = re.sub(r"https://[a-z.]+\.example", self.address, setup.replace("/var/lib/uncode", self.top + "/lib").replace("/run/uncode", self.top + "/run"))
+        setup = re.sub(r"https://[a-z.]+\.example", self.address, setup.replace("/var/lib/uncode", self.top + "/lib")) + f"\nSOCKET = {self.top + '/run/broker.sock'!r}\n"
         for user, uid in USERS.items():
             setup = setup.replace(f'"{user}":', f"{uid}:")
             if f"THE KEY OF {user}" in setup:

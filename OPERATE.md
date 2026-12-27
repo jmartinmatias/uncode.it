@@ -4,6 +4,7 @@ For whoever runs it on a server. [broker/README.md](broker/README.md) says what 
 
 It needs Linux, Python 3.11 or newer, and root; the service needs systemd. The steps were run on 27 Dec 2026 on Ubuntu
 24.04 with systemd 255 and Python 3.12 and 3.13. In them `ana` is you, and `bot` is the user that the agent runs as.
+For a Mac [the last part](#on-a-mac) has what is different.
 
 ## Install
 
@@ -159,3 +160,52 @@ it again. After a restart of the machine `/run/uncode` is gone; `setup` makes it
 wrote leaves the lock of the log, and the next one removes it when it can tell that its process is gone. In a new container
 it cannot tell. Then every call says that the log is locked: see that no broker runs, and delete
 `/var/lib/uncode/log.json.lock`.
+
+## On a Mac
+
+Everything above holds, but for the commands here. `setup` and `check` are the same, and launchd does the work of systemd.
+
+### Install it
+
+The package needs Python 3.11 or newer, such as Homebrew's. The broker itself runs on Apple's own, which only root can
+change: `xcode-select --install` gets that one, and whoever has Homebrew has it.
+
+```bash
+python3 -m venv ~/uncode && ~/uncode/bin/pip install ./uncode-0.2.0rc1-py3-none-any.whl
+~/uncode/bin/uncode demo
+```
+
+Then do [Set up](#set-up). It makes `bot` with a home in `/Users/bot`, no password, and out of sight where people log in.
+macOS may tell you that a background item was added: that is the broker.
+
+### What to type instead
+
+| Above | On a Mac |
+|---|---|
+| `sudoedit FILE` | `sudo -e FILE` |
+| `sudo systemctl restart uncode-broker` | `sudo launchctl kickstart -k system/it.uncode.broker` |
+| `sudo systemctl stop uncode-broker` | `sudo launchctl bootout system/it.uncode.broker` |
+| `sudo systemctl start uncode-broker` | `sudo launchctl bootstrap system /Library/LaunchDaemons/it.uncode.broker.plist` |
+| `sudo journalctl -u uncode-broker` | `sudo tail -n 50 /var/lib/uncode/output.txt` |
+| `/run/uncode` | `/var/lib/uncode-socket`, which a restart of the machine leaves alone |
+
+A broker that dies is started again within about 10 seconds. One that you stopped starts again with the machine, or when
+you run `setup`.
+
+Apple's Python is 3.9. Your tools run on it too, so write them for that one.
+
+On an Intel Mac, `/usr/local/bin` belongs to whoever installed Homebrew. They could put another `uncode` there; `setup`
+takes that, since they can become root anyway.
+
+### Take it away again
+
+The last line removes the log, the setup and its passwords for good. The agent's user and `~/uncode` stay.
+
+```bash
+sudo launchctl bootout system/it.uncode.broker
+sudo rm -r /Library/LaunchDaemons/it.uncode.broker.plist /etc/sudoers.d/uncode /usr/local/bin/uncode /opt/uncode /var/lib/uncode-socket
+sudo rm -r /var/lib/uncode /var/lib/uncode-started && sudo dscl . -delete /Users/uncode-broker && sudo dscl . -delete /Groups/uncode-broker
+```
+
+macOS may refuse to delete the user, with `eDSPermissionError`. Then let your terminal have Full Disk Access, in System
+Settings under Privacy & Security, and run the last line again without its first part.
