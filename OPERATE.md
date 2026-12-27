@@ -8,10 +8,12 @@ For a Mac [the last part](#on-a-mac) has what is different.
 
 ## Install
 
-As yourself. Debian and Ubuntu leave one part of Python out: `sudo apt install python3-venv`.
+As yourself, in a checkout of this repository. There is no release yet, so the first line builds the package. Debian and
+Ubuntu leave one part of Python out: `sudo apt install python3-venv`.
 
 ```bash
-/usr/bin/python3 -m venv ~/uncode && ~/uncode/bin/pip install ./uncode-0.2.0rc1-py3-none-any.whl
+/usr/bin/python3 scripts/build_python_package.py
+/usr/bin/python3 -m venv ~/uncode && ~/uncode/bin/pip install packages/python/uncode-*.whl
 ~/uncode/bin/uncode demo
 ```
 
@@ -30,13 +32,16 @@ It makes the users, the folders, the code in `/opt/uncode`, the command `uncode`
 example tools, and the service, and says each thing. `--dry-run` only says them. Run again, it makes what is missing.
 It never writes over a setup, a log or a key.
 
+**Every program that runs as you can sign for you.** `~/approver.key` has no password, and only other users are kept from
+it. So start no agent as yourself on this machine, also not one that you use for other work: start it as `bot`.
+
 The user of the agent may have no way to become root or you. The first `setup` refuses one that sudo lets run anything, or
 that is in a group such as `docker`. It looks nowhere else, and later runs do not look again.
 
 Then put your own tools and passwords in the place of the examples:
 
 ```bash
-sudoedit /var/lib/uncode/setup.py
+sudo -e /var/lib/uncode/setup.py
 sudo uncode check
 sudo systemctl restart uncode-broker
 ```
@@ -46,13 +51,14 @@ sudo systemctl restart uncode-broker
 Start the agent in a window of its own:
 
 ```bash
-sudo -iu bot
+sudo uncode as bot
 ```
 
-Not with `su` or `runuser`: then the agent shares your terminal, and can type `uncode approve` in it for you. `sudo`
-before 1.9.14 shares it too; `setup` tells it not to, in `/etc/sudoers.d/uncode`. Never type your password in the agent's
-window: a program can draw a prompt that looks like yours. An agent that ran before an upgrade keeps the terminal it had,
-so start it again.
+That is a shell of `bot`, apart from you. Do not use `su`, `runuser` or `sudo -iu bot` for it. With the first two the agent
+shares your terminal, and can type `uncode approve` in it for you. `sudo` before 1.9.14 shares it too; `setup` tells it not
+to, in `/etc/sudoers.d/uncode`. On a Mac all three leave the agent in your login, where a script that it opens runs as you
+and can sign with your key; the broker refuses an agent there. Never type your password in the agent's window: a program can
+draw a prompt that looks like yours. An agent that ran before an upgrade keeps what it had, so start it again.
 
 [How the agent asks](broker/README.md#the-agents-side), and [how to change a rule](broker/README.md#change-a-rule-or-a-tool) that was used.
 
@@ -139,7 +145,8 @@ so a log with calls that ran needs `accept-log`, and nobody can tell what ran af
 
 ## Upgrade
 
-Install the new wheel as above, then run `sudo ~/uncode/bin/uncode setup`. The new code first reads your setup and log.
+Build and install the new wheel as above, with `pip install --force-reinstall`, since the version may be the same. Then run
+`sudo ~/uncode/bin/uncode setup`. The new code first reads your setup and log.
 If something is wrong, the old code stays. If not, it takes the place of the old, and the service starts again; a call
 that runs at that moment is left started. To go back, do the same with the older wheel.
 
@@ -167,22 +174,40 @@ Everything above holds, but for the commands here. `setup` and `check` are the s
 
 ### Install it
 
-The package needs Python 3.11 or newer, such as Homebrew's. The broker itself runs on Apple's own, which only root can
-change: `xcode-select --install` gets that one, and whoever has Homebrew has it.
+With [Homebrew](https://brew.sh), as yourself, in a checkout of this repository:
 
 ```bash
-python3 -m venv ~/uncode && ~/uncode/bin/pip install ./uncode-0.2.0rc1-py3-none-any.whl
+brew install python
+$(brew --prefix)/bin/python3 scripts/build_python_package.py
+$(brew --prefix)/bin/python3 -m venv ~/uncode && ~/uncode/bin/pip install packages/python/uncode-*.whl
 ~/uncode/bin/uncode demo
 ```
 
+If pip says that it needs another Python, `~/uncode` is left from an older one: `rm -r ~/uncode`, and again. The broker
+itself runs on Apple's own Python, which only root can change. Whoever has Homebrew has that one.
+
 Then do [Set up](#set-up). It makes `bot` with a home in `/Users/bot`, no password, and out of sight where people log in.
-macOS may tell you that a background item was added: that is the broker.
+macOS may tell you that a background item was added: that is the broker. The steps were run on 27 Dec 2026 on macOS 15
+(Intel), 26 and 27 (Apple silicon).
+
+### Claude Code as the agent
+
+It is installed for one user at a time, so `bot` needs its own, and a login of its own. In the window that
+`sudo uncode as bot` opens, type:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+~/.local/bin/claude mcp add -s user uncode -- uncode mcp
+~/.local/bin/claude
+```
+
+The first two lines were tried on a Mac, and Claude Code then reports the broker as connected. The login was not: that
+window cannot open your browser, so copy the address that it shows into yours.
 
 ### What to type instead
 
 | Above | On a Mac |
 |---|---|
-| `sudoedit FILE` | `sudo -e FILE` |
 | `sudo systemctl restart uncode-broker` | `sudo launchctl kickstart -k system/it.uncode.broker` |
 | `sudo systemctl stop uncode-broker` | `sudo launchctl bootout system/it.uncode.broker` |
 | `sudo systemctl start uncode-broker` | `sudo launchctl bootstrap system /Library/LaunchDaemons/it.uncode.broker.plist` |
@@ -192,7 +217,17 @@ macOS may tell you that a background item was added: that is the broker.
 A broker that dies is started again within about 10 seconds. One that you stopped starts again with the machine, or when
 you run `setup`.
 
-Apple's Python is 3.9. Your tools run on it too, so write them for that one.
+Apple's Python is 3.9. Your tools run on it too, so write them for that one. 25 of the 83 bricks of the library need a
+newer one, `guard`, `cache`, `queue` and `timeout` among them.
+
+The agent can read whatever every user of the Mac can. `chmod 750 ~` closes your home to it, if it is open. Let `setup`
+make the agent's user: one that you made yourself is in the group `staff`, as you are, and still gets in. `check` does not read the access lists that macOS can add to a file (`ls -le` shows them).
+
+`shell-init: error retrieving current directory` before an answer does no harm: the broker's user may not read the folder
+that you stand in.
+
+Time Machine is to leave the broker's own record out, as every backup is:
+`sudo tmutil addexclusion -p /private/var/lib/uncode-started`.
 
 On an Intel Mac, `/usr/local/bin` belongs to whoever installed Homebrew. They could put another `uncode` there; `setup`
 takes that, since they can become root anyway.
@@ -207,5 +242,6 @@ sudo rm -r /Library/LaunchDaemons/it.uncode.broker.plist /etc/sudoers.d/uncode /
 sudo rm -r /var/lib/uncode /var/lib/uncode-started && sudo dscl . -delete /Users/uncode-broker && sudo dscl . -delete /Groups/uncode-broker
 ```
 
-macOS may refuse to delete the user, with `eDSPermissionError`. Then let your terminal have Full Disk Access, in System
-Settings under Privacy & Security, and run the last line again without its first part.
+The agent's user goes with `sudo dscl . -delete /Users/bot && sudo dscl . -delete /Groups/bot && sudo rm -r /Users/bot`.
+macOS may refuse to delete a user, with `eDSPermissionError`. Then let your terminal have Full Disk Access, in System
+Settings under Privacy & Security, and run the line again without what is done.

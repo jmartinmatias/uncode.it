@@ -135,6 +135,15 @@ def user_at(conn):
     return uid if form == 0 else None
 
 
+def login_of(conn):
+    """On a Mac, the user who logged in where the caller runs, which sudo does not change. None where nobody did, as
+    under launchd, and on Linux, where nothing hangs on it."""
+    if not MAC:
+        return None
+    login = struct.unpack("8I", conn.getsockopt(0, 6, 32))[0]  # SOL_LOCAL, LOCAL_PEERTOKEN, an audit token
+    return None if login == 2**32 - 1 else login
+
+
 def uid_of(user):
     try:
         return user if type(user) is int else pwd.getpwnam(user).pw_uid
@@ -165,7 +174,8 @@ def closed(path, how):
 def way(path):
     """Every folder, link and file passed on the way to path, as it is written: a link is one of
     them, and so is all that leads to where it points."""
-    left, at, links = os.path.join(os.getcwd(), path).split("/")[::-1], "/", 0
+    # A Mac does not say where one is in a folder that one may not read, so it is asked only when it matters.
+    left, at, links = (path if path.startswith("/") else os.path.join(os.getcwd(), path)).split("/")[::-1], "/", 0
     yield at
     while left:
         name = left.pop()
@@ -877,6 +887,9 @@ class Broker:
         try:
             if too_many:
                 raise Refused(f"more than {MAX_AT_ONCE} connections at once")
+            if uid in self.s.AGENTS and login_of(conn) not in (None, uid):
+                # macOS runs what is opened in a login as the user who logged in: there the agent can sign as a person.
+                raise Refused(f"this agent was started in the login of {name_of(login_of(conn))}, and what it opens there runs as {name_of(login_of(conn))}. End it, and start it with: sudo uncode as {name_of(uid)}")
             out = {"ok": True, "is": self.handle(uid, read_line(conn, time.monotonic() + MAX_WAIT))}
         except (Refused, keeper.KeeperError, box.ToolboxError) as err:
             out = {"ok": False, "why": self.clean(str(err))}

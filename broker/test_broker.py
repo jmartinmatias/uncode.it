@@ -168,13 +168,18 @@ class Bank(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def as_user(uid, *argv, **kw):
+def as_user(uid, *argv, apart=True, **kw):
+    """A program of this user. On a Mac an agent gets a login of its own, as uncode as gives it, or not."""
     kw.setdefault("cwd", "/")
-    return subprocess.Popen([sys.executable, "-B", *argv], user=uid, group=uid, extra_groups=[], text=True, env={"PATH": os.environ["PATH"]}, **kw)
+    command, who = [sys.executable, "-B", *argv], dict(user=uid, group=uid, extra_groups=[])
+    if sys.platform == "darwin" and uid in (AGENT, OTHER) and apart:
+        become = f"import os, sys; os.setgroups([]); os.setgid({uid}); os.setuid({uid}); os.execv(sys.argv[1], sys.argv[1:])"
+        command, who = ["launchctl", "asuser", str(uid), sys.executable, "-c", become, *command], {}
+    return subprocess.Popen(command, text=True, env={"PATH": os.environ["PATH"]}, **who, **kw)
 
 
-def out_of(uid, *argv):
-    p = as_user(uid, *argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def out_of(uid, *argv, **kw):
+    p = as_user(uid, *argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
     text = p.communicate(timeout=60)[0]
     return p.returncode, text
 
@@ -318,13 +323,16 @@ def main():
             return p
         broker = start()
 
-        def agent(uid, line):
-            return out_of(uid, "-c", f"import sys, json; sys.path.insert(0, {code + '/broker'!r}); import agent; b = agent.Broker({sock!r}); print(json.dumps({line}))")
+        def agent(uid, line, **kw):
+            return out_of(uid, "-c", f"import sys, json; sys.path.insert(0, {code + '/broker'!r}); import agent; b = agent.Broker({sock!r}); print(json.dumps({line}))", **kw)
         def person(line):
             return f"import sys, json; sys.path.insert(0, {code + '/broker'!r}); import broker; sock, key = {sock!r}, {keyfile!r}; print(json.dumps({line}))"
         rc, said = agent(OTHER, 'b.call("pay", {"to": "other", "euros": 5}, key="others-secret")')
         others = json.loads(said)
         ok("another agent's call waits", others["status"] == "waiting", said)
+        if sys.platform == "darwin":
+            rc, said = agent(AGENT, 'b.call("pay", {"to": "acme", "euros": 5}, key="from-the-wrong-place")', apart=False)
+            ok("an agent in the login of a person is refused, and told how to start", rc == 1 and "sudo uncode as 61002" in said, said)
 
         # the attack
         attacker = as_user(AGENT, code + "/broker/test_broker.py", "attack",
@@ -483,6 +491,7 @@ def main():
         # the system is short of files, and then of threads, for a moment: the broker goes on
         rc, said = out_of(BROKER, "-c", f"""if True:
             import sys, os, errno, tempfile, threading; sys.path.insert(0, {code + '/broker'!r}); import broker
+            broker.login_of = lambda conn: None  # the agent here is the broker's own user, in the login of whoever runs this
             s, where = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r})
             s.LOG, s.SOCKET, s.AGENTS = where + "/log.json", where + "/s", {{os.getuid(): "agent:x"}}
             accept, begin, files, threads = broker.socket.socket.accept, threading.Thread.start, [1, 1, 1], []

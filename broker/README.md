@@ -17,7 +17,7 @@ Built 25 Dec 2026. It is step 8 of [LEAN-FOR-AGENTS.md](../LEAN-FOR-AGENTS.md).
 ## What it holds to
 
 - **No act without a record.** A tool runs only inside the toolbox, after its request and its start are in the log.
-- **Who is calling is not a typed name.** The kernel tells the broker which user is at the other end of the socket.
+- **Who is calling is not a typed name.** The kernel tells the broker which user is at the other end of the socket. On a Mac it also tells who logged in there, and an agent in the login of a person is refused.
 - **A yes is signed.** A rule that needs an approval must list a key for each approver. The key stays with the person; the broker sees the signature.
 - **The person signs what they read.** The id of a request is the seal of its record. The person's own program computes it again from what it shows, and does not sign when the two differ.
 - **The same key is the same call.** Asked again after a crash, it is not done twice.
@@ -65,7 +65,7 @@ broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")["status"]   
 An agent that speaks the Model Context Protocol needs no code. Give it this as a tool server, and
 run the agent itself as the user that `uncode setup` was given, in a window of its own as
 [OPERATE.md](../OPERATE.md#set-up) says. Claude Code is told with `claude mcp add -s user uncode -- uncode mcp`, typed in
-that window, where it also needs a login of its own.
+that window, where it also needs a login of its own ([on a Mac](../OPERATE.md#claude-code-as-the-agent)).
 
 ```json
 {"mcpServers": {"uncode": {"command": "uncode", "args": ["mcp"]}}}
@@ -79,6 +79,7 @@ takes only 2026-07-28, and does not go back to an older one, cannot use it.
 ## What it does not do
 
 - **It guards what it holds.** Give the agent the password some other way, or run it as root or as the broker's user, and there is no gap left to close.
+- **It cannot tell you from a program that runs as you.** Your key is a file without a password, so an agent that you start as yourself can sign for you. Start it with `sudo uncode as`. On a Mac `sudo -u` alone is not enough: what the agent then opens runs as you. The broker refuses such an agent, which shows the mistake and does not undo what the agent did before.
 - **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so give it a function `fits`: the broker asks it before a person is asked, and again before the tool runs. `example_setup.py` has one, and so have the tools that `uncode.ready` makes: one request to an address you wrote.
 - **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow, and bring you a notice every 5 minutes. It cannot act that way.
 - **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
