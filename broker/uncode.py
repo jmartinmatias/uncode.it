@@ -317,7 +317,7 @@ def in_your_terminal(name):
     tried and not read, because a later line in any of sudo's files can undo ours."""
     pid, fd = pty.fork()
     if not pid:
-        os.execve("/bin/sh", ["sh", "-c", 'tty; exec sudo -n -u "$0" tty', name], ENV)
+        os.execve("/bin/sh", ["sh", "-c", 'tty; echo; exec sudo -n -u "$0" tty', name], ENV)
     seen = b""
     while select.select([fd], [], [], 10)[0]:
         try:
