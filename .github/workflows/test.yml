@@ -95,6 +95,26 @@ jobs:
       - run: sudo chmod go-w /opt /usr/local/bin
       - run: scripts/test_all.sh verify
 
+  # The broker on a Mac (27 Dec 2026): installed with Homebrew's Python, run by launchd on Apple's. The rest of what the
+  # group `verify` runs needs Linux.
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5  # for the second checker of a log
+        with:
+          go-version: '1.22'
+      - run: sudo env CI=true "$(brew --prefix)/bin/python3" -B broker/test_operate.py
+      - if: always()
+        run: sudo env "PATH=$PATH" CI=true /Library/Developer/CommandLineTools/usr/bin/python3 -B broker/test_broker.py
+      - if: always()
+        run: sudo env CI=true /Library/Developer/CommandLineTools/usr/bin/python3 -B broker/test_ready.py
+
   nolo:
     runs-on: ubuntu-latest
     steps:

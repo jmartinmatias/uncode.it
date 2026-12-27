@@ -1105,4 +1105,6 @@ Found twice, 25 Dec 2026, and counted once: two pieces of work on the same day r
 
 A case added and not counted as an error, 27 Dec 2026: every checker refuses a public key of small order, under which one signature fits every text, but no case of `verify/selftest.py` held them to it. With that rule taken out of the checker compiled from Lean, 450 forged logs showed nothing. There is a case now.
 
+Also added and not counted as errors, 27 Dec 2026: the broker runs on a Mac, with launchd in the place of systemd. The first run there showed that `uncode status` ended in an error while a request waited, because Apple's Python, 3.9, does not read a time that ends in Z. That is put right. Nobody could meet it before: the package asks for 3.11, which reads it.
+
 Running figures, every section counted: 873 items; A 426, B 324, C 67, L 56; 730 distinct root causes.
