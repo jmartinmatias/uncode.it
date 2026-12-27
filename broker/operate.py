@@ -1,11 +1,14 @@
-"""uncode demo and uncode setup. OPERATE.md says how to use them, and command/uncode.py starts them."""
+"""uncode demo, uncode setup, and uncode check for root. OPERATE.md says how to use them, and command/uncode.py starts them."""
 import grp
 import importlib.util
 import json
 import os
+import pty
 import pwd
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,7 +21,9 @@ USER = "uncode-broker"
 CODE, COMMAND, UNIT = "/opt/uncode", "/usr/local/bin/uncode", "/etc/systemd/system/uncode-broker.service"
 STATE, RECORD, RUN = "/var/lib/uncode", "/var/lib/uncode-started", "/run/uncode"
 SETUP, SOCKET = STATE + "/setup.py", RUN + "/broker.sock"
+SUDOERS = "/etc/sudoers.d/uncode"
 HALF = ".half-made"  # what a file or a folder is called until it is whole
+SUDO_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
 # -I: without it Python would look for its own modules, such as queue, beside the bricks of that name.
 STARTS = "#!/bin/sh\nexec {python} -IB " + CODE + '/__main__.py "$@"\n'
 # RuntimeDirectory makes the folder of the socket again after a restart of the machine, which empties /run.
@@ -183,6 +188,85 @@ def folder(path, mode):
     os.rename(new, path)
 
 
+def look(path, code, setup=SETUP, aloud=True):
+    """What check says of a setup, asked as the broker's user. It gives the users who may ask, or None when
+    something is to be put right."""
+    who = user(USER)
+    done = subprocess.run([path, "-IB", code + "/__main__.py", "check", "--setup", setup], stdout=subprocess.PIPE, stderr=None if aloud else subprocess.DEVNULL, text=True,
+                          user=who.pw_uid, group=who.pw_gid, extra_groups=[], cwd="/", env={"PATH": os.defpath})
+    if aloud:
+        print(done.stdout, end="", flush=True)
+    return None if done.returncode else [int(uid) for uid in re.findall(r"^asks    user (\d+),", done.stdout, re.M)]
+
+
+# sudo before 1.9.14 lets a program that it starts as another user share the terminal, and a program can put keys into
+# the terminal that it has: the agent would type a yes for the person who started it.
+def for_sudo(agents):
+    return "# Made by uncode setup. An agent that is started with sudo -u gets a terminal of its own, and so cannot type into yours.\n" + "".join(
+        f"Defaults>#{uid} use_pty\n" for uid in sorted(agents))
+
+
+def tell_sudo(text):
+    """sudo reads no file with a dot in its name, so it does not see this one before it is whole and checked."""
+    new = SUDOERS + HALF
+    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o440), "w", encoding="utf-8") as fh:
+        os.fchown(fh.fileno(), 0, 0)
+        fh.write(text)
+    said = subprocess.run(["visudo", "-cf", new], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=SUDO_ENV)
+    if said.returncode:
+        os.unlink(new)
+        raise Refused(f"this sudo cannot be told to give an agent a terminal of its own: {said.stdout.strip()}")
+    os.rename(new, SUDOERS)
+
+
+def in_your_terminal(name):
+    """Why a program that sudo starts as this user could type into the terminal it is started from, or None. It is
+    tried and not read, because a later line in any of sudo's files can undo ours."""
+    pid, fd = pty.fork()
+    if not pid:
+        os.execve("/bin/sh", ["sh", "-c", 'tty; echo; exec sudo -n -u "$0" tty', name], SUDO_ENV)  # some print no line break after it
+    seen = b""
+    while select.select([fd], [], [], 10)[0]:
+        try:
+            more = os.read(fd, 4096)
+        except OSError:  # how Linux says that it ended
+            break
+        if not more:
+            break
+        seen += more
+    os.close(fd)
+    if not os.waitpid(pid, os.WNOHANG)[0]:
+        time.sleep(1)
+        if not os.waitpid(pid, os.WNOHANG)[0]:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+    terminals = re.findall(r"^/dev/\S+", seen.decode("ascii", "replace"), re.M)
+    if len(terminals) == 2 and terminals[0] != terminals[1]:
+        return None
+    if len(terminals) == 2:
+        return f"sudo gives {name} the terminal of whoever starts it, and there it could type uncode approve for you. sudo uncode setup puts that right; if it stays, take out the line in sudo's files that says !use_pty"
+    return f"sudo does not show which terminal it gives {name}, so it may be yours: {ascii(seen.decode('utf-8', 'replace').strip())[1:-1]}"
+
+
+def terminals(agents):
+    """The agents that sudo would give your own terminal, with why."""
+    if not shutil.which("sudo", path=SUDO_ENV["PATH"]):
+        return []
+    names = [p.pw_name for p in pwd.getpwall() if p.pw_uid in agents]
+    return list(filter(None, map(in_your_terminal, names)))
+
+
+def check(setup=SETUP):
+    """uncode check for root, who sees more than the broker's user: also what sudo gives an agent."""
+    if not user(USER) or not os.path.exists(CODE + "/__main__.py"):
+        raise Refused("there is nothing to check yet: uncode setup comes first")
+    agents = look(python(), CODE, setup)
+    bad = [] if agents is None else terminals(agents)
+    for why in bad:
+        print("UNSAFE  " + why, file=sys.stderr)
+    return 1 if agents is None or bad else 0
+
+
 def setup(agent=None, person=None, key=None, dry_run=False):
     """Make what is missing and leave what is there, but for the code: that becomes the one of this package."""
     if os.getuid() != 0:
@@ -203,7 +287,7 @@ def setup(agent=None, person=None, key=None, dry_run=False):
     os.umask(0o022)
     made = []
     if not dry_run:
-        for left in (place + HALF for place in (STATE, RECORD, RUN, SETUP, COMMAND, UNIT)):  # by a run that was stopped
+        for left in (place + HALF for place in (STATE, RECORD, RUN, SETUP, SUDOERS, COMMAND, UNIT)):  # by a run that was stopped
             if os.path.lexists(left):
                 os.rmdir(left) if os.path.isdir(left) else os.unlink(left)
 
@@ -247,12 +331,27 @@ def setup(agent=None, person=None, key=None, dry_run=False):
                 os.chmod(os.path.join(at, name), 0o644)
             os.chmod(at, 0o755)
     step(f"{CODE}, the code of {version(new)}" + (f" in place of that of {version(old)}" if old else ""), not code, copy)
-    if not dry_run:
-        who = user(USER)
-        if subprocess.run([path, "-IB", staged + "/__main__.py", "check"], user=who.pw_uid, group=who.pw_gid, extra_groups=[], cwd="/", env={"PATH": os.defpath}).returncode:
+    sudo = shutil.which("visudo", path=SUDO_ENV["PATH"]) and os.path.isdir(os.path.dirname(SUDOERS))
+    what_sudo = f"{SUDOERS}, so that sudo gives the agent a terminal of its own"
+    def told(agents):
+        if not os.path.lexists(SUDOERS):
+            return False
+        with open(SUDOERS, encoding="utf-8", errors="replace") as fh:
+            return fh.read() == for_sudo(agents)
+    if dry_run:  # the code that is there reads the setup, since the broker's user may not see the new one
+        agents = look(path, CODE, aloud=False) if user(USER) and os.path.exists(CODE + "/__main__.py") and not first else None
+        step(what_sudo, not sudo or (told(agents) if agents else os.path.lexists(SUDOERS)), None)
+    else:
+        agents = look(path, staged)
+        if agents is None:
             if code:
                 shutil.rmtree(staged)
             raise Refused("the check above says what to put right. The code and the service are as they were: run this again after that")
+        if sudo:
+            step(what_sudo, told(agents), lambda: tell_sudo(for_sudo(agents)))
+        shared = terminals(agents)
+        for why in shared:
+            print("UNSAFE  " + why, file=sys.stderr, flush=True)
         if code:
             if old:
                 shutil.rmtree(before, ignore_errors=True)
@@ -283,12 +382,12 @@ def setup(agent=None, person=None, key=None, dry_run=False):
         print("Everything was there already, and nothing was changed.")
     elif first and not dry_run:
         print(f"The two tools in {SETUP} are examples. {CODE}/_tree/OPERATE.md says how to put in your own.")
-    return 0
+    return 1 if not dry_run and shared else 0
 
 
 def main(what, **options):
     try:
-        return {"demo": demo, "setup": setup}[what](**options)
+        return {"demo": demo, "setup": setup, "check": check}[what](**options)
     except (Refused, OSError) as err:
         print(f"refused: {err}", file=sys.stderr)
         return 1

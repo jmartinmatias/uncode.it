@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-335 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 173 faults fixed, 83 behaviours chosen where the spec was silent,
+337 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 174 faults fixed, 84 behaviours chosen where the spec was silent,
 42 parts added, 33 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -559,6 +559,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): A slip on the password line of the setup, such as a missing quote, put that line in what `check` and `serve` say, because Python shows the line an error is about. [859]
 - added (Python): The broker had no way to turn down args that cannot run before a person was asked: the request waited, the person signed, the tool failed, and the key was used up. [860]
 - chosen (Python): The setup of the broker is a Python file, and Python keeps the last of two of one name in a table: a rule `money` that asks nobody, below one that asks two people, was served, and `check` said that nothing unsafe was found. [867]
+- fixed (the setup, Python): Where sudo gives a program that it starts as another user the person's own terminal, as it does before 1.9.14 unless told otherwise, an agent started with `sudo -u` could type `uncode approve` into it. [868]
+- chosen (Python): Over the tool server, args that stood beside `args` and not in it were dropped without a word, and a person was asked about a call without them. [869]
 
 ### L3
 

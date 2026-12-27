@@ -103,7 +103,7 @@ def written_steps(top):
         with open(os.path.join(ROOT, page), encoding="utf-8") as fh:
             return re.findall(r"^```\w+\n(.*?)^```", fh.read().split(f"# {title}\n")[1].split("\n## ")[0], re.M | re.S)
     install, own_setup = blocks("catalog/use-cases.md", "Use cases")
-    (keygen, setup), (_, check, _) = (block.strip().split("\n") for block in blocks("OPERATE.md", "Set up"))
+    (keygen, setup), (_, check, _), _ = (block.strip().split("\n") for block in blocks("OPERATE.md", "Set up"))
     types(install)
     key = types(keygen).partition("public key: ")[2][:64]
     types(setup.replace("--agent bot", "--agent agent").replace("PUBLIC", key))

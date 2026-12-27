@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-208 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+209 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -215,3 +215,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 861 | checkers | Python, TypeScript, Go | A rules file that gives a name twice in one object was taken, and the last one was used without a word: a reader could see a rule that asks for two people while the log was checked under a second one that asks for none. All refuse it now, as they refuse such a log since row 738. | verify/README.md: silent on the rules file |
 | 865 | keeper | Python, Go | A rules file that gives a name twice in one object was taken, and the last one was used without a word, by the keeper's own command and by Go's `ReadRules`. With a rule `pay` that asks for two people and a second `pay` below it that asks nobody, a request was allowed at once. The checkers refuse such a file since row 861, so it showed at the first check and not before the action. Both refuse it now and name the name. | SPEC: silent on a name given twice |
 | 867 | broker | Python | The setup of the broker is a Python file, and Python keeps the last of two of one name in a table: a rule `money` that asks nobody, below one that asks two people, was served, and `check` said that nothing unsafe was found. So it was with a tool given twice, a count of yeses given twice in one rule and one user as two agents. A setup with a name twice in one table is refused now, by the number of the line. Two tables of one name, the second put in the place of the first, are ordinary Python and are not noticed. | broker README: "It does not start on an unsafe setup", silent on a name given twice |
+| 869 | broker | Python | Over the tool server, args that stood beside `args` and not in it were dropped without a word, and a person was asked about a call without them. Such a call is refused now, before anybody is asked, and the agent is told where args go. | broker README: silent |

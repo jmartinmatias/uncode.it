@@ -1067,6 +1067,9 @@ def main(argv):
             bad = problems(s, accepting=what == "accept-log")
             for line in bad:
                 print("UNSAFE  " + line, file=sys.stderr)
+            if what == "check":
+                for uid, who in sorted(s.AGENTS.items()):
+                    print(f"asks    user {uid}, " + plain(f"in the log {who}"))
             if bad or what == "check":
                 print(f"{len(bad)} things to put right" if bad else "ok: nothing unsafe was found in this setup")
                 return 1 if bad else 0
