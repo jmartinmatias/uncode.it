@@ -491,6 +491,7 @@ def main():
         # the system is short of files, and then of threads, for a moment: the broker goes on
         rc, said = out_of(BROKER, "-c", f"""if True:
             import sys, os, errno, tempfile, threading; sys.path.insert(0, {code + '/broker'!r}); import broker
+            broker.login_of = lambda conn: None  # the agent here is the broker's own user, in the login of whoever runs this
             s, where = broker.load_setup({setup!r}), tempfile.mkdtemp(dir={state!r})
             s.LOG, s.SOCKET, s.AGENTS = where + "/log.json", where + "/s", {{os.getuid(): "agent:x"}}
             accept, begin, files, threads = broker.socket.socket.accept, threading.Thread.start, [1, 1, 1], []

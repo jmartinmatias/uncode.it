@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-337 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 174 faults fixed, 84 behaviours chosen where the spec was silent,
+340 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 177 faults fixed, 84 behaviours chosen where the spec was silent,
 42 parts added, 33 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -561,6 +561,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): The setup of the broker is a Python file, and Python keeps the last of two of one name in a table: a rule `money` that asks nobody, below one that asks two people, was served, and `check` said that nothing unsafe was found. [867]
 - fixed (the setup, Python): Where sudo gives a program that it starts as another user the person's own terminal, as it does before 1.9.14 unless told otherwise, an agent started with `sudo -u` could type `uncode approve` into it. [868]
 - chosen (Python): Over the tool server, args that stood beside `args` and not in it were dropped without a word, and a person was asked about a call without them. [869]
+- fixed (the setup, macOS): On a Mac, `sudo -iu`, which OPERATE.md said to start an agent with, leaves the agent in the login of the person at the screen. macOS runs what is opened in a login, and what is given to launchd there, as the user who logged in: a script of the agent ran as ... [870]
+- fixed (the setup, macOS): On a Mac `uncode setup --agent NAME` wrote over a group that has that name: with `--agent admin` the number of the group of administrators became another. [871]
+- fixed (Python, macOS): On a Mac, `sudo -u uncode-broker uncode check` and `accept-log`, two steps of "Put a log back", ended in `Permission denied` when typed in a folder that the broker's user may not read, such as most homes. [872]
 
 ### L3
 
