@@ -60,14 +60,14 @@ t_verify() { "$PY" verify/selftest.py &&
     # some killed (29 Nov 2026).
     "$PY" verify/forge.py && "$PY" scripts/mixed_writers.py 2 20 6 &&
     # The first program a reader is sent to: an agent, an approval, a restart and the check, in three languages.
-    bash examples/first-payment/run.sh && broker; }
-# The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026).
+    bash examples/first-payment/run.sh && "$PY" -B broker/test_ready.py &&
+    as_root broker/test_broker.py && as_root broker/test_operate.py && as_root examples/test_cases.py; }
+# The broker, an agent that attacks it and a person, as three users of the system (25 Dec 2026), then uncode
+# setup and what else OPERATE.md says, at the real places, and the use cases, run from the package (27 Dec 2026).
 # That needs Linux and root. Where it cannot run it says so, and in CI it then fails.
-# Then uncode setup and what else OPERATE.md says, at the real places of the system (27 Dec 2026).
-broker() { local t root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH CI=$CI"
-    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then
-        for t in broker operate; do $root "$(command -v "$PY")" -B broker/test_$t.py || return 1; done
-    else echo "broker: NOT RUN here, it needs Linux and root: sudo python3 broker/test_broker.py, and test_operate.py"; [ -z "$CI" ]; fi; }
+as_root() { local root=""; [ "$(id -u)" = 0 ] || root="sudo -n env PATH=$PATH CI=$CI"
+    if [ "$(uname)" = Linux ] && $root true 2>/dev/null; then $root "$(command -v "$PY")" -B "$1"
+    else echo "$1: NOT RUN here, it needs Linux and root: sudo python3 $1"; [ -z "$CI" ]; fi; }
 # Each comparison runs the Lean definitions a brick's theorems are about beside its code in every
 # language, on this many random cases: name, cases, options (28 Nov 2026 on; pure is one driver for 42
 # bricks of levels 0 to 2, 7 Dec 2026). They share no file, so they run COMPARE_JOBS at a time: every

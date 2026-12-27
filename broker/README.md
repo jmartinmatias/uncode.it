@@ -69,12 +69,15 @@ run the agent itself as the user that `uncode setup` was given:
 {"mcpServers": {"uncode": {"command": "uncode", "args": ["mcp"]}}}
 ```
 
-The protocol was tried with a client written for the test, not yet with a product.
+Tried on 27 Dec 2026. The protocol's official Python SDK (2.4.1 and 1.30.0) went through a whole case:
+list the tools, ask, wait, signed, done, asked again. Claude Code 2.1.358 reports the server as
+connected; no model has used it. The server speaks the versions 2024-11-05 to 2025-11-25. A client that
+takes only 2026-07-28, and does not go back to an older one, cannot use it.
 
 ## What it does not do
 
 - **It guards what it holds.** Give the agent the password some other way, or run it as root or as the broker's user, and there is no gap left to close.
-- **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so it must check it.
+- **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so give it a function `fits`: the broker asks it before a person is asked, and again before the tool runs. `example_setup.py` has one, and so have the tools that `uncode.ready` makes: one request to an address you wrote.
 - **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow, and bring you a notice every 5 minutes. It cannot act that way.
 - **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
 - **It does not notice when the log and its own file are put back together,** as when a whole disk is restored. A call that ran later then runs again when it is asked for with the same key, and without a new yes when the yes is in the copy. So keep the file that `STARTED` names out of the backup. Without `STARTED` it stands beside the log, where a backup of the folder takes both. The same goes when that file is lost and the log that is put in has no call that ran. After a whole restore, compare the head of the log with the last one that `copy` gave you.

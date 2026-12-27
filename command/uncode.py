@@ -129,6 +129,11 @@ def main(argv):
         agent = part("broker", "agent.py")
         agent.mcp(agent.Broker(options.get("--socket", SOCKET)), sys.stdin, sys.stdout)
         return 0
+    if os.path.exists(os.path.join(HERE, "__init__.py")) and "uncode" not in sys.modules:
+        # uncode setup starts this file by its path, and Python then knows no package. A setup imports uncode.ready.
+        spec = importlib.util.spec_from_file_location("uncode", os.path.join(HERE, "__init__.py"), submodule_search_locations=[HERE])
+        sys.modules["uncode"] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sys.modules["uncode"])
     for name, usual in (("--setup", SETUP), ("--socket", SOCKET)):
         if name in COMMANDS[what][1]:
             where = options.pop(name, usual)
