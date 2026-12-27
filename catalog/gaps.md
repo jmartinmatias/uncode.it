@@ -26,7 +26,7 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 60 rows
+- [keeper](bricks/095-keeper.md) (L4): 62 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
 - [narrative](bricks/088-narrative.md) (L10): 22 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 21 rows
@@ -64,5 +64,5 @@ Where review has found the most; a high number means much was looked at, not tha
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
-- Keeper, seen on 27 Dec 2026: its own command reads a rules file that gives a name twice as JSON readers do, and the last one counts. The checkers refuse such a file since row 861, so it shows at the first check and not when a request is made.
+- Keeper, toolbox, gate, left at row 863: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).

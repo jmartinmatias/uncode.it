@@ -87,12 +87,8 @@ def main(argv):
         return 2
     out = {"checker": "python", "ok": False, "records": 0, "head": "", "reason": ""}
     try:
-        with open(argv[1], encoding="utf-8") as fh:
-            try:
-                rules = json.load(fh, object_pairs_hook=once)
-            except KeyError:  # (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
-                raise ValueError(f"{os.path.basename(argv[1])} gives a name twice in one object, so two readers can read two rules in it") from None
         keeper = brick(4, "keeper")
+        rules = keeper.read_rules(argv[1])
         path = keeper._real(argv[0])  # (27 Dec 2026) the file behind a link, as in the audit: the older files stand beside that one
         with open(path, encoding="utf-8") as fh:
             stored = json.load(fh)

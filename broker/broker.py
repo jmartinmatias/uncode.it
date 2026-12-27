@@ -16,6 +16,7 @@ For a person, from their own user:
 Who is calling is never read from a message: the kernel says which user is at the other end of the
 socket. Tried on Linux only.
 """
+import ast
 import collections
 import contextlib
 import datetime
@@ -95,7 +96,17 @@ def load_setup(path):
     # password. Until 27 Dec 2026 a quote left out there put the password in what the broker says.
     warnings.formatwarning = lambda text, kind, file, line, *_: f"{file}, line {line}: {kind.__name__}\n"
     try:
+        with open(path, "rb") as fh:
+            tables = [t for t in ast.walk(ast.parse(fh.read(), spec.origin)) if isinstance(t, ast.Dict)]
+        for table in tables:  # Python takes the last of two and says nothing: a rule "money" that asks nobody, below one that asks two people
+            seen = set()
+            for name in filter(None, table.keys):  # None stands for a table taken in whole, **other
+                if ast.dump(name) in seen:
+                    raise Refused(f"the setup gives a name twice in one table, the second time in line {name.lineno}: only that one would count, so take one of them away")
+                seen.add(ast.dump(name))
         spec.loader.exec_module(s)
+    except Refused:
+        raise
     except (Exception, SystemExit) as err:
         lines = [n for frame, n in traceback.walk_tb(err.__traceback__) if frame.f_code.co_filename == spec.origin]
         if isinstance(err, SyntaxError) and err.filename == spec.origin:

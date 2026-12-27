@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 862 faults listed in `BUGS.md`: 423 failed the spec as it stood, 317 were choices where the spec was silent, 55 were wrong statements in the specs, 67 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 865 faults listed in `BUGS.md`: 423 failed the spec as it stood, 319 were choices where the spec was silent, 56 were wrong statements in the specs, 67 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -186,7 +186,6 @@ the box. Keep the rules in a file: the person who approves and whoever checks th
 ```
 
 ```python
-import json
 from uncode import keeper
 from uncode.toolbox import toolbox
 
@@ -196,8 +195,7 @@ def read_rate(args):
 def send_money(args):  # the call to your bank goes here
     return f"sent {args['amount']} to {args['to']}"
 
-with open("rules.json") as f:
-    rules = json.load(f)
+rules = keeper.read_rules("rules.json")
 keeper.open_log("log.json")  # makes the log if there is none, and goes on with it after a restart
 box = toolbox("log.json", rules, "agent:a", {
     "read_rate":  {"fn": read_rate,  "rule": "free"},
@@ -228,11 +226,9 @@ makes every try a new request, and then a payment can go out twice.
 **What the person does,** outside you, with the same two files. First look:
 
 ```python
-import json
 from uncode import keeper
 
-with open("rules.json") as f:
-    rules = json.load(f)
+rules = keeper.read_rules("rules.json")
 for request in keeper.pending("log.json", rules):
     print(request["id"], request["status"], request["who"], request["data"])
 ```
@@ -256,8 +252,7 @@ import json
 from uncode import keeper
 from uncode.toolbox import history
 
-with open("rules.json") as f:
-    rules = json.load(f)
+rules = keeper.read_rules("rules.json")
 print(keeper.audit("log.json", rules)["ok"])  # the stamps fit together and every step followed the rules
 for call in history("log.json", rules):
     print(call["key"], call["tool"], call["args"], call["status"],

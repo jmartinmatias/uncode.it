@@ -2271,6 +2271,26 @@ def _asked_by(path, rules, cmd, prefix, who):
     return q
 
 
+def read_rules(path) -> dict:
+    """The rules in a JSON file. A name given twice in one object is refused: json.load takes the last
+    one without a word, so of two rules "pay" the first could ask for two people and nobody was asked."""
+    def once(pairs):
+        read = {}
+        for name, value in pairs:
+            if name in read:
+                raise KeeperError(f"keeper: cannot read rules from {path}: it gives a name twice in one object, {json.dumps(name)}, so two readers can read two rules in it")
+            read[name] = value
+        return read
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rules = json.load(fh, object_pairs_hook=once)
+    except (OSError, ValueError):
+        rules = None
+    if not isinstance(rules, dict):
+        raise KeeperError(f"keeper: cannot read rules from {path}")
+    return rules
+
+
 def main(argv) -> int:
     argv = list(argv)
     try:
@@ -2288,11 +2308,7 @@ def main(argv) -> int:
             init(path, int(limit) if limit is not None else None)
             _say(f"empty log at {path}" + (f", a new file every {int(limit)} records" if limit and int(limit) else ""))
             return 0
-        try:
-            with open(argv[1], encoding="utf-8") as fh:
-                rules = json.load(fh)
-        except (OSError, ValueError):
-            raise KeeperError(f"keeper: cannot read rules from {argv[1]}")
+        rules = read_rules(argv[1])
         who, key = _flag(rest, "--as"), _flag(rest, "--key")
         if cmd == "request":
             what, rule, data = _flag(rest, "--what"), _flag(rest, "--rule"), _json(_flag(rest, "--data"))

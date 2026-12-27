@@ -123,6 +123,7 @@ Where:
 from uncode import keeper                       # raises keeper.KeeperError, always with a sentence
 keeper.open_log(path, limit=None) -> bool       # call once at start; True when this call created the log
 keeper.init(path, limit=None)                   # as open_log, but refuses a path that exists
+keeper.read_rules(path) -> rules                # the rules in a JSON file; refuses one that gives a name twice
 keeper.set_limit(path, limit)                   # a whole number of at least 2, 0 for never, None to take it away
 keeper.parts(path) -> [log, ...]                # every file of a log in several files, oldest first
 keeper.load(path, rolled=False) -> log          # rolled=True: also the newest file of a log in several files
@@ -149,13 +150,21 @@ line of its own, its data: for a call of the toolbox that is the tool's argument
 and format characters nobody can see (all but the two joiners that some scripts and emoji need) come
 out as `\u` escapes. `requests` still cuts a text at 70 characters, and says so. (25 Dec 2026)
 
-`rules` is a plain dict, the gate's: read a rules file with `json.load`. `prefix` is a request id or the start of one.
+`rules` is a plain dict, the gate's: read a rules file with `read_rules`. `prefix` is a request id or the start of one.
+
+`read_rules(path)` (TypeScript `readRules`, Go `ReadRules`) gives the rules in a JSON file and refuses a
+file that cannot be read, that holds no object, or that gives a name twice in one object, at any depth.
+A JSON reader keeps the last of two and says nothing, so under a file whose first rule `pay` asks for
+two people and whose second asks nobody, everything was paid at once. The keeper's own command and the
+three checkers of `verify/` read their rules this way. Whether each rule makes sense is asked where it
+is used, by the gate; Go, where a rule is typed, asks it here. (Until 27 Dec 2026 this line said to
+read the file with `json.load`.)
 
 ## Where it exists
 | Language | |
 |---|---|
 | Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `resolve`, `audit`, `keygen`. From a checkout: `python3 implementations/python/level-4/keeper/__init__.py`; with the package installed: `python -m uncode.keeper`. `start`, `done` and `fail` are written under the asker's name and refuse another name after `--as`; a person who says how a request left started ended uses `resolve` |
-| TypeScript, Go | the brick (`openLog`, `lockOwner`, `clearDeadLock`; `OpenLog`, `LockOwner`, `ClearDeadLock`) |
+| TypeScript, Go | the brick (`openLog`, `readRules`, `lockOwner`, `clearDeadLock`; `OpenLog`, `ReadRules`, `LockOwner`, `ClearDeadLock`) |
 | Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The five models its rules are proved on are (`level-4/src/keeper.rs`) |
 | lunna | the keeper is not written: lunna cannot read or write files, by design. The five models are (`level-4/keeper.lunna`) |
 

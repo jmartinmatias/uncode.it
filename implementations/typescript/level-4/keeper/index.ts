@@ -383,6 +383,39 @@ export function parse(text: string): unknown {
   });
 }
 
+/** The first name that an object in this text, which JSON.parse has read, gives twice, or null. JSON.parse keeps
+ *  the last of the two and says nothing, so the names are read from the text, sign by sign: a pattern for a
+ *  whole text runs out of stack on one of some ten million characters. */
+export function namesTwice(text: string): string | null {
+  const open: Set<string>[] = [];
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === '{') open.push(new Set());
+    else if (text[at] === '}') open.pop();
+    else if (text[at] === '"') {
+      const from = at;
+      for (at++; text[at] !== '"'; at++) if (text[at] === '\\') at++;
+      let next = at + 1;
+      while (/\s/.test(text[next] ?? '')) next++;
+      if (text[next] !== ':') continue;
+      const names = open[open.length - 1], field = JSON.parse(text.slice(from, at + 1)) as string;
+      if (names.has(field)) return field;
+      names.add(field);
+    }
+  }
+  return null;
+}
+
+/** The rules in a JSON file. A name given twice in one object is refused: JSON.parse takes the last one without a
+ *  word, so of two rules "pay" the first could ask for two people and nobody was asked. */
+export function readRules(path: string): Rules {
+  let text = '', rules: unknown = null;
+  try { text = readFileSync(path, 'utf8'); rules = JSON.parse(text); } catch { /* said below */ }
+  if (typeof rules !== 'object' || rules === null || Array.isArray(rules)) throw new KeeperError(`keeper: cannot read rules from ${path}`);
+  const twice = namesTwice(text);
+  if (twice !== null) throw new KeeperError(`keeper: cannot read rules from ${path}: it gives a name twice in one object, ${JSON.stringify(twice)}, so two readers can read two rules in it`);
+  return rules as Rules;
+}
+
 /** Whether holder[key] is a whole number, and was written as one in the file parse read it from. */
 export const whole = (holder: Record<string, unknown> | unknown[], key: string): boolean => {
   const n = (holder as Record<string, unknown>)[key];

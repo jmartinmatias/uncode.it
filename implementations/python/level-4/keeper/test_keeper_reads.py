@@ -96,3 +96,33 @@ def test_the_effect_is_handed_the_request_as_the_log_holds_it_and_the_log_is_not
             # for each: three checks. There were six, then five while the gate checked twice for
             # a start and an outcome (changed 7 Dec 2026 with the gate).
             assert len(checks) == 3, checks
+
+
+def test_a_rules_file_that_gives_a_name_twice_is_refused(tmp_path):
+    """Until 27 Dec 2026 the command took the last of two rules of one name, as json.load does and without
+    a word: under this file "pay" was allowed at once, while its first line asks for two people."""
+    two, none = '{"approval": true, "needs": 2, "approvers": ["person:ana", "person:bo"]}', '{"approval": false}'
+    rules, path = tmp_path / "rules.json", str(tmp_path / "log.json")
+    k.init(path)
+
+    def said(text):
+        rules.write_text(text, encoding="utf-8")
+        try:
+            return k.read_rules(str(rules))
+        except k.KeeperError as err:
+            return str(err)
+
+    twice = "keeper: cannot read rules from %s: it gives a name twice in one object, %s, so two readers can read two rules in it"
+    for text, name in (('{"pay": %s, "pay": %s}' % (two, none), '"pay"'),
+                       ('{"pay": %s, "p\\u0061y": %s}' % (two, none), '"pay"'),  # one name, written in two ways
+                       ('{"pay": {"approval": true, "needs": 2, "needs": 1, "approvers": ["person:ana", "person:bo"]}}', '"needs"'),
+                       ('{"pay": {"approval": true, "approvers": ["person:ana"], "keys": {"person:ana": "aa", "person:ana": "bb"}}}', '"person:ana"')):
+        assert said(text) == twice % (rules, name), text
+        assert k.main([path, str(rules), "request", "--as", "agent:a", "--what", "pay 1", "--rule", "pay"]) == 1
+    assert not k.load(path)  # nothing was asked, so nothing ran
+    for text in ("", "[]", "null", "{", '{"pay": 1'):
+        assert said(text) == "keeper: cannot read rules from %s" % rules, text
+    fine = '{"pay": %s, "read": %s}' % (two, none)  # the same names in two objects are not twice in one
+    assert said(fine) == {"pay": {"approval": True, "needs": 2, "approvers": ["person:ana", "person:bo"]}, "read": {"approval": False}}
+    assert k.main([path, str(rules), "request", "--as", "agent:a", "--what", "pay 1", "--rule", "pay"]) == 0
+    assert k.pending(path, k.read_rules(str(rules)))[0]["rule"] == "pay"
