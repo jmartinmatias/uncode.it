@@ -2,9 +2,8 @@
 
 For whoever runs it on a server. [broker/README.md](broker/README.md) says what the broker is and what it does not do.
 
-It needs Linux, Python 3.11 or newer, and root; the service needs systemd. The steps, but for those under Take away, were
-run on 27 Dec 2026 on Ubuntu 24.04 with systemd 255 and Python 3.12 and 3.13. In them `ana` is you, and `bot` is the user
-that the agent runs as.
+It needs Linux, Python 3.11 or newer, and root; the service needs systemd. The steps were run on 27 Dec 2026 on Ubuntu
+24.04 with systemd 255 and Python 3.12 and 3.13. In them `ana` is you, and `bot` is the user that the agent runs as.
 
 ## Install
 
@@ -29,6 +28,9 @@ sudo ~/uncode/bin/uncode setup --agent bot --person ana --key PUBLIC
 It makes the users, the folders, the code in `/opt/uncode`, the command `uncode` for every user, a setup with two
 example tools, and the service, and says each thing. `--dry-run` only says them. Run again, it makes what is missing.
 It never writes over a setup, a log or a key.
+
+The user of the agent may have no way to become root or you. The first `setup` refuses one that sudo lets run anything, or
+that is in a group such as `docker`. It looks nowhere else, and later runs do not look again.
 
 Then put your own tools and passwords in the place of the examples:
 
@@ -80,7 +82,7 @@ how long the log is, and its last stamp. A monitor goes by the exit code:
 |---|---|
 | 0 | nothing to do |
 | 1 | a person has to answer, or to look at a call that was left started |
-| 2 | no broker answers, or it would refuse every call |
+| 2 | no broker answers, or it would refuse a call: an older log was put back, the log is locked, or the disk is full |
 
 `sudo journalctl -u uncode-broker` is what the broker itself says. When it dies, systemd starts it again after 5 seconds.
 
@@ -139,7 +141,8 @@ sudo rm -r /var/lib/uncode /var/lib/uncode-started && sudo userdel uncode-broker
 
 ## Without systemd
 
-`setup` makes the rest, and you start the broker: `sudo -u uncode-broker uncode serve`. After a restart of the machine
-`/run/uncode` is gone; `setup` makes it again. A broker that was stopped while it wrote leaves the lock of the log, and the
-next one removes it when it can tell that its process is gone. In a new container it cannot tell. Then every call
-says that the log is locked: see that no broker runs, and delete `/var/lib/uncode/log.json.lock`.
+`setup` makes the rest, and you start the broker: `sudo -u uncode-broker uncode serve`. After an upgrade stop it and start
+it again. After a restart of the machine `/run/uncode` is gone; `setup` makes it again. A broker that was stopped while it
+wrote leaves the lock of the log, and the next one removes it when it can tell that its process is gone. In a new container
+it cannot tell. Then every call says that the log is locked: see that no broker runs, and delete
+`/var/lib/uncode/log.json.lock`.

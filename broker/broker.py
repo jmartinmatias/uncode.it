@@ -32,8 +32,11 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import traceback
+import warnings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BRICKS = os.path.join(ROOT, "implementations", "python")
@@ -82,13 +85,22 @@ class DoesNotRun(BaseException):
 def load_setup(path):
     """The setup is a Python file of the broker's own user: it holds the tools, and so their
     passwords. Reading it runs it, so whether others could have written it is asked first."""
-    why = open_to_others(path)
+    why = open_to_others(path) or closed(path, os.R_OK)
     if why:
         raise Refused(f"the setup is not safe to read: {why}")
     spec = importlib.util.spec_from_file_location("broker_setup", path)
     s = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
-    spec.loader.exec_module(s)
+    # Python shows the line that an error or a warning is about, and here that may be the line of a
+    # password. Until 27 Dec 2026 a quote left out there put the password in what the broker says.
+    warnings.formatwarning = lambda text, kind, file, line, *_: f"{file}, line {line}: {kind.__name__}\n"
+    try:
+        spec.loader.exec_module(s)
+    except (Exception, SystemExit) as err:
+        lines = [n for frame, n in traceback.walk_tb(err.__traceback__) if frame.f_code.co_filename == spec.origin]
+        if isinstance(err, SyntaxError) and err.filename == spec.origin:
+            lines = [err.lineno]
+        raise Refused(f"the setup cannot be loaded: {type(err).__name__} in {path}" + (f", line {lines[-1]}" if lines else "")) from None
     s.FILE = os.path.realpath(path)
     missing = [n for n in ("SOCKET", "LOG", "AGENTS", "PEOPLE", "RULES", "TOOLS") if not hasattr(s, n)]
     if missing:
@@ -111,6 +123,20 @@ def is_key(text):
     """Whether text is a public key that a signature can be checked with: 64 small hex characters, as keygen prints them."""
     raw = signature._unhex(text, 32)
     return raw is not None and not signature.small_order(raw) and signature._decompress(raw) is not None
+
+
+def name_of(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def closed(path, how):
+    """Why this user may not do that with what is at path, or ''."""
+    if os.access(path, how):
+        return ""
+    return f"{name_of(os.getuid())} may not {'write to' if how & os.W_OK else 'read'} {path}, which belongs to {name_of(os.stat(path).st_uid)}"
 
 
 def way(path):
@@ -158,9 +184,12 @@ def open_to_others(path):
     and every link on the way counts: whoever may rename a folder, or point a link somewhere else,
     may put another thing in its place. The path is used as it is written, so it is judged as it is written."""
     for p in way(path):
-        if not os.path.lexists(p):
+        try:
+            st = os.lstat(p)
+        except PermissionError:
+            return closed(os.path.dirname(p), os.X_OK) or f"{p} may not be looked at"
+        except OSError:
             return f"{p} is missing"
-        st = os.lstat(p)
         if st.st_uid not in (0, os.getuid()):
             return f"{p} belongs to user {st.st_uid}"
         if st.st_mode & 0o022 and not stat.S_ISLNK(st.st_mode) and not (stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX and p != os.path.realpath(path)):
@@ -425,6 +454,10 @@ def problems(s, accepting=False):
     if os.path.realpath(started_file(s)) == os.path.realpath(s.LOG):
         bad.append("STARTED, the broker's own record, is the log itself: give it a file of its own")
     folders = {os.path.dirname(os.path.realpath(started_file(s))): "the folder of the broker's own record", os.path.dirname(os.path.realpath(s.LOG)): "the folder of the log"}
+    for path, what in {**folders, os.path.dirname(os.path.realpath(s.SOCKET)): "the folder of the socket"}.items():
+        why = os.path.exists(path) and closed(path, os.W_OK | os.X_OK)
+        if why:
+            bad.append(f"{what} is of no use to the broker: {why}" + (f". chown {name_of(me)}: {path}" if os.stat(path).st_uid != me else ""))
     for path, what in {s.FILE: "the setup", **folders}.items():
         if os.path.exists(path) and os.stat(path).st_mode & 0o077:
             bad.append(f"others may read {what}: chmod go= {path}")
@@ -720,15 +753,30 @@ class Broker:
         files = {f"log.json.{n}": text(f"{real}.{n}") for n in range(1, (before["file"] if before else 0) + 1)}
         return {"files": dict(files, **{"log.json": newest}), "rules": self.s.RULES}
 
+    def writable(self):
+        """Whether a call could be written down now: the lock of the log can be taken, and there is
+        room to write its newest file again and a line in the record. A full disk makes every call fail."""
+        real = keeper._real(self.s.LOG)
+        keeper._release(real + ".lock", keeper._lock(real, real + ".lock", MAX_WAIT / 2))
+        for path, size in ((real, os.path.getsize(real)), (os.path.realpath(started_file(self.s)), 0)):
+            try:
+                with tempfile.TemporaryFile(dir=os.path.dirname(path)) as fh:
+                    fh.write(bytes(size + MAX_BYTES))
+            except OSError as err:
+                raise Refused(f"no call can be written down: {os.path.dirname(path)}: {err.strerror}") from None
+
     def status(self, who, m):
         """For whoever watches. A broker that would refuse every call says so here too."""
         self.not_older()
+        self.writable()
         log, rows = keeper.load(self.s.LOG, rolled=True), keeper.pending(self.s.LOG, self.s.RULES)
         waits, started = ([q for q in rows if q["status"] == status] for status in ("waiting", "started"))
-        busy = sum(keeper.running(self.s.LOG, q["id"]) is True for q in started)
+        idle = {q["id"] for q in started if keeper.running(self.s.LOG, q["id"]) is not True}
+        again = keeper.pending(self.s.LOG, self.s.RULES) if idle else ()  # some may have ended since the first look
+        left = sum(q["status"] == "started" and q["id"] in idle for q in again)
         real, before = keeper._real(self.s.LOG), gate.carried(log) or {"file": 0, "records": 0}
         files = [real, *(f"{real}.{n}" for n in range(1, before["file"] + 1))]
-        return {"waiting": len(waits), "oldest": min((q["when"] for q in waits), default=""), "running": busy, "left": len(started) - busy,
+        return {"waiting": len(waits), "oldest": min((q["when"] for q in waits), default=""), "running": len(started) - len(idle), "left": left,
                 "records": before["records"] + len(log), "files": len(files), "bytes": sum(map(os.path.getsize, files)),
                 "head": chain.head(log), "when": log[-1]["entry"]["when"] if log else ""}
 

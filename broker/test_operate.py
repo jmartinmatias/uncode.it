@@ -33,6 +33,21 @@ ANA, BOT, USER = "uncode-test-ana", "uncode-test-bot", operate.USER
 PLACES = (operate.CODE, operate.COMMAND, operate.UNIT, operate.STATE, operate.RECORD, operate.RUN)
 SYSTEMD = os.path.isdir("/run/systemd/system")
 SECRET = "bank-token-4711"
+SUDOERS = "/etc/sudoers.d/uncode-test"
+# A run of uncode that is killed just before the Nth thing it does that has this word in it.
+KILLED = """
+import os, signal, sys
+word, left = sys.argv[1], int(sys.argv[2])
+def look(event, args):
+    global left
+    if word in f"{event} {args}":
+        left -= 1
+        if not left:
+            os.kill(os.getpid(), signal.SIGKILL)
+from uncode.__main__ import main
+sys.addaudithook(look)
+sys.exit(main(sys.argv[3:]))
+"""
 failed = []
 
 
@@ -138,6 +153,39 @@ def no_answer(top):
     ok("a broker that goes away before it answers is told in a line", rc == 1 and said.startswith("refused: the broker went away") and said.count("\n") == 1, said)
 
 
+def a_call_that_ends(top):
+    """At first status counted a call that ended while it looked as left started: with 8 callers at once, a false alarm in 2 of 8 looks."""
+    b, end = operate.broker, threading.Event()
+    s = types.SimpleNamespace(LOG=top + "/busy.json", STARTED=top + "/busy", HIDE=[], AGENTS={1: "agent:a"}, PEOPLE={}, RULES={"free": {"approval": False, "approvers": []}},
+                              TOOLS={"hold": {"fn": lambda args: end.wait(10), "rule": "free"}})
+    one, running = b.Broker(s), b.keeper.running
+    call = threading.Thread(target=one.handle, args=(1, b'{"op": "call", "tool": "hold", "args": {}, "key": "k"}'))
+    call.start()
+    soon(lambda: one.status("", {})["running"] == 1)
+
+    def ends_first(*args):
+        end.set()
+        call.join()
+        return running(*args)
+    b.keeper.running = ends_first
+    try:
+        told = one.status("", {})
+    finally:
+        b.keeper.running = running
+    ok("status: a call that ends while it looks is not left started", told["left"] == 0, told)
+
+
+def slips():
+    """At first a misspelt option was not named: the whole help came, and for some commands that of broker.py."""
+    def uncode(*args):
+        return run(sys.executable, "-B", ROOT + "/command/uncode.py", *args)
+    commands = re.findall("^  uncode ([a-z-]+)", uncode("help")[1], re.M)
+    told = {what: uncode(what, "--foo", "x") for what in commands}
+    ok("a misspelt option is named in one line, for every command", len(commands) > 12 and all(rc == 2 and "no option --foo" in said and said.count("\n") == 1 for rc, said in told.values()), told)
+    told = [uncode(*args) for args in (("approve", "1a2b3c"), ("approve", "--key", "x"), ("resolve", "1a2b3c"), ("pending", "x"), ("copy", "x", "--socket"), ("nothing",))]
+    ok("and so is what is missing or too much", all(rc == 2 and said.startswith("uncode") and said.count("\n") == 1 for rc, said in told), told)
+
+
 def the_notice(top):
     """The thread of NOTIFY, with a second in the place of the five minutes and three in that of the thirty seconds."""
     b, pids, told = operate.broker, top + "/pids", top + "/told"
@@ -195,6 +243,19 @@ def everything():
     return out
 
 
+def take_away():
+    """Remove all that this test made on this machine."""
+    if SYSTEMD:
+        subprocess.run(["systemctl", "disable", "--now", "uncode-broker"], stderr=subprocess.DEVNULL)
+    for place in (*PLACES, *(place + operate.HALF for place in PLACES), SUDOERS):
+        shutil.rmtree(place, ignore_errors=True) if os.path.isdir(place) else os.path.lexists(place) and os.remove(place)
+    if SYSTEMD:
+        subprocess.run(["systemctl", "daemon-reload"])
+    for name in filter(operate.user, (BOT, USER)):
+        subprocess.run(["userdel", name])
+    shutil.rmtree(f"/home/{BOT}", ignore_errors=True)
+
+
 def operates(top):
     home, venv, notices = top + "/ana", top + "/venv", operate.STATE + "/notices"
     subprocess.run(["useradd", "--no-create-home", "--home-dir", home, ANA], check=True)
@@ -232,17 +293,54 @@ def operates(top):
     subprocess.run(["useradd", "--no-create-home", "--groups", "sudo", BOT], check=True)
     rc, said = setup(*first)
     ok("setup refuses an agent that can become root", rc == 1 and "group sudo" in said and not any(map(os.path.lexists, PLACES)), said)
+    subprocess.run(["usermod", "--groups", "", BOT], check=True)
+    if shutil.which("sudo"):
+        with open(SUDOERS, "w") as fh:
+            fh.write(f"{BOT} ALL=({ANA}) NOPASSWD: /bin/true\n")
+        rc, said = setup(*first)
+        ok("setup refuses an agent that sudo lets run anything", rc == 1 and "sudo -l -U" in said and not any(map(os.path.lexists, PLACES)), said)
+        os.remove(SUDOERS)
+    else:
+        not_run("the look at sudo", "it is not installed here")
     subprocess.run(["userdel", BOT], check=True)
 
     rc, said = setup("--dry-run", *first)
     ok("setup --dry-run says each thing and makes nothing", rc == 0 and all(place in said for place in PLACES if SYSTEMD or place != operate.UNIT) and "making" not in said
        and not any(map(os.path.lexists, PLACES)) and not operate.user(BOT) and not operate.user(USER), said)
-    rc, said = setup(*first, umask=0o077)
-    ok("setup makes them, also where files of root are closed to others", rc == 0 and "nothing unsafe" in said, said)
-    modes = {place: (pwd.getpwuid(os.stat(place).st_uid).pw_name, oct(os.stat(place).st_mode & 0o777)) for place in (*PLACES, operate.SETUP) if os.path.exists(place)}
     want = {operate.CODE: ("root", "0o755"), operate.COMMAND: ("root", "0o755"), operate.UNIT: ("root", "0o644"), operate.STATE: (USER, "0o700"), operate.RECORD: (USER, "0o700"),
             operate.RUN: (USER, "0o755"), operate.SETUP: (USER, "0o600")}
-    ok("whose they are, and who may open them", modes == {k: v for k, v in want.items() if SYSTEMD or k != operate.UNIT}, modes)
+    if not SYSTEMD:
+        del want[operate.UNIT]
+
+    def whose():
+        return {place: (pwd.getpwuid(os.stat(place).st_uid).pw_name, oct(os.stat(place).st_mode & 0o777)) for place in (*PLACES, operate.SETUP) if os.path.exists(place)}
+
+    def half_made():
+        return [place for place in (*(place + operate.HALF for place in (*PLACES, operate.SETUP)), operate.CODE + ".new", operate.CODE + ".old") if os.path.lexists(place)]
+    # A setup that was stopped left an empty file or a folder of root at first, and the next one said that all was there.
+    ends = [run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "1", "setup", *first)[0]]
+    while ends[-1] == -signal.SIGKILL and len(ends) < 10:  # each does one thing more
+        ends.append(run(venv + "/bin/python", "-Bc", KILLED, "os.chown", "2", "setup", *first)[0])
+    ok("setup killed before each file and folder is given its owner, and run again, makes all of them", ends == [-signal.SIGKILL] * (len(want) - 1) + [0] and whose() == want and not half_made(),
+       (ends, whose(), half_made()))
+    ok("and check has nothing to say", run("uncode", "check", by=USER)[0] == 0, run("uncode", "check", by=USER))
+    take_away()
+    mounts = run("unshare", "--mount", "mount", "-t", "tmpfs", "none", "/mnt")[0] == 0
+    if mounts:
+        rc, said = run("unshare", "--mount", "sh", "-c", """mount -t tmpfs -o size=4k,mode=755 none /usr/local/bin && head -c 4096 /dev/zero > /usr/local/bin/full
+"$@"; echo "first $?"; rm /usr/local/bin/full; "$@"; echo "then $?"; cat /usr/local/bin/uncode""", "sh", mine, "setup", *first)
+        ok("setup without room for a file says so, and makes it when there is", f"{operate.COMMAND} could not be made: No space left on device\nfirst 1" in said and "then 0\n#!/bin/sh" in said and not half_made(), said)
+        take_away()
+    else:
+        not_run("a full disk", "this system does not let the test mount one")
+
+    rc, said = setup(*first, umask=0o077)
+    ok("setup makes them, also where files of root are closed to others", rc == 0 and "nothing unsafe" in said, said)
+    modes = whose()
+    ok("whose they are, and who may open them", modes == want, modes)
+    with open(operate.CODE + "/_tree/OPERATE.md") as fh:
+        links = {link.split("#")[0] for link in re.findall(r"\]\(([^)]+)\)", fh.read()) if "://" not in link}
+    ok("every page that the installed OPERATE.md links to is there", links and all(os.path.exists(f"{operate.CODE}/_tree/{link}") for link in links), links)
     odd = [path for path, (uid, mode, _, _) in everything().items() if path.startswith(operate.CODE) and (uid != 0 or mode & 0o022 or not mode & 0o004)]
     ok("everyone can read the code, and only root can change it", not odd, odd)
 
@@ -281,8 +379,17 @@ def operates(top):
         for options in (first, ()):
             rc, said = setup(*options)
             ok(f"setup run again {'as before' if options else 'without a word'} changes nothing", rc == 0 and "nothing was changed" in said and "making" not in said and everything() == before, said)
-        rc, said = setup(*first[:-1], "0" * 63 + "1")
+        rc, said = setup(*first[:-1], run(mine, "keygen", home + "/other.key", by=ANA)[1].split("public key: ")[-1].strip())
         ok("setup does not write another key into a setup that is there", rc == 1 and "never written over" in said and everything() == before, said)
+        rc, said = setup("--agent", ANA, "--person", BOT, "--key", public)
+        ok("nor does it take the agent for the person", rc == 1 and "never written over" in said and everything() == before, said)
+        for place in (operate.STATE, operate.RECORD, operate.RUN):
+            os.chown(place, 0, 0)
+            os.chmod(place, 0o755)
+            rc, said = setup()
+            ok(f"check, and so setup, says that {place} is not of the broker's user", rc == 1 and f"write to {place}, which belongs to root. chown {USER}: {place}" in said, said)
+            shutil.chown(place, USER, USER)
+            os.chmod(place, int(modes[place][1], 8))
 
         def status(by=ANA):
             return run("uncode", "status", by=by)
@@ -312,6 +419,12 @@ NOTIFY = [{script!r}]
                 return fh.read().split("END\n")[:-1]
         put(script, f"#!/bin/sh\n(cat; env; echo END) >> {notices}\n", 0o700)
         put(operate.SETUP, text, 0o600)
+        for slip in (f'PASSWORD = "{SECRET}', f"PASSWORD = {SECRET}", f'PASSWORD = "\\-{SECRET}"'):  # no end, no quotes, and a warning of Python
+            put(operate.SETUP, text.replace(f"PASSWORD = {SECRET!r}", slip), 0o600)
+            at = text[:text.index("PASSWORD = ")].count("\n") + 1
+            told = [run("uncode", what, by=USER)[1] for what in ("check", "serve", "accept-log")] + [setup()[1]]
+            ok(f"a slip in the line of the password is told by its line number: {slip}", all(f"line {at}" in said and "bank" not in said and "4711" not in said for said in told)
+               and ("\\" in slip or told[0].count("\n") == 1), told)
         for name, notify, words in (("a command without its path", '["tell.sh"]', "whole path"), ("a function", "print", "must be a list"), ("a command that is not there", '["/nowhere/x"]', "is missing"),
                                     ("a password in its arguments", f'["/bin/echo", "x{SECRET}"]', "HIDE"), ("a file that the broker cannot run", '["/etc/passwd"]', "cannot run"),
                                     ("a script of the agent", f'["/bin/sh", "/home/{BOT}/x.sh"]', "belongs to user")):
@@ -378,6 +491,30 @@ NOTIFY = [{script!r}]
         run("uncode", "resolve", rid, "--failed", "never left", by=ANA)
         ok("and 0 when a person has said how it ended", status()[0] == 0, status())
 
+        # no room, and a lock that nobody will give back
+        if mounts:
+            who, keep = pwd.getpwnam(USER), top + "/keep"
+            run("cp", "-a", operate.STATE, keep)
+            run("mount", "-t", "tmpfs", "-o", f"size=1m,mode=700,uid={who.pw_uid},gid={who.pw_gid}", "none", operate.STATE)
+            try:
+                run("cp", "-a", keep + "/.", operate.STATE)
+                told = [status()]
+                run("dd", "if=/dev/zero", f"of={operate.STATE}/full", "bs=1k")
+                told += [status(), ask("rate", {}, "no-room")]
+                os.truncate(operate.STATE + "/full", os.path.getsize(operate.STATE + "/full") - 40960)
+                told += [status()]
+                os.remove(operate.STATE + "/full")
+                told += [status()]
+            finally:
+                run("umount", operate.STATE)
+            ok("status: 2 on a full disk, where a call is refused, and with too little room for the log", [told[n][0] for n in (0, 1, 3, 4)] == [0, 2, 2, 0]
+               and all("No space left" in str(told[n]) for n in (1, 2, 3)), told)
+        put(operate.STATE + "/log.json.lock", '{"pid": 1, "host": "a-container-that-is-gone"}', 0o600)
+        rc, said = status()
+        ok("status: 2 when the log is locked and nobody gives the lock back", rc == 2 and "locked" in said, said)
+        os.remove(operate.STATE + "/log.json.lock")
+        ok("status: and 0 without that lock", status()[0] == 0, status())
+
         # back up, and put back
         rc, said = run("uncode", "copy", home + "/log", by=ANA)
         head = said.split()[-1]
@@ -412,6 +549,7 @@ NOTIFY = [{script!r}]
         rc, said = setup()
         ok("an upgrade that finds something wrong changes nothing", rc == 1 and "wants more" in said and everything() == before and status()[0] == 0 and not os.path.exists(operate.CODE + ".new"), said)
         change(code, "['this version wants more']", "[]")
+        before = everything()
         rc, said = setup("--dry-run")
         ok("an upgrade can be tried with --dry-run", rc == 0 and "would make" in said and everything() == before, said)
         was = pid()
@@ -421,6 +559,12 @@ NOTIFY = [{script!r}]
            and {p: v[3] for p, v in after.items() if not p.startswith(operate.CODE)} == {p: v[3] for p, v in before.items() if not p.startswith(operate.CODE)}, said)
         if SYSTEMD:
             ok("systemd: the service runs the new code", pid() not in (0, was) and status()[0] == 0, status())
+            change(installed + "/__init__.py", "9.9.9", "9.9.10")
+            was = pid()
+            ends = [run(venv + "/bin/python", "-Bc", KILLED, "'restart'", "1", "setup")[0], pid(), setup()[0], pid()]
+            ok("systemd: also when setup was killed before it could start the service again", ends[:3] == [-signal.SIGKILL, was, 0] and ends[3] not in (0, was) and status()[0] == 0, (was, ends))
+        else:
+            ok("without systemd setup says that the broker that runs keeps the old code", "After a change stop it first" in said, said)
 
         unit = top + "/uncode-broker.service"
         with open(unit, "w") as fh:
@@ -447,6 +591,7 @@ NOTIFY = [{script!r}]
             ok("systemd: the steps under Take away leave nothing", rc == 0 and not any(map(os.path.lexists, PLACES)) and not operate.user(USER) and not os.path.exists("/etc/systemd/system/multi-user.target.wants/uncode-broker.service"), said)
         else:
             not_run("the service", "systemd is not process 1 here")
+        ok("no password is in what the broker said", "listening" in broker_said() and "4711" not in broker_said(), broker_said())
     finally:
         for p in stand_in:
             p.kill()
@@ -459,6 +604,8 @@ def main():
     try:
         a_release(top)
         no_answer(top)
+        a_call_that_ends(top)
+        slips()
         the_notice(top)
         if os.getuid() != 0:
             not_run("setup", "it needs root: sudo python3 -B broker/test_operate.py")
@@ -468,15 +615,9 @@ def main():
             try:
                 operates(top)
             finally:
-                if SYSTEMD:
-                    subprocess.run(["systemctl", "disable", "--now", "uncode-broker"], stderr=subprocess.DEVNULL)
-                for place in PLACES:
-                    shutil.rmtree(place, ignore_errors=True) if os.path.isdir(place) else os.path.lexists(place) and os.remove(place)
-                if SYSTEMD:
-                    subprocess.run(["systemctl", "daemon-reload"])
-                for name in filter(operate.user, (ANA, BOT, USER)):
-                    subprocess.run(["userdel", name])
-                shutil.rmtree(f"/home/{BOT}", ignore_errors=True)
+                take_away()
+                if operate.user(ANA):
+                    subprocess.run(["userdel", ANA])
     finally:
         shutil.rmtree(top, ignore_errors=True)
     print(f"\n{'FAIL' if failed else 'PASS'}  operate: {len(failed)} failed")
