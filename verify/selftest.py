@@ -15,6 +15,8 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+from forge import LEAN, alike
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "specs", "level-4", "keeper")
 
@@ -62,7 +64,7 @@ def run(name, stored, rules, expect_ok, head=None, why=None, says=None):
         with open(log_path, "w") as fh:
             fh.write(stored if isinstance(stored, str) else json.dumps(stored))
         with open(rules_path, "w") as fh:
-            json.dump(rules, fh)
+            fh.write(rules if isinstance(rules, str) else json.dumps(rules))
         cmd = [os.path.join(ROOT, "verify", "verify.sh"), log_path, rules_path] + (["--head", head] if head else [])
         r = subprocess.run(cmd, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
@@ -111,6 +113,12 @@ run("the same log against a different public key", GOOD, other_key, False)
 stricter = copy.deepcopy(RULES)
 stricter["notes"] = {"approval": True, "approvers": ["person:ana"], "keys": RULES["wires"]["keys"]}
 run("the same log against a rule that wanted approval", GOOD, stricter, False)
+
+# (27 Dec 2026) Of two rules of one name, and of two counts in one rule, the last was used and nothing
+# was said: whoever read the file from the top saw a rule that asks for two people, and the log was verified.
+two = json.dumps({"approval": True, "needs": 2, "approvers": ["person:ana", "person:bob"]})
+run("a rules file that gives a rule twice, the stricter one first", GOOD, '{"notes": %s, ' % two + json.dumps(RULES)[1:], False, why="gives a name twice in one object")
+run("a rule that says twice how many people it needs", GOOD, json.dumps(RULES).replace('"approvers":', '"needs": 2, "needs": 1, "approvers":', 1), False, why="gives a name twice in one object")
 
 # (25 Dec 2026) null is not "no": the Go checker read both as a rule that needs no approval
 run("the same log against a rule whose approval is null", GOOD, dict(RULES, notes={"approval": None}), False)
@@ -381,6 +389,7 @@ named_logs()
 ROLLED_CHECKERS = {
     "typescript": (["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT, lambda: shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))),
     "go": (["go", "run", "."], os.path.join(ROOT, "verify", "go"), lambda: shutil.which("go")),
+    "lean": ([LEAN], ROOT, lambda: os.path.exists(LEAN)),  # says of a file under "rolled" that it is not checked, never "ok"
 }
 
 
@@ -558,14 +567,18 @@ def rolled_cases():
             for case in cases + stamped_cases:
                 folder = os.path.join(tmp, str(len(asked)))
                 os.mkdir(folder)
-                case[1](make(folder, form, stamped=case in stamped_cases))
-                asked.append((form, case, {lang: pool.submit(told, folder, lang) for lang in checkers}))
-        for form, (name, _, expect_ok, *why), got in asked:
+                log = make(folder, form, stamped=case in stamped_cases)
+                case[1](log)
+                unread = any("rolled" in json.load(open(part)) for part in (log, log + ".2", log + ".3") if os.path.exists(part))
+                asked.append((form, case, unread, {lang: pool.submit(told, folder, lang) for lang in checkers}))
+        for form, (name, _, expect_ok, *why), unread, got in asked:
             got = {lang: one.result() for lang, one in got.items()}
             py = got.pop("python")
             right = py["ok"] is expect_ok and py["exit"] == (0 if expect_ok else 1) and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
             for lang, other in got.items():
-                good = right and all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at", "exit"))
+                good = right and py["exit"] == other["exit"] and alike(py, other)
+                if lang == "lean" and unread:
+                    good = right and not other["ok"] and other["exit"] == 1 and (not expect_ok or other["reason"].startswith("not checked: "))
                 results.append(good)
                 print(("ok   " if good else "FAIL ") + f"several files, {form} form: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
     keeper._carry = in_new_form
@@ -645,13 +658,14 @@ def kept_stamps():
             json.dump(resealed([link["entry"] for link in keeper.load(honest)[:6]]), fh)
         for name, log, options, code, says in [
                 ("a log written anew is verified without a stamp (the known limit)", anew, [], 0, "no --head given"),
-                ("and refused with one kept earlier", anew, ["--kept", kept], 1, "refused by " + ", ".join(checkers) + ": the log does not hold the stamp"),
+                ("and refused with one kept earlier", anew, ["--kept", kept], 1, "refused by {}: the log does not hold the stamp"),
                 ("the honest log, gone on since, is refused with that stamp as --head", honest, ["--head", seals[5].decode()], 1, "records are missing or added"),
                 ("and verified with it as --kept", honest, ["--kept", kept], 0, "the last of them at record 6 (this cannot show whether records after that one, 3 here,"),
                 ("the same log cut back to that stamp is verified, and the verdict says what it cannot show", back, ["--kept", kept], 0, "at record 6 (this cannot show whether records after that one, 0 here, were changed or cut off since)"),
                 ("and with the last stamp as well", honest, ["--kept", kept, "--head", seals[8].decode()], 0, "the last of them at record 6\n")]:
             r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), log, rules_path] + options, capture_output=True, text=True)
-            results.append(r.returncode == code and says in r.stdout)
+            ran = [json.loads(line)["checker"] for line in r.stdout.splitlines() if line.startswith("{")]
+            results.append(r.returncode == code and set(checkers) <= set(ran) and says.format(", ".join(ran)) in r.stdout)
             print(("ok   " if results[-1] else "FAIL ") + f"verify.sh: {name}" + ("" if results[-1] else f"\n     exit {r.returncode}: {r.stdout[-300:]}"))
         os.remove(kept)
         live = write(os.path.join(tmp, "live"), [1, 900])

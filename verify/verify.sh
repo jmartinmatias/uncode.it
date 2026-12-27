@@ -43,5 +43,8 @@ elif [ ! -d "$cd_root/node_modules" ]; then without TypeScript "run 'npm ci' in 
 else add "$(cd "$cd_root" && npx --yes tsx verify/verify.ts "$log" "$rules" "${kept[@]}")"; fi
 if ! command -v go >/dev/null 2>&1; then without Go "there is no go here (install Go)"
 else add "$(cd "$cd_root/verify/go" && go run . "$log" "$rules" "${kept[@]}")"; fi
+# (27 Dec 2026) a fourth, for who has built it: verify/lean, whose verdict is the proved gate's own
+lean="$cd_root/verify/lean/.lake/build/bin/uncode-verify"
+[ -x "$lean" ] && add "$("$lean" "$log" "$rules" "${kept[@]}")"
 [ -n "$PY" ] || { echo "RESULT cannot summarise without python"; exit 2; }
 printf "%s" "$lines" | "$PY" "$cd_root/verify/agree.py" "$want" "$ran" "${#kept[@]}" "$rules"

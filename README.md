@@ -429,7 +429,7 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
+2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. One program is compiled from the Lean definitions themselves, the fourth checker of a log (`verify/lean/`). The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
@@ -453,14 +453,15 @@ docs/                         three pages to open in a browser, no server needed
                               compose.html (a recipe from them), taxonomy.html (a map of the project)
 examples/                     first-payment (start here), errand-runner, agent-harness, release-bot,
                               catalog-on-registry, from-each-language
-verify/                       three separate checkers of a gate log
+verify/                       four separate checkers of a gate log, one compiled from the Lean definitions
 broker/                       a program that holds an agent's tools and passwords, so that it can only ask
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog
 BUGS.md                       every fault found, with its class and how it was found
 CHANGELOG.md                  the releases, and what waits
-LEAN-FOR-AGENTS.md            where this is going: an agent proposes, a small checker decides
+MOONSHOT.md                   where this goes, in five steps with a test each; the first is built
+LEAN-FOR-AGENTS.md            the idea behind the audit trail, and the eight steps it was cut into
 council/, council-scores/     the criteria and scores of an AI review panel used while building
 ```
 

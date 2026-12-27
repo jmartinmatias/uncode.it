@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Forge at random, and hold the three checkers to one another.
+"""Forge at random, and hold the checkers to one another: the three, and the Lean one where it is built.
 
 usage: verify/forge.py [first seed] [how many logs]
 
@@ -9,8 +9,10 @@ forged as a tamperer would who can compute every seal again: records dropped, do
 changed, or the rules changed. The checkers may accept or refuse what comes out, but they must say
 the same: the verdict, the reason, the place, the head and the counts. One difference is allowed: Go
 refuses a whole rules file it cannot read, where the others refuse the rule when a record needs it.
+And of a carry record that is not right the Lean checker says that and no more, where the others say
+what is wrong with it, or name a record after it that does not follow from it.
 
-A pass says that the three agree on these logs, not that they are right.
+A pass says that they agree on these logs, not that they are right.
 """
 import contextlib
 import copy
@@ -43,6 +45,13 @@ WHO = list(SECRET)
 ODD = [None, True, False, 0, 1, 2, 2.0, 1.5, -1, 2**53, "", "person:ana", [], ["person:ana"], [None], {}, {"person:ana": None}]
 NAMES = ["approval", "approvers", "needs", "keys", "check", "checkers", "askers", "stamped", "log"]
 LOGS = ["payments-2026", "payments-2027"]
+LEAN = os.path.join(ROOT, "verify", "lean", ".lake", "build", "bin", "uncode-verify")
+
+
+def alike(python, other):
+    """Whether another checker says what the Python one says, word for word but for the Lean one on a carry record."""
+    unsaid = {"checker"} | ({"reason", "at"} if other["reason"].startswith("the carry record is not the one the file before it gives (in ") else set())
+    return {k: v for k, v in python.items() if k not in unsaid} == {k: v for k, v in other.items() if k not in unsaid}
 
 
 def at(n):
@@ -68,7 +77,8 @@ def a_rule(r, log=None):
 
 
 def some_data(r):
-    return r.choice([None, 1.5, "\ufffd", {"key": "k", "n": r.randint(0, 2)}, {"machine": "m", "event": "go"}, [1, {"__proto__": 2}]])
+    any_number = r.uniform(-9, 9) * 10.0 ** r.randint(-320, 14)  # written out and read back by every checker, down to the smallest
+    return r.choice([None, 1.5, [any_number, chr(r.randrange(1, 0xD800)), chr(r.randrange(0x10000, 0x110000))], "\ufffd", {"key": "k", "n": r.randint(0, 2)}, {"machine": "m", "event": "go"}, [1, {"__proto__": 2}]])
 
 
 def a_log(r, path):
@@ -107,7 +117,7 @@ def forge_records(r, path, rules):
     for _ in range(r.choice([1, 1, 2])):
         if not entries:
             break
-        i, what = r.randrange(len(entries)), r.randrange(9)
+        i, what = r.randrange(len(entries)), r.randrange(10)
         entry, _seal = entries[i]
         detail = entry["detail"]
         if what == 0:
@@ -127,6 +137,8 @@ def forge_records(r, path, rules):
             detail["kind"] = r.choice(["approval", "denial", "check", "start", "done", "failure", "request", "carry"])
         elif what == 7:
             detail.pop(r.choice(list(detail)))
+        elif what == 8 and isinstance(detail.get("sig"), str) and len(detail["sig"]) == 128:  # the same signature with its number written a second way
+            detail["sig"] = detail["sig"][:64] + (int.from_bytes(bytes.fromhex(detail["sig"][64:]), "little") + sign._L).to_bytes(32, "little").hex()
         else:
             known = r.choice(list(detail))
             detail[known] = r.choice(ODD + ["0" * 64, entries[0][1]])
@@ -192,16 +204,15 @@ def main(first=1, count=40):
             return 1
         accepted = 0
         for (seed, kind, path, rules_path), typescript in zip(cases, by_typescript):
-            three = [by_python(path, rules_path), typescript,
-                     json.loads(subprocess.run([go, path, rules_path], capture_output=True, text=True).stdout)]
-            told = [{k: v for k, v in one.items() if k != "checker"} for one in three]
+            told = [by_python(path, rules_path), typescript] + [
+                json.loads(subprocess.run([one, path, rules_path], capture_output=True, text=True).stdout) for one in [go, LEAN] if os.path.exists(one)]
             unread = kind == "rules" and "cannot read rules from" in told[2]["reason"]
-            if any(one != told[0] for one in told[:2 if unread else 3]) or (kind == "as written" and not told[0]["ok"]):
+            if any(not alike(told[0], one) for one in told if not (unread and one is told[2])) or (kind == "as written" and not told[0]["ok"]):
                 bad += 1
-                print(f"FAIL seed {seed}, {kind}: " + "; ".join(f"{one['checker']} {'accepts' if one['ok'] else 'refuses'} ({one['reason']})" for one in three)
+                print(f"FAIL seed {seed}, {kind}: " + "; ".join(f"{one['checker']} {'accepts' if one['ok'] else 'refuses'} ({one['reason']})" for one in told)
                       + f" {json.dumps(told)}")
             accepted += told[0]["ok"]
-    print(f"{len(cases) - bad}/{len(cases)} logs read alike by the three checkers ({accepted} accepted, seeds {first} to {first + count - 1})")
+    print(f"{len(cases) - bad}/{len(cases)} logs read alike by {', '.join(one['checker'] for one in told)} ({accepted} accepted, seeds {first} to {first + count - 1})")
     return 1 if bad else 0
 
 

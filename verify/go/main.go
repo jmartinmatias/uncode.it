@@ -173,6 +173,12 @@ func main() {
 		}
 	}
 	rules, err := keeper.ReadRules(os.Args[2])
+	if data, unread := os.ReadFile(os.Args[2]); err == nil && unread == nil {
+		// (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
+		if twice, _ := namesTwice(json.NewDecoder(bytes.NewReader(data))); twice {
+			err = errors.New(filepath.Base(os.Args[2]) + " gives a name twice in one object, so two readers can read two rules in it")
+		}
+	}
 	if err != nil {
 		out["reason"] = "could not check: " + err.Error()
 	} else {

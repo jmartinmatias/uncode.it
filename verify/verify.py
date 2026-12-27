@@ -57,17 +57,17 @@ def records(stored):
     return next((stored[name] for name in NAMES if name in stored), None)
 
 
+def once(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise KeyError
+    return dict(pairs)
+
+
 def uncovered(path):
     """Why the file holds words that no stamp covers, or "". (25 Dec 2026: a remark put beside a sealed
     record, or a second "entry" in front of the real one, was read past, and the log was verified
     with its head pinned while the file said something else.)"""
     name = os.path.basename(path)
-
-    def once(pairs):
-        if len(dict(pairs)) != len(pairs):
-            raise KeyError
-        return dict(pairs)
-
     try:
         with open(path, encoding="utf-8") as fh:
             stored = json.load(fh, object_pairs_hook=once)
@@ -88,7 +88,10 @@ def main(argv):
     out = {"checker": "python", "ok": False, "records": 0, "head": "", "reason": ""}
     try:
         with open(argv[1], encoding="utf-8") as fh:
-            rules = json.load(fh)
+            try:
+                rules = json.load(fh, object_pairs_hook=once)
+            except KeyError:  # (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
+                raise ValueError(f"{os.path.basename(argv[1])} gives a name twice in one object, so two readers can read two rules in it") from None
         with open(argv[0], encoding="utf-8") as fh:
             stored = json.load(fh)
         # A log may be in several files (7 Dec 2026): the file given is the newest, its records are
