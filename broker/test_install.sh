@@ -24,7 +24,7 @@ ok() { count=$((count+1)); if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL
 want() { local name=$1 code=$2 words=$3; shift 3; said=$("$@" 2>&1); local got=$?; [ "$got" = "$code" ] && [[ "$said" == *"$words"* ]]; ok "$name" $?; }
 # as USER LINE: a shell of that user, in their home, who types this line; $W is the password they know
 as() { local who=$1; shift; (cd / && sudo -u "$who" -H env W="$word" sh -c "cd; $*" </dev/null); }
-same() { [ "$2" = "$3" ]; said="was $2, is $3"; ok "$1" $?; }
+same() { said="was $2, is $3"; [ -n "$2" ] && [ "$2" = "$3" ]; ok "$1" $?; }
 
 make_user() {
     if [ -n "$mac" ]; then
@@ -46,6 +46,7 @@ clean() {
     [ -z "$opt_was" ] || chmod "$opt_was" /opt
 }
 trap clean EXIT
+quit() { echo; echo "FAIL  install: it stops here, because the rest needs this"; exit 1; }
 broker_pid() { pgrep -u _uncode -f "uncode.py serve" | head -1; }
 answers() { for _ in $(seq 150); do as uncode-you "$U status" 2>/dev/null | grep -q "the broker runs" && return 0; sleep 0.2; done; return 1; }
 serve() {  # where nothing keeps the broker running, the test does what the installer says
@@ -82,8 +83,9 @@ want "one command installs it" 0 "1. Ask, as your agent would" as uncode-you "ec
 echo "$said" | sed 's/^/       /'
 U=uncode; [ "$(readlink /usr/local/bin/uncode)" = /opt/uncode/bin/uncode ] || U=/opt/uncode/bin/uncode
 [ "$(echo "$said" | sed -n '/^1\. /,$p' | wc -l | tr -d ' ')" = 5 ]; ok "its last words are five lines" $?
+[ -x /opt/uncode/bin/uncode ] || quit
 S="echo \$W | sudo -S -p '' $U"  # with sudo and the password
-serve; answers; ok "the broker answers" $?
+serve; answers; ok "the broker answers" $?; [ "$failed" = 0 ] || quit
 want "you ask, as your agent does, and it waits" 3 "waits for a person's yes" as uncode-you "$U ask hello first-try"
 want "the list shows it, and how to say yes" 0 "sudo $U approve" as uncode-you "$U"
 want "an agent cannot say yes without the password" 1 "password is required" as uncode-you "sudo -n $U approve"

@@ -118,7 +118,8 @@ def broker_user():
 
 
 def ids(p):
-    return {"user": p.pw_uid, "group": p.pw_gid, "extra_groups": [] if p.pw_name == USER else os.getgrouplist(p.pw_name, p.pw_gid), "cwd": "/"}
+    groups = [] if p.pw_name == USER else os.getgrouplist(p.pw_name, p.pw_gid)
+    return {"user": p.pw_uid, "group": p.pw_gid, "extra_groups": groups[:os.sysconf("SC_NGROUPS_MAX")], "cwd": "/"}  # a Mac names more than it takes
 
 
 def as_user(p, *words, program=None):
@@ -326,8 +327,8 @@ def root_unasked(name):
 
 
 def secret(name):
-    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
-        raise Stop("the name of a secret is made of letters, digits, _ - and .")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise Stop("the name of a secret is made of letters, digits, . _ and -, and begins with a letter or a digit")
     p = broker_user()
     text = getpass.getpass(f"the secret {name} (it is not shown): ") if sys.stdin.isatty() else sys.stdin.read()
     if not text.strip():
@@ -532,12 +533,16 @@ def install(broker, words):
     if os.path.lexists(new):
         shutil.rmtree(new)
     root = os.path.dirname(HERE)
+    os.mkdir(new)
+    os.chmod(new, 0o700)
     for name in files(root):
-        os.makedirs(os.path.join(new, os.path.dirname(name)), 0o755, exist_ok=True)
+        os.makedirs(os.path.join(new, os.path.dirname(name)), exist_ok=True)
         with open(os.path.join(root, name), "rb") as fh:
             put(os.path.join(new, name), fh.read(), 0o755 if name.endswith(".sh") else 0o644)
-    os.mkdir(new + "/bin", 0o755)
+    os.mkdir(new + "/bin")
     put(new + "/bin/uncode", f'#!/bin/sh\nexec {shlex.join(PYTHON)} {CODE}/broker/uncode.py "$@"\n', 0o755)
+    for at, _, _ in os.walk(new, topdown=False):
+        os.chmod(at, 0o755)  # said again, because /opt may have an access list, as on GitHub's machines, and then the umask does not count
     program = new + "/broker/uncode.py"
 
     mine = make_user()
