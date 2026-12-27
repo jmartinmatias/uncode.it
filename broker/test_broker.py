@@ -919,6 +919,27 @@ def main():
         said, err = p.communicate("\n".join(odd) + "\n", timeout=60)
         answers = [(m["id"], m.get("error", {}).get("code")) for m in map(json.loads, said.splitlines())]
         ok("MCP: an odd message is answered with an error, and the next one is still heard", answers == [(1, -32602), (2, -32602), (3, -32602), (None, -32700), (5, None)], (answers, err[-300:]))
+        rc, said = out_of(AGENT, "-c", f"""if True:
+            import io, json, sys; sys.path.insert(0, {code + '/broker'!r}); import agent
+            ask = [{{"id": 1, "method": "initialize", "params": {{"protocolVersion": v}}}} for v in ("2024-11-05", "2099-01-01", ["2025-06-18"])] + [{{"id": 1, "method": "tools/list"}}]
+            out = io.StringIO()
+            agent.mcp(agent.Broker("/nowhere/broker.sock"), [json.dumps(m) for m in ask], out)
+            told = [json.loads(line) for line in out.getvalue().splitlines()]
+            print([t["result"]["protocolVersion"] for t in told[:3]], told[3]["error"]["message"])
+            import socket, threading
+            def dies():  # a broker that is killed before it has read the whole question
+                conn = door.accept()[0]
+                conn.recv(1)
+                conn.close()
+            with socket.socket(socket.AF_UNIX) as door:
+                door.bind(chr(0) + "uncode-test-dies")
+                door.listen()
+                threading.Thread(target=dies).start()
+                try: agent.Broker(chr(0) + "uncode-test-dies").tools()
+                except agent.BrokerError as err: print(err)""")
+        ok("MCP: a version it does not know is answered with one it does", said.startswith("['2024-11-05', '2025-11-25', '2025-11-25'] "), said)
+        ok("a broker that is not there is named, and one that dies during a call is told apart from a no", said.split("] ")[-1] ==
+           "no broker answers at /nowhere/broker.sock (No such file or directory), so nothing was asked\nthe broker went away before it answered: ask again with the same key\n", said)
         ok("MCP: a call without a key is refused", got[5]["result"]["isError"] and "key" in got[5]["result"]["content"][0]["text"], got[5])
 
         # an agent that asks without end

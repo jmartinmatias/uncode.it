@@ -16,6 +16,8 @@ import json
 import socket
 import sys
 
+VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")  # of the Model Context Protocol, the newest last
+
 
 class BrokerError(Exception):
     """The broker said no, and why."""
@@ -27,11 +29,17 @@ class Broker:
 
     def _ask(self, **message):
         with socket.socket(socket.AF_UNIX) as s:
-            s.connect(self.path)
+            try:
+                s.connect(self.path)
+            except OSError as err:
+                raise BrokerError(f"no broker answers at {self.path} ({err.strerror}), so nothing was asked") from None
             s.sendall(json.dumps(message, allow_nan=False).encode() + b"\n")
             raw = b""
             while not raw.endswith(b"\n"):
-                more = s.recv(65536)
+                try:
+                    more = s.recv(65536)
+                except ConnectionError:
+                    more = b""
                 if not more:
                     raise BrokerError("the broker went away before it answered: ask again with the same key")
                 raw += more
@@ -89,7 +97,8 @@ def mcp(broker, lines, out):
             tell(rid, error={"code": -32602, "message": "params, and the arguments in them, are objects with names: {\"name\": ..., \"arguments\": {\"args\": ..., \"key\": ...}}"})
             continue
         if method == "initialize":
-            tell(rid, result={"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+            asked = params.get("protocolVersion")
+            tell(rid, result={"protocolVersion": asked if asked in VERSIONS else VERSIONS[-1], "capabilities": {"tools": {}},
                               "serverInfo": {"name": "uncode-broker", "version": "1"}})
         elif method == "ping":
             tell(rid, result={})

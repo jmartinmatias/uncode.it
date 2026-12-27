@@ -87,45 +87,19 @@ the asker approves it. The start is noted before the act, and by default a reque
 after a crash is never acted on again: a person looks at it. And all of it is written to a log
 that anyone can check again without trusting the machine that wrote it.
 
-Four situations where that is useful today:
+A column is not enough when the agent holds the password itself: it can go around. So the
+[broker](broker/README.md) holds it, as a user of its own, and the agent can only ask.
 
-**1. An agent that pays, sends or publishes.**
-An agent decides at three in the morning to pay an invoice. With the toolbox, the payment tool runs
-only if its rule allows it, and where the rule says so, only after a person other than the asker has
-approved. The start is noted before the payment is tried. If the machine dies in between, the agent
-does not pay again by itself: a person looks at it.
-Start from `examples/agent-harness/`. Stops at: the log records what was asked, allowed and noted,
-not what happened at the bank; who asked is proved only under a rule that lists a key for each
-asker (signed requests, 13 Dec 2026), and otherwise it is a typed name. [Use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate).
+Four problems where that is worth its trouble today, each with an example that runs in seconds:
 
-**2. A job of several steps that is killed halfway.**
-A release bot has built and tested a version and is killed before it publishes. With kept-machine
-the only state is the log, so a new process finds the job at the step where the last one left it,
-and a step that already had an effect is not repeated by itself.
-Start from `examples/release-bot/`, whose test kills the bot at random moments and runs two bots on
-one log. Stops at: one writer at a time, on one machine, no server.
-[Use case 2](catalog/use-cases.md#2-a-workflow-that-is-where-it-was-after-a-restart).
+| The agent | What you see | Where it stops |
+|---|---|---|
+| can change production | it finds no token, and deletes nothing that was not signed for | a copy of the token elsewhere undoes it |
+| pays | two people sign, and a crash in the middle does not pay again | after a crash only the bank knows how it ended |
+| reads strangers' mail and can send | a mail fools it, and what it sends waits for a person | its other ways to the network stay open |
+| is asked later what it did | a log changed, rebuilt or cut short is refused | it shows what was written, not that it is true |
 
-**3. An auditor who does not trust your program.**
-You hand over two files, the log and the rules, and one stamp. `verify/verify.sh` checks the log
-again with three separate programs (Python, TypeScript, Go) that must agree, with no access to your
-machine, your keys or your code. A changed, removed or reordered entry shows.
-Stops at: it checks the records, not the outside world; it rests on nobody finding two records with
-the same SHA-256 stamp; the stamp must reach the auditor by a route you do not control, and so
-must the rules file, unless its rules are stamped (24 Dec 2026: each request then names the rule
-it was asked under). Even then the name of the log you promised must reach the auditor by such a
-route, and be the name in the rules (25 Dec 2026): a copy of the start of a log, handed over with
-that log's own rules, checks out. [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
-
-**4. A call to a model or an API that times out.**
-A model call fails or is rate limited. retry, timeout, fallback and circuit-breaker give stated
-answers: how many attempts, which error comes out, how long is waited in total, the same in
-TypeScript, Python and Go. One import, no log, no keys: the cheapest case to adopt.
-Stops at: in the proofs time is a number, not a clock.
-[Use case 4](catalog/use-cases.md#4-calls-to-models-and-tools-that-fail-in-known-ways).
-
-[catalog/use-cases.md](catalog/use-cases.md) gives each case with what is proved, what is only
-tested and where it stops, and the order to adopt them in.
+[catalog/use-cases.md](catalog/use-cases.md) has the commands, the sources and what is known how.
 
 ## 5. Try it
 
@@ -451,8 +425,8 @@ proofs/lean/                  the Lean library (Uncode), LIBRARY.md lists every 
 catalog/                      one sheet per brick, indexes, use cases, open work, how to contribute
 docs/                         three pages to open in a browser, no server needed: index.html (the patterns),
                               compose.html (a recipe from them), taxonomy.html (a map of the project)
-examples/                     first-payment (start here), errand-runner, agent-harness, release-bot,
-                              catalog-on-registry, from-each-language
+examples/                     first-payment (start here), production, outbox and audit: the use cases;
+                              errand-runner, agent-harness, release-bot, catalog-on-registry, from-each-language
 verify/                       three separate checkers of a gate log
 broker/                       a program that holds an agent's tools and passwords, so that it can only ask
 scripts/test_all.sh           every test, by group
