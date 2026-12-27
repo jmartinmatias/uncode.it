@@ -1,160 +1,124 @@
-# broker: the agent can only ask
+# broker: your agent asks, you say yes, it is done once
 
-The gate, the keeper and the toolbox are a library. An agent that uses them holds the password of
-the bank itself, and nothing stops it from calling the bank around them. The log would not show it.
-
-The broker closes that gap. It is a program of its own, run by a user of its own. It holds the
-tools, their passwords, the rules and the log. The agent has a socket to knock at and nothing else.
+An agent that holds the password of the bank can call the bank whenever it likes. Here a program of
+its own, the broker, holds the password, the rules and the log. The agent can only ask.
 
 ```
 agent  ──asks──►  broker  ──acts──►  the bank
-                  │ holds the password, the rules and the log
-person ──signs──► │ starts nothing the rules do not allow
+you    ──sign──►  (password, rules, log)
 ```
 
-Built 25 Dec 2026. It is step 8 of [LEAN-FOR-AGENTS.md](../LEAN-FOR-AGENTS.md).
+## Your first yes
+
+You need Linux with systemd, or macOS, and a `sudo` that asks for your password. On a Mac run
+`xcode-select --install` first if you never did: the broker uses the Python 3.9 that comes with it.
+
+```bash
+git clone https://github.com/jmartinmatias/uncode.it.git && cd uncode.it
+sudo sh broker/install.sh
+```
+
+It ends with these three steps. The tool `hello` only writes a line into a file of the broker.
+
+```bash
+uncode ask hello first-try     # as your agent would: "Not done yet: it waits for a person's yes"
+sudo uncode approve            # shows the request; type yes to sign it
+uncode ask hello first-try     # the same key again: now it is done. Once more: the same answer, not done twice
+```
+
+Then give it to your agent. For Claude Code: `claude mcp add -s user uncode -- uncode mcp`. Any other
+client of the Model Context Protocol starts the command `uncode mcp`; an agent with a shell can use `uncode ask`.
+
+If the installer says that `uncode` is not linked, type `/opt/uncode/bin/uncode` in its place.
+
+## Your own tools
+
+[CASES.md](CASES.md) has five to copy: change a live database, delete a server, send a mail, give money
+back, merge to main. Each one goes the same way:
+
+```bash
+sudo uncode secret shop-db               # asks for the password and keeps it where only the broker reads it
+sudo nano /var/lib/uncode/setup.py       # paste the tool
+sudo uncode restart                      # checks first; if something is wrong it says what, and the old one goes on
+```
+
+A tool can also be a Python function of yours in that file. It gets what the agent wrote, so it must check it.
+
+## Every day
+
+| | |
+|---|---|
+| `uncode` | what waits |
+| `sudo uncode approve ID`, `sudo uncode deny ID` | answer; the ID can be left out when only one waits |
+| `uncode watch` | shows each new request as it comes |
+| `uncode status`, `sudo uncode check` | does it run; is the setup safe |
+| `sudo uncode resolve ID done "seen at the bank"` | say how a call ended that was cut short (or `failed "..."`) |
+| `sudo uncode copy FOLDER` | the log and the rules, with the command that checks them |
+| `sudo sh broker/install.sh` | from a newer version: brings it up to date; setup, key, secrets and log stay |
+| `sudo uncode remove` | takes the program away and says where the log is |
+
+## Two ways to run the agent
+
+**As you (the usual way).** Your yes is `sudo uncode approve`, and your key can be read by root only. What
+keeps the agent out is your password. The installer refuses a user who has sudo without a password.
+`uncode` itself asks for it every time. For other commands sudo remembers it for some minutes: an agent in
+**the same terminal** could then use sudo for anything, and read the key. Run the agent in a terminal where
+you do not use sudo, or end the remembering: `sudo visudo`, and add `Defaults:YOU timestamp_timeout=0`.
+An agent that runs as you can also change your shell, and wait there for a password you type. This way
+stops an agent that errs or is talked into something, not one that sets such a trap.
+
+**As a user of its own (stronger).** Make that user, then `sudo sh broker/install.sh --agent-user NAME`, and
+run the agent, and the line above for Claude Code, as NAME. Your key lies in your home, and you say yes
+without sudo: `uncode approve`.
+
+In both ways a user in the group `docker` can become root without a password. The installer tells you.
 
 ## What it holds to
 
-- **No act without a record.** A tool runs only inside the toolbox, after its request and its start are in the log.
-- **Who is calling is not a typed name.** The kernel tells the broker which user is at the other end of the socket.
-- **A yes is signed.** A rule that needs an approval must list a key for each approver. The key stays with the person; the broker sees the signature.
-- **The person signs what they read.** The id of a request is the seal of its record. The person's own program computes it again from what it shows, and does not sign when the two differ.
+- **No act without a record.** The request and the start are in the log before a tool runs.
+- **Who is calling is not a typed name.** The kernel tells the broker which user is at the socket.
+- **You sign what you read.** Your side computes the id of the request again from what it shows, and does not sign when the two differ.
 - **The same key is the same call.** Asked again after a crash, it is not done twice.
-- **An older copy of the log is noticed.** Before a tool runs, the broker writes its key to a file of its own, outside the log. A key in that file never begins again, whatever the log says, unless its tool is declared `repeatable`. When the log does not have what that file says was started, nothing runs.
-- **It does not start on an unsafe setup.** `check` says what is wrong: the broker run as the agent's own user, a file that others can write or a link they can point somewhere else, an approver without a key, one key under two names, a key or a count of yeses that cannot be meant, a misspelt field in a rule or a tool.
+- **It does not start on an unsafe setup,** such as a file that others can write or an approver without a key.
 
-`test_broker.py` holds it to this with real users of the operating system. An agent with full
-control of its own process tries to pay in 36 ways: read the password, write the log, attach a
-debugger, stop the broker, answer for the person, flood it. Nothing is paid until the person signs,
-and then once. The code is tested, not proved; the rules underneath are proved in Lean on models.
+`test_broker.py` tests this with real users of the system: an agent tries 36 ways to pay without a yes.
+`test_install.sh` installs, uses and removes it on Linux and macOS. The code is tested, not proved; the
+rules underneath are proved in Lean on models.
 
-## Set it up (Linux)
+## Change a rule
 
-Three users are needed: one for the broker, one for the agent, and your own. In the example yours is `ana`.
-
-```bash
-sudo useradd --system uncode-broker
-sudo useradd --create-home agent
-```
-
-The code goes where only root can change it:
-
-```bash
-sudo mkdir -p /opt/uncode/implementations && sudo cp -r broker /opt/uncode/ && sudo cp -r implementations/python /opt/uncode/implementations/ && sudo chmod -R go=rX /opt/uncode
-```
-
-Make your key. It prints the public half, which goes into the setup:
-
-```bash
-python3 /opt/uncode/implementations/python/level-4/keeper/__init__.py keygen ~/approver.key
-```
-
-Give the broker its folders and its setup, then put your tools, your user and your key in it:
-
-```bash
-sudo install -d -o uncode-broker -m 700 /var/lib/uncode /var/lib/uncode-started && sudo install -d -o uncode-broker -m 755 /run/uncode && sudo install -o uncode-broker -m 600 broker/example_setup.py /var/lib/uncode/setup.py
-```
-
-```bash
-sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py check /var/lib/uncode/setup.py
-```
-
-```bash
-sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py serve /var/lib/uncode/setup.py
-```
-
-Stop it when you like: a call that ran at that moment stays `started` until you say how it ended.
-A broker stopped while it wrote leaves the lock of the log behind. The next start removes that lock
-when it can tell that its process is gone. In a new container it cannot tell. Then every call says
-that the log is locked: see that no broker runs and delete `log.json.lock` by hand.
-After a restart of the machine `/run/uncode` is gone and has to be made again.
-
-## Put a log back from a backup
-
-Put back every file of the log, and leave the file that `STARTED` names as it is. When the log is
-older than that file, `check` says so, with the last ten calls that ran and are not in the log. The
-broker does not start then. One that runs refuses every call, until the newest log is back.
-
-A log goes on in new files: `log.json` is the newest, `log.json.1` the oldest. If only `log.json` is
-lost, let the file with the highest number take its place. That is the newest log there is. Leave the
-older files where they are. The broker reads all of them before it runs a tool, and runs none
-while one is missing or was changed, until the right one is back.
-
-If the newest log is lost for good, go on with the older one. Stop every broker of this log first, one
-in another container too:
-
-```bash
-sudo -u uncode-broker python3 -B /opt/uncode/broker/broker.py accept-log /var/lib/uncode/setup.py
-```
-
-It lists every call that is in the broker's file and not in that log: look outside at what came of
-each. The same key never runs them again, unless their tool is `repeatable`. One that still waits in
-the older log is marked in `pending` as one that ran: your no only takes it off that list. A log made
-by an earlier broker has no such file yet, so it needs `accept-log` once too. Do it while the log is
-the newest: what ran after an older one cannot be named then.
-
-## Change a rule or a tool
-
-The whole log is read under the rules that are in the setup now. So a rule that was used stays in
-`RULES` as it was. For a new key, another approver or a second yes, add a rule under a new name and
-give the tool that one. `check` says so when a file of the log, an older one too, and the rules no longer
-fit; every call would then be refused. Reading them all takes `check`, and the start, about 4 seconds for
-each 1,000 signed yeses in the log. Start the broker again after a change.
-
-What was asked before stays under the old rule and its old key: a yes given then still counts, and a
-request that waits can still get one. If someone else may have the old key, say no with it to what
-waits. If the old key is gone, nobody can answer what waits: the agent asks again with a new key of its
-own. The person signs the name of the tool and the args, not the code: after you change what a tool
+The whole log is read under the rules in the setup now. So a rule that was used stays in `RULES` as it
+was. For a new key, another approver or a second yes, add a rule under a new name and give the tool that one.
+What was asked before stays under the old rule and its old key. If someone else may have the old key, say
+no to what waits. You sign the name of the tool and its args, not its code: after you change what a tool
 does, a yes given before runs the new code.
 
-A rule may name the one log it is for: `"stamped": True, "log": "payments"`. A copy of the log is then
-refused under rules that give another name. Do it before the first call: a name cannot be added to a
-rule that was used.
+`"stamped": True, "log": "payments"` in a rule ties it to one log. Do it before its first use.
+A start reads the whole log, about 4 seconds for each 1,000 signed yeses.
 
-## The agent's side
+## Backup, and an older log
 
-`agent.py` is one file with nothing to install and nothing secret in it.
+Back up `/var/lib/uncode` (it has your secrets). Leave `/var/lib/uncode-started` out: the broker writes there
+what it began, so that it notices when an older log is put back. It then runs nothing and names the last
+ten calls that log lacks. Put the newest log back, all its files: `log.json` is the newest, `log.json.1` the
+oldest. If only `log.json` is lost, let the file with the highest number take its place.
 
-```python
-from agent import Broker
-broker = Broker("/run/uncode/broker.sock")
-broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")["status"]   # waiting
-```
+If the newest log is lost for good, `sudo uncode accept-log` goes on with the older one. It lists the calls
+that ran and are not in it: look outside at what came of each. They never run again under the same key.
 
-An agent that speaks the Model Context Protocol needs no code. Give it this as a tool server, and
-run the agent itself as the user `agent`:
+## Check the log without trusting the broker
 
-```json
-{"mcpServers": {"uncode": {"command": "python3", "args": ["/opt/uncode/broker/agent.py", "mcp", "/run/uncode/broker.sock"]}}}
-```
-
-The protocol was tried with a client written for the test, not yet with a product.
-
-## The person's side
-
-```bash
-python3 /opt/uncode/broker/broker.py pending /run/uncode/broker.sock
-```
-
-It shows who asks, for which tool and with which args. To sign a yes (or `deny` for a no), give the first characters of the id:
-
-```bash
-python3 /opt/uncode/broker/broker.py approve /run/uncode/broker.sock 1a2b3c4d5e6f --key ~/approver.key
-```
-
-The agent's next call with the same key runs the tool. `copy` gives you the log and the rules for
-`verify/verify.sh`, and the head to keep.
+`sudo uncode copy FOLDER` prints the command. Two programs, in Python and Go, read the copy and must agree, so
+Go has to be there. Keep the printed head somewhere else: it shows later that nobody rewrote the log.
 
 ## What it does not do
 
-- **It guards what it holds.** Give the agent the password some other way, or run it as root or as the broker's user, and there is no gap left to close.
-- **It does not know what a tool can do.** A tool that runs any command hands everything over. A tool gets what the agent wrote, so it must check it.
-- **An agent can still be a nuisance.** It may fill 50 waiting requests (a few more when it asks many at the same moment) and send 120 messages a minute of 64 KB each, which makes the log grow and the broker slow. It cannot act that way.
-- **`approve` shows the request again only after it has signed.** It signs the one whose id starts with what you type, so read it in `pending` first and type all 12 characters shown there.
-- **It does not notice when the log and its own file are put back together,** as when a whole disk is restored. A call that ran later then runs again when it is asked for with the same key, and without a new yes when the yes is in the copy. So keep the file that `STARTED` names out of the backup. Without `STARTED` it stands beside the log, where a backup of the folder takes both. The same goes when that file is lost and the log that is put in has no call that ran. After a whole restore, compare the head of the log with the last one that `copy` gave you.
-- **An older log may be taken as it is when no tool began after it was made.** It may lack a yes, a no or how the last calls ended. Nothing runs twice: the person is asked again, or finds a call left `started` and says how it ended.
-- **A tool with `repeatable: True` may run again under the same key** when a call of it was left started. That is what the word says, so never give it to a tool that pays.
-- **How a call ended that was left started is a person's word, not signed.** `resolve` goes by the user at the socket. A tool that starts another program can still be at work after the broker was stopped: look again before you say that it failed.
-- **Passwords are taken out of results and errors as they are written in `HIDE`.** One that comes back encoded or in pieces is not recognised.
-- **Not there yet:** rules that ask for a check, requests signed by the agent, a second machine, macOS and Windows, a broker in another language.
+- **It guards what it holds.** If the agent has the password from somewhere else, or is root, nothing is guarded. Revoke the old password.
+- **It does not know what a tool can do.** A tool that runs any command hands everything over.
+- **An agent can be a nuisance:** 50 waiting requests, 120 messages a minute. It cannot act that way.
+- **It does not notice when the log and `/var/lib/uncode-started` are put back together,** as from a whole disk. A call that ran later could then run again. Compare the head with the last one you kept.
+- **An older log is taken as it is when no tool began after it.** It may lack a yes or a no, and you are asked again.
+- **How a cut-short call ended is your word, not signed.** With `repeatable: True` a tool runs again by itself: never for one that pays.
+- **Secrets are taken out of results as they are written.** One that comes back encoded or in pieces is only caught by the tools of `ready.py`, and in the usual spellings.
+- **It does not see access lists (ACLs) on files,** which a Mac can have beside the usual rights.
+- **Not there:** Windows, a second machine, rules that ask for a check. Without systemd or launchd you run `sudo uncode serve` yourself.

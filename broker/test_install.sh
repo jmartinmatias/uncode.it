@@ -91,7 +91,7 @@ want "the list shows it, and how to say yes" 0 "sudo $U approve" as uncode-you "
 want "an agent cannot say yes without the password" 1 "is required" as uncode-you "sudo -n $U approve"
 want "not even just after you gave the password for something else, which sudo remembers" 1 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; sudo -n $U approve"
 want "nor by its full path" 1 "remembered" as uncode-you "echo \$W | sudo -S -p '' true; sudo -n true && echo remembered; sudo -n /opt/uncode/bin/uncode approve"
-want "nor without sudo" 1 "The answer comes with sudo" as uncode-you "$U approve"
+want "nor without sudo" 1 "This is for the person: sudo $U approve" as uncode-you "$U approve"
 want "you read it, do not type yes, and nothing is signed" 1 "nothing was signed" as uncode-you "printf '%s\nno\n' \"\$W\" | sudo -S -p '' $U approve"
 want "you type yes" 0 "signed: yes" as uncode-you "printf '%s\nyes\n' \"\$W\" | sudo -S -p '' $U approve"
 want "asked again it is done" 0 "line 1 of" as uncode-you "$U ask hello first-try"
@@ -155,6 +155,7 @@ want "you go on with it all the same" 0 "goes on with the log" as uncode-you "$S
 serve; want "and what ran is still not run again" 1 "ran before" as uncode-you "$U ask tell t-2"
 
 # ---- anyone can check ----
+want "your agent does not, and is told whose it is" 1 "This is for the person: sudo $U copy log-copy" as uncode-you "$U copy log-copy"
 want "you take a copy of the log" 0 "check it:" as uncode-you "$S copy log-copy"
 copy=$(as uncode-you pwd)/log-copy; head=$(echo "$said" | sed -n 's/.*--head //p')
 want "the copy is yours" 0 "person:uncode-you" as uncode-you "cat log-copy/rules.json"
@@ -180,7 +181,7 @@ stop_serve; as uncode-you "$S remove" >/dev/null 2>&1; wipe
 want "installed for an agent with a user of its own" 0 "sudo -u uncode-bot" as uncode-you "echo \$W | sudo -S -p '' $install --agent-user uncode-bot"
 echo "$said" | sed 's/^/       /'; serve
 want "the agent asks" 3 "waits for a person's yes" as uncode-bot "$U ask hello first-try"
-want "it cannot say yes" 1 "from the user of the person" as uncode-bot "$U approve"
+want "it cannot say yes" 1 "run it as their user" as uncode-bot "$U approve"
 want "it cannot read your key" 1 "ermission denied" as uncode-bot "cat $(as uncode-you pwd)/.uncode.key"
 want "root does not say yes for you" 1 "without sudo" as uncode-you "$S approve"
 want "you do, with your own key and no password" 0 "signed: yes" as uncode-you "echo yes | $U approve"

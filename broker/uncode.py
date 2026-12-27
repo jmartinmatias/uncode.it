@@ -154,8 +154,16 @@ def my_key():
     return ROOT_KEY if os.getuid() == 0 else os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".uncode.key")
 
 
-def sudo_yes(known):
-    return f"{'sudo ' if known['by_root'] else ''}{me()} approve"
+def sudo_yes(known, word="approve"):
+    return f"{'sudo ' if known['by_root'] else ''}{me()} {word}"
+
+
+def person(broker, *words):
+    """How the broker knows whoever runs this, who must be a person for these words."""
+    known = last(broker)
+    if known["agent"]:
+        raise Stop(f"here you are {known['you']}, who asks. This is for the person: " + (sudo_yes(known, shlex.join(words)) if known["by_root"] else "run it as their user, not as this one"))
+    return known
 
 
 def waiting(broker, known):
@@ -165,7 +173,7 @@ def waiting(broker, known):
 def shown(broker, known, q):
     more = f"  yes    {sudo_yes(known)} {q['id'][:12]}" if q["status"] == "waiting" else ""
     if q["status"] == "started" and not known["agent"]:
-        more = f"  ends?  it runs now, or was cut short. Then look outside, and: {me()} resolve {q['id'][:12]} done|failed WORDS"
+        more = f"  ends?  it runs now, or was cut short. Then look outside, and: {sudo_yes(known, 'resolve')} {q['id'][:12]} done|failed WORDS"
     return "\n".join(filter(None, [broker.show(q), more]))
 
 
@@ -193,9 +201,7 @@ def watch(broker):
 
 
 def answer(broker, kind, words):
-    known = last(broker)
-    if known["agent"]:
-        raise Stop(f"here you are {known['you']}, who asks. The answer comes " + (f"with sudo: sudo {me()} {kind} {' '.join(words)}".rstrip() if known["by_root"] else "from the user of the person, not from this one"))
+    person(broker, kind, *words)
     rows = [q for q in broker.waiting(SOCKET) if q["status"] == "waiting"]
     if not words and len(rows) != 1:
         raise Stop("nothing waits" if not rows else f"{len(rows)} requests wait: say which one, by the start of its id ({', '.join(q['id'][:12] for q in rows[:10])})")
@@ -213,13 +219,14 @@ def answer(broker, kind, words):
 def resolve(broker, words):
     if len(words) < 3 or words[1] not in ("done", "failed"):
         raise Stop(f'say how it ended: {me()} resolve ID done "seen at the bank", or failed "never arrived"')
+    person(broker, "resolve", *words)
     q = broker.one_of(SOCKET, words[0])
     print(broker.plain(f"the request is now {broker.ask(SOCKET, op='resolve', id=q['id'], **{words[1]: ' '.join(words[2:])})}"))
 
 
 def copy(broker, folder):
     """Written as the user who typed sudo: root writes nothing in a folder of theirs."""
-    known, got = last(broker), broker.ask(SOCKET, op="copy")
+    known, got = person(broker, "copy", folder), broker.ask(SOCKET, op="copy")
     head = broker.ask(SOCKET, op="last")["head"]
     you = os.environ.get("SUDO_USER", "")
     if os.getuid() == 0 and you not in ("", "root"):
@@ -555,8 +562,7 @@ def install(broker, words):
     for path, mode, owner in ((STATE, 0o700, mine), (SECRETS, 0o700, mine), (STARTED, 0o700, mine), (DOOR, 0o755, mine)):
         folder(path, mode, owner)
     if not kept:
-        person = pwd.getpwnam(says)
-        made = as_user(person, "key", program=program)
+        made = as_user(pwd.getpwnam(says), "key", program=program)
         if made.returncode:
             raise Stop(f"no key could be made for {says}: {made.stdout.strip()}")
         name = os.environ.get("SUDO_USER") or says
