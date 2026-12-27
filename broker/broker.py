@@ -10,6 +10,7 @@ For a person, from their own user:
   broker.py pending SOCKET                             what waits for an answer
   broker.py approve SOCKET ID --key FILE               sign a yes      (deny: a no)
   broker.py resolve SOCKET ID --done TEXT | --failed TEXT   say how a call ended that was left started
+  broker.py status  SOCKET                             what waits, what was left started, how long the log is (the broker's user may ask too)
   broker.py copy    SOCKET FOLDER                      the log and the rules, for verify/verify.sh
 
 Who is calling is never read from a message: the kernel says which user is at the other end of the
@@ -17,6 +18,7 @@ socket. Tried on Linux only.
 """
 import collections
 import contextlib
+import datetime
 import errno
 import fcntl
 import hashlib
@@ -24,9 +26,11 @@ import importlib.util
 import json
 import os
 import pwd
+import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -40,6 +44,8 @@ MAX_A_MINUTE = 120        # messages of one agent in a minute
 MAX_OPEN = 50             # requests of one agent that wait for a person
 SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
+NOTICE_GAP = 300.0        # seconds from one notice to the next
+NOTICE_TIME = 30.0        # seconds a notice may take
 NOT_BEGUN = "the broker could not write down that it starts this, so the tool did not run"
 RAN_BEFORE = "this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look"
 
@@ -424,6 +430,15 @@ def problems(s, accepting=False):
             bad.append(f"others may read {what}: chmod go= {path}")
     if not isinstance(s.HIDE, list) or any(not isinstance(t, str) for t in s.HIDE):
         bad.append("HIDE must be a list of texts, [PASSWORD] and not PASSWORD: a password that is not a text cannot be taken out of a result")
+    notify = getattr(s, "NOTIFY", None)
+    if notify is not None and (not isinstance(notify, list) or not all(isinstance(t, str) for t in notify) or not notify or not notify[0].startswith("/")):
+        bad.append('NOTIFY must be a list, a command with its whole path and then its arguments, such as ["/usr/bin/mail", "-s", "a request waits", "ana"]')
+    elif notify:
+        if isinstance(s.HIDE, list) and any(str(hidden) in t for t in notify for hidden in s.HIDE):
+            bad.append("NOTIFY holds a text of HIDE, and every user of this machine can read the arguments of a program that runs: put it in a file of the broker's user")
+        why = next(filter(None, (open_to_others(t) for t in notify if t.startswith("/"))), "")
+        if why or not os.access(notify[0], os.X_OK):
+            bad.append(f"NOTIFY is not safe: {why}" if why else f"NOTIFY names {notify[0]}, which the broker cannot run")
     logs = sorted({r["log"] for r in s.RULES.values() if gate._log_name(r)})
     if len(logs) > 1:
         bad.append(f"the rules name more than one log, {', '.join(map(repr, logs))}: every call under them would be refused")
@@ -504,6 +519,7 @@ class Broker:
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
         tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t["fn"])) for name, t in s.TOOLS.items()}
         self.boxes = {who: box.toolbox(s.LOG, s.RULES, who, tools) for who in s.AGENTS.values()}
+        self.asked, self.told = threading.Event(), set()  # a call waits, and the ids NOTIFY has told of
 
     def clean(self, value):
         """The value with every text of HIDE taken out, so that a password in an error message stays here."""
@@ -599,7 +615,10 @@ class Broker:
             raise Refused(RAN_BEFORE)
         self.here.call, self.here.unwritten, self.here.stays = (who, m["key"], m.get("tool")), False, False
         try:
-            return self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
+            told = self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
+            if told["status"] == "waiting" and told["id"] not in self.told:
+                self.asked.set()
+            return told
         except DoesNotRun as err:
             raise Refused(str(err)) from None
         except (keeper.KeeperError, box.ToolboxError):
@@ -701,12 +720,49 @@ class Broker:
         files = {f"log.json.{n}": text(f"{real}.{n}") for n in range(1, (before["file"] if before else 0) + 1)}
         return {"files": dict(files, **{"log.json": newest}), "rules": self.s.RULES}
 
+    def status(self, who, m):
+        """For whoever watches. A broker that would refuse every call says so here too."""
+        self.not_older()
+        log, rows = keeper.load(self.s.LOG, rolled=True), keeper.pending(self.s.LOG, self.s.RULES)
+        waits, started = ([q for q in rows if q["status"] == status] for status in ("waiting", "started"))
+        busy = sum(keeper.running(self.s.LOG, q["id"]) is True for q in started)
+        real, before = keeper._real(self.s.LOG), gate.carried(log) or {"file": 0, "records": 0}
+        files = [real, *(f"{real}.{n}" for n in range(1, before["file"] + 1))]
+        return {"waiting": len(waits), "oldest": min((q["when"] for q in waits), default=""), "running": busy, "left": len(started) - busy,
+                "records": before["records"] + len(log), "files": len(files), "bytes": sum(map(os.path.getsize, files)),
+                "head": chain.head(log), "when": log[-1]["entry"]["when"] if log else ""}
+
+    def tell(self):
+        """The thread of NOTIFY: it runs that command when a request starts to wait, and at most once in
+        NOTICE_GAP seconds, so an agent cannot flood the person. The command is a program of its own with
+        a time limit, so it cannot hold up a call. It reads names of the setup and ids, and no word that an
+        agent wrote. What failed, and what waited when the broker started, is told after that time."""
+        first = True
+        while True:
+            self.asked.clear()
+            rest = True
+            try:
+                waits = [q for q in keeper.pending(self.s.LOG, self.s.RULES) if q["status"] == "waiting"]
+                new = [q for q in waits if q["id"] not in self.told]
+                if new and not first:
+                    notice(self.s.NOTIFY, self.clean("\n".join([
+                        f"{len(waits)} requests wait for a yes or a no, {len(new)} of them new:", *(f"{q['id'][:12]}  {q['what']} for {q['who']}" for q in new[:10]),
+                        *(["..."] if len(new) > 10 else []), "To read and answer them: uncode pending", ""])))
+                    self.told = {q["id"] for q in waits}
+                rest = bool(new)
+            except Exception as err:
+                print(f"broker: NOTIFY failed, and is tried again in {NOTICE_GAP:.0f} seconds: {self.clean(str(err))}", file=sys.stderr, flush=True)
+            first = False
+            time.sleep(NOTICE_GAP) if rest else self.asked.wait()
+
     AGENT = {"tools": tools, "call": call, "story": story, "last": last}
-    PERSON = {"pending": pending, "answer": answer, "resolve": resolve, "last": last, "copy": copy}
+    PERSON = {"pending": pending, "answer": answer, "resolve": resolve, "last": last, "copy": copy, "status": status}
 
     def handle(self, uid, raw):
         """One message of one user, and the answer to it."""
         may, who = (self.AGENT, self.s.AGENTS[uid]) if uid in self.s.AGENTS else (self.PERSON, self.s.PEOPLE.get(uid))
+        if who is None and uid == os.getuid():
+            may, who = {"status": Broker.status}, "the broker's own user"
         if who is None:
             raise Refused(f"user {uid} is not known here")
         if may is self.AGENT:
@@ -764,6 +820,8 @@ class Broker:
             os.chmod(where, 0o666)  # anyone may knock; the kernel says who it is
             s.listen(64)
             ready()
+            if getattr(self.s, "NOTIFY", None):
+                threading.Thread(target=self.tell, daemon=True).start()
             short = False
             while True:
                 # The system can be short of files or threads for a moment. The broker waits it out:
@@ -789,6 +847,19 @@ class Broker:
                     except OSError:
                         pass
                     conn.close()
+
+
+def notice(command, text):
+    """Run the command with the text as its input. Its own output is dropped, since a password could be in it."""
+    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/", env={"PATH": os.defpath}, start_new_session=True)
+    try:
+        p.communicate(text.encode(), NOTICE_TIME)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)  # and whatever it started
+        p.wait()
+        raise OSError(f"it took longer than {NOTICE_TIME:.0f} seconds and was stopped") from None
+    if p.returncode:
+        raise OSError(f"the command ended with exit code {p.returncode}")
 
 
 def answers(where):
@@ -821,9 +892,13 @@ def read_line(conn, until):
 
 
 # ---- the person's side ----
-def ask(where, **message):
+def ask(where, wait=None, **message):
     with socket.socket(socket.AF_UNIX) as s:
-        s.connect(where)
+        s.settimeout(wait)
+        try:
+            s.connect(where)
+        except OSError as err:
+            raise Refused(f"no broker answers at {where}: {err.strerror or err}") from None
         s.sendall(json.dumps(message).encode() + b"\n")
         raw = b""
         while not raw.endswith(b"\n"):
@@ -831,10 +906,26 @@ def ask(where, **message):
             if not more:
                 break
             raw += more
+    if not raw.endswith(b"\n"):
+        raise Refused("the broker went away before it had answered")
     answer = json.loads(raw)
     if not answer["ok"]:
         raise Refused(answer["why"])
     return answer["is"]
+
+
+def status(where):
+    """What a person reads, and the exit code a monitor goes by: 0 nothing to do, 1 a person has to answer or to look."""
+    s = ask(where, wait=MAX_WAIT, op="status")
+    age = ""
+    if s["waiting"]:
+        minutes = int((datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(s["oldest"])).total_seconds()) // 60
+        age = f", the oldest for {minutes // 60} h {minutes % 60} min"
+    print("\n".join(map(plain, [f"answers       at {where}", f"waiting       {s['waiting']}{age}",
+                                f"left started  {s['left']}" + (f", and {s['running']} running now" if s["running"] else ""),
+                                f"log           records {s['records']}, files {s['files']}, bytes {s['bytes']}",
+                                f"last stamp    {s['head']} {s['when']}"])))
+    return 1 if s["waiting"] or s["left"] else 0
 
 
 def waiting(where):
@@ -889,7 +980,7 @@ def answer(where, kind, prefix, keyfile):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ("check", "serve", "accept-log", "pending", "approve", "deny", "resolve", "copy"):
+    if len(argv) < 2 or argv[0] not in ("check", "serve", "accept-log", "pending", "approve", "deny", "resolve", "copy", "status"):
         print(__doc__)
         return 2
     what, where, rest = argv[0], argv[1], argv[2:]
@@ -923,11 +1014,13 @@ def main(argv):
             rows = waiting(where)
             print("\n".join(show(q) for q in rows) if rows else "nothing waits")
         elif what in ("approve", "deny") and rest and "--key" in options:
-            q, status = answer(where, what, rest[0], options["--key"])
-            print(show(dict(q, status=f"signed: {what}; the request is now {status}")))
+            q, now = answer(where, what, rest[0], options["--key"])
+            print(show(dict(q, status=f"signed: {what}; the request is now {now}")))
         elif what == "resolve" and rest and len(options) == 1 and set(options) <= {"--done", "--failed"}:
             q, (name, text) = one_of(where, rest[0]), next(iter(options.items()))
             print(plain(f"the request is now {ask(where, op='resolve', id=q['id'], **{name[2:]: text})}"))
+        elif what == "status" and not rest:
+            return status(where)
         elif what == "copy" and rest:
             got = ask(where, op="copy")
             os.makedirs(rest[0], exist_ok=True)
@@ -940,7 +1033,7 @@ def main(argv):
             return 2
     except (Refused, keeper.KeeperError, box.ToolboxError, OSError) as err:
         print(plain(f"refused: {err}"), file=sys.stderr)  # it may be the text of whoever answers at the socket
-        return 1
+        return 2 if what == "status" else 1
     return 0
 
 

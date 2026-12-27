@@ -40,7 +40,7 @@ TREE = ("_tree", "implementations", "python")
 # What a person installs to run the broker (27 Dec 2026): the command, and the programs it starts, each at its
 # place in the folders, because they find the bricks by it.
 PROGRAMS = {"command/uncode.py": f"{NAME}/__main__.py", **{f: f"{NAME}/_tree/{f}" for f in (
-    "broker/broker.py", "broker/agent.py", "broker/example_setup.py", "verify/verify.py")}}
+    "broker/broker.py", "broker/agent.py", "broker/example_setup.py", "broker/operate.py", "verify/verify.py", "OPERATE.md")}}
 
 LOADER = '''"""uncode.it: small building blocks whose rules are proved in Lean on models.
 

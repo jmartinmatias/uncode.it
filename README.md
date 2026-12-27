@@ -455,6 +455,7 @@ examples/                     first-payment (start here), errand-runner, agent-h
                               catalog-on-registry, from-each-language
 verify/                       three separate checkers of a gate log
 broker/                       a program that holds an agent's tools and passwords, so that it can only ask
+OPERATE.md                    how to run that program on a server
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog
