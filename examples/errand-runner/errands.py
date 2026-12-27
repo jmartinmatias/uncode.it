@@ -8,7 +8,6 @@ One run: take the slips in, run every allowed errand (2 at a time, each effect t
 print an audit and one line per errand.
 """
 import asyncio
-import json
 import os
 import sys
 import threading
@@ -79,8 +78,7 @@ async def run_allowed(work, log, rules):
 
 def main(work):
     log, inbox = os.path.join(work, "log.json"), os.path.join(work, "inbox")
-    with open(os.path.join(work, "rules.json")) as f:
-        rules = json.load(f)
+    rules = keeper.read_rules(os.path.join(work, "rules.json"))
     os.makedirs(inbox, exist_ok=True)
     keeper.open_log(log)  # creates it if missing; safe when two runners start together
 

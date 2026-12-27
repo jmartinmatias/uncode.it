@@ -75,8 +75,7 @@ def workflow(log, rules, agent):
 class Harness:
     def __init__(self, work, agent, policy, tools=None):
         self.log, self.agent, self.policy = os.path.join(work, "log.json"), agent, policy
-        with open(os.path.join(work, "rules.json")) as f:
-            self.rules = json.load(f)
+        self.rules = keeper.read_rules(os.path.join(work, "rules.json"))
         os.makedirs(os.path.join(work, "box"), exist_ok=True)
         tools = tools or make_tools(os.path.join(work, "box"))
         # the tries are the keeper's (TRIES above); a tool that is not named there is tried once
@@ -145,8 +144,7 @@ class Harness:
 
 def report(work):
     log = os.path.join(work, "log.json")
-    with open(os.path.join(work, "rules.json")) as f:
-        rules = json.load(f)
+    rules = keeper.read_rules(os.path.join(work, "rules.json"))
     a = keeper.audit(log, rules)
     lines = ["audit: ok=%s at=%s reason=%r" % (a["ok"], a["at"], a["reason"])]
     for c in history(log, rules):

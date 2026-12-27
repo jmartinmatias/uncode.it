@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, running, KeeperError, Outcome, Rules } from './index';
+import { init, load, readRules, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, running, KeeperError, Outcome, Rules } from './index';
 import { hostname } from 'node:os';
 import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
@@ -1092,6 +1092,22 @@ test('K11 (x): a lock that cannot be made does not refuse a good slip', () => {
   try { said = why(() => ingest(p, RULES, inbox, undefined, T[1])); } finally { disk.openSync = realOpen; }
   return said.includes('cannot take the lock') && said.includes('no space left on device') && readdirSync(inbox).join() === sid.slice(0, 16) + '.json' && load(p).length === 0
     && ingest(p, RULES, inbox, undefined, T[2]).taken.map((t) => t.slip).join() === sid;
+});
+// JSON.parse keeps the last of two rules of one name and says nothing, and until 27 Dec 2026 that was the only way
+// to read a rules file here: under the first of these "pay" ran at once, while its first rule asks for two people.
+test('a rules file that gives a name twice is refused', () => {
+  const two = '{"approval": true, "needs": 2, "approvers": ["person:ana", "person:bo"]}', none = '{"approval": false}';
+  const path = join(mkdtempSync(join(tmpdir(), 'rules-')), 'rules.json');
+  const said = (text: string): string => { writeFileSync(path, text); return why(() => readRules(path)); };
+  const twice = (name: string): string => `keeper: cannot read rules from ${path}: it gives a name twice in one object, ${name}, so two readers can read two rules in it`;
+  const fine = `{"pay": ${two}, "re\\"ad": ${none}}`; // the same names in two objects are not twice in one
+  return said(`{"pay": ${two}, "pay": ${none}}`) === twice('"pay"')
+    && said(`{"pay": ${two}, "p\\u0061y": ${none}}`) === twice('"pay"') // one name, written in two ways
+    && said('{"pay": {"approval": true, "needs": 2, "needs": 1, "approvers": ["person:ana", "person:bo"]}}') === twice('"needs"')
+    && said('{"pay": {"approval": true, "approvers": ["person:ana"], "keys": {"person:ana": "aa", "person:ana": "bb"}}}') === twice('"person:ana"')
+    && ['', '[]', 'null', '{', '{"pay": 1'].every((text) => said(text) === `keeper: cannot read rules from ${path}`)
+    && why(() => readRules(path + '.none')) === `keeper: cannot read rules from ${path}.none`
+    && said(fine) === 'accepted' && JSON.stringify(readRules(path)) === JSON.stringify(JSON.parse(fine));
 });
 test('what the bricks below refuse comes out as a KeeperError', () => {
   // The record brick refuses text that is not valid Unicode (6 Dec 2026); the keeper passes it on as its own error.

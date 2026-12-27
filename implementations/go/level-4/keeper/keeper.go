@@ -2207,11 +2207,16 @@ var ruleNames = []string{"approval", "approvers", "needs", "keys", "check", "che
 // (25 Dec 2026: Go's reader took null for false, so {"approval": null} and a rule that was null
 // asked for no approval; and it takes a name in any letters, so an "Approval": false behind
 // "approval": true opened the rule. A count of 2.0 is 2, as in the other languages.)
+// A name given twice in one object is refused too: Go's reader takes the last one without a word, so of
+// two rules "pay" the first could ask for two people and nobody was asked. (27 Dec 2026)
 func ReadRules(path string) (gate.Rules, error) {
 	var raw map[string]json.RawMessage
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &raw) != nil {
 		return nil, fmt.Errorf("keeper: cannot read rules from %s", path)
+	}
+	if name, twice := NamesTwice(data); twice {
+		return nil, fmt.Errorf("keeper: cannot read rules from %s: it gives a name twice in one object, %q, so two readers can read two rules in it", path, name)
 	}
 	rules := gate.Rules{}
 	for name, text := range raw {
@@ -2222,6 +2227,35 @@ func ReadRules(path string) (gate.Rules, error) {
 		rules[name] = rule
 	}
 	return rules, nil
+}
+
+// NamesTwice gives the first name that an object in this text, which json.Unmarshal has read, gives twice, if one does.
+func NamesTwice(text []byte) (name string, twice bool) {
+	return namesTwice(json.NewDecoder(bytes.NewReader(text)))
+}
+
+func namesTwice(dec *json.Decoder) (string, bool) {
+	tok, _ := dec.Token()
+	delim, opens := tok.(json.Delim)
+	if !opens {
+		return "", false
+	}
+	names := map[string]bool{}
+	for dec.More() {
+		if delim == '{' {
+			key, err := dec.Token()
+			name, _ := key.(string)
+			if err != nil || names[name] {
+				return name, names[name]
+			}
+			names[name] = true
+		}
+		if name, twice := namesTwice(dec); twice {
+			return name, true
+		}
+	}
+	dec.Token()
+	return "", false
 }
 
 func ruleOf(text json.RawMessage) (rule gate.Rule, ok bool) {

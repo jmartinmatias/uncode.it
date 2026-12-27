@@ -39,7 +39,8 @@ def blocks(whole=False):
     code = re.findall(r"```(python|json)\n(.*?)```", section, re.S)
     rules = next(body for kind, body in code if kind == "json")
     # the two tools of the text are taken out, so that the ones above, with the bank, are called
-    python = [re.sub(r"def read_rate.*?(?=^with open)", "", body, flags=re.S | re.M) if not whole else body for kind, body in code if kind == "python"]
+    python = [re.sub(r"def read_rate.*?(?=^rules = )", "", body, flags=re.S | re.M) if not whole else body for kind, body in code if kind == "python"]
+    assert whole or not any("def send_money" in body for body in python), "the tools of the text are still there: the bank above would never be asked"
     return rules, {name: next(b for b in python if mark in b) for name, mark in
                    (("agent", "toolbox("), ("look", "keeper.pending"), ("answer", "keeper.answer"), ("resolve", "keeper.resolve"), ("questions", "keeper.audit"))}
 
@@ -68,7 +69,7 @@ def test_the_programs_of_the_readme_survive_a_kill_and_answer_the_three_question
     assert run("agent")[:2] == (0, "done waiting None\n") and bank() == []     # a restart: nothing new, nothing paid
     code_, out, err = run("look")
     assert code_ == 0 and "waiting" in out and "'to': 'bob'" in out and "'amount': 10" in out, err
-    one = f"import json\nrules = json.load(open('rules.json'))\nrequest_id = {out.split()[0]!r}\n"
+    one = f"rules = keeper.read_rules('rules.json')\nrequest_id = {out.split()[0]!r}\n"
     assert run("answer", one)[0] == 0
     assert run("agent", env={"DIE": "1"})[0] == 9 and bank() == ["bob"]       # killed after the money left
     for _ in range(2):

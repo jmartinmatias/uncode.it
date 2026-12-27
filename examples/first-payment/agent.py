@@ -4,7 +4,6 @@
 
 Run it again after a crash, or a hundred times: it asks once and pays once.
 """
-import json
 import os
 import sys
 
@@ -23,8 +22,7 @@ def send_money(args):  # the call to your bank goes here; this one writes a line
     return "sent"
 
 
-with open(os.path.join(folder, "rules.json"), encoding="utf-8") as fh:
-    rules = json.load(fh)
+rules = keeper.read_rules(os.path.join(folder, "rules.json"))
 keeper.open_log(log)  # makes the log on the first run, goes on with it on every later one
 box = toolbox.toolbox(log, rules, "agent:a", {"send_money": {"fn": send_money, "rule": "money"}})
 call = box.call("send_money", {"to": "bob", "amount": 10}, key="bill-71")
