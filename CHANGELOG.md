@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-323 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 168 faults fixed, 78 behaviours chosen where the spec was silent,
-41 parts added, 32 spec statements corrected, 4 found and not fixed.
+330 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 171 faults fixed, 81 behaviours chosen where the spec was silent,
+42 parts added, 32 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
 
@@ -33,6 +33,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
+- Keeper, seen on 27 Dec 2026: its own command reads a rules file that gives a name twice as JSON readers do, and the last one counts. The checkers refuse such a file since row 861, so it shows at the first check and not when a request is made.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ### Level 0
@@ -548,6 +549,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): Row 830 fixed: an older copy of the log is noticed. [837]
 - fixed (Python): `copy` counted the files whose names look like files of the log and tried again until the count was right. [838]
 - fixed (Python): A call that ran before an older log was accepted could still wait in that log for a yes, and nobody was told that it had run. [847]
+- fixed (Python): `uncode mcp` (then `agent.py mcp`) answered `initialize` with whatever version of the Model Context Protocol the client named, also one that does not exist, so it claimed to speak versions it does not. [856]
+- fixed (Python): A broker that was not there, or that went away before it had answered, was told badly. [857]
+- chosen (Python): `copy` wrote the log and the rules for everyone on the machine to read (folder 755, files 644). [858]
+- chosen (Python): A slip on the password line of the setup, such as a missing quote, put that line in what `check` and `serve` say, because Python shows the line an error is about. [859]
+- added (Python): The broker had no way to turn down args that cannot run before a person was asked: the request waited, the person signed, the tool failed, and the key was used up. [860]
 
 ### L3
 
@@ -567,6 +573,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **checkers**
 - chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
+- chosen (Python, TypeScript, Go): A rules file that gives a name twice in one object was taken, and the last one was used without a word: a reader could see a rule that asks for two people while the log was checked under a second one that asks for none. [861]
+- fixed (Python, TypeScript, Go): Given a log through a symbolic link, the three checkers looked for words that no stamp covers in the files beside the link, and not beside the log itself. [862]
 
 ### L5
 

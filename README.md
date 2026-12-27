@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 855 faults listed in `BUGS.md`: 420 failed the spec as it stood, 314 were choices where the spec was silent, 55 were wrong statements in the specs, 66 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 862 faults listed in `BUGS.md`: 423 failed the spec as it stood, 317 were choices where the spec was silent, 55 were wrong statements in the specs, 67 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -133,6 +133,9 @@ python3 scripts/build_python_package.py
 ```bash
 pip install packages/python/uncode-0.2.0rc1-py3-none-any.whl
 ```
+
+`uncode demo` then shows one payment from asking to checking, in seconds, and leaves nothing behind.
+[OPERATE.md](OPERATE.md) puts the broker on a server. The bricks are there as a library too:
 
 ```python
 from uncode import keeper
@@ -403,7 +406,7 @@ A page that lists only what works would be the kind of page this project exists 
 five gaps that matter most to a user, from [catalog/improving.md](catalog/improving.md):
 
 1. It cannot be installed from a registry.
-2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
+2. 3 bricks have no comparison with their Lean definition (hash, record and signature, compared between the languages only), and no proof reads the code of any. One program is compiled from the Lean definitions themselves, the fourth checker of a log (`verify/lean/`). The comparisons run on random cases, and what a model leaves out (the network, a crash, two threads at the same instant) is held by tests written by hand.
 3. A keeper log continues in a new file only when a limit is set, and the limit is off by default. Without it the log is one file that grows.
 4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
@@ -427,7 +430,7 @@ docs/                         three pages to open in a browser, no server needed
                               compose.html (a recipe from them), taxonomy.html (a map of the project)
 examples/                     first-payment (start here), production, outbox and audit: the use cases;
                               errand-runner, agent-harness, release-bot, catalog-on-registry, from-each-language
-verify/                       three separate checkers of a gate log
+verify/                       three separate checkers of a gate log, and a fourth in Lean once you build it
 broker/                       a program that holds an agent's tools and passwords, so that it can only ask
 OPERATE.md                    how to run that program on a server
 scripts/test_all.sh           every test, by group
@@ -435,7 +438,8 @@ scripts/*_diff.py             the comparisons of code with the Lean definitions
 scripts/build_*.py            the packages, the changelog, the Lean index, the catalog
 BUGS.md                       every fault found, with its class and how it was found
 CHANGELOG.md                  the releases, and what waits
-LEAN-FOR-AGENTS.md            where this is going: an agent proposes, a small checker decides
+MOONSHOT.md                   where this goes, in five steps with a test each; the first is built
+LEAN-FOR-AGENTS.md            the idea behind the audit trail, and the eight steps it was cut into
 council/, council-scores/     the criteria and scores of an AI review panel used while building
 ```
 

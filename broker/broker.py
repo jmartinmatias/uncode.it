@@ -1091,7 +1091,7 @@ def main(argv):
             for name, text in dict(got["files"], **{"rules.json": json.dumps(got["rules"], indent=1)}).items():
                 with open(os.path.join(rest[0], os.path.basename(name)), "x", encoding="utf-8") as fh:
                     fh.write(text)
-            print(f"{len(got['files'])} files of the log and rules.json are in {rest[0]}\n" + plain(f"head {ask(where, op='last')['head']}"))
+            print(f"rules.json and the log, files: {len(got['files'])}, are in {rest[0]}\n" + plain(f"head {ask(where, op='last')['head']}"))
         else:
             print(__doc__)
             return 2

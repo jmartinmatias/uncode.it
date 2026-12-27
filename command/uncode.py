@@ -99,7 +99,7 @@ def checked(args):
 
 
 def verify(files, head=None, kept=None):
-    """The Python checker alone. It is one of three: verify/verify.sh in the repository asks for two that agree."""
+    """The Python checker alone. verify/verify.sh in the repository asks several that must agree."""
     if head is not None and not re.fullmatch("[0-9a-f]{64}", head):
         sys.exit("not verified: --head needs a stamp of 64 characters (0-9, a-f)")
     got = checked(files + ([kept] if kept is not None else []))
@@ -112,7 +112,7 @@ def verify(files, head=None, kept=None):
     print(f"ok: {got['records']} records, head {got['head']}")
     if head is None:
         print("No --head was given, so this cannot show whether the newest records were cut off.")
-    print("One checker said so. For a verdict of two or three that share no code, use verify/verify.sh from the repository.")
+    print("One checker said so. For a verdict of several that share no code, use verify/verify.sh from the repository.")
     return 0
 
 

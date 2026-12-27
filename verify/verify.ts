@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { carried } from '../implementations/typescript/level-3/gate/index';
-import { audit, parse, parts, whole } from '../implementations/typescript/level-4/keeper/index';
+import { audit, parse, parts, real, whole } from '../implementations/typescript/level-4/keeper/index';
 
 /** The stamps of a file of stamps kept earlier (see keep.py): the first 64 characters of each line
  *  that is not blank. What follows a space is for people. The line number and the stamp of each. */
@@ -32,14 +32,10 @@ function lastKept(files: ReturnType<typeof parts>, stamps: [number, string][]): 
   return [last, ''];
 }
 
-/** Why the file holds words that no stamp covers, or ''. (25 Dec 2026: a remark put beside a sealed
- *  record, or a second "entry" in front of the real one, was read past, and the log was verified
- *  with its head pinned while the file said something else.) */
-function uncovered(path: string): string {
-  const name = basename(path), text = readFileSync(path, 'utf8');
-  const stored = JSON.parse(text) as Record<string, object[]>;
-  // JSON.parse keeps the last of two equal names and says nothing, so the names are read from the text,
-  // sign by sign: a pattern for a whole text runs out of stack on one of some ten million characters.
+/** Whether an object in this text, which JSON.parse has read, gives a name twice. JSON.parse keeps the last
+ *  of the two and says nothing, so the names are read from the text, sign by sign: a pattern for a whole
+ *  text runs out of stack on one of some ten million characters. */
+function namesTwice(text: string): boolean {
   const open: Set<string>[] = [];
   for (let at = 0; at < text.length; at++) {
     if (text[at] === '{') open.push(new Set());
@@ -51,20 +47,33 @@ function uncovered(path: string): string {
       while (/\s/.test(text[next] ?? '')) next++;
       if (text[next] !== ':') continue;
       const names = open[open.length - 1], field = JSON.parse(text.slice(from, at + 1)) as string;
-      if (names.has(field)) return `${name} gives a name twice in one object, so two readers can read two logs in it`;
+      if (names.has(field)) return true;
       names.add(field);
     }
   }
+  return false;
+}
+
+/** Why the file holds words that no stamp covers, or ''. (25 Dec 2026: a remark put beside a sealed
+ *  record, or a second "entry" in front of the real one, was read past, and the log was verified
+ *  with its head pinned while the file said something else.) */
+function uncovered(path: string): string {
+  const name = basename(path), text = readFileSync(path, 'utf8');
+  const stored = JSON.parse(text) as Record<string, object[]>;
+  if (namesTwice(text)) return `${name} gives a name twice in one object, so two readers can read two logs in it`;
   const other = (x: object, known: string[]): boolean => Object.keys(x).some((field) => !known.includes(field));
   if (other(stored, ['log', 'rolled', 'goes_on', 'head', 'limit'])) return `${name} holds a field beside the log that no stamp covers`;
   const at = (stored.log ?? stored.rolled ?? stored.goes_on).findIndex((link) => other(link, ['entry', 'prev', 'seal']));
   return at < 0 ? '' : `${name}: record ${at} holds a field that no stamp covers`;
 }
 
-function check(logPath: string, rulesPath: string, keptPath?: string): boolean {
+function check(given: string, rulesPath: string, keptPath?: string): boolean {
   const out: Record<string, unknown> = { checker: 'typescript', ok: false, records: 0, head: '', reason: '' };
   try {
-    const rules = JSON.parse(readFileSync(rulesPath, 'utf8'));
+    const rulesText = readFileSync(rulesPath, 'utf8'), rules = JSON.parse(rulesText);
+    // (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
+    if (namesTwice(rulesText)) throw new Error(`${basename(rulesPath)} gives a name twice in one object, so two readers can read two rules in it`);
+    const logPath = real(given); // (27 Dec 2026) the file behind a link, as in the audit: the older files stand beside that one
     const stored = parse(readFileSync(logPath, 'utf8')) as Record<string, unknown>; // parse: a count written 2.0 is not a count
     // A log may be in several files (7 Dec 2026): the file given is the newest, its records are under
     // "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the older files

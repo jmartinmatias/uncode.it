@@ -86,6 +86,8 @@ COMPARISONS="
     race_diff 300, chain_diff 300, emitter_diff 300, stream_diff 300, circuit_breaker_diff 300, scheduler_diff
     300, pool_diff 300, fetcher_diff 300, pure_diff 300"
 t_lean() { "$PY" scripts/check_proofs.py &&
+    # The checker of a log compiled from those definitions (27 Dec 2026), beside the other three.
+    (cd verify/lean && lake build) && "$PY" verify/selftest.py && "$PY" verify/forge.py 1000 400 &&
     echo "$COMPARISONS" | tr ',\n' '\n ' | sed 's/^ *//; s/ *$//; /^$/d' |
     PY="$PY" xargs -P "${COMPARE_JOBS:-1}" -I{} bash -c 'set -- $1; name=$1; shift
         out=$("$PY" "scripts/$name.py" "$@" 2>&1) && echo "$out" || { echo "$out"; echo "FAILED $name $*"; exit 1; }' _ {}; }

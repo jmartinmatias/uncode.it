@@ -146,6 +146,7 @@ func main() {
 		os.Exit(2)
 	}
 	out := map[string]any{"checker": "go", "ok": false, "records": 0, "head": "", "reason": ""}
+	path := keeper.RealPath(os.Args[1]) // (27 Dec 2026) the file behind a link, as in the audit: the older files stand beside that one
 	// A log may be in several files (7 Dec 2026): the file given is the newest, its records are
 	// under "goes_on" (until 26 Dec 2026 "rolled"), its first record says how many records the
 	// older files hold, and the older files stand beside it as <log>.1, <log>.2 and so on. The
@@ -153,7 +154,7 @@ func main() {
 	// The names are read as they are written: a struct would take "HEAD" for "head", and a remark of that
 	// name made this checker report another head than the other two (24 Dec 2026).
 	var stored map[string]json.RawMessage
-	if data, err := os.ReadFile(os.Args[1]); err == nil && json.Unmarshal(data, &stored) == nil {
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &stored) == nil {
 		var links []json.RawMessage
 		var head string
 		_ = json.Unmarshal(records(stored), &links)
@@ -173,10 +174,16 @@ func main() {
 		}
 	}
 	rules, err := keeper.ReadRules(os.Args[2])
+	if data, unread := os.ReadFile(os.Args[2]); err == nil && unread == nil {
+		// (27 Dec 2026) the last one counted, and whoever read the file could see another rule above it
+		if twice, _ := namesTwice(json.NewDecoder(bytes.NewReader(data))); twice {
+			err = errors.New(filepath.Base(os.Args[2]) + " gives a name twice in one object, so two readers can read two rules in it")
+		}
+	}
 	if err != nil {
 		out["reason"] = "could not check: " + err.Error()
 	} else {
-		v := keeper.Audit(os.Args[1], rules)
+		v := keeper.Audit(path, rules)
 		out["ok"], out["reason"] = v.Ok, v.Reason
 		if !v.Ok {
 			out["at"] = v.At
@@ -184,7 +191,7 @@ func main() {
 			stamps, err := keptStamps(os.Args[3])
 			var files [][]chain.Link
 			if err == nil {
-				files, err = keeper.Parts(os.Args[1])
+				files, err = keeper.Parts(path)
 			}
 			if err != nil {
 				out["ok"], out["reason"] = false, "could not check: "+err.Error()
@@ -195,11 +202,11 @@ func main() {
 		}
 		files, _ := out["files"].(int)
 		for n := 0; v.Ok && out["ok"] == true && n < max(files, 1); n++ {
-			path := os.Args[1]
+			name := path
 			if n > 0 {
-				path = fmt.Sprintf("%s.%d", path, n)
+				name = fmt.Sprintf("%s.%d", path, n)
 			}
-			reason := uncovered(path)
+			reason := uncovered(name)
 			out["ok"], out["reason"] = reason == "", reason
 		}
 	}

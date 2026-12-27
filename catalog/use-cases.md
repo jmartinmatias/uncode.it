@@ -136,6 +136,6 @@ must agree, use [verify/verify.sh](../verify/README.md).
   that on, it is less work. On GitHub's Free, Pro and Team plans only public repositories have it.
 - **A job of many steps that is killed halfway.** `examples/release-bot/` does it. Workflow engines
   do it too, with more users.
-- **Calls to a model that fail** (retry, timeout, fallback). Tried in real projects, and
-  [nobody needed them](../PLAN-REAL-VALUE.md).
+- **Calls to a model that fail** (retry, timeout, fallback). Of the small helpers one was
+  tried in a real project, and it was [not worth a dependency](../MOONSHOT.md#what-use-has-taught).
 - **The patterns as prompts, and the language nolo.** Nothing checks the first, and nobody outside uses the second.

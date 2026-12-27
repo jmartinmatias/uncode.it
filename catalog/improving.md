@@ -9,7 +9,8 @@ This is that list: the open work, ordered by what it would be worth to someone
 using the bricks. Each item says what is wrong today, the evidence, and what "done" would look
 like, so that you can tell when it stops being true. The lists a program can work out (bricks with
 no comparison, bricks nothing imports, bricks with most faults) are in [gaps.md](gaps.md). What
-waits on a decision of the owner is in `CHANGELOG.md` under "Not in this release".
+waits on a decision of the owner is in `CHANGELOG.md` under "Not in this release". Where the audit
+trail goes next is one plan of its own, [MOONSHOT.md](../MOONSHOT.md).
 
 ## 1. It cannot be installed from a registry
 
@@ -39,8 +40,9 @@ random cases; hash, record and signature are compared between the languages
 2. Each comparison has its planted-fault check recorded: which faults were planted and that each
    was caught. For the last 13 a second agent planted them on 25 Dec 2026, and what got through at
    first led to stronger cases; the scripts say what they still leave out.
-3. For the audit trail only, code produced from the Lean definitions, or a proof about the code
-   itself in one language. This is research; nobody has started it.
+3. For the audit trail only, code produced from the Lean definitions. Done for checking a log on
+   27 Dec 2026: `verify/lean/` is compiled from them, and says what of it is only tested. Deciding
+   before a tool runs is step 3 of [MOONSHOT.md](../MOONSHOT.md).
 
 ## 3. Two things are assumed
 
@@ -68,15 +70,17 @@ busy machine are listed and made independent of the clock. One such test failed 
 ## 5. The log grows without end
 
 **Today.** A keeper log can be given a limit. Past it the keeper goes on in a new file, the older
-files stay beside it, and the three checkers in `verify/` follow the link from one file to the
+files stay beside it, and the checkers in `verify/` follow the link from one file to the
 next and work out every summary record again for themselves. Python, TypeScript and Go read each
 other's files, and the toolbox and the kept machine read such a log. At 10 000 records with a
 limit of 1 000 a request takes about 55 ms where the one-file log takes about 380 ms (Python).
 The limit is not on unless someone sets it, and a log with no limit still grows without end.
 
-**Done when.** The default limit is decided. The summary record stops growing with every finished
-request, which today makes each check a little slower for ever. TypeScript and Go are measured as
-Python was, and the measurement report has rows for a log with a limit.
+Since 26 Dec 2026 the summary record names only what ended in the file before it, so it no longer
+grows with every finished request.
+
+**Done when.** The default limit is decided. TypeScript and Go are measured as Python was, and the
+measurement report has rows for a log with a limit.
 
 ## 6. Measured on one machine only
 
