@@ -9,7 +9,7 @@ For the person who decides:
   uncode resolve ID --done TEXT             say how a call ended that was left started      (or --failed TEXT)
   uncode copy FOLDER                        the log and the rules, for whoever checks them
   uncode keygen FILE                        make your key; it prints the public half
-  uncode status                             does it answer, what waits; exit code 0, 1 (a person is needed) or 2 (it is not well)
+  uncode status                             does it answer, what waits; exit code 0, 1 when a person is needed, 2 when it does not work
 
 For whoever runs the broker (OPERATE.md):
   uncode setup --agent USER --person USER --key PUBLIC      as root: make the broker's user, folders, code and service (--dry-run: only say so)

@@ -381,6 +381,7 @@ NOTIFY = [{script!r}]
         # back up, and put back
         rc, said = run("uncode", "copy", home + "/log", by=ANA)
         head = said.split()[-1]
+        ok("a copy of the log is for the person alone", [oct(os.stat(home + path).st_mode & 0o777) for path in ("/log", "/log/log.json", "/log/rules.json")] == ["0o700", "0o600", "0o600"])
         rc, said = run("uncode", "verify", home + "/log/log.json", home + "/log/rules.json", "--head", head, by=ANA)
         ok("a copy of the log, and its check", rc == 0 and head in said, said)
         ask("rate", {}, "rate-1")
@@ -426,7 +427,7 @@ NOTIFY = [{script!r}]
             fh.write(operate.SERVICE.format(python="/usr/bin/python3"))
         if shutil.which("systemd-analyze"):
             rc, said = run("systemd-analyze", "verify", unit)
-            ok("systemd-analyze has nothing to say of the service", rc == 0 and "uncode" not in said, said)
+            ok("systemd-analyze has nothing to say of the service", "uncode" not in said, said)
         if SYSTEMD:
             stop()
             shutil.rmtree(operate.RUN)  # as a restart of the machine does

@@ -2,8 +2,9 @@
 
 For whoever runs it on a server. [broker/README.md](broker/README.md) says what the broker is and what it does not do.
 
-It needs Linux, Python 3.11 or newer, and root; the service needs systemd. The steps were run on 27 Dec 2026 on Ubuntu
-24.04 with systemd 255 and Python 3.13. In them `ana` is you, and `bot` is the user that the agent runs as.
+It needs Linux, Python 3.11 or newer, and root; the service needs systemd. The steps, but for those under Take away, were
+run on 27 Dec 2026 on Ubuntu 24.04 with systemd 255 and Python 3.12 and 3.13. In them `ana` is you, and `bot` is the user
+that the agent runs as.
 
 ## Install
 
@@ -67,7 +68,8 @@ fail
 
 Its input is how many wait, and the id, tool and agent of each new one. The args are left out, since an agent can write
 anything there. It runs at once, but at most every 5 minutes, and is stopped after 30 seconds. If it fails, the journal
-says so and it is tried again. Every user can read the arguments of a command, so a secret address belongs in a file.
+says so and it is tried again. After a restart it says once more what still waits. Every user can read the arguments of a
+command, so a secret address belongs in a file.
 
 ## Watch
 
@@ -114,8 +116,10 @@ sudo -u uncode-broker uncode accept-log
 
 It lists every call that ran and is not in that log. Look outside at what came of each. The same key never runs them
 again, unless their tool is `repeatable`. One that still waits in the older log is marked in `pending` as one that ran:
-your no only takes it off that list. On a new machine the broker has no record of its own yet, so a log with calls that
-ran needs `accept-log` there too, and nobody can tell what ran after it.
+your no only takes it off that list.
+
+On a new machine run `setup` first, then put back `setup.py` and the log. The broker has no record of its own there yet,
+so a log with calls that ran needs `accept-log`, and nobody can tell what ran after it.
 
 ## Upgrade
 
@@ -125,7 +129,7 @@ that runs at that moment is left started. To go back, do the same with the older
 
 ## Take away
 
-The last line removes the log, the setup and its passwords for good.
+The last line removes the log, the setup and its passwords for good. The agent's user and `~/uncode` stay.
 
 ```bash
 sudo systemctl disable --now uncode-broker

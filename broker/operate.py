@@ -118,7 +118,8 @@ def first_setup(agent, person, key):
         raise Refused(f"this system has no user {person!r}")
     if len({agent, person, USER}) < 3 or user(agent) and user(agent).pw_uid in (0, user(person).pw_uid):
         raise Refused("the agent, the person and the broker need a user each, and the agent's may not be root")
-    groups = sorted({g.gr_name for g in grp.getgrall() if agent in g.gr_mem} & {"sudo", "wheel", "admin", "docker", "lxd"})
+    groups = {g.gr_name for g in map(grp.getgrgid, os.getgrouplist(agent, user(agent).pw_gid))} if user(agent) else set()
+    groups = sorted(groups & {"sudo", "wheel", "admin", "docker", "lxd"})
     if groups:
         raise Refused(f"the user {agent} is in the group {', '.join(groups)}: an agent that can become root can read all that the broker holds")
     with open(os.path.join(HERE, "example_setup.py"), encoding="utf-8") as fh:
@@ -219,7 +220,7 @@ def setup(agent=None, person=None, key=None, dry=False):
         if subprocess.run([path, "-IB", staged + "/__main__.py", "check"], user=who.pw_uid, group=who.pw_gid, extra_groups=[], cwd="/", env={"PATH": os.defpath}).returncode:
             if code:
                 shutil.rmtree(staged)
-            raise Refused("the check above says what to put right. Nothing was started, and the code is as it was. Then run this again")
+            raise Refused("the check above says what to put right. The code and the service are as they were: run this again after that")
         if code:
             shutil.rmtree(CODE + ".old", ignore_errors=True)
             if old:

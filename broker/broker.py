@@ -1023,6 +1023,7 @@ def main(argv):
             return status(where)
         elif what == "copy" and rest:
             got = ask(where, op="copy")
+            os.umask(0o077)  # the home of a person may be open to the agent
             os.makedirs(rest[0], exist_ok=True)
             for name, text in dict(got["files"], **{"rules.json": json.dumps(got["rules"], indent=1)}).items():
                 with open(os.path.join(rest[0], os.path.basename(name)), "x", encoding="utf-8") as fh:
