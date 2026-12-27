@@ -81,14 +81,15 @@ class _Seen:
       log     the newest file: as this call loaded it, or as the last locked operation of this
               call (the keeper's update) saw or left it. Dropped when anything went wrong, and
               before code of the caller runs (a tool, an only_if): what comes after reads again.
-      rows    the gate's requests of that very file, worked out once.
+      rows    the gate's requests of that very file, worked out once, as they stand at `at` (or now).
       older   the older files this call has read, by number. A file with a number is not written
               again; where the stamp it must end at is known, it is compared again at each use.
       past    what the carry records of the older files hold (the keeper's _Past).
     It lives as long as the one call and is handed down by it; nothing of it is kept after."""
-    __slots__ = ("log", "_rows", "older", "past")
+    __slots__ = ("log", "_rows", "older", "past", "at")
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, at: Optional[str] = None):
+        self.at = at
         self.log: Any = None
         self._rows: Optional[list] = None
         self.older: Dict[int, tuple] = {}
@@ -106,7 +107,7 @@ class _Seen:
 
     def rows(self, rules) -> list:
         if self._rows is None:
-            self._rows = _gate.requests(rules, self.log)
+            self._rows = _gate.requests(rules, self.log, at=keeper.now(self.log, self.at))
         return self._rows
 
 
@@ -233,7 +234,7 @@ class Toolbox:
         """Record a request to use a tool and return its id. With a key, asking again with the same
         key gives the request that is already there and writes nothing. A key used for a different
         tool or different args is refused."""
-        return self._ask(tool, args, key, at, _Seen(self._path))
+        return self._ask(tool, args, key, at, _Seen(self._path, at))
 
     def _ask(self, tool: str, args: Any, key: Optional[str], at: Optional[str], seen: _Seen) -> str:
         """ask. The file its one locked operation saw or wrote is left in `seen`."""
@@ -247,7 +248,7 @@ class Toolbox:
 
         def change(log):
             if key is not None:  # asked again inside the lock: another process may have asked meanwhile
-                rows = _gate.requests(self._rules, log)  # the file must check out before anything is read from it
+                rows = _gate.requests(self._rules, log, at=keeper.now(log, at))  # the file must check out before anything is read from it
                 checked[:] = [log, rows]
                 for rid, was, _ in _with_key(self._path, log, self._who, key, seen):
                     # compared as the seals see them, as the TypeScript and Go toolboxes do (24 Dec 2026: a
@@ -285,14 +286,14 @@ class Toolbox:
     def run(self, rid: str, at: Optional[str] = None) -> dict:
         """Run one allowed request of this toolbox, through the keeper's act. Raises ToolboxError
         when the request is not this toolbox's or is not allowed."""
-        return self._run(rid, at, _Seen(self._path))
+        return self._run(rid, at, _Seen(self._path, at))
 
     def _run(self, rid: str, at: Optional[str], seen: _Seen, q: Optional[dict] = None) -> dict:
         """run. `q` is the request, when the caller has just read it. The file the save of the
         outcome left is put in `seen`; when the run is refused or fails, `seen` holds nothing."""
         seen.drop()  # code of the caller runs from here (only_if, the tool), and the log is written
         if q is None:
-            q = self._guard(lambda: keeper.find(self._path, self._rules, rid))
+            q = self._guard(lambda: keeper.find(self._path, self._rules, rid, at))
         if not self._mine(q):
             raise ToolboxError("toolbox: that request is not one of this toolbox's")
         tool = self._tools[q["data"]["tool"]]
@@ -315,7 +316,7 @@ class Toolbox:
         repeat with the same key: a call that is done, failed, denied or left started is not run again.
         The one exception is a tool declared repeatable: a call of it that was left started (the
         process died while it ran) is closed as failed and asked once more under the same key."""
-        seen = _Seen(self._path)  # what this call has read: each file is read from disk once for each locked operation, not more
+        seen = _Seen(self._path, at)  # what this call has read: each file is read from disk once for each locked operation, not more
         rid = self._ask(tool, args, key, at, seen)
         if key is not None and self._tools[tool]["repeatable"] and self._status(rid, seen) == "started":
             rid = self._ask_again(rid, tool, args, key, at, seen)
@@ -355,18 +356,18 @@ class Toolbox:
     def run_allowed(self, limit: int = 2, at: Optional[str] = None) -> List[dict]:
         """Run every allowed request of this toolbox, in the order they were asked, at most `limit`
         at a time. Gives their stories."""
-        allowed = [q for q in self._open(_Seen(self._path)) if q["status"] == "allowed"]
+        allowed = [q for q in self._open(_Seen(self._path, at)) if q["status"] == "allowed"]
         ids = [q["id"] for q in allowed]
 
         def one(q):
             # The request as the one look above found it: whether it is still allowed is asked
             # again under the lock, by the keeper's act, as it always was.
-            self._run_if_still_allowed(q["id"], at, skip_refused=True, seen=_Seen(self._path), q=q)  # a tool whose only_if says no is left allowed, for later
+            self._run_if_still_allowed(q["id"], at, skip_refused=True, seen=_Seen(self._path, at), q=q)  # a tool whose only_if says no is left allowed, for later
             return q["id"]
 
         with ThreadPoolExecutor(max_workers=_whole(limit)) as pool:
             list(pool.map(one, allowed))
-        seen = _Seen(self._path)  # the stories are told from one read of the files, after everything has run
+        seen = _Seen(self._path, at)  # the stories are told from one read of the files, after everything has run
         return [self._story(i, None, seen) for i in ids]
 
     # ---- reading ----
@@ -525,7 +526,7 @@ def _stories(rules: Dict[str, Any], files, who: Optional[str] = None, known: Opt
     `known` is (a file, the gate's requests of it), when the caller has worked them out already."""
     out: Dict[str, dict] = {}
     for log in files:
-        for q in (known[1] if known is not None and log is known[0] else _gate.requests(rules, log)):
+        for q in (known[1] if known is not None and log is known[0] else _gate.requests(rules, log, at=keeper.now(log) if log is files[-1] else None)):
             if isinstance(q.get("data"), dict) and isinstance(q["data"].get("tool"), str) and who in (None, q["who"]):
                 kept = out.get(q["id"], {"denied_by": None, "started_at": None, "ended_at": None, "result": None,
                                          "reason": None, "resolved_by": None})

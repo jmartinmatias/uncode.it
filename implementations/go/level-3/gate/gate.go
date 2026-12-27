@@ -5,6 +5,7 @@ package gate
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -147,9 +148,14 @@ func (r Rule) count() int {
 }
 
 // ApprovalMessage is what an approver signs: the decision ("approval" or "denial"), the request
-// it answers, who they are, and when.
-func ApprovalMessage(kind, id, who, when string) []any {
-	return []any{"uncode-gate", kind, id, who, when}
+// it answers, who they are, and when. until (27 Dec 2026): the last time an approval is good, for
+// one that has an end; it is signed too.
+func ApprovalMessage(kind, id, who, when string, until ...string) []any {
+	message := []any{"uncode-gate", kind, id, who, when}
+	if len(until) > 0 && until[0] != "" {
+		message = append(message, until[0])
+	}
+	return message
 }
 
 // Rules maps a rule id to its rule.
@@ -172,10 +178,39 @@ var words = map[string]string{"approval": "approve", "denial": "deny", "check": 
 type req struct {
 	who, rule, status string
 	approved          []string
+	until             []string // the end of each approval, "" for one without
 	checked           *bool
 	// ended is true for a request that finished in an older file of the log: the carry record
 	// holds its rule and how it ended, not who asked.
 	ended bool
+}
+
+// ends is until, or nil when no approval has an end.
+func (q *req) ends() []string {
+	if slices.ContainsFunc(q.until, func(end string) bool { return end != "" }) {
+		return append([]string{}, q.until...)
+	}
+	return nil
+}
+
+// lapse takes out the approvals whose end is before when (27 Dec 2026). An allowed request that then
+// has too few waits again, and whoever approved it may approve it again. What has started stays.
+func lapse(rules Rules, q *req, when string) {
+	if q.status != Waiting && q.status != Allowed {
+		return
+	}
+	good, ends := []string{}, []string{}
+	for i, end := range q.until {
+		if end == "" || end >= when {
+			good, ends = append(good, q.approved[i]), append(ends, end)
+		}
+	}
+	if len(good) < len(q.approved) {
+		q.approved, q.until = good, ends
+		if len(good) < rules[q.rule].count() {
+			q.status = Waiting
+		}
+	}
 }
 
 // step applies one record to the state and returns why it is refused, or "" when accepted.
@@ -247,6 +282,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 	if r.What != words[kind] || r.Rule != q.rule {
 		return "not a gate record"
 	}
+	lapse(rules, q, r.When)
 	if kind == "start" || kind == "done" || kind == "failure" {
 		ready := (kind == "start" && q.status == Allowed) || (kind == "done" && (q.status == Allowed || q.status == Started)) ||
 			(kind == "failure" && q.status == Started)
@@ -305,7 +341,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 	if !rule.Approval {
 		return "no approval needed"
 	}
-	if q.status != Waiting {
+	if q.status != Waiting && !(kind == "denial" && q.status == Allowed) { // a no counts until the action starts (27 Dec 2026)
 		return "already decided"
 	}
 	if r.Who == q.who || rule.ownKey(r.Who, q.who) {
@@ -320,13 +356,19 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 			return "not an approver"
 		}
 	}
+	until := ""
+	if d["until"] != nil && kind == "approval" {
+		if until, _ = d["until"].(string); !record.IsWhen(until) {
+			return "not a gate record"
+		}
+	}
 	if len(rule.Keys) > 0 {
 		key, has := rule.Keys[r.Who]
 		if !has {
 			return "no key for approver"
 		}
 		sig, _ := d["sig"].(string)
-		if !signature.Verify(ApprovalMessage(kind, ref, r.Who, r.When), sig, key) {
+		if !signature.Verify(ApprovalMessage(kind, ref, r.Who, r.When, until), sig, key) {
 			return "bad signature"
 		}
 	}
@@ -345,7 +387,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal, after strin
 	if rule.keyUsed(r.Who, q.approved) {
 		return "already approved with this key"
 	}
-	q.approved = append(q.approved, r.Who)
+	q.approved, q.until = append(q.approved, r.Who), append(q.until, until)
 	if len(q.approved) >= rule.count() {
 		q.status = Allowed
 	}
@@ -456,7 +498,14 @@ func seed(state map[string]*req, r record.Record, rules Rules, known bool) strin
 	for _, item := range rows {
 		row, isRow := item.(map[string]any)
 		stamp, stamped := row["stamp"]
-		if !isRow || len(row) != len(rowKeys) && !(stamped && len(row) == len(rowKeys)+1) {
+		ends, ending := row["until"] // the end of each approval, or nil, in the order of approvals (27 Dec 2026)
+		size := len(rowKeys)
+		for _, has := range []bool{stamped, ending} {
+			if has {
+				size++
+			}
+		}
+		if !isRow || len(row) != size {
 			return badCarry
 		}
 		for _, key := range rowKeys {
@@ -492,6 +541,21 @@ func seed(state map[string]*req, r record.Record, rules Rules, known bool) strin
 				}
 			}
 			q.approved = append(q.approved, text)
+		}
+		q.until = make([]string, len(q.approved))
+		if ending {
+			list, isList := ends.([]any)
+			if !isList || len(list) != len(q.approved) || !slices.ContainsFunc(list, func(end any) bool { return end != nil }) {
+				return badCarry
+			}
+			for i, end := range list {
+				if end == nil {
+					continue
+				}
+				if q.until[i], _ = end.(string); !record.IsWhen(q.until[i]) {
+					return badCarry
+				}
+			}
 		}
 		switch passed := row["checked"].(type) {
 		case nil:
@@ -752,7 +816,14 @@ func Approve(rules Rules, log []chain.Link, who, id, when string, sig ...string)
 	return answer(rules, log, who, id, when, "approve", map[string]any{"kind": "approval", "ref": id}, sig)
 }
 
-// Deny records a denial of the request by who. A denial is final.
+// ApproveUntil is Approve with an end: until is the last time at which the approval is good, after
+// which the request waits again. sig is of ApprovalMessage("approval", id, who, when, until).
+func ApproveUntil(rules Rules, log []chain.Link, who, id, when, until string, sig ...string) ([]chain.Link, error) {
+	return answer(rules, log, who, id, when, "approve", map[string]any{"kind": "approval", "ref": id, "until": until}, sig)
+}
+
+// Deny records a denial of the request by who. A denial is final, and good until the action starts:
+// it also takes back an approval (27 Dec 2026).
 func Deny(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
 	return answer(rules, log, who, id, when, "deny", map[string]any{"kind": "denial", "ref": id}, sig)
 }
@@ -829,6 +900,8 @@ type RequestInfo struct {
 	Checked *bool
 	// Stamp is the stamp of the rule the request was asked under, "" when it carries none.
 	Stamp string
+	// Until is the end of each approval, "" for one without, in the order of Approvals. It is nil when none has one.
+	Until []string
 }
 
 // Value is the request as plain data.
@@ -846,6 +919,15 @@ func (q RequestInfo) Value() map[string]any {
 	if q.Stamp != "" {
 		out["stamp"] = q.Stamp
 	}
+	if q.Until != nil {
+		ends := make([]any, len(q.Until))
+		for i, end := range q.Until {
+			if end != "" {
+				ends[i] = end
+			}
+		}
+		out["until"] = ends
+	}
 	return out
 }
 
@@ -854,10 +936,21 @@ func (q RequestInfo) Value() map[string]any {
 // it (the keeper's Requests reads those files). known, when given, is 1 when the log starts with a carry
 // record the caller has worked out itself, from the file before it: that record is then taken as it is.
 // Every other record is checked, as always.
+// Each request is given as it stood at the last record about it; RequestsAt gives where it stands at a time.
 func Requests(rules Rules, log []chain.Link, known ...int) ([]RequestInfo, error) {
+	return RequestsAt(rules, log, "", known...)
+}
+
+// RequestsAt is Requests with where each request stands at a time: an approval whose end is before it no longer counts.
+func RequestsAt(rules Rules, log []chain.Link, at string, known ...int) ([]RequestInfo, error) {
 	state, err := stateOf(rules, log, known...)
 	if err != nil {
 		return nil, err
+	}
+	if at != "" {
+		for _, q := range state {
+			lapse(rules, q, at)
+		}
 	}
 	out := []RequestInfo{}
 	if before := Carried(log); before != nil {
@@ -872,7 +965,7 @@ func Requests(rules Rules, log []chain.Link, known ...int) ([]RequestInfo, error
 			q := state[id]
 			stamp, _ := row["stamp"].(string)
 			out = append(out, RequestInfo{ID: id, Who: who, What: what, Rule: rule, When: when, Data: row["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp, Until: q.ends()})
 		}
 	}
 	for _, link := range log {
@@ -882,7 +975,7 @@ func Requests(rules Rules, log []chain.Link, known ...int) ([]RequestInfo, error
 			q := state[link.Seal]
 			stamp, _ := d["stamp"].(string)
 			out = append(out, RequestInfo{ID: link.Seal, Who: r.Who, What: r.What, Rule: r.Rule, When: r.When, Data: d["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked, Stamp: stamp, Until: q.ends()})
 		}
 	}
 	return out, nil

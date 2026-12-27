@@ -100,7 +100,7 @@ def a_log(r, path):
     log = r.choice([None] + LOGS)  # the stamped rules of one log name that log, or none
     rules = {name: a_rule(r, log) for name in r.sample(["pay", "note", "__proto__"], r.randint(1, 3))}
     keeper.init(path, r.choice([None, 3, 4, 6]))
-    asked, now = {}, 0
+    asked, now, ends = {}, 0, {}
     for _ in range(r.randint(2, 11)):
         now, step = now + r.randint(0, 5), r.random()
         with contextlib.suppress(keeper.KeeperError, ValueError):
@@ -112,10 +112,15 @@ def a_log(r, path):
             who = r.choice(WHO)
             secret = SECRET[who] if rules[asked[rid]].get("keys") else None
             if step < 0.65:
-                keeper.answer(path, rules, "approve" if r.random() < 0.85 else "deny", rid, who, secret=secret, at=at(now))
+                kind = "approve" if r.random() < 0.85 else "deny"
+                end = now + r.randint(0, 6) if kind == "approve" and r.random() < 0.5 else None  # (27 Dec 2026) half of the yeses end
+                keeper.answer(path, rules, kind, rid, who, secret=secret, at=at(now), until=None if end is None else at(end))
+                ends[rid] = end
             elif step < 0.78:
                 keeper.check(path, rules, rid, who, lambda q: (r.random() < 0.8, some_data(r)), secret=secret, at=at(now))
             else:
+                if ends.get(rid) is not None:  # just then, or just too late
+                    now = max(now, ends[rid] + r.randint(0, 1))
                 keeper.act(path, rules, rid, lambda q: some_data(r), at=at(now))
     return rules
 
@@ -128,7 +133,7 @@ def sign_again(entry, after):
     elif d.get("kind") == "check":
         message = gate.check_message(d.get("ref"), who, when, d.get("passed"), d.get("evidence"))
     else:
-        message = gate.approval_message(d.get("kind"), d.get("ref"), who, when)
+        message = gate.approval_message(d.get("kind"), d.get("ref"), who, when, d.get("until") if d.get("kind") == "approval" else None)
     d["sig"] = sign.sign(message, SECRET[who])
 
 
@@ -143,8 +148,11 @@ def forge_records(r, path, rules):
     for _ in range(r.choice([1, 1, 2])):
         if not entries:
             break
-        i, what = r.randrange(len(entries)), r.randrange(14)
+        i, what = r.randrange(len(entries)), r.randrange(15)
         decided = [i for i, (entry, _seal) in enumerate(entries) if entry["detail"].get("kind") in ("approval", "denial", "check")]
+        if what == 14 and decided:  # the end of a yes, moved, taken away or put there
+            entries[r.choice(decided)][0]["detail"]["until"] = r.choice([at(0), at(r.randint(0, 40)), at(3599), None, "", 7, "2026-12-01T10:00:00z"])
+            continue
         if what > 9 and decided:  # someone else decides too, just before or after
             i = r.choice(decided)
             twin = copy.deepcopy(entries[i])

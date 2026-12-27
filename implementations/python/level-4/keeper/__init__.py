@@ -1362,28 +1362,30 @@ def _count(log) -> int:
 def requests(path: str, rules) -> list:
     """Every request of the log, oldest first. For a log in several files every file is read."""
     files = parts(path)
+    today = now(files[-1])
     if len(files) == 1:
-        return _gate(lambda: gate.requests(rules, files[0]))
+        return _gate(lambda: gate.requests(rules, files[0], at=today))
     rows: dict = {}
     for log in files:
-        for q in _gate(lambda: gate.requests(rules, log)):
+        for q in _gate(lambda: gate.requests(rules, log, at=today if log is files[-1] else None)):
             rows[q["id"]] = q  # a request carried on is told again by each file, as it stood at that file's end
     return list(rows.values())
 
 
-def pending(path: str, rules) -> list:
+def pending(path: str, rules, at: Optional[str] = None) -> list:
     """The requests that still need something: an approval, to be run, or a person to resolve them.
-    For a log in several files only the newest is read: every open request is in it."""
+    For a log in several files only the newest is read: every open request is in it.
+    It tells where they stand now (or at `at`): one whose approval has run out waits again (27 Dec 2026)."""
     log = _newest(path)
-    return [q for q in _gate(lambda: gate.requests(rules, log)) if q["status"] in OPEN]
+    return [q for q in _gate(lambda: gate.requests(rules, log, at=now(log, at))) if q["status"] in OPEN]
 
 
-def find(path: str, rules, prefix: str) -> dict:
+def find(path: str, rules, prefix: str, at: Optional[str] = None) -> dict:
     """The one request whose id starts with prefix (at least 6 characters). For a request that
     finished in an older file of the log, that file is found and read."""
     log = _read_file(path)[0]
     path = _real(path)
-    q = _find_in(rules, log, prefix, _Past(path))
+    q = _find_in(rules, log, prefix, _Past(path), at)
     if q["who"] is not None:
         return q
     # A carry record of the third form names what ended in the very file before it; one of the
@@ -1609,27 +1611,33 @@ def request(path: str, rules, who: str, what: str, rule: str, data: Any = None, 
     return _chain.head(log)
 
 
-def answer(path: str, rules, kind: str, prefix: str, who: str, secret: Optional[str] = None, at: Optional[str] = None) -> dict:
-    """Approve or deny (kind "approve" or "deny"). With a secret key the answer is signed."""
+def answer(path: str, rules, kind: str, prefix: str, who: str, secret: Optional[str] = None, at: Optional[str] = None,
+           until: Optional[str] = None) -> dict:
+    """Approve or deny (kind "approve" or "deny"). With a secret key the answer is signed.
+    until: the last time at which an approval is good, as 2026-11-22T10:00:00Z; without it, it has no end."""
     if kind not in ("approve", "deny"):
         raise KeeperError('keeper: an answer is "approve" or "deny"')
+    if until is not None and (kind == "deny" or not gate._record.is_when(until)):
+        raise KeeperError("keeper: only an approval has an end, and it is a time such as 2026-11-22T10:00:00Z")
 
     past, found = _Past(path), []
 
     def change(log):
-        q = _find_in(rules, log, prefix, past)
+        q = _find_in(rules, log, prefix, past, at)
         found[:] = [q["id"]]
         when = now(log, at)
-        sig = None
+        if until is not None and until < when:
+            raise KeeperError(f"keeper: that approval would have ended already: it is {when}")
+        sig, end = None, () if until is None else (until,)
         if secret is not None:
             try:
-                sig = _signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", q["id"], who, when), secret)
+                sig = _signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", q["id"], who, when, *end), secret)
             except ValueError:
                 raise KeeperError("keeper: that is not a signing key")
-        return _gate(lambda: (gate.approve if kind == "approve" else gate.deny)(rules, _judges(log, q["id"], past), who, q["id"], when, sig))
+        return _gate(lambda: (gate.approve if kind == "approve" else gate.deny)(rules, _judges(log, q["id"], past), who, q["id"], when, sig, *end))
 
     log = update(path, change, rules=rules)
-    return _find_in(rules, log, found[0])
+    return _find_in(rules, log, found[0], None, at)
 
 
 def run_command(command: str, cwd: Optional[str] = None, timeout: float = 60.0) -> Tuple[bool, dict]:
@@ -1654,7 +1662,7 @@ def check(path: str, rules, prefix: str, who: str, run: Callable[[dict], Tuple[b
           at: Optional[str] = None) -> dict:
     """Run a request's check and record what was seen: run gets the request and returns
     (passed, evidence). With a secret key the record is signed. The check runs outside the lock."""
-    q = find(path, rules, prefix)
+    q = find(path, rules, prefix, at)
     passed, evidence = run(q)
     passed = passed is True
     _keep(evidence)
@@ -1670,7 +1678,7 @@ def check(path: str, rules, prefix: str, who: str, run: Callable[[dict], Tuple[b
         return _gate(lambda: gate.checked(rules, _judges(log, q["id"], past), who, q["id"], when, passed, evidence, sig))
 
     past = _Past(path)
-    return _find_in(rules, update(path, change, rules=rules), q["id"])
+    return _find_in(rules, update(path, change, rules=rules), q["id"], None, at)
 
 
 def _judges(log, rid: str, past: _Past) -> tuple:
@@ -1683,13 +1691,13 @@ def _judges(log, rid: str, past: _Past) -> tuple:
     return next(((link,) for _, _, _, link in past.starts_with(log, rid)), log)
 
 
-def _find_in(rules, log, prefix: str, past: Optional[_Past] = None) -> dict:
+def _find_in(rules, log, prefix: str, past: Optional[_Past] = None, at: Optional[str] = None) -> dict:
     """The one request of the log whose id starts with prefix; `log` is its newest file. A request that
     finished in an older file is found in a carry record (`past`) by its id, its rule and how it
     ended, and is given with those, with that record as `named_by`, and nothing else (who, what,
     when and data are None): enough to refuse it by name. Without `past` only this file is looked in."""
     known = isinstance(prefix, str) and len(prefix) >= 6
-    hits = [q for q in _gate(lambda: gate.requests(rules, log)) if known and q["id"].startswith(prefix)]
+    hits = [q for q in _gate(lambda: gate.requests(rules, log, at=now(log, at))) if known and q["id"].startswith(prefix)]
     if known and past is not None and not (hits and len(prefix) == 64):  # a whole id is one request's
         hits += [{"id": rid, "who": None, "what": None, "rule": rule, "when": None, "data": None, "status": how, "approvals": [],
                   "checked": None, "named_by": (link,)} for rid, rule, how, link in past.starts_with(log, prefix)]
@@ -1753,7 +1761,7 @@ def _act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optio
     still_whole = _whole_log(path, rules)
 
     def begin(log):
-        q = _find_in(rules, log, prefix, past)
+        q = _find_in(rules, log, prefix, past, at)
         found[:] = [q]
         if q["status"] == "started":
             raise KeeperError("keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it")
@@ -1896,7 +1904,7 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
     past, found = _Past(path), []
 
     def change(log):
-        q = _find_in(rules, log, prefix, past)
+        q = _find_in(rules, log, prefix, past, at)
         found[:] = [q["id"]]
         if q["status"] != "started":
             raise KeeperError(f"keeper: that request is {q['status']}; only a started one with no outcome is resolved")
@@ -1907,7 +1915,7 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
             return _gate(lambda: gate.done(rules, log, q["id"], now(log, at), {"resolved_by": who, "found": done}))
         return _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), f"resolved by {who}: {failed}"))
 
-    return _find_in(rules, update(path, change, rules=rules), found[0])
+    return _find_in(rules, update(path, change, rules=rules), found[0], None, at)
 
 
 # ---- slips: asking from a machine that does not hold the log ----

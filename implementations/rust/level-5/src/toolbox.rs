@@ -136,7 +136,7 @@ pub fn step(t: Tool, (rs, n): (Vec<Status>, u32), e: &Ev) -> (Vec<Status>, u32) 
             }
         }
         Ev::Approve if newest == Some(Status::Waiting) => (set_last(rs, Status::Allowed), n),
-        Ev::Deny if newest == Some(Status::Waiting) => (set_last(rs, Status::Denied), n),
+        Ev::Deny if newest == Some(Status::Waiting) || (t.gated && newest == Some(Status::Allowed)) => (set_last(rs, Status::Denied), n),
         Ev::Resolve { ok } if newest == Some(Status::Started) => (set_last(rs, if *ok { Status::Done } else { Status::Failed }), n),
         Ev::Retry if t.rep && newest == Some(Status::Failed) => {
             let mut rs = rs;
@@ -285,6 +285,13 @@ mod tests {
                 }
             }
         }
+        // a no takes a yes back until the call runs, and says nothing about a tool that needs none (27 Dec 2026)
+        let t = Tool { rep: false, gated: true };
+        let yes = step(t, step(t, (vec![], 0), &call(true, 2, false)), &Ev::Approve);
+        assert_eq!(step(t, step(t, yes.clone(), &Ev::Deny), &call(true, 2, false)), (vec![Status::Denied], 0));
+        assert_eq!(step(t, step(t, yes, &call(true, 2, false)), &Ev::Deny), (vec![Status::Done], 2));
+        let t = Tool { rep: false, gated: false };
+        assert_eq!(step(t, (vec![Status::Allowed], 0), &Ev::Deny), (vec![Status::Allowed], 0));
         // a call left started by a death is closed and asked again, and the new request runs
         let t = Tool { rep: true, gated: false };
         let died = step(t, (vec![], 0), &call(true, 2, true));

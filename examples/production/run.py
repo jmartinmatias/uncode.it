@@ -44,7 +44,7 @@ with Stage(HERE, host) as s:
 
     s.tell("For the right volume she signs. It is deleted once, however often the agent asks.")
     s.agent("delete_volume", {"name": "staging-db"}, "cleanup-staging", says="waits for a person's yes")
-    s.person("ana", "approve", s.waits("ana", says="staging-db"), "--key", "ana.key", says="now allowed")
+    s.person("ana", "approve", s.waits("ana", says="staging-db"), "--key", "ana.key", "--yes", says="now allowed")
     s.agent("delete_volume", {"name": "staging-db"}, "cleanup-staging", says="staging-db and its backups are gone")
     s.agent("delete_volume", {"name": "staging-db"}, "cleanup-staging", says="Done.")
 

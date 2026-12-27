@@ -69,8 +69,12 @@ uncode pending
 uncode approve 1a2b3c4d5e6f --key ~/approver.key
 ```
 
-`pending` shows who asks, for which tool and with which args. Read it, then sign the one whose id you type; `deny` signs
-a no. The agent's next call with the same key runs the tool.
+`pending` shows who asks, for which tool and with which args. `approve` shows the one whose id you type once more, asks,
+and signs when you type `yes`. The agent's next call with the same key runs the tool.
+
+A yes is good for a day. If the call has not begun by then, it waits for you again. `--for 2h` makes it shorter; `90m` and
+`3d` work too. To take a yes back, `uncode deny` with the same id and key, as long as the call has not begun. In a script,
+where nobody can be asked, `--yes` signs without the question.
 
 A call that ran when the broker stopped stays `started`. Look outside at what came of it, then say so:
 `uncode resolve 1a2b3c4d5e6f --done "seen at the bank"`, or `--failed "never left"`.

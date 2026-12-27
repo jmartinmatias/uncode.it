@@ -211,7 +211,7 @@ func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, 
 // Run runs one allowed request of this toolbox, through the keeper's Act. It is refused when the
 // request is not this toolbox's or is not allowed.
 func (b *Toolbox) Run(id string, at ...string) (keeper.Outcome, error) {
-	q, err := keeper.Find(b.path, b.rules, id)
+	q, err := keeper.Find(b.path, b.rules, id, at...)
 	if err != nil {
 		return keeper.Outcome{}, err
 	}
@@ -290,12 +290,12 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 
 // story is the story of one request of this toolbox, read from the files that hold it (filesOf).
 // The file a finished call ended in is known from the carry records.
-func (b *Toolbox) story(id, key string) (Story, error) {
+func (b *Toolbox) story(id, key string, at ...string) (Story, error) {
 	files, err := filesOf(b.path, b.rules, b.who, id, key)
 	if err != nil {
 		return Story{}, err
 	}
-	all, err := stories(b.rules, files, b.who)
+	all, err := stories(b.rules, files, b.who, at...)
 	if err != nil {
 		return Story{}, err
 	}
@@ -308,12 +308,12 @@ func (b *Toolbox) story(id, key string) (Story, error) {
 }
 
 // status says where a request stands, from the newest file of the log and the carry records before it.
-func (b *Toolbox) status(id string) (string, error) {
+func (b *Toolbox) status(id string, at ...string) (string, error) {
 	log, err := loadFile(b.path)
 	if err != nil {
 		return "", err
 	}
-	status, err := standing(b.rules, log, id, keeper.NewPast(b.path))
+	status, err := standing(b.rules, log, id, keeper.NewPast(b.path), at...)
 	if err == nil && status == "" {
 		err = fmt.Errorf("toolbox: no request %s in %s", short(id), b.path)
 	}
@@ -322,8 +322,8 @@ func (b *Toolbox) status(id string) (string, error) {
 
 // open gives this toolbox's requests that are waiting, allowed or started, oldest first: every
 // one of them is in the newest file.
-func (b *Toolbox) open() ([]gate.RequestInfo, error) {
-	pending, err := keeper.Pending(b.path, b.rules)
+func (b *Toolbox) open(at ...string) ([]gate.RequestInfo, error) {
+	pending, err := keeper.Pending(b.path, b.rules, at...)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +370,7 @@ func (b *Toolbox) Call(tool string, args any, key string, at ...string) (Story, 
 	if err != nil {
 		return Story{}, err
 	}
-	status, err := b.status(id)
+	status, err := b.status(id, at...)
 	if err != nil {
 		return Story{}, err
 	}
@@ -378,7 +378,7 @@ func (b *Toolbox) Call(tool string, args any, key string, at ...string) (Story, 
 		if id, err = b.askAgain(id, tool, args, key, at...); err != nil {
 			return Story{}, err
 		}
-		if status, err = b.status(id); err != nil {
+		if status, err = b.status(id, at...); err != nil {
 			return Story{}, err
 		}
 	}
@@ -387,13 +387,13 @@ func (b *Toolbox) Call(tool string, args any, key string, at ...string) (Story, 
 			return Story{}, err
 		}
 	}
-	return b.story(id, key)
+	return b.story(id, key, at...)
 }
 
 // RunAllowed runs every allowed request of this toolbox, in the order they were asked, at most
 // limit at a time (a limit below one is one), and gives their stories.
 func (b *Toolbox) RunAllowed(limit int, at ...string) ([]Story, error) {
-	before, err := b.open()
+	before, err := b.open(at...)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +432,7 @@ func (b *Toolbox) RunAllowed(limit int, at ...string) ([]Story, error) {
 	}
 	out := make([]Story, 0, len(ids))
 	for _, id := range ids {
-		s, err := b.story(id, "")
+		s, err := b.story(id, "", at...)
 		if err != nil {
 			return nil, err
 		}
@@ -480,7 +480,7 @@ func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
 			return nil, fmt.Errorf("toolbox: no call of this toolbox has the key %q", key)
 		}
 		newest := calls[len(calls)-1]
-		status, err := standing(b.rules, log, newest.id, past)
+		status, err := standing(b.rules, log, newest.id, past, at...)
 		if err != nil {
 			return nil, err
 		}
@@ -497,7 +497,7 @@ func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
 	if err != nil {
 		return Story{}, err
 	}
-	return b.story(id, "")
+	return b.story(id, "", at...)
 }
 
 // StoryOf gives one call's story, without asking or running anything: by its key (the newest

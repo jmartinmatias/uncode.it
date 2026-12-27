@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 963 definitions and 1586 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 971 definitions and 1600 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1513,7 +1513,7 @@ Theorems:
 
 ## Level 3: all 11 bricks
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 129 definitions, 164 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 137 definitions, 178 theorems.
 
 
 ### gate
@@ -1651,6 +1651,36 @@ Theorems:
 - `gate_a_whole_pinned_log_shows_only_what_was_earned`: The same for whoever holds the head.
 - `gate_an_id_names_one_request`: An id names one request: two records of a log that ask have the same seal only when they stand at the same place.
 - Without a sentence (the name says it, or it is a helper step): `gEvents_mem`
+
+### Approvals that end: the last time a yes is good, and a no that takes it back (27 Dec 2026)
+
+
+Definitions:
+
+- `lapse`: Take out the approvals that are over, as long as the request has not started.
+- `Dated`: An event with its time and, for an approval signed with an end, that end.
+- `Held`: A request with the end of each approval, the newest first; none for one without an end.
+- `Held.over`: Whether this person's approval is over at a time: it is good up to its end, and at it.
+- `Held.at`: The request as it stands at a time.
+- `stepHeld`
+- `runHeld`
+- `Holds`: What holds of a request at every point of such a log, when it was opened as `r0`: `P` holds of each approval that still counts and of its end, and `C` of whoever made the last passing check.
+
+Theorems:
+
+- `gate_lapse_keeps_what_holds`: Taking out approvals keeps all of that.
+- `gate_held_step_keeps_what_holds`: And so does an accepted record, when `P` or `C` holds of what it says.
+- `gate_what_counts_is_good`: An approval that counts at a time, on a request that has not started, is good at that time.
+- `gate_open_holds`: A fresh request, before any record about it.
+- `gate_a_start_rests_on_approvals_that_are_good`: When a start is recorded at time `t`, the approvals it rests on are good at `t`.
+- `gate_a_no_takes_back_a_yes`: A no takes a yes back: someone who may approve can deny a request that is already allowed.
+- `gate_held_past_stays`: What has started stays started, whatever comes to an end later, and does not start again.
+- `gate_held_begins`: Only the asker's own start or done begins an action, on a request that is allowed at that time.
+- `gate_held_acts`: A record of a start, of its end or of its failure is the asker's, and leaves the request started or ended.
+- `gate_after_a_no_nothing_runs`: And after a no nothing happens to the request, whenever it comes.
+- `gate_a_yes_counts_up_to_its_end`: Up to the end of each approval, and at it, a request stands as it stood: nothing lapses too early.
+- `gate_without_ends_nothing_lapses`: Where no approval has an end, this is the step the theorems above are about.
+- Without a sentence (the name says it, or it is a helper step): `gate_held_run_keeps_what_holds`, `gate_lapse_keeps_who`
 
 ### state-machine: only the allowed moves happen
 

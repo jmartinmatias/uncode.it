@@ -115,7 +115,9 @@ def written_steps(top):
     ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_volume", "arguments": {"args": {"name": "staging-db"}, "key": "k"}}}) + "\n"
     print(as_user("agent", client["command"], *client["args"], input=ask, cwd="/"))
     pending, approve = blocks("OPERATE.md", "Answer")[0].strip().split("\n")
-    types(approve.replace("1a2b3c4d5e6f", types(pending)[:12]))
+    ours, theirs = os.openpty()  # approve asks at a terminal, and the reader types yes
+    os.write(ours, b"yes\n")
+    types(approve.replace("1a2b3c4d5e6f", types(pending)[:12]), stdin=theirs)
     print(as_user("agent", client["command"], *client["args"], input=ask * 2, cwd="/"))
     print("deleted", deleted)
 
@@ -145,7 +147,7 @@ def with_the_sdk():
             print("tools", [t.name for t in (await client.list_tools()).tools])
             print(await call("volumes", {}, "look"))
             print(await call("delete_volume", {"name": "staging-db"}, "k"))
-            s.person("ana", "approve", s.waits("ana", says="staging-db"), "--key", "ana.key", says="now allowed")
+            s.person("ana", "approve", s.waits("ana", says="staging-db"), "--key", "ana.key", "--yes", says="now allowed")
             print(await call("delete_volume", {"name": "staging-db"}, "k"))
             print(await call("delete_volume", {"name": "staging-db"}, "k"))
             print("deleted", deleted)

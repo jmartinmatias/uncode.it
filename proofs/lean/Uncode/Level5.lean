@@ -256,7 +256,7 @@ def tCall (t : TTool) (now : Bool) (limit : Nat) (outs : Nat → Except Unit Uni
 def tStep (t : TTool) : List TSt × Nat → TEv → List TSt × Nat
   | (rs, n), .call now limit outs dies => tCall t now limit outs dies rs n
   | (rs, n), .approve => if rs.getLast? = some .waiting then (tSetLast rs .allowed, n) else (rs, n)
-  | (rs, n), .deny => if rs.getLast? = some .waiting then (tSetLast rs .denied, n) else (rs, n)
+  | (rs, n), .deny => if rs.getLast? = some .waiting ∨ (t.gated = true ∧ rs.getLast? = some .allowed) then (tSetLast rs .denied, n) else (rs, n)
   | (rs, n), .resolve ok => if rs.getLast? = some .started then (tSetLast rs (if ok then .done else .failed), n) else (rs, n)
   | (rs, n), .retry => if t.rep = true ∧ rs.getLast? = some .failed then (rs ++ [tFresh t], n) else (rs, n)
 
@@ -574,7 +574,7 @@ theorem toolbox_call_never_runs_a_key_twice (t : TTool) (hr : t.rep = false) (L 
                  · next hw => exact set rs n _ _ hs hw (Or.inl (waits rs n hs hw))
                  · exact hs
     | deny => simp only [tStep]; split
-              · next hw => exact set rs n _ _ hs hw (Or.inl (waits rs n hs hw))
+              · next hw => rcases hw with hw | ⟨_, hw⟩ <;> exact set rs n _ _ hs hw (Or.inr (by simp))
               · exact hs
     | resolve ok => simp only [tStep]; split
                     · next hw => exact set rs n _ _ hs hw (Or.inr (by cases ok <;> simp))

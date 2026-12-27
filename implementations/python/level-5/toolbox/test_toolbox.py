@@ -578,3 +578,30 @@ def test_retry_asks_once_more_after_a_real_failure_of_a_repeatable_tool(path):
                            (lambda: (box.call("pay", 1, key="p"), box.retry("p")), "not repeatable")):
         with pytest.raises(t.ToolboxError, match=match):
             refused()
+
+
+# ---- a yes that ends, and a no that takes a yes back (27 Dec 2026) ----
+AT = ["2026-11-25T10:00:0%dZ" % i for i in range(10)]
+
+
+def test_a_call_whose_approval_ran_out_waits_again_and_runs_nothing(path):
+    ran = []
+    box = box_with(path, ran)
+    rid = box.call("pay", {"to": "bob"}, key="p1", at=AT[0])["id"]
+    k.answer(path, RULES, "approve", rid, "person:ana", SK, at=AT[1], until=AT[2])
+    assert box.call("pay", {"to": "bob"}, key="p1", at=AT[3])["status"] == "waiting" and box.run_allowed(at=AT[3]) == [] and ran == []
+    assert [s["status"] for s in box.history()] == [box.story("p1")["status"]] == ["waiting"]  # as of now, long after the end
+    with pytest.raises(t.ToolboxError, match="not allowed"):
+        box.run(rid, at=AT[3])
+    k.answer(path, RULES, "approve", rid, "person:ana", SK, at=AT[4], until=AT[5])
+    assert box.call("pay", {"to": "bob"}, key="p1", at=AT[5])["status"] == "done" and ran == [{"to": "bob"}]
+    assert box.call("pay", {"to": "bob"}, key="p1")["status"] == "done" and ran == [{"to": "bob"}]
+
+
+def test_a_no_after_the_yes_stops_the_call(path):
+    ran = []
+    box = box_with(path, ran)
+    rid = box.call("pay", {"to": "bob"}, key="p1")["id"]
+    k.answer(path, RULES, "approve", rid, "person:ana", SK)
+    k.answer(path, RULES, "deny", rid, "person:ana", SK)
+    assert box.call("pay", {"to": "bob"}, key="p1")["status"] == "denied" and box.run_allowed() == [] and ran == []

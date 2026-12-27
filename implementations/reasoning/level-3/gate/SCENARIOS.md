@@ -17,7 +17,8 @@ The requester's own approval is refused, whatever the rule says about approvers.
 When the rule lists who may approve, an approval from anyone else is refused.
 
 ## S5: No means no
-After a denial the action cannot run and cannot be approved later. A new request is needed.
+After a denial the action cannot run and cannot be approved later. A new request is needed. A denial also
+takes back an approval, as long as the action has not started.
 
 ## S6: Once
 An approved action is recorded as done once. Doing it again needs a new request.

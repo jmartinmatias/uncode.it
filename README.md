@@ -49,7 +49,7 @@ such a language. A wrong proof in Lean does not compile.
 
 This project borrows that habit for software. But it would be easy to overclaim here, so slowly:
 
-- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1586 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is proved:** the rules of all bricks but one, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1600 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 95 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (56 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 3 are not compared with Lean: three (hash, record, signature) are compared between the languages. Agreement on random cases is a test, not a proof.
 
 In plain words: the machine has checked the rules. It has not read the code. The code is held to
@@ -68,7 +68,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 872 faults listed in `BUGS.md`: 429 failed the spec as it stood, 320 were choices where the spec was silent, 56 were wrong statements in the specs, 67 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 876 faults listed in `BUGS.md`: 429 failed the spec as it stood, 324 were choices where the spec was silent, 56 were wrong statements in the specs, 67 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 Look at where they were. About one fault in twenty was in the rules themselves: a sentence in a
 specification that was simply false, and some of those only came to light when a proof would not go
@@ -238,6 +238,9 @@ Then answer one request, by its id:
 ```python
 keeper.answer("log.json", rules, "approve", request_id, "person:ana")  # or "deny"
 ```
+
+With `until="2026-12-27T18:00:00Z"` the yes ends then, and a call that has not begun waits again.
+A "deny" after a yes takes it back, until the call begins.
 
 Or, for a call left `started`, look at the bank and say how it ended. The asker cannot do this:
 

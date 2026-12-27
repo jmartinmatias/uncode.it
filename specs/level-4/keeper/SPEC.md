@@ -19,7 +19,7 @@ update(path, change, rules?)       → log               load, change, save, one
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
-answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
+answer(path, rules, kind, id, who, secret?, at?, until?) → request           kind: "approve" or "deny"; signed when a secret key is given; until: the last time an approval is good
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
 resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name; both, or neither, is refused
@@ -29,7 +29,7 @@ slips(inbox)                                            → the slips waiting
 ingest(path, rules, inbox, accept?, at?)                → { taken, refused, known }   the keeper takes the slips into the log
 
 requests(path, rules)              → list of requests  (as level 3 gate `requests`)
-pending(path, rules)               → those waiting, allowed or started
+pending(path, rules, at?)          → those waiting, allowed or started, as they stand now: one whose approval has run out waits again
 find(path, rules, id prefix)       → the one request whose id starts with it (at least 6 characters)
 audit(path, rules)                 → { ok, at, reason }
 
@@ -92,7 +92,10 @@ Where:
   (exit code is 0, evidence), the evidence being the command, the exit code, the SHA-256 of all it
   printed and the last 400 characters. A command that does not end in time fails with exit −1.
 - `answer` with a secret key signs the approval message of the gate; the gate checks it against
-  the public key in the rules.
+  the public key in the rules. With `until` the approval has an end (gate SPEC, "An approval may have
+  an end"; 27 Dec 2026). Refused before anything is written: an `until` on a no, one that is not a
+  time, one that is over already. Go has `ApproveUntil` for it. `requests`, `pending`, `find` and the
+  request an action is run for tell where each request stands now, not at the last record.
 - Errors from the gate and the record pass through with their reason.
 
 ## What the pseudocode leaves open (added after the first outside use, 24 Nov 2026)
@@ -130,7 +133,7 @@ keeper.load(path, rolled=False) -> log          # rolled=True: also the newest f
 keeper.update(path, change, wait=5.0, rules=None) -> log   # with rules: may be handed the newest file alone, and may roll over
 keeper.request(path, rules, who, what, rule, data=None, at=None, secret=None) -> str   # secret: the asker's key; the request is signed for the head it is added to
 keeper.sign_request(log, who, what, rule, when, data, secret, rules=None) -> signature   # the same signature, for a caller that adds the record itself; with the rules, the stamp of a stamped rule is signed too
-keeper.answer(path, rules, kind, prefix, who, secret=None, at=None) -> dict       # kind: "approve" | "deny"
+keeper.answer(path, rules, kind, prefix, who, secret=None, at=None, until=None) -> dict   # kind: "approve" | "deny"; until: the last time a yes is good
 keeper.act(path, rules, prefix, effect, at=None, attempts=1, wait_ms=0) -> dict   # {"ok": True, "result"} | {"ok": False, "reason"}
 keeper.resolve(path, rules, prefix, who, *, done=None, failed=None, at=None) -> dict
 keeper.requests(path, rules) / pending(path, rules) / find(path, rules, prefix) / audit(path, rules)
@@ -266,7 +269,7 @@ not run backwards across files. Its detail:
   "from": "<64 hex>",             the last stamp of that file: the link
   "first": "<64 hex>",            the stamp of the first record of that file: the way back
   "records": 2000,                how many records the files before this one hold, carry records included
-  "open": [ { id, who, what, rule, when, data, status, approvals, checked, stamp? }, ... ],
+  "open": [ { id, who, what, rule, when, data, status, approvals, checked, stamp?, until? }, ... ],
   "ended": [ { id, who, rule, how, key?, machine?, slip? }, ... ] }
 ```
 
@@ -996,7 +999,8 @@ who asked, how many approvals its rule wants, its status and who approved; a car
 that state with who asked and who approved forgotten for each finished request, and in the third form
 without the requests that had ended before the file began (`rKeep`). A keeper is the newest file's state and
 the carry records of the log, and it walks back through them (`rSees`). The model has no
-checks, no signatures, no lists of approvers, no slips and no disk.
+checks, no signatures, no lists of approvers, no slips and no disk, and its approvals have no end
+(27 Dec 2026: those are compared, by `verify/forge.py`, and tested).
 
 - **What is read from a carry record and the file after it is what is read from the whole
   history**: the same refusal at the same record with the same reason, or the same state, as far

@@ -52,7 +52,8 @@ def openChecked (who : A) (needs : Bool) (need : Nat) (may mayCheck : A → Bool
 
 /-- One event. `none` means the gate refuses it. An approval is refused from the requester, from
 someone not permitted, and from someone who already approved. The request becomes allowed when
-the number of approvers reaches `need`. One denial is final. -/
+the number of approvers reaches `need`. One denial is final, and it is taken until the action starts
+(27 Dec 2026): a no takes back a yes. -/
 def step (r : Req A) : Ev A → Option (Req A)
   | .approve a =>
     if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true ∧ a ∉ r.approvedBy
@@ -61,7 +62,7 @@ def step (r : Req A) : Ev A → Option (Req A)
                        status := if r.need ≤ r.approvedBy.length + 1 then .allowed else .waiting }
     else none
   | .deny a =>
-    if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true
+    if r.needs = true ∧ (r.status = .waiting ∨ r.status = .allowed) ∧ a ≠ r.who ∧ r.may a = true
     then some { r with status := .denied } else none
   | .check a passed =>
     if r.needsCheck = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.mayCheck a = true
@@ -1354,6 +1355,313 @@ theorem gate_an_id_names_one_request (sealOf : H → GRec A H → H)
   exact ⟨rfl, rfl, by simpa using h'⟩
 
 end wholeLog
+
+/-! ## Approvals that end: the last time a yes is good, and a no that takes it back (27 Dec 2026)
+
+Above, an approval stands for good. An approver may now sign an end with it: the last time at which it
+is good. Before each record about a request the gate takes out the approvals whose end is before the time
+of that record (`lapse`), and then takes the step proved above. A request that was allowed and is left
+with too few waits again, and whoever approved it may approve it again. What has started stays.
+
+`stepHeld` is that step, and the one the checker in `verify/lean` runs. In a log where no approval has an
+end it is the step above (`gate_without_ends_nothing_lapses`), so what is proved there holds as it stands. -/
+
+section approvalsThatEnd
+
+variable {K : Type} [DecidableEq K]
+
+/-- Take out the approvals that are over, as long as the request has not started. -/
+def lapse (over : A → Bool) (r : Req A) : Req A :=
+  if r.status = .waiting ∨ r.status = .allowed then
+    { r with approvedBy := r.approvedBy.filter fun a => !over a,
+             status := if r.needs = true ∧ (r.approvedBy.filter fun a => !over a).length < r.need then .waiting else r.status }
+  else r
+
+/-- An event with its time and, for an approval signed with an end, that end. -/
+structure Dated (A : Type u) where
+  time : Nat
+  ev : Ev A
+  ends : Option Nat
+
+/-- A request with the end of each approval, the newest first; none for one without an end. -/
+structure Held (A : Type u) where
+  req : Req A
+  ends : List (A × Option Nat)
+
+/-- Whether this person's approval is over at a time: it is good up to its end, and at it. -/
+def Held.over (h : Held A) (t : Nat) (a : A) : Bool := (h.ends.lookup a).join.any (· < t)
+
+/-- The request as it stands at a time. -/
+def Held.at (h : Held A) (t : Nat) : Req A := lapse (h.over t) h.req
+
+def stepHeld (keyOf : A → K) (h : Held A) (x : Dated A) : Option (Held A) :=
+  (stepKeyed keyOf (h.at x.time) x.ev).map fun r => ⟨r, match x.ev with | .approve a => (a, x.ends) :: h.ends | _ => h.ends⟩
+
+def runHeld (keyOf : A → K) (h : Held A) : List (Dated A) → Option (Held A)
+  | [] => some h
+  | x :: xs => match stepHeld keyOf h x with
+    | none => none
+    | some h' => runHeld keyOf h' xs
+
+/-- What holds of a request at every point of such a log, when it was opened as `r0`: `P` holds of each
+approval that still counts and of its end, and `C` of whoever made the last passing check. -/
+structure Holds (keyOf : A → K) (P : A → Option Nat → Prop) (C : A → Prop) (r0 : Req A) (r : Req A) (ends : List (A × Option Nat)) : Prop where
+  backed : Backed r
+  checked : Checked r
+  rule : r.who = r0.who ∧ r.needs = r0.needs ∧ r.need = r0.need ∧ r.may = r0.may ∧ r.needsCheck = r0.needsCheck ∧ r.mayCheck = r0.mayCheck
+  keys : (r.approvedBy.map keyOf).Nodup
+  said : ∀ a ∈ r.approvedBy, keyOf a ≠ keyOf r0.who ∧ ∃ u, ends.lookup a = some u ∧ P a u
+  seen : ∀ c, r.checkedBy = some c → keyOf c ≠ keyOf r0.who ∧ C c
+
+variable {keyOf : A → K} {P : A → Option Nat → Prop} {C : A → Prop} {r0 : Req A}
+
+omit [DecidableEq K] in
+/-- Taking out approvals keeps all of that. -/
+theorem gate_lapse_keeps_what_holds {r : Req A} {ends : List (A × Option Nat)} (over : A → Bool)
+    (h : Holds keyOf P C r0 r ends) : Holds keyOf P C r0 (lapse over r) ends := by
+  unfold lapse
+  split
+  · next hs =>
+    have hsub : ((r.approvedBy.filter fun a => !over a).map keyOf).Sublist (r.approvedBy.map keyOf) := List.filter_sublist.map keyOf
+    refine ⟨⟨h.backed.1.sublist List.filter_sublist, fun a ha => h.backed.2.1 a (List.mem_filter.mp ha).1, ?_⟩, ⟨h.checked.1, ?_⟩,
+      h.rule, h.keys.sublist hsub, fun a ha => h.said a (List.mem_filter.mp ha).1, h.seen⟩
+    · intro hn hst
+      have hn : r.needs = true := hn
+      dsimp only at hst ⊢
+      split at hst
+      · simp [Past] at hst
+      · next hc => simp only [hn, true_and] at hc; omega
+    · intro hn hst
+      dsimp only at hst
+      split at hst
+      · simp [Past] at hst
+      · exact h.checked.2 hn hst
+  · exact h
+
+/-- And so does an accepted record, when `P` or `C` holds of what it says. -/
+theorem gate_held_step_keeps_what_holds {h h' : Held A} {x : Dated A} (hh : Holds keyOf P C r0 h.req h.ends)
+    (hP : ∀ a, x.ev = .approve a → P a x.ends) (hC : ∀ a, x.ev = .check a true → C a)
+    (hs : stepHeld keyOf h x = some h') : Holds keyOf P C r0 h'.req h'.ends := by
+  have hl := gate_lapse_keeps_what_holds (h.over x.time) hh
+  unfold stepHeld at hs
+  obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hs
+  unfold Held.at at hr
+  generalize lapse (h.over x.time) h.req = q at hl hr
+  have hstep := gate_keyed_step_is_a_step _ _ _ _ hr
+  have hb := gate_step_keeps_backed _ _ _ hl.backed hstep
+  have hc := gate_step_keeps_checked _ _ _ hl.checked hstep
+  have hu := gate_step_keeps_rule _ _ _ hstep
+  refine ⟨hb, hc.1, ⟨hc.2.1.trans hl.rule.1, hu.2.1.trans hl.rule.2.1, hu.2.2.1.trans hl.rule.2.2.1, hu.2.2.2.trans hl.rule.2.2.2.1,
+    hc.2.2.1.trans hl.rule.2.2.2.2.1, hc.2.2.2.trans hl.rule.2.2.2.2.2⟩, gate_keyed_step_keeps_keys_different _ _ _ _ hl.keys hr, ?_, ?_⟩
+  · have hk := gate_keyed_step_keeps_other_keys keyOf q r x.ev (fun a ha => by rw [hl.rule.1]; exact (hl.said a ha).1) hr
+    intro a ha
+    refine ⟨by have := hk a ha; rwa [hu.1, hl.rule.1] at this, ?_⟩
+    cases hx : x.ev with
+    | approve b =>
+      dsimp only
+      by_cases hab : a = b
+      · subst hab; exact ⟨x.ends, by simp, hP a hx⟩
+      · have hne : (a == b) = false := by simpa using hab
+        simp only [hx, step] at hstep
+        split at hstep
+        · cases Option.some.inj hstep
+          rcases List.mem_cons.mp ha with rfl | ha
+          · exact absurd rfl hab
+          · obtain ⟨u, h1, h2⟩ := (hl.said a ha).2
+            exact ⟨u, by simpa [List.lookup, hne] using h1, h2⟩
+        · cases hstep
+    | _ =>
+      simp only [hx, step] at hstep
+      split at hstep
+      · cases Option.some.inj hstep; exact (hl.said a ha).2
+      · cases hstep
+  · intro c hcb
+    cases hx : x.ev with
+    | check b passed =>
+      simp only [hx, stepKeyed, Ev.decider] at hr
+      split at hr
+      · cases hr
+      · next hn =>
+        simp only [hx, step] at hstep
+        split at hstep
+        · cases Option.some.inj hstep
+          cases passed with
+          | true =>
+            simp only [if_true, Option.some.injEq] at hcb
+            subst hcb
+            exact ⟨fun he => hn (Or.inl (by rw [hl.rule.1]; exact he)), hC b hx⟩
+          | false => simp at hcb
+        · cases hstep
+    | _ =>
+      simp only [hx, step] at hstep
+      split at hstep
+      · cases Option.some.inj hstep; exact hl.seen c hcb
+      · cases hstep
+
+theorem gate_held_run_keeps_what_holds (xs : List (Dated A)) : ∀ h h' : Held A, Holds keyOf P C r0 h.req h.ends →
+    (∀ x ∈ xs, ∀ a, x.ev = .approve a → P a x.ends) → (∀ x ∈ xs, ∀ a, x.ev = .check a true → C a) →
+    runHeld keyOf h xs = some h' → Holds keyOf P C r0 h'.req h'.ends := by
+  induction xs with
+  | nil => intro h h' hh _ _ hr; simp only [runHeld, Option.some.injEq] at hr; subst hr; exact hh
+  | cons x xs ih =>
+    intro h h' hh hP hC hr
+    simp only [runHeld] at hr
+    split at hr
+    · cases hr
+    · next h1 hs =>
+      exact ih h1 h' (gate_held_step_keeps_what_holds hh (hP x List.mem_cons_self) (hC x List.mem_cons_self) hs)
+        (fun y hy => hP y (List.mem_cons_of_mem _ hy)) (fun y hy => hC y (List.mem_cons_of_mem _ hy)) hr
+
+omit [DecidableEq K] in
+/-- An approval that counts at a time, on a request that has not started, is good at that time. -/
+theorem gate_what_counts_is_good {h : Held A} (hh : Holds keyOf P C r0 h.req h.ends) (t : Nat) (hs : (h.at t).status = .allowed) :
+    ∀ a ∈ (h.at t).approvedBy, ∃ u, P a u ∧ ∀ e, u = some e → t ≤ e := by
+  intro a ha
+  unfold Held.at lapse at hs ha
+  split at ha
+  · obtain ⟨ha, hgood⟩ := List.mem_filter.mp ha
+    obtain ⟨u, hu, hp⟩ := (hh.said a ha).2
+    refine ⟨u, hp, fun e he => ?_⟩
+    subst he
+    simp only [Held.over, hu, Option.join_some, Option.any_some, Bool.not_eq_true', decide_eq_false_iff_not] at hgood
+    omega
+  · next hn => rw [if_neg hn] at hs; exact absurd (Or.inr hs) hn
+
+omit [DecidableEq K] in
+/-- A fresh request, before any record about it. -/
+theorem gate_open_holds (keyOf : A → K) (P : A → Option Nat → Prop) (C : A → Prop) (ρ : Rule A) (who : A) :
+    Holds keyOf P C (ρ.opens who) (ρ.opens who) [] := by
+  refine ⟨⟨List.nodup_nil, fun a ha => absurd ha List.not_mem_nil, ?_⟩, ⟨fun a ha => by simp [Rule.opens] at ha, ?_⟩,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, List.nodup_nil, fun a ha => absurd ha List.not_mem_nil, fun a ha => by simp [Rule.opens] at ha⟩
+  · intro hn hst
+    have hn' : ρ.approval = true := hn
+    simp [Rule.opens, hn', Past] at hst
+  · intro hn hst
+    have hn' : ρ.check = true := hn
+    simp [Rule.opens, hn', Past] at hst
+
+/-- When a start is recorded at time `t`, the approvals it rests on are good at `t`. There are as many as the
+rule asks for, by different people under different keys, none of them the asker or under the asker's key,
+each permitted, and each stands in the log with an end that is not before `t`, or with none. -/
+theorem gate_a_start_rests_on_approvals_that_are_good (keyOf : A → K) (ρ : Rule A) (hρ : ρ.approval = true) (who a : A)
+    (xs : List (Dated A)) (h h' : Held A) (t : Nat) (u : Option Nat)
+    (hrun : runHeld keyOf ⟨ρ.opens who, []⟩ xs = some h) (hs : stepHeld keyOf h ⟨t, .start a, u⟩ = some h') :
+    a = who ∧ ∃ people : List A, people.Nodup ∧ (people.map keyOf).Nodup ∧ ρ.needs ≤ people.length ∧
+      ∀ p ∈ people, p ≠ who ∧ keyOf p ≠ keyOf who ∧ ρ.may p = true ∧
+        ∃ x ∈ xs, x.ev = .approve p ∧ ∀ e, x.ends = some e → t ≤ e := by
+  have hh := gate_held_run_keeps_what_holds (P := fun a u => ∃ x ∈ xs, x.ev = .approve a ∧ x.ends = u) (C := fun _ => True) xs _ h
+    (gate_open_holds keyOf _ _ ρ who) (fun x hx a ha => ⟨x, hx, ha, rfl⟩) (fun _ _ _ _ => trivial) hrun
+  have hl := gate_lapse_keeps_what_holds (h.over t) hh
+  obtain ⟨r, hr, _⟩ := Option.map_eq_some_iff.mp hs
+  have hstep := gate_keyed_step_is_a_step _ _ _ _ hr
+  simp only [step] at hstep
+  split at hstep
+  · next hc =>
+    obtain ⟨hall, hwho⟩ := hc
+    refine ⟨hwho.trans hl.rule.1, (h.at t).approvedBy, hl.backed.1, hl.keys, ?_, fun p hp => ?_⟩
+    · have := hl.backed.2.2 (hl.rule.2.1.trans hρ) (Or.inl hall)
+      rwa [hl.rule.2.2.1] at this
+    · obtain ⟨v, ⟨x, hx, hxa, hxe⟩, hgood⟩ := gate_what_counts_is_good hh t hall p hp
+      have h1 := hl.backed.2.1 p hp
+      rw [hl.rule.1, hl.rule.2.2.2.1] at h1
+      exact ⟨h1.1, (hl.said p hp).1, h1.2, x, hx, hxa, fun e he => hgood e (hxe ▸ he)⟩
+  · cases hstep
+
+omit [DecidableEq K] in
+/-- A no takes a yes back: someone who may approve can deny a request that is already allowed. -/
+theorem gate_a_no_takes_back_a_yes (r : Req A) (a : A) (hn : r.needs = true) (hs : r.status = .allowed) (ha : a ≠ r.who)
+    (hm : r.may a = true) : step r (.deny a) = some { r with status := .denied } := by
+  simp [step, hn, hs, ha, hm]
+
+/-- What has started stays started, whatever comes to an end later, and does not start again. -/
+theorem gate_held_past_stays {h h' : Held A} {x : Dated A} (hp : Past h.req.status) (hs : stepHeld keyOf h x = some h') :
+    Past h'.req.status ∧ isStart x.ev = false := by
+  have hat : h.at x.time = h.req := by rcases hp with hp | hp | hp <;> simp [Held.at, lapse, hp]
+  obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hs
+  rw [hat] at hr
+  exact gate_past_stays _ _ _ hp (gate_keyed_step_is_a_step _ _ _ _ hr)
+
+omit [DecidableEq A] in
+theorem gate_lapse_keeps_who (over : A → Bool) (r : Req A) : (lapse over r).who = r.who := by unfold lapse; split <;> rfl
+
+/-- Only the asker's own start or done begins an action, on a request that is allowed at that time. -/
+theorem gate_held_begins {h h' : Held A} {x : Dated A} (hs : stepHeld keyOf h x = some h') (hn : ¬ Past h.req.status)
+    (hp : Past h'.req.status) : (x.ev = .start h.req.who ∨ x.ev = .done h.req.who) ∧ (h.at x.time).status = .allowed := by
+  have hat : ¬ Past (h.at x.time).status := by
+    unfold Held.at lapse
+    split
+    · dsimp only; split
+      · simp [Past]
+      · exact hn
+    · exact hn
+  have hwho : (h.at x.time).who = h.req.who := gate_lapse_keeps_who _ _
+  obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hs
+  have hstep := gate_keyed_step_is_a_step _ _ _ _ hr
+  generalize h.at x.time = q at hat hstep hwho
+  rw [← hwho]
+  cases hx : x.ev <;> simp only [hx, step] at hstep <;> split at hstep <;> first | cases hstep | cases Option.some.inj hstep
+  · dsimp only at hp; split at hp <;> simp [Past] at hp
+  · simp [Past] at hp
+  · dsimp only at hp; split at hp
+    · simp [Past] at hp
+    · exact absurd hp hat
+  · next hc => exact ⟨Or.inl (by rw [hc.2]), hc.1⟩
+  · next hc =>
+    rcases hc.1 with h1 | h1
+    · exact ⟨Or.inr (by rw [hc.2]), h1⟩
+    · exact absurd (Or.inl h1) hat
+  · next hc => exact absurd (Or.inl hc.1) hat
+
+/-- A record of a start, of its end or of its failure is the asker's, and leaves the request started or ended. -/
+theorem gate_held_acts {h h' : Held A} {x : Dated A} {a : A} (hs : stepHeld keyOf h x = some h')
+    (hx : x.ev = .start a ∨ x.ev = .done a ∨ x.ev = .fail a) : a = h.req.who ∧ Past h'.req.status := by
+  have hwho : (h.at x.time).who = h.req.who := gate_lapse_keeps_who _ _
+  obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hs
+  have hstep := gate_keyed_step_is_a_step _ _ _ _ hr
+  rw [← hwho]
+  rcases hx with hx | hx | hx <;> simp only [hx, step] at hstep <;> split at hstep <;> first | cases hstep | cases Option.some.inj hstep
+  · next hc => exact ⟨hc.2, Or.inl rfl⟩
+  · next hc => exact ⟨hc.2, Or.inr (Or.inl rfl)⟩
+  · next hc => exact ⟨hc.2, Or.inr (Or.inr rfl)⟩
+
+/-- And after a no nothing happens to the request, whenever it comes. -/
+theorem gate_after_a_no_nothing_runs (keyOf : A → K) (h : Held A) (hd : h.req.status = .denied) (x : Dated A) : stepHeld keyOf h x = none := by
+  have : h.at x.time = h.req := by simp [Held.at, lapse, hd]
+  cases hs : stepKeyed keyOf h.req x.ev with
+  | none => simp [stepHeld, this, hs]
+  | some r => have := gate_keyed_step_is_a_step _ _ _ _ hs; rw [gate_final _ _ (Or.inl hd)] at this; cases this
+
+/-- Up to the end of each approval, and at it, a request stands as it stood: nothing lapses too early. -/
+theorem gate_a_yes_counts_up_to_its_end (h : Held A) (t : Nat) (hb : Backed h.req)
+    (hg : ∀ a ∈ h.req.approvedBy, ∀ e, (h.ends.lookup a).join = some e → t ≤ e) : h.at t = h.req := by
+  have hf : (h.req.approvedBy.filter fun a => !h.over t a) = h.req.approvedBy :=
+    List.filter_eq_self.mpr fun a ha => by
+      unfold Held.over
+      cases he : (h.ends.lookup a).join with
+      | none => rfl
+      | some e => have := hg a ha e he; simp; omega
+  unfold Held.at lapse
+  split
+  · next hs =>
+    rw [hf]
+    have : (if h.req.needs = true ∧ h.req.approvedBy.length < h.req.need then Status.waiting else h.req.status) = h.req.status := by
+      split
+      · next hc =>
+        rcases hs with hs | hs
+        · exact hs.symm
+        · have := hb.2.2 hc.1 (Or.inl hs); omega
+      · rfl
+    rw [this]
+  · rfl
+
+/-- Where no approval has an end, this is the step the theorems above are about. -/
+theorem gate_without_ends_nothing_lapses (keyOf : A → K) (h : Held A) (x : Dated A) (hb : Backed h.req)
+    (hno : ∀ a ∈ h.req.approvedBy, (h.ends.lookup a).join = none) :
+    (stepHeld keyOf h x).map (·.req) = stepKeyed keyOf h.req x.ev := by
+  have := gate_a_yes_counts_up_to_its_end h x.time hb fun a ha e he => by rw [hno a ha] at he; cases he
+  simp [stepHeld, this, Option.map_map, Function.comp_def]
+
+end approvalsThatEnd
 
 /-! ## state-machine: only the allowed moves happen
 

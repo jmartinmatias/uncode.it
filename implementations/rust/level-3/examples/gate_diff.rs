@@ -1,8 +1,9 @@
 //! Rust gate on the cases of scripts/gate_diff.py, one per line in the Lean driver's form:
 //! "<needs> <need> <check> <approvers> <checkers> ; <events>", where approvers and checkers are
-//! "*" or actor numbers joined by commas, and an event is a kind letter, an actor, and for a check
-//! "+" or "-". Each event is added as a raw record and kept only if the gate's audit accepts the
-//! log, as the TypeScript driver does. Prints one line per case: "n" or "y:<status>" per event.
+//! "*" or actor numbers joined by commas, and an event is a kind letter, an actor, for a check
+//! "+" or "-", and for an approval with an end "@" and the second it ends at. Each event is added as a raw record and kept only if the gate's audit accepts the
+//! log, as the TypeScript driver does. Prints one line per case: "n" or "y:<status>" per event, then
+//! "=<status>:<approvals>", how the request stands a second after the last event.
 //! With keys (13 Dec 2026): a sixth word before the " ; ", the public key of each actor joined by
 //! commas, and after the events " ; " and the signatures: the request's, then one per event, "-" for none.
 use std::collections::BTreeMap;
@@ -69,8 +70,14 @@ fn main() {
                 "failure" => "fail",
                 same => same,
             };
-            let actor = e[1..].trim_end_matches(['+', '-']);
+            let (actor, end) = match e[1..].trim_end_matches(['+', '-']).split_once('@') {
+                Some((actor, end)) => (actor, end.parse().ok()),
+                None => (e[1..].trim_end_matches(['+', '-']), None),
+            };
             let mut detail = BTreeMap::from([("kind".to_string(), Value::Str(kind.into())), ("ref".to_string(), Value::Str(id.clone()))]);
+            if let Some(end) = end {
+                detail.insert("until".into(), Value::Str(when(end)));
+            }
             if kind == "check" {
                 detail.insert("passed".into(), Value::Bool(e.ends_with('+')));
                 detail.insert("evidence".into(), Value::Nothing);
@@ -87,6 +94,11 @@ fn main() {
                 _ => answers.push("n".to_string()),
             }
         }
+        let last = events.split(' ').filter(|e| !e.is_empty()).count() + 1;
+        let q = gate::requests_at(&rules, &log, &when(last)).expect("a log").remove(0);
+        let second = |end: &str| end[14..16].parse::<usize>().expect("a minute") * 60 + end[17..19].parse::<usize>().expect("a second");
+        let given: Vec<String> = q.approvals.iter().zip(&q.until).map(|(a, end)| format!("{}{}", &a[1..], end.as_deref().map_or(String::new(), |end| format!("@{}", second(end))))).collect();
+        answers.push(format!("={}:{}", q.status.name(), given.join(",")));
         writeln!(out, "{}", answers.join(" ")).expect("write");
     }
 }

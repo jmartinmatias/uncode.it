@@ -8,7 +8,8 @@ can only ask. Step 8 of LEAN-FOR-AGENTS.md; read broker/README.md first.
 
 For a person, from their own user:
   broker.py pending SOCKET                             what waits for an answer
-  broker.py approve SOCKET ID --key FILE               sign a yes      (deny: a no)
+  broker.py approve SOCKET ID --key FILE               show it, ask, and sign a yes that is good for a day (--for 2h: shorter; --yes: do not ask)
+  broker.py deny    SOCKET ID --key FILE               sign a no; it also takes back a yes, until the call starts
   broker.py resolve SOCKET ID --done TEXT | --failed TEXT   say how a call ended that was left started
   broker.py status  SOCKET                             what waits, what was left started, how long the log is (the broker's user may ask too)
   broker.py copy    SOCKET FOLDER                      the log and the rules, for verify/verify.sh
@@ -50,6 +51,7 @@ MAX_A_MINUTE = 120        # messages of one agent in a minute
 MAX_OPEN = 50             # requests of one agent that wait for a person
 SHORT = (errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED)  # accept fails with these and may work again
 LOG_LIMIT = 1000          # records in one file of the log
+GOOD_FOR = "24h"          # how long a yes is good when --for does not say
 NOTICE_GAP = 300.0        # seconds from one notice to the next
 NOTICE_TIME = 30.0        # seconds a notice may take
 NOT_BEGUN = "the broker could not write down that it starts this, so the tool did not run"
@@ -594,7 +596,7 @@ class Broker:
         fields = ("rule", "attempts", "wait_ms", "repeatable", "only_if")
         tools = {name: dict({k: t[k] for k in fields if k in t}, fn=self.guarded(t)) for name, t in s.TOOLS.items()}
         self.boxes = {who: box.toolbox(s.LOG, s.RULES, who, tools) for who in s.AGENTS.values()}
-        self.asked, self.told = threading.Event(), set()  # a call waits, and the ids NOTIFY has told of
+        self.asked, self.told = threading.Event(), {}  # a call waits, and the ids NOTIFY has told of, with who has said yes since
 
     def clean(self, value):
         """The value with every text of HIDE taken out, so that a password in an error message stays here."""
@@ -697,7 +699,7 @@ class Broker:
         self.here.call, self.here.unwritten, self.here.stays = (who, m["key"], m.get("tool")), False, False
         try:
             told = self.boxes[who].call(m.get("tool"), m.get("args"), m["key"])
-            if told["status"] == "waiting" and told["id"] not in self.told:
+            if told["status"] == "waiting" and self.untold(told["id"], told["approved_by"]):
                 self.asked.set()
             return told
         except DoesNotRun as err:
@@ -713,6 +715,10 @@ class Broker:
                 pass
             print(f"broker: key {m['key'][:60]!r} of {who}: {why}", file=sys.stderr, flush=True)
             raise Refused(why) from None
+
+    def untold(self, rid, yeses):
+        """Whether NOTIFY has to tell of a waiting request: it never did, or a yes has run out since."""
+        return rid not in self.told or not set(self.told[rid]) <= set(yeses)
 
     def repeatable(self, tool):
         return isinstance(tool, str) and self.s.TOOLS.get(tool, {}).get("repeatable") is True
@@ -757,22 +763,33 @@ class Broker:
         def ran(q):
             data = q["data"] if isinstance(q["data"], dict) else {}
             return q["status"] != "started" and self.ran_before(q["who"], data.get("key"), data.get("tool"))
-        return [{"id": q["id"], "status": q["status"], "approvals": q["approvals"], "entry": links[q["id"]]["entry"], "prev": links[q["id"]]["prev"], "ran_before": ran(q)}
+        return [{"id": q["id"], "status": q["status"], "approvals": q["approvals"], "until": q.get("until"), "needs": gate._count(self.s.RULES, q["rule"]), "entry": links[q["id"]]["entry"], "prev": links[q["id"]]["prev"], "ran_before": ran(q)}
                 for q in keeper.pending(self.s.LOG, self.s.RULES)]
 
     def answer(self, who, m):
-        kind, rid, when, sig = m.get("kind"), m.get("id"), m.get("when"), m.get("sig")
+        kind, rid, when, sig, until = (m.get(name) for name in ("kind", "id", "when", "sig", "until"))
         if kind not in ("approve", "deny") or not all(isinstance(x, str) for x in (rid, when, sig)):
             raise Refused("an answer has a kind (approve or deny), an id, a time and a signature")
+        if kind == "approve" and not (gate._record.is_when(until) and until >= when):  # (27 Dec 2026) a yes was good for ever
+            raise Refused("a yes says until when it is good, and this one does not, or that time is over: use the uncode of this broker")
         # The time is the signer's, since they sign it. It may not be ahead of this clock: every
         # later record would have to carry a time after it.
         if when > keeper.now(()):
             raise Refused("the time of that answer has not come yet: look at the clocks")
 
         def change(log):
-            return keeper._gate(lambda: (gate.approve if kind == "approve" else gate.deny)(self.s.RULES, log, who, rid, when, sig))
+            try:
+                return keeper._gate(lambda: gate.approve(self.s.RULES, log, who, rid, when, sig, until) if kind == "approve" else gate.deny(self.s.RULES, log, who, rid, when, sig))
+            except keeper.KeeperError as err:
+                if str(err) != "gate: already decided":
+                    raise
+                stands = gate.status(self.s.RULES, log, rid)
+                raise Refused(f"that request is {stands}: " + ("it began before your no, so a no stops nothing" if kind == "deny" and stands != "denied" else "it needs no answer")) from None
         keeper.update(self.s.LOG, change, rules=self.s.RULES)
-        return keeper.find(self.s.LOG, self.s.RULES, rid)["status"]
+        q = keeper.find(self.s.LOG, self.s.RULES, rid)
+        if rid in self.told:
+            self.told[rid] = q["approvals"]
+        return q["status"]
 
     def last(self, who, m):
         log = keeper.load(self.s.LOG, rolled=True)
@@ -839,12 +856,12 @@ class Broker:
             rest = True
             try:
                 waits = [q for q in keeper.pending(self.s.LOG, self.s.RULES) if q["status"] == "waiting"]
-                new = [q for q in waits if q["id"] not in self.told]
+                new = [q for q in waits if self.untold(q["id"], q["approvals"])]
                 if new and not first:
                     notice(self.s.NOTIFY, self.clean("\n".join([
                         f"{len(waits)} requests wait for a yes or a no, {len(new)} of them new:", *(f"{q['id'][:12]}  {q['what']} for {q['who']}" for q in new[:10]),
                         *(["..."] if len(new) > 10 else []), "To read and answer them: uncode pending", ""])))
-                    self.told = {q["id"] for q in waits}
+                    self.told = {q["id"]: q["approvals"] for q in waits}
                 rest = bool(new)
             except Exception as err:
                 print(f"broker: NOTIFY failed, and is tried again in {NOTICE_GAP:.0f} seconds: {self.clean(str(err))}", file=sys.stderr, flush=True)
@@ -1052,26 +1069,53 @@ def plain(text):
 
 
 def show(q):
-    e = q["entry"]
-    data = e["detail"].get("data") or {}
+    e, yes = q["entry"], q.get("approvals") or []
+    data, ends = e["detail"].get("data") or {}, q.get("until") or [None] * len(yes)
     return "\n".join(map(plain, [f"{q['id'][:12]}  {q['status']}", f"  who    {e['who']}, {e['when']}", f"  tool   {data.get('tool')}   (rule {e['rule']}, key {data.get('key')!r})",
                                  f"  args   {json.dumps(data.get('args'), ensure_ascii=True)}",
+                                 *([f"  yes    {len(yes)} of {q.get('needs')}: " + ", ".join(f"{who} " + (f"until {end}" if end else "without an end") for who, end in zip(yes, ends))] if yes else []),
                                  *(["  ran    before an older log was put back, and it never runs again: look outside at what came of it. A no only takes it off this list"]
                                    if q.get("ran_before") else [])]))
 
 
-def answer(where, kind, prefix, keyfile):
+def end_of(text):
+    """The time that is so far from now: 90m, 2h or 3d."""
+    size = {"m": 60, "h": 3600, "d": 86400}.get(text[-1:])
+    if not size or not (text[:-1].isascii() and text[:-1].isdigit()) or not 0 < int(text[:-1]) * size <= 366 * 86400:
+        raise Refused(f"--for takes a time such as 90m, 2h or 3d, at most 366d, not {text}")
+    return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=int(text[:-1]) * size)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def agreed(q, until, sure):
+    """Show the person what they are about to sign, and ask. (Until 27 Dec 2026 it was shown after it was signed.)"""
+    print(show(q) + f"\n  good   until {until}, when it has not started by then it waits again", flush=True)
+    if sure:
+        return
+    if not sys.stdin.isatty():
+        raise Refused("nothing was signed: there is no terminal to ask you at. Give --yes when you have read it")
+    try:
+        said = input("Sign a yes to this? Type yes: ")
+    except EOFError:
+        said = ""
+    if said.strip().lower() != "yes":
+        raise Refused("nothing was signed")
+
+
+def answer(where, kind, prefix, keyfile, good_for=GOOD_FOR, sure=False):
     """Sign a yes or a no. The key is read here and never sent; the time is that of this clock."""
     q = one_of(where, prefix)
     secret, tries = keeper.read_key(keyfile), 5
+    end = (end_of(good_for),) if kind == "approve" else ()
+    if end:
+        agreed(q, *end, sure)
     while True:
         last = ask(where, op="last")
         who, when = last["you"], keeper.now(())
         if last["when"] > when:
             raise Refused("the last record of that log is of a time to come, so nothing was signed: look at the clock, and at who answers at this socket")
-        sig = signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", q["id"], who, when), secret)
+        sig = signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", q["id"], who, when, *end), secret)
         try:
-            return q, ask(where, op="answer", kind=kind, id=q["id"], when=when, sig=sig)
+            return q, ask(where, op="answer", kind=kind, id=q["id"], when=when, sig=sig, **({"until": end[0]} if end else {}))
         except Refused:
             tries -= 1
             if not tries or ask(where, op="last")["when"] <= when:
@@ -1083,6 +1127,9 @@ def main(argv):
         print(__doc__)
         return 2
     what, where, rest = argv[0], argv[1], argv[2:]
+    sure = what == "approve" and "--yes" in rest
+    if sure:
+        rest.remove("--yes")
     options = {rest[i]: rest[i + 1] for i in range(1, len(rest) - 1, 2)}
     try:
         if what in ("check", "serve", "accept-log"):
@@ -1115,9 +1162,10 @@ def main(argv):
         elif what == "pending":
             rows = waiting(where)
             print("\n".join(show(q) for q in rows) if rows else "nothing waits")
-        elif what in ("approve", "deny") and rest and "--key" in options:
-            q, now = answer(where, what, rest[0], options["--key"])
-            print(show(dict(q, status=f"signed: {what}; the request is now {now}")))
+        elif what in ("approve", "deny") and rest and "--key" in options and set(options) <= {"--key", "--for"} and not (what == "deny" and "--for" in options):
+            q, now = answer(where, what, rest[0], options["--key"], options.get("--for", GOOD_FOR), sure)
+            told = f"signed: {what}; the request is now {now}"
+            print(f"{q['id'][:12]}  {told}" if what == "approve" else show(dict(q, status=told, approvals=[])))
         elif what == "resolve" and rest and len(options) == 1 and set(options) <= {"--done", "--failed"}:
             q, (name, text) = one_of(where, rest[0]), next(iter(options.items()))
             print(plain(f"the request is now {ask(where, op='resolve', id=q['id'], **{name[2:]: text})}"))

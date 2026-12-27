@@ -14,11 +14,12 @@ const cases = JSON.parse(readFileSync(0, 'utf8')) as { rules: gate.Rules; events
 const answers = cases.map(({ rules, events, sig, sigs }) => {
   let log = sig ? gate.request(rules, [], 'p0', 'act', 'r', when(0), null, sig) : gate.request(rules, [], 'p0', 'act', 'r', when(0));
   const id = head(log);
-  return events.map((e, i) => {
+  const answers = events.map((e, i) => {
     const detail: Record<string, unknown> = { kind: kinds[e[0]], ref: id };
     if (e[0] === 'c') { detail.passed = e.endsWith('+'); detail.evidence = null; }
     if (sigs?.[i]) detail.sig = sigs[i];
-    const actor = e.slice(1).replace(/[+-]$/, '');
+    const [actor, end] = e.slice(1).replace(/[+-]$/, '').split('@');
+    if (end !== undefined) detail.until = when(Number(end));
     try {
       const next = add(log, make('p' + actor, words[e[0]], 'r', when(i + 1), detail));
       if (!gate.audit(rules, next).ok) return 'n';
@@ -28,5 +29,9 @@ const answers = cases.map(({ rules, events, sig, sigs }) => {
       return 'n';
     }
   });
+  // how it stands a second after the last event
+  const q = gate.requests(rules, log, 0, when(events.length + 1))[0];
+  const given = q.approvals.map((a, i) => { const end = q.until?.[i]; return a.slice(1) + (end ? `@${Number(end.slice(14, 16)) * 60 + Number(end.slice(17, 19))}` : ''); });
+  return [...answers, `=${q.status}:${given.join(',')}`];
 });
 process.stdout.write(JSON.stringify(answers));

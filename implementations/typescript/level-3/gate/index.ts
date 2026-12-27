@@ -32,8 +32,10 @@ export type Rules = Readonly<Record<string, Rule>>;
 export type Status = 'allowed' | 'waiting' | 'denied' | 'started' | 'done' | 'failed' | 'unknown';
 export interface Audit { ok: boolean; at: number; reason: string }
 
-/** What an approver signs: the decision, the request it answers, who they are, and when. */
-export const approvalMessage = (kind: 'approval' | 'denial', id: string, who: string, when: string): string[] => ['uncode-gate', kind, id, who, when];
+/** What an approver signs: the decision, the request it answers, who they are, and when.
+ *  until (27 Dec 2026): the last time an approval is good, for one that has an end; it is signed too. */
+export const approvalMessage = (kind: 'approval' | 'denial', id: string, who: string, when: string, until: string | null = null): string[] =>
+  ['uncode-gate', kind, id, who, when, ...(until === null ? [] : [until])];
 
 /** What a checker signs: the request, who they are, when, whether it passed, and what they saw. */
 export const checkMessage = (id: string, who: string, when: string, passed: boolean, evidence: unknown): unknown[] => ['uncode-gate', 'check', id, who, when, passed, evidence];
@@ -48,7 +50,7 @@ export const requestMessage = (after: string, who: string, what: string, rule: s
 
 /** who is null for a request that finished in an older file of the log: a carry record holds its
  *  rule and how it ended, not who asked. */
-interface Req { who: string | null; rule: string; status: Status; approved: string[]; checked: boolean | null }
+interface Req { who: string | null; rule: string; status: Status; approved: string[]; checked: boolean | null; until: (string | null)[] }
 type State = Map<string, Req>;
 
 const has = (rules: Rules, rule: string): boolean => Object.prototype.hasOwnProperty.call(rules, rule);
@@ -140,10 +142,20 @@ function wellFormed(rule: unknown): boolean {
 /** What a record that answers a request says it is, by the kind in its detail. */
 const WORDS = { approval: 'approve', denial: 'deny', check: 'check', start: 'start', done: 'done', failure: 'fail' };
 
+/** Take out the approvals whose end is before `when` (27 Dec 2026). An allowed request that then has
+ *  too few waits again, and whoever approved it may approve it again. What has started stays. */
+function lapse(rules: Rules, q: Req, when: string): void {
+  if ((q.status !== 'waiting' && q.status !== 'allowed') || !q.until.some((end) => end !== null && end < when)) return;
+  const good = q.until.map((end) => end === null || end >= when);
+  q.approved = q.approved.filter((_, i) => good[i]);
+  q.until = q.until.filter((_, i) => good[i]);
+  if (q.approved.length < count(rules, q.rule)) q.status = 'waiting';
+}
+
 /** Apply one record to the state. Returns the reason it is refused, or '' when accepted.
  *  `after` is the seal of the record before this one: the place a signed request is signed for. */
 function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after: string): string {
-  const d = r.detail as { kind?: unknown; ref?: unknown; sig?: unknown; passed?: unknown; evidence?: unknown; data?: unknown; stamp?: unknown } | null;
+  const d = r.detail as { kind?: unknown; ref?: unknown; sig?: unknown; passed?: unknown; evidence?: unknown; data?: unknown; stamp?: unknown; until?: unknown } | null;
   const kind = typeof d === 'object' && d !== null ? d.kind : undefined;
   if (kind === 'request') {
     if (!has(rules, r.rule)) return 'unknown rule';
@@ -161,7 +173,7 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after
       if (!owns(askers, r.who)) return 'no key for asker';
       if (!verify(requestMessage(after, r.who, r.what, r.rule, r.when, d!.data ?? null, stamp), d!.sig, askers[r.who])) return 'bad signature';
     }
-    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) || checks(rules, r.rule) ? 'waiting' : 'allowed', approved: [], checked: null });
+    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) || checks(rules, r.rule) ? 'waiting' : 'allowed', approved: [], checked: null, until: [] });
     return '';
   }
   if (kind !== 'approval' && kind !== 'denial' && kind !== 'check' && kind !== 'start' && kind !== 'done' && kind !== 'failure') return 'not a gate record';
@@ -170,6 +182,7 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after
   // (25 Dec 2026) The record's own words say what its detail says: a signed approval could be
   // sealed again as a record that reads "deny" under another rule, and the audit passed it.
   if (r.what !== WORDS[kind] || r.rule !== q.rule) return 'not a gate record';
+  lapse(rules, q, r.when);
   if (kind === 'start' || kind === 'done' || kind === 'failure') {
     const ready = kind === 'start' ? ['allowed'] : kind === 'done' ? ['allowed', 'started'] : ['started'];
     if (!ready.includes(q.status)) return kind === 'failure' ? 'not started' : 'not allowed';
@@ -194,20 +207,23 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string, after
     return '';
   }
   if (!needs(rules, q.rule)) return 'no approval needed';
-  if (q.status !== 'waiting') return 'already decided';
+  if (q.status !== 'waiting' && !(kind === 'denial' && q.status === 'allowed')) return 'already decided'; // a no counts until the action starts (27 Dec 2026)
   if (r.who === q.who || ownKey(rules, q.rule, r.who, q.who)) return 'self approval';
   const approvers = rules[q.rule].approvers ?? [];
   if (approvers.length > 0 && !approvers.includes(r.who)) return 'not an approver';
+  const until = kind === 'approval' ? d!.until ?? null : null;
+  if (until !== null && !isWhen(until)) return 'not a gate record';
   const keys = rules[q.rule].keys ?? {};
   if (Object.keys(keys).length > 0) {
     if (!Object.prototype.hasOwnProperty.call(keys, r.who)) return 'no key for approver';
-    if (!verify(approvalMessage(kind, d!.ref as string, r.who, r.when), d!.sig, keys[r.who])) return 'bad signature';
+    if (!verify(approvalMessage(kind, d!.ref as string, r.who, r.when, until), d!.sig, keys[r.who])) return 'bad signature';
   }
   if (kind === 'denial') { q.status = 'denied'; return ''; }
   if (checks(rules, q.rule) && q.checked !== true) return 'not checked';
   if (q.approved.includes(r.who)) return 'already approved by this person';
   if (keyUsed(rules, q.rule, r.who, q.approved)) return 'already approved with this key';
   q.approved.push(r.who);
+  q.until.push(until);
   if (q.approved.length >= count(rules, q.rule)) q.status = 'allowed';
   return '';
 }
@@ -268,11 +284,14 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
   if (r.who !== 'keeper' || r.what !== 'carry' || r.rule !== 'carry' || !Array.isArray(rows)
     || !(all ? isObject(ended) && !Object.prototype.hasOwnProperty.call(d, 'ended') : known || endedOk(ended))) return BAD_CARRY;
   for (const row of rows) {
-    if (!isObject(row) || Object.keys(row).filter((k) => k !== 'stamp').sort().join() !== ROW || !isId(row.id) || state.has(row.id)) return BAD_CARRY;
+    if (!isObject(row) || Object.keys(row).filter((k) => k !== 'stamp' && k !== 'until').sort().join() !== ROW || !isId(row.id) || state.has(row.id)) return BAD_CARRY;
     if (!isName(row.who) || !isName(row.what) || !isName(row.rule) || !isWhen(row.when)) return BAD_CARRY;
     const names = row.approvals;
     if (typeof row.status !== 'string' || !OPEN.includes(row.status) || !Array.isArray(names) || !names.every(isName)
       || new Set(names).size !== names.length || !(row.checked === null || typeof row.checked === 'boolean')) return BAD_CARRY;
+    const ends: unknown = Object.prototype.hasOwnProperty.call(row, 'until') ? row.until : names.map(() => null); // the end of each approval, or null, in the order of `approvals` (27 Dec 2026)
+    if (!Array.isArray(ends) || ends.length !== names.length || !ends.every((end) => end === null || isWhen(end))
+      || (Object.prototype.hasOwnProperty.call(row, 'until') && ends.every((end) => end === null))) return BAD_CARRY;
     // An open request keeps the stamp of its rule across a roll-over (24 Dec 2026), and is
     // held to it as on the day it was asked: the carried request is judged by the same rule.
     const rule = has(rules, row.rule) && wellFormed(rules[row.rule]) ? rules[row.rule] : null;
@@ -286,12 +305,13 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
     } else if (!has(rules, row.rule)) return 'unknown rule';
     else if (rule === null) return 'rule is not well formed';
     else if (rule !== null && rule.stamped === true) return 'no rule stamp';
-    state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked });
+    state.set(row.id, { who: row.who, rule: row.rule, status: row.status as Status, approved: [...names], checked: row.checked,
+      until: [...ends] });
   }
   if (!all) {
     for (const row of ended as EndedRow[]) {
       if (state.has(row.id)) return BAD_CARRY;
-      state.set(row.id, { who: null, rule: row.rule, status: row.how, approved: [], checked: null });
+      state.set(row.id, { who: null, rule: row.rule, status: row.how, approved: [], checked: null, until: [] });
     }
     return '';
   }
@@ -299,7 +319,7 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
     if (!rule || !isObject(by) || Object.keys(by).length === 0) return BAD_CARRY;
     for (const [how, ids] of Object.entries(by)) {
       if (known) {
-        const row: Req = { who: null, rule, status: how as Status, approved: [], checked: null }; // one for all: nothing changes a finished request
+        const row: Req = { who: null, rule, status: how as Status, approved: [], checked: null, until: [] }; // one for all: nothing changes a finished request
         for (const id of ids as string[]) state.set(id, row);
         continue;
       }
@@ -307,7 +327,7 @@ function seed(state: State, r: DecisionRecord, rules: Rules, known: boolean): st
       let last = '';
       for (const id of ids) {
         if (!isId(id) || id <= last || state.has(id)) return BAD_CARRY;
-        state.set(id, { who: null, rule, status: how as Status, approved: [], checked: null });
+        state.set(id, { who: null, rule, status: how as Status, approved: [], checked: null, until: [] });
         last = id;
       }
     }
@@ -406,8 +426,11 @@ export function checked(rules: Rules, log: Chain, who: string, id: string, when:
   return answer(rules, log, who, id, when, 'check', { kind: 'check', ref: id, passed, evidence }, sig);
 }
 
-/** sig: the approver's signature of approvalMessage('approval', id, who, when), when the rule lists keys. */
-export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'approve', { kind: 'approval', ref: id }, sig);
+/** sig: the approver's signature of approvalMessage('approval', id, who, when, until), when the rule lists keys.
+ *  until: the last time at which the approval is good. After it the request waits again; without it the approval has no end. */
+export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string, until?: string): Chain =>
+  answer(rules, log, who, id, when, 'approve', { kind: 'approval', ref: id, ...(until === undefined ? {} : { until }) }, sig);
+/** A no. Final, and good until the action starts: it also takes back a yes (27 Dec 2026). */
 export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'deny', { kind: 'denial', ref: id }, sig);
 
 function own(rules: Rules, log: Chain, id: string, when: string, what: string, detail: Record<string, unknown>): Chain {
@@ -436,28 +459,34 @@ export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(
 /** Who has approved the request so far, in order. */
 export const approvals = (rules: Rules, log: Chain, id: string): string[] => [...(stateOf(rules, log).get(id)?.approved ?? [])];
 
-export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[]; checked: boolean | null; stamp?: unknown }
+export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[]; checked: boolean | null; stamp?: unknown; until?: (string | null)[] }
 
 /** Every request in the log, oldest first, with where it stands and who has approved it.
  *  A log that starts with a carry record gives the open requests it carries first; the requests
  *  that finished in older files are not in it (the keeper's `requests` reads those files).
- *  A request that carries the stamp of its rule has it here too, as `stamp`.
+ *  A request that carries the stamp of its rule has it here too, as `stamp`, and one with approvals
+ *  that have an end has those as `until`, a list in the order of `approvals`, null for one without an end.
+ *  at: a time. Given: where each stands then, so an approval whose end is before it no longer counts.
+ *  Without it: where each stood at the last record about it.
  *  known: 1 when the log starts with a carry record the caller has worked out itself, from the file
  *  before it: that record is then taken as it is. Every other record is checked, as always. */
-export function requests(rules: Rules, log: Chain, known = 0): RequestInfo[] {
+export function requests(rules: Rules, log: Chain, known = 0, at: string | null = null): RequestInfo[] {
   const state = stateOf(rules, log, known);
   const out: RequestInfo[] = [];
+  const standing = (id: string): Pick<RequestInfo, 'status' | 'approvals' | 'checked' | 'until'> => {
+    const q = state.get(id)!;
+    if (at !== null) lapse(rules, q, at);
+    return { status: q.status, approvals: [...q.approved], checked: q.checked, ...(q.until.some((end) => end !== null) ? { until: [...q.until] } : {}) };
+  };
   for (const row of carried(log)?.open ?? []) {
-    const q = state.get(row.id)!;
-    out.push({ id: row.id, who: row.who, what: row.what, rule: row.rule, when: row.when, data: row.data, status: q.status, approvals: [...q.approved], checked: q.checked,
+    out.push({ id: row.id, who: row.who, what: row.what, rule: row.rule, when: row.when, data: row.data, ...standing(row.id),
       ...(Object.prototype.hasOwnProperty.call(row, 'stamp') ? { stamp: row.stamp } : {}) });
   }
   for (const link of log) {
     const e = link.entry as DecisionRecord;
     const d = e.detail as { kind?: unknown; data?: unknown; stamp?: unknown } | null;
     if (typeof d === 'object' && d !== null && d.kind === 'request') {
-      const q = state.get(link.seal)!;
-      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, status: q.status, approvals: [...q.approved], checked: q.checked,
+      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, ...standing(link.seal),
         ...(d.stamp !== undefined && d.stamp !== null ? { stamp: d.stamp } : {}) });
     }
   }

@@ -1226,6 +1226,43 @@ async function storageKills(): Promise<void> {
 const rollover = async (): Promise<void> => { const r = await rolloverCases(); passed += r.passed; failed += r.failed; };
 
 // Signed requests (13 Dec 2026): the cases are in askers.cases.ts, and run here.
+// ---- a yes that ends, and a no that takes a yes back (27 Dec 2026) ----
+{
+  const ANA = 'person:ana';
+  /** A wire that ana says yes to at T[3], good until T[5]. */
+  const lateWire = (p: string): string => {
+    const wire = request(p, RULES, 'agent:a', 'wire 9000', 'wires', { amount: 9000 }, T[2]), q = answer(p, RULES, 'approve', wire, ANA, SK, T[3], T[5]);
+    if (q.status !== 'allowed' || JSON.stringify(q.until) !== JSON.stringify([T[5]])) throw new Error(JSON.stringify(q));
+    return wire;
+  };
+  test('an approval with an end runs up to it and not after, and may be given again', () => {
+    const p = fresh(), wire = lateWire(p), ran: string[] = [], run = (q: { id: string }): string => { ran.push(q.id); return 'sent'; };
+    const late = why(() => act(p, RULES, wire, run, T[6])).includes('not allowed') && ran.length === 0;
+    const seen = pending(p, RULES, T[5])[0].status === 'allowed' && [pending(p, RULES), requests(p, RULES)].every(([q]) => q.status === 'waiting' && q.approvals.length === 0);
+    answer(p, RULES, 'approve', wire, ANA, SK, T[7], T[7]);
+    act(p, RULES, wire, run, T[7]);
+    return late && seen && ran.join() === wire && audit(p, RULES).ok;
+  });
+  test('an end that is no end is refused and nothing is written', () => {
+    const p = fresh(), wire = request(p, RULES, 'agent:a', 'wire 9000', 'wires', { amount: 9000 }, T[2]), before = readFileSync(p, 'utf8');
+    return ([['deny', T[5], 'only an approval has an end'], ['approve', 'tomorrow', 'it is a time'], ['approve', '', 'it is a time'], ['approve', T[2], `would have ended already: it is ${T[3]}`]] as ['approve' | 'deny', string, string][])
+      .every(([kind, until, said]) => why(() => answer(p, RULES, kind, wire, ANA, SK, T[3], until)).includes(said)) && readFileSync(p, 'utf8') === before;
+  });
+  test('a no takes a yes back before the action starts', () => {
+    const p = fresh(), [, wire] = story(p), ran: unknown[] = [];
+    return answer(p, RULES, 'deny', wire, ANA, SK, T[4]).status === 'denied' && why(() => act(p, RULES, wire, (q) => ran.push(q), T[5])).includes('not allowed')
+      && why(() => answer(p, RULES, 'approve', wire, ANA, SK, T[5])).includes('already decided') && ran.length === 0 && audit(p, RULES).ok;
+  });
+  test('the end of an approval holds in the next file', () => [T[5], T[6]].every((late) => {
+    const p = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'log.json');
+    init(p, 2);
+    const wire = lateWire(p);
+    request(p, RULES, 'agent:a', 'a note', 'notes', null, T[4]); // goes on in a new file
+    const said = why(() => act(p, RULES, wire, () => 'sent', late));
+    return existsSync(p + '.1') && (late === T[5] ? said === 'accepted' : said.includes('not allowed')) && audit(p, RULES).ok;
+  }));
+}
+
 const askers = (): void => { const r = askersCases(); passed += r.passed; failed += r.failed; };
 
 // "Failed" until the last step has ended: a promise that never settles lets Node end early with code 0.

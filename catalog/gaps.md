@@ -26,21 +26,21 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 62 rows
+- [keeper](bricks/095-keeper.md) (L4): 64 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 27 rows
+- [gate](bricks/094-gate.md) (L3): 23 rows
 - [narrative](bricks/088-narrative.md) (L10): 22 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 21 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 21 rows
-- [gate](bricks/094-gate.md) (L3): 21 rows
 - [emitter](bricks/041-emitter.md) (L2): 19 rows
 - [registry](bricks/079-registry.md) (L7): 19 rows
 - [empathy](bricks/086-empathy.md) (L10): 19 rows
 - [mirror](bricks/087-mirror.md) (L10): 19 rows
+- [toolbox](bricks/097-toolbox.md) (L5): 19 rows
 - [cli-tool](bricks/072-cli-tool.md) (L5): 18 rows
 - [timeout](bricks/037-timeout.md) (L1): 17 rows
 - [governor](bricks/081-governor.md) (L8): 17 rows
-- [toolbox](bricks/097-toolbox.md) (L5): 17 rows
 
 ## Still open, from the changelog
 
@@ -65,4 +65,5 @@ Where review has found the most; a high number means much was looked at, not tha
 - Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper, toolbox, gate, left at row 865: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
+- Gate, left at row 874: an approval has an end only when the person gives it one, except at the broker, which takes none without. The keeper's own command and nolo sign approvals without an end. The time of a start is not signed, so whoever writes the log can date a start back to when an approval was still good. The theorems on a whole log of many requests, and on a log in several files, are about approvals without an end; for one request, and for every log the checker compiled from Lean accepts, they hold with ends.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).

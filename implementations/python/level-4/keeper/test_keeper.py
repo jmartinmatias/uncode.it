@@ -1596,3 +1596,61 @@ def test_the_command_says_which_slips_ingest_left_where_they_are(tmp_path):
     # with nothing skipped the last line is as it was
     code, out = run(log, rules, "ingest", str(tmp_path / "empty"))
     assert out.strip().endswith("0 taken, 0 refused, 0 already in the log")
+
+
+# ---- a yes that ends, and a no that takes a yes back (27 Dec 2026) ----
+def _late_wire(path, until):
+    """A wire that ana says yes to at T[3], good until `until`."""
+    wire = k.request(path, RULES, "agent:a", "wire 9000", "wires", {"amount": 9000}, at=T[2])
+    q = k.answer(path, RULES, "approve", wire, "person:ana", SK, at=T[3], until=until)
+    assert q["status"] == "allowed" and q["until"] == [until]
+    return wire
+
+
+def test_an_approval_with_an_end_runs_up_to_it_and_not_after(path):
+    ran, wire = [], _late_wire(path, T[5])
+    with pytest.raises(k.KeeperError, match="not allowed"):
+        k.act(path, RULES, wire, ran.append, at=T[6])
+    assert ran == [] and [q["status"] for q in k.pending(path, RULES, at=T[5])] == ["allowed"]
+    assert [(q["status"], q["approvals"]) for q in k.pending(path, RULES)] == [(q["status"], q["approvals"]) for q in k.requests(path, RULES)] == [("waiting", [])]
+    # the same person may say yes again, and the call runs once
+    k.answer(path, RULES, "approve", wire, "person:ana", SK, at=T[7], until=T[7])
+    assert k.act(path, RULES, wire, lambda q: ran.append(q["id"]), at=T[7])["ok"] and ran == [wire]
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_an_end_that_is_no_end_is_refused_and_nothing_is_written(path):
+    wire = k.request(path, RULES, "agent:a", "wire 9000", "wires", {"amount": 9000}, at=T[2])
+    before = _read(path)
+    for kind, until, said in (("deny", T[5], "only an approval has an end"), ("approve", "tomorrow", "it is a time"), ("approve", 7, "it is a time"),
+                              ("approve", T[2], "would have ended already: it is " + T[3])):
+        with pytest.raises(k.KeeperError, match=said):
+            k.answer(path, RULES, kind, wire, "person:ana", SK, at=T[3], until=until)
+    assert _read(path) == before
+
+
+def test_a_no_takes_a_yes_back_before_the_action_starts(path):
+    ran, (_, wire) = [], story(path)
+    assert k.answer(path, RULES, "deny", wire, "person:ana", SK, at=T[4])["status"] == "denied"
+    with pytest.raises(k.KeeperError, match="not allowed"):
+        k.act(path, RULES, wire, ran.append, at=T[5])
+    with pytest.raises(k.KeeperError, match="already decided"):
+        k.answer(path, RULES, "approve", wire, "person:ana", SK, at=T[5])
+    assert ran == [] and k.audit(path, RULES)["ok"]
+
+
+def test_the_end_of_an_approval_holds_in_the_next_file(tmp_path):
+    for late, status in ((T[5], "started"), (T[6], "waiting")):
+        log = str(tmp_path / late.replace(":", "") / "log.json")
+        os.mkdir(os.path.dirname(log))
+        k.init(log, limit=2)
+        wire = _late_wire(log, T[5])
+        k.request(log, RULES, "agent:a", "a note", "notes", at=T[4])  # goes on in a new file
+        assert len(k.parts(log)) == 2 and k.load(log, rolled=True)[0]["entry"]["detail"]["open"][0]["until"] == [T[5]]
+        if status == "started":
+            assert k.act(log, RULES, wire, lambda q: "sent", at=late)["ok"]
+        else:
+            with pytest.raises(k.KeeperError, match="not allowed"):
+                k.act(log, RULES, wire, lambda q: "sent", at=late)
+            assert k._find_in(RULES, k._newest(log), wire, at=late)["status"] == "waiting"
+        assert k.audit(log, RULES)["ok"]

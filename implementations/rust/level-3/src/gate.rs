@@ -138,6 +138,11 @@ pub fn approval_message(kind: &str, id: &str, who: &str, when: &str) -> Value {
     Value::List(["uncode-gate", kind, id, who, when].iter().map(|x| Value::Str(x.to_string())).collect())
 }
 
+/// What an approver signs for an approval that has an end (27 Dec 2026): until is the last time it is good.
+pub fn approval_message_until(kind: &str, id: &str, who: &str, when: &str, until: &str) -> Value {
+    Value::List(["uncode-gate", kind, id, who, when, until].iter().map(|x| Value::Str(x.to_string())).collect())
+}
+
 pub type Rules = BTreeMap<String, Rule>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +163,22 @@ struct Req {
     status: Status,
     approved: Vec<String>,
     checked: Option<bool>,
+    /// The end of each approval, or None, in the order of `approved` (27 Dec 2026).
+    until: Vec<Option<String>>,
+}
+
+/// Take out the approvals whose end is before `when` (27 Dec 2026). An allowed request that then has
+/// too few waits again, and whoever approved it may approve it again. What has started stays.
+fn lapse(rules: &Rules, q: &mut Req, when: &str) {
+    let over = |end: &Option<String>| end.as_deref().is_some_and(|end| end < when);
+    if !matches!(q.status, Status::Waiting | Status::Allowed) || !q.until.iter().any(over) {
+        return;
+    }
+    let given = std::mem::take(&mut q.approved).into_iter().zip(std::mem::take(&mut q.until));
+    (q.approved, q.until) = given.filter(|(_, end)| !over(end)).unzip();
+    if q.approved.len() < rules.get(&q.rule).map_or(1, Rule::count) {
+        q.status = Status::Waiting;
+    }
 }
 
 type State = BTreeMap<String, Req>;
@@ -204,7 +225,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
                 return "bad signature";
             }
         }
-        state.insert(seal.to_string(), Req { who: Some(r.who.clone()), rule: r.rule.clone(), status, approved: Vec::new(), checked: None });
+        state.insert(seal.to_string(), Req { who: Some(r.who.clone()), rule: r.rule.clone(), status, approved: Vec::new(), checked: None, until: Vec::new() });
         return "";
     }
     if !matches!(kind, "approval" | "denial" | "check" | "start" | "done" | "failure") {
@@ -223,6 +244,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     if r.what != word || r.rule != q.rule {
         return "not a gate record";
     }
+    lapse(rules, q, &r.when);
     if matches!(kind, "start" | "done" | "failure") {
         let (ready, next) = match kind {
             "start" => (q.status == Status::Allowed, Status::Started),
@@ -270,7 +292,8 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     if !rule.approval {
         return "no approval needed";
     }
-    if q.status != Status::Waiting {
+    // (27 Dec 2026) a no counts until the action starts
+    if q.status != Status::Waiting && !(kind == "denial" && q.status == Status::Allowed) {
         return "already decided";
     }
     if q.who.as_deref() == Some(r.who.as_str()) || rule.own_key(&r.who, q.who.as_deref()) {
@@ -279,10 +302,20 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
     if !rule.approvers.is_empty() && !rule.approvers.contains(&r.who) {
         return "not an approver";
     }
+    let until = match d.get("until") {
+        None | Some(Value::Nothing) => None,
+        Some(_) if kind == "denial" => None,
+        Some(Value::Str(end)) if record::is_when(end) => Some(end.clone()),
+        Some(_) => return "not a gate record",
+    };
     if !rule.keys.is_empty() {
         let Some(key) = rule.keys.get(&r.who) else { return "no key for approver" };
         let sig = if let Some(Value::Str(s)) = d.get("sig") { s.as_str() } else { "" };
-        if !signature::verify(&approval_message(kind, id, &r.who, &r.when), sig, key) {
+        let message = match &until {
+            Some(end) => approval_message_until(kind, id, &r.who, &r.when, end),
+            None => approval_message(kind, id, &r.who, &r.when),
+        };
+        if !signature::verify(&message, sig, key) {
             return "bad signature";
         }
     }
@@ -300,6 +333,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str, after: &str) -
         return "already approved with this key";
     }
     q.approved.push(r.who.clone());
+    q.until.push(until);
     if q.approved.len() >= rule.count() {
         q.status = Status::Allowed;
     }
@@ -390,7 +424,7 @@ fn ended_as(how: &str) -> Option<Status> {
 /// something a request that is open cannot hold.
 fn open_row(row: &Value) -> Option<(&str, Req)> {
     let Value::Object(m) = row else { return None };
-    if m.len() != 9 + usize::from(m.contains_key("stamp")) || !m.contains_key("data") {
+    if m.len() != 9 + usize::from(m.contains_key("stamp")) + usize::from(m.contains_key("until")) || !m.contains_key("data") {
         return None;
     }
     let id = as_id(m.get("id")?)?;
@@ -418,7 +452,21 @@ fn open_row(row: &Value) -> Option<(&str, Req)> {
         Some(Value::Bool(b)) => Some(*b),
         _ => return None,
     };
-    Some((id, Req { who: Some(who.to_string()), rule: rule.to_string(), status, approved, checked }))
+    let mut until = vec![None; approved.len()];
+    if let Some(ends) = m.get("until") {
+        let Value::List(ends) = ends else { return None };
+        if ends.len() != approved.len() || ends.iter().all(|end| matches!(end, Value::Nothing)) {
+            return None;
+        }
+        for (i, end) in ends.iter().enumerate() {
+            until[i] = match end {
+                Value::Nothing => None,
+                Value::Str(end) if record::is_when(end) => Some(end.clone()),
+                _ => return None,
+            };
+        }
+    }
+    Some((id, Req { who: Some(who.to_string()), rule: rule.to_string(), status, approved, checked, until }))
 }
 
 /// A whole number from 1 to `top`. A number of this crate is an f64, so 2 and 2.0 are one value
@@ -519,7 +567,7 @@ fn seed(state: &mut State, r: &Record, rules: &Rules) -> &'static str {
         }
         state.insert(id.to_string(), q);
     }
-    let past = |rule: &str, status| Req { who: None, rule: rule.to_string(), status, approved: Vec::new(), checked: None };
+    let past = |rule: &str, status| Req { who: None, rule: rule.to_string(), status, approved: Vec::new(), checked: None, until: Vec::new() };
     for (id, rule, how) in ended {
         if state.insert(id.to_string(), past(rule, how)).is_some() {
             return BAD_CARRY;
@@ -697,7 +745,18 @@ pub fn approve(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> 
     answer(rules, log, who, id, when, "approve", referring("approval", id), None)
 }
 
-/// A denial is final.
+/// An approval with an end: until is the last time at which it is good, after which the request waits
+/// again. sig: the signature of approval_message_until("approval", id, who, when, until), when the rule lists keys.
+#[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
+pub fn approve_until(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, until: &str, sig: Option<&str>) -> Result<Vec<Link>, String> {
+    let mut d = referring("approval", id);
+    if let Value::Object(m) = &mut d {
+        m.insert("until".to_string(), Value::Str(until.to_string()));
+    }
+    answer(rules, log, who, id, when, "approve", d, sig)
+}
+
+/// A denial is final, and good until the action starts: it also takes back an approval (27 Dec 2026).
 pub fn deny(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
     answer(rules, log, who, id, when, "deny", referring("denial", id), None)
 }
@@ -780,6 +839,8 @@ pub struct RequestInfo {
     pub checked: Option<bool>,
     /// The stamp of the rule the request was asked under, when it carries one.
     pub stamp: Option<String>,
+    /// The end of each approval, or None, in the order of `approvals`.
+    pub until: Vec<Option<String>>,
 }
 
 impl RequestInfo {
@@ -800,14 +861,28 @@ impl RequestInfo {
         if let Some(stamp) = &self.stamp {
             out.insert("stamp".to_string(), s(stamp));
         }
+        if self.until.iter().any(Option::is_some) {
+            out.insert("until".to_string(), Value::List(self.until.iter().map(|end| end.as_deref().map_or(Value::Nothing, s)).collect()));
+        }
         Value::Object(out)
     }
 }
 
 /// Every request in the log, oldest first. A log that starts with a carry record gives the open
 /// requests it carries first; the requests that finished in older files are not in it.
+/// Each is given as it stood at the last record about it; `requests_at` gives where it stands at a time.
 pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String> {
-    let state = state_of(rules, log)?;
+    Ok(listed(log, state_of(rules, log)?))
+}
+
+/// `requests` with where each stands at a time: an approval whose end is before it no longer counts.
+pub fn requests_at(rules: &Rules, log: &[Link], at: &str) -> Result<Vec<RequestInfo>, String> {
+    let mut state = state_of(rules, log)?;
+    state.values_mut().for_each(|q| lapse(rules, q, at));
+    Ok(listed(log, state))
+}
+
+fn listed(log: &[Link], state: State) -> Vec<RequestInfo> {
     let mut out = Vec::new();
     if let Some(Value::List(rows)) = carried(log).and_then(|d| d.get("open")) {
         for row in rows {
@@ -817,7 +892,7 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
             let Some(q) = state.get(&s("id")) else { continue };
             out.push(RequestInfo { id: s("id"), who: s("who"), what: s("what"), rule: s("rule"), when: s("when"),
                 data: m.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked,
-                stamp: text(m.get("stamp")).map(str::to_string) });
+                stamp: text(m.get("stamp")).map(str::to_string), until: q.until.clone() });
         }
     }
     for link in log {
@@ -829,10 +904,10 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
         if let Some(q) = state.get(&link.seal) {
             out.push(RequestInfo { id: link.seal.clone(), who: r.who.clone(), what: r.what.clone(), rule: r.rule.clone(), when: r.when.clone(),
                 data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked,
-                stamp: text(d.get("stamp")).map(str::to_string) });
+                stamp: text(d.get("stamp")).map(str::to_string), until: q.until.clone() });
         }
     }
-    Ok(out)
+    out
 }
 
 pub fn status(rules: &Rules, log: &[Link], id: &str) -> Result<Status, String> {
@@ -984,6 +1059,129 @@ mod tests {
         assert_eq!(audit(&swapped, &w3), found(1, "bad signature"));
         let unsigned = slip(&w1, "person:ana", "approve", "wire-transfer", T5, detail("approval", "ref", Value::Str(wire.clone())));
         assert_eq!(audit(&signed, &unsigned), found(1, "bad signature"));
+    }
+
+    /// A yes that ends, and a no that takes a yes back (27 Dec 2026). The same story in every language.
+    mod ends {
+        use super::*;
+        const T5: &str = "2026-11-22T10:05:00Z";
+        const T9: &str = "2026-11-22T10:09:00Z";
+        const T9L: &str = "2026-11-22T10:09:01Z";
+        const ANA: &str = "person:ana";
+        const BEN: &str = "person:ben";
+
+        fn ending() -> Rules {
+            let two = Rule { approval: true, approvers: vec![ANA.into(), BEN.into()], needs: 2, ..Rule::default() };
+            Rules::from([("two".to_string(), two), ("one".to_string(), Rule { approval: true, ..Rule::default() })])
+        }
+        /// A request that needs two, one yes without an end and one good until T9.
+        fn story() -> (Vec<Link>, Vec<Link>, String) {
+            let asked = request(&ending(), &[], "agent:pay-1", "wire 25000 to ACME", "two", "2026-11-22T10:00:00Z", amount(25000.0)).unwrap();
+            let id = chain::head(&asked);
+            let one = approve(&ending(), &asked, ANA, &id, T5).unwrap();
+            let both = approve_until(&ending(), &one, BEN, &id, T5, T9, None).unwrap();
+            (asked, both, id)
+        }
+        fn text(x: &str) -> Value {
+            Value::Str(x.into())
+        }
+        fn canon(x: &Value) -> Vec<u8> {
+            uncode_level0::hash::canonical(x).unwrap()
+        }
+        /// A new file that goes on from log, the one open request of it with other ends when they are given.
+        fn carry_of(log: &[Link], until: Option<Value>) -> Vec<Link> {
+            let Value::Object(mut row) = requests(&ending(), log).unwrap()[0].value() else { panic!("an object") };
+            if let Some(until) = until {
+                row.insert("until".into(), until);
+            }
+            let d = BTreeMap::from([("kind".to_string(), text("carry")), ("file".to_string(), Value::Number(1.0)), ("open".to_string(), Value::List(vec![Value::Object(row)])), ("ended".to_string(), Value::List(vec![]))]);
+            record::add(&[], &record::make("keeper", "carry", "carry", T9, Value::Object(d)).unwrap()).unwrap()
+        }
+
+        #[test]
+        fn are_signed_and_good_up_to_their_last_second() {
+            const SK: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+            const PK: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+            let rule = Rule { approval: true, approvers: vec![ANA.into(), BEN.into()], keys: BTreeMap::from([(ANA.to_string(), PK.to_string())]), ..Rule::default() };
+            let signed = Rules::from([("wire-transfer".to_string(), rule)]);
+            let w1 = request(&signed, &[], "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", amount(9000.0)).unwrap();
+            let wire = chain::head(&w1);
+            let plain = signature::sign(&approval_message("approval", &wire, ANA, T5), SK).unwrap();
+            let until = signature::sign(&approval_message_until("approval", &wire, ANA, T5, T9), SK).unwrap();
+            assert_eq!(until, "c50c073f41203c394d2992b0138593bfa99eb66150643a998465556729865caff58293bb39aaff2d53f40de28771b7f0f22be96af5728e80fb52dbe409b43209");
+            let w5 = approve_until(&signed, &w1, ANA, &wire, T5, T9, Some(&until)).unwrap();
+            let begun = start(&signed, &w5, &wire, T9).unwrap();
+            assert_eq!(chain::head(&w5), "a42dfc953b71046af7c4aed977d4fda4568887e527be9d76241b0fd6ae3d146f");
+            assert_eq!(chain::head(&begun), "069dd6a943fdf72906ac25ca745f5624c30e5d217f1155981fb1569484ee5690");
+            assert_eq!(chain::head(&story().1), "6923c24145f1305c602e101deaadfb5f8fe00beb6af6088963347be539bb273d");
+            assert_eq!(chain::head(&carry_of(&story().1, None)), "b6e6a21b1eb50a8405806de5c0a1c3e00558ef4f082c5d561e688a7a80ecf8a0");
+            assert_eq!(status(&signed, &begun, &wire), Ok(Status::Started));
+            assert!(audit(&signed, &done(&signed, &begun, &wire, "2026-11-22T11:00:00Z").unwrap()).ok); // what started in time may end later
+            assert_eq!(why(start(&signed, &w5, &wire, T9L)), "gate: not allowed");
+            assert_eq!(why(done(&signed, &w5, &wire, T9L)), "gate: not allowed");
+            let late = slip(&w5, "agent:pay-1", "start", "wire-transfer", T9L, detail("start", "ref", text(&wire)));
+            assert_eq!(audit(&signed, &late), found(2, "not allowed"));
+            assert_eq!(why(approve_until(&signed, &w1, ANA, &wire, T5, T9, Some(&plain))), "gate: bad signature");
+            assert_eq!(why(approve_signed(&signed, &w1, ANA, &wire, T5, &until)), "gate: bad signature");
+            assert_eq!(why(approve_until(&signed, &w1, ANA, &wire, T5, T9L, Some(&until))), "gate: bad signature");
+        }
+
+        #[test]
+        fn are_times_and_null_is_none() {
+            let (asked, _, id) = story();
+            let slipped = |kind: &str, word: &str, until: Value| slip(&asked, ANA, word, "two", T5, obj(&[("kind", text(kind)), ("ref", text(&id)), ("until", until)]));
+            for odd in [text(""), text("tomorrow"), text("2026-11-22"), text("2026-11-22T10:09:00z"), Value::Number(7.0), Value::Bool(true), Value::List(vec![]), obj(&[])] {
+                assert_eq!(audit(&ending(), &slipped("approval", "approve", odd)), found(1, "not a gate record"));
+            }
+            let none = slipped("approval", "approve", Value::Nothing);
+            assert!(audit(&ending(), &none).ok && requests(&ending(), &none).unwrap()[0].until == [None]);
+            assert!(audit(&ending(), &slipped("denial", "deny", text("tomorrow"))).ok); // a no has no end
+        }
+
+        #[test]
+        fn leave_the_request_waiting_and_the_same_person_may_say_yes_again() {
+            let (_, both, id) = story();
+            let r = ending();
+            let (now, then, late) = (&requests(&r, &both).unwrap()[0], &requests_at(&r, &both, T9).unwrap()[0], &requests_at(&r, &both, T9L).unwrap()[0]);
+            assert!(now.status == Status::Allowed && canon(&now.value()) == canon(&then.value()) && now.until == [None, Some(T9.to_string())]);
+            assert!(late.status == Status::Waiting && late.approvals == [ANA] && late.until == [None]);
+            assert_eq!(why(approve(&r, &both, BEN, &id, T9)), "gate: already decided");
+            assert_eq!(why(approve(&r, &both, ANA, &id, T9L)), "gate: already approved by this person");
+            let again = approve_until(&r, &both, BEN, &id, T9L, T9L, None).unwrap();
+            assert!(requests(&r, &again).unwrap()[0].until == [None, Some(T9L.to_string())] && start(&r, &again, &id, T9L).is_ok());
+        }
+
+        #[test]
+        fn are_held_in_a_carry_record() {
+            let (_, both, id) = story();
+            let (r, next) = (ending(), carry_of(&both, None));
+            assert!(audit(&r, &next).ok && canon(&requests(&r, &next).unwrap()[0].value()) == canon(&requests(&r, &both).unwrap()[0].value()));
+            assert!(start(&r, &next, &id, T9).is_ok());
+            assert_eq!(why(start(&r, &next, &id, T9L)), "gate: not allowed");
+            let list = |xs: &[Value]| Value::List(xs.to_vec());
+            let no = Value::Nothing;
+            for odd in [list(&[]), list(&[text(T9)]), list(&[no.clone(), no.clone()]), list(&[no.clone(), text(T9), no.clone()]), list(&[no.clone(), text("tomorrow")]), list(&[no.clone(), Value::Number(7.0)]), obj(&[(BEN, text(T9))]), text(T9), Value::Number(0.0), no] {
+                assert_eq!(audit(&r, &carry_of(&both, Some(odd))), found(0, "carry record is not well formed"));
+            }
+        }
+
+        #[test]
+        fn a_no_takes_a_yes_back_until_the_action_starts() {
+            let r = ending();
+            let asked = request(&r, &[], BOT, "x", "one", "2026-11-22T10:00:00Z", Value::Nothing).unwrap();
+            let id = chain::head(&asked);
+            let yes = approve(&r, &asked, ANA, &id, T5).unwrap();
+            for who in [ANA, BEN] {
+                let no = deny(&r, &yes, who, &id, T5).unwrap();
+                assert_eq!(status(&r, &no, &id), Ok(Status::Denied));
+                assert_eq!(why(start(&r, &no, &id, T5)), "gate: not allowed");
+                assert_eq!(why(approve(&r, &no, ANA, &id, T5)), "gate: already decided");
+            }
+            assert_eq!(why(deny(&r, &yes, BOT, &id, T5)), "gate: self approval");
+            let begun = start(&r, &yes, &id, T5).unwrap();
+            assert_eq!(why(deny(&r, &begun, ANA, &id, T5)), "gate: already decided");
+            assert_eq!(why(deny(&r, &done(&r, &begun, &id, T5).unwrap(), ANA, &id, T5)), "gate: already decided");
+        }
     }
 
     #[test]

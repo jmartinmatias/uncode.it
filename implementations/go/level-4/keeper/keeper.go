@@ -1146,18 +1146,23 @@ func Now(log []chain.Link, at ...string) string {
 }
 
 // Requests lists every request of the stored log, oldest first. For a log in several files every
-// file is read.
+// file is read. It tells where they stand now: one whose approval has run out waits again (27 Dec 2026).
 func Requests(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
 	files, err := Parts(path)
 	if err != nil {
 		return nil, err
 	}
+	today := Now(files[len(files)-1])
 	if len(files) == 1 {
-		return gate.Requests(rules, files[0])
+		return gate.RequestsAt(rules, files[0], today)
 	}
 	out, at := []gate.RequestInfo{}, map[string]int{}
-	for _, log := range files {
-		rows, err := gate.Requests(rules, log)
+	for n, log := range files {
+		when := ""
+		if n == len(files)-1 {
+			when = today
+		}
+		rows, err := gate.RequestsAt(rules, log, when)
 		if err != nil {
 			return nil, err
 		}
@@ -1175,11 +1180,12 @@ func Requests(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
 
 // Pending lists the requests that still need something: an approval, to be run, or a person to
 // resolve them. For a log in several files only the newest is read: every open request is in it.
-func Pending(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
+// It tells where they stand now, or at the time at.
+func Pending(path string, rules gate.Rules, at ...string) ([]gate.RequestInfo, error) {
 	log, _, err := readFile(path)
 	var all []gate.RequestInfo
 	if err == nil {
-		all, err = gate.Requests(rules, log)
+		all, err = gate.RequestsAt(rules, log, Now(log, at...))
 	}
 	out := []gate.RequestInfo{}
 	for _, q := range all {
@@ -1192,8 +1198,8 @@ func Pending(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
 
 // findIn is findWhere, for a caller that needs no more of a request that finished in an older file than
 // what refuses it by name.
-func findIn(rules gate.Rules, log []chain.Link, prefix string, past *Past) (gate.RequestInfo, error) {
-	q, _, err := findWhere(rules, log, prefix, past)
+func findIn(rules gate.Rules, log []chain.Link, prefix string, past *Past, at ...string) (gate.RequestInfo, error) {
+	q, _, err := findWhere(rules, log, prefix, past, at...)
 	return q, err
 }
 
@@ -1201,8 +1207,8 @@ func findIn(rules gate.Rules, log []chain.Link, prefix string, past *Past) (gate
 // that finished in an older file is found in a carry record (past) by its id, its rule and how it ended,
 // and is given with those and nothing else (who, what, when and data are empty), and with the detail of
 // that record: enough to refuse it by name. Without past (nil) only this file is looked in.
-func findWhere(rules gate.Rules, log []chain.Link, prefix string, past *Past) (gate.RequestInfo, map[string]any, error) {
-	all, err := gate.Requests(rules, log)
+func findWhere(rules gate.Rules, log []chain.Link, prefix string, past *Past, at ...string) (gate.RequestInfo, map[string]any, error) {
+	all, err := gate.RequestsAt(rules, log, Now(log, at...))
 	if err != nil {
 		return gate.RequestInfo{}, nil, err
 	}
@@ -1257,13 +1263,13 @@ func judges(log []chain.Link, id string, past *Past) ([]chain.Link, error) {
 
 // Find returns the one request whose id starts with prefix (at least 6 characters). For a request
 // that finished in an older file of the log, that file is found and read.
-func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error) {
+func Find(path string, rules gate.Rules, prefix string, at ...string) (gate.RequestInfo, error) {
 	log, _, err := readFile(path)
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
 	path = RealPath(path)
-	q, named, err := findWhere(rules, log, prefix, NewPast(path))
+	q, named, err := findWhere(rules, log, prefix, NewPast(path), at...)
 	if err != nil || named == nil {
 		return q, err
 	}
@@ -1608,22 +1614,38 @@ func RequestSigned(path string, rules gate.Rules, who, what, rule string, data a
 
 // Answer approves or denies (kind "approve" or "deny"). With a secret key the answer is signed.
 func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at ...string) (gate.RequestInfo, error) {
+	return answer(path, rules, kind, prefix, who, secret, "", at...)
+}
+
+// ApproveUntil is Answer("approve") with an end: until is the last time at which the approval is
+// good, such as 2026-11-22T10:00:00Z. After it the request waits again.
+func ApproveUntil(path string, rules gate.Rules, prefix, who, secret, until string, at ...string) (gate.RequestInfo, error) {
+	if !record.IsWhen(until) {
+		return gate.RequestInfo{}, errors.New("keeper: an approval has an end that is a time such as 2026-11-22T10:00:00Z")
+	}
+	return answer(path, rules, "approve", prefix, who, secret, until, at...)
+}
+
+func answer(path string, rules gate.Rules, kind, prefix, who, secret, until string, at ...string) (gate.RequestInfo, error) {
 	if kind != "approve" && kind != "deny" {
 		return gate.RequestInfo{}, errors.New(`keeper: an answer is "approve" or "deny"`)
 	}
 	past, id := NewPast(path), ""
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		q, err := findIn(rules, log, prefix, past)
+		q, err := findIn(rules, log, prefix, past, at...)
 		if err != nil {
 			return nil, err
 		}
 		id = q.ID
 		when, word, sig := Now(log, at...), "approval", []string{}
+		if until != "" && until < when {
+			return nil, fmt.Errorf("keeper: that approval would have ended already: it is %s", when)
+		}
 		if kind == "deny" {
 			word = "denial"
 		}
 		if secret != "" {
-			s, err := signature.Sign(gate.ApprovalMessage(word, q.ID, who, when), secret)
+			s, err := signature.Sign(gate.ApprovalMessage(word, q.ID, who, when, until), secret)
 			if err != nil {
 				return nil, errors.New("keeper: that is not a signing key")
 			}
@@ -1631,6 +1653,9 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 		}
 		if log, err = judges(log, q.ID, past); err != nil {
 			return nil, err
+		}
+		if until != "" {
+			return gate.ApproveUntil(rules, log, who, q.ID, when, until, sig...)
 		}
 		if kind == "approve" {
 			return gate.Approve(rules, log, who, q.ID, when, sig...)
@@ -1640,7 +1665,7 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, id, nil)
+	return findIn(rules, log, id, nil, at...)
 }
 
 // Check runs a request's check and records what was seen: run gets the request and returns
@@ -1674,7 +1699,7 @@ func Check(path string, rules gate.Rules, prefix, who string, run func(gate.Requ
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, q.ID, nil)
+	return findIn(rules, log, q.ID, nil, at...)
 }
 
 // Outcome is what Act reports: the result of the effect, or why it failed.
@@ -1765,7 +1790,7 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	}
 	past := NewPast(path)
 	_, err = UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		found, err := findIn(rules, log, prefix, past)
+		found, err := findIn(rules, log, prefix, past, at...)
 		if err != nil {
 			return nil, err
 		}
@@ -1870,7 +1895,7 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 	}
 	past, id := NewPast(path), ""
 	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
-		q, err := findIn(rules, log, prefix, past)
+		q, err := findIn(rules, log, prefix, past, at...)
 		if err != nil {
 			return nil, err
 		}
@@ -1889,7 +1914,7 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, id, nil)
+	return findIn(rules, log, id, nil, at...)
 }
 
 // Slip is a request written by a party that does not hold the log.

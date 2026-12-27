@@ -8,9 +8,9 @@ of files, then:
 
 - `judge_ok_the_files_hold`: every stamp of every file is the one worked out from its record and the
   stamp before it, every entry is a record, and in no file does time go back.
-- `judge_ok_nothing_ran_unearned`: each record that says a request was started, done or failed comes
-  after the record that asked for it, was written under the name of the one who asked, and between the
-  two stands everything the rule asks for.
+- `judge_ok_nothing_ran_unearned`: each record that says a request was started, done or failed was written
+  under the name of the one who asked for it, and before the action began stands the record that asked for
+  it and after that everything the rule asks for, each approval still good at the time the action began.
 - `judge_ok_starts_once`: no request is recorded as started twice.
 
 Nothing is assumed of SHA-256 or of Ed25519: "the stamp" is what `sealOf` gives and "signed" is what
@@ -24,33 +24,43 @@ open Uncode.L3
 
 variable {law : Law}
 
-/-- The record says `e` about the request `id`, which was asked under `rule`, and is signed as that rule asks. -/
-def Says (law : Law) (c : Clause) (rule id : String) (e : Ev String) (l : Link String Json) : Prop :=
-  ∃ r, reading law l.entry = .ok (.on r id e) ∧ vouched c r id e = true ∧ fits rule r e = true
+/-- The record says `x` about the request `id`, which was asked under `rule`, and is signed as that rule asks: an event,
+its time and, for an approval that was given an end, that end. -/
+def Says (law : Law) (c : Clause) (rule id : String) (x : Dated String) (l : Link String Json) : Prop :=
+  ∃ r, reading law l.entry = .ok (.on r id x) ∧ vouched c r id x.ev = true ∧ fits rule r x.ev = true ∧ endFits r x.ev = true
 
 /-- The records `log` hold the record that asked for `id`, signed and stamped as its rule asks, and after it
 everything that rule asks for: enough approvals, by different people under different keys, none of them the asker or
-under the asker's key, each one permitted; and a passing check by someone else who may check. Each signed as the rule asks. -/
-def Earned (law : Law) (log : List (Link String Json)) (id who : String) : Prop :=
+under the asker's key, each one permitted, and each with no end or one that is not before the time `t`; and a passing check by
+someone else who may check. Each signed as the rule asks. -/
+def Earned (law : Law) (log : List (Link String Json)) (id who : String) (t : Nat) : Prop :=
   ∃ before l after r c, log = before ++ l :: after ∧ l.sealed = id ∧ reading law l.entry = .ok (.ask r c) ∧ r.who = who ∧
     c.sound = true ∧ askVouched c l.prev r = true ∧ stampFits c r = true ∧
     (c.approval = true → ∃ people : List String, people.Nodup ∧ (people.map (c.keyOf who)).Nodup ∧ c.needs ≤ people.length ∧
-      ∀ a ∈ people, a ≠ who ∧ c.keyOf who a ≠ c.keyOf who who ∧ c.rule.may a = true ∧ ∃ l' ∈ after, Says law c r.rule id (.approve a) l') ∧
-    (c.check = true → ∃ a, a ≠ who ∧ c.keyOf who a ≠ c.keyOf who who ∧ c.rule.mayCheck a = true ∧ ∃ l' ∈ after, Says law c r.rule id (.check a true) l')
+      ∀ a ∈ people, a ≠ who ∧ c.keyOf who a ≠ c.keyOf who who ∧ c.rule.may a = true ∧
+        ∃ l' ∈ after, ∃ x, x.ev = .approve a ∧ Says law c r.rule id x l' ∧ ∀ u, x.ends = some u → t ≤ u) ∧
+    (c.check = true → ∃ a, a ≠ who ∧ c.keyOf who a ≠ c.keyOf who who ∧ c.rule.mayCheck a = true ∧
+      ∃ l' ∈ after, ∃ x, x.ev = .check a true ∧ Says law c r.rule id x l')
+
+/-- The records `log` hold the one with which the action asked for as `id` began, a start or, without one, a done, by
+`who`, and those before it hold all that its rule asks for, good at the time of that record. -/
+def Began (law : Law) (log : List (Link String Json)) (id who : String) : Prop :=
+  ∃ before l after r x, log = before ++ l :: after ∧ reading law l.entry = .ok (.on r id x) ∧
+    (x.ev = .start who ∨ x.ev = .done who) ∧ Earned law before id who x.time
 
 /-! ## Where a request stands is what the proved gate makes of its events -/
 
-def events (law : Law) (id : String) : List (Link String Json) → List (Ev String)
+def events (law : Law) (id : String) : List (Link String Json) → List (Dated String)
   | [] => []
   | l :: ls => match reading law l.entry with
-    | .ok (.on _ j e) => if j = id then e :: events law id ls else events law id ls
+    | .ok (.on _ j x) => if j = id then x :: events law id ls else events law id ls
     | _ => events law id ls
 
 def Stands (law : Law) (log : List (Link String Json)) (id : String) (row : Row) : Prop :=
   ∃ before l after, log = before ++ l :: after ∧ l.sealed = id ∧ reading law l.entry = .ok (.ask row.asked row.clause) ∧
     row.clause.sound = true ∧ askVouched row.clause l.prev row.asked = true ∧ stampFits row.clause row.asked = true ∧
-    runKeyed (row.clause.keyOf row.asked.who) (row.clause.rule.opens row.asked.who) (events law id after) = some row.req ∧
-    ∀ e ∈ events law id after, ∃ l' ∈ after, Says law row.clause row.asked.rule id e l'
+    runHeld (row.clause.keyOf row.asked.who) ⟨row.clause.rule.opens row.asked.who, []⟩ (events law id after) = some row.held ∧
+    ∀ x ∈ events law id after, ∃ l' ∈ after, Says law row.clause row.asked.rule id x l'
 
 def AllStand (law : Law) (log : List (Link String Json)) (rows : Rows) : Prop :=
   ∀ id row, rows[id]? = some row → Stands law log id row
@@ -64,32 +74,31 @@ theorem events_append (id : String) (xs ys : List (Link String Json)) : events l
     · split <;> simp [ih]
     · exact ih
 
-theorem runKeyed_append {K : Type} [DecidableEq K] (keyOf : String → K) (xs ys : List (Ev String)) :
-    ∀ r : Req String, runKeyed keyOf r (xs ++ ys) = (runKeyed keyOf r xs).bind (runKeyed keyOf · ys) := by
+theorem runHeld_append {K : Type} [DecidableEq K] (keyOf : String → K) (xs ys : List (Dated String)) :
+    ∀ h : Held String, runHeld keyOf h (xs ++ ys) = (runHeld keyOf h xs).bind (runHeld keyOf · ys) := by
   induction xs with
-  | nil => intro r; rfl
+  | nil => intro h; rfl
   | cons x xs ih =>
-    intro r
-    simp only [List.cons_append, runKeyed]
-    cases stepKeyed keyOf r x with
+    intro h
+    simp only [List.cons_append, runHeld]
+    cases stepHeld keyOf h x with
     | none => rfl
-    | some r1 => exact ih r1
+    | some h1 => exact ih h1
+
+/-- What holds of where a request stands: each approval that counts, with its end, and the check are among its events. -/
+theorem Stands.holds {log : List (Link String Json)} {id : String} {row : Row} (h : Stands law log id row) :
+    ∃ before l after, log = before ++ l :: after ∧ l.sealed = id ∧ reading law l.entry = .ok (.ask row.asked row.clause) ∧
+      row.clause.sound = true ∧ askVouched row.clause l.prev row.asked = true ∧ stampFits row.clause row.asked = true ∧
+      Holds (row.clause.keyOf row.asked.who) (fun a u => ∃ x ∈ events law id after, x.ev = .approve a ∧ x.ends = u)
+        (fun a => ∃ x ∈ events law id after, x.ev = .check a true) (row.clause.rule.opens row.asked.who) row.req row.held.ends ∧
+      ∀ x ∈ events law id after, ∃ l' ∈ after, Says law row.clause row.asked.rule id x l' := by
+  obtain ⟨before, l, after, hx, hid, hr, hs, hv, hf, hrun, hsays⟩ := h
+  exact ⟨before, l, after, hx, hid, hr, hs, hv, hf,
+    gate_held_run_keeps_what_holds _ _ _ (gate_open_holds _ _ _ _ _) (fun x hx a ha => ⟨x, hx, ha, rfl⟩) (fun x hx a ha => ⟨x, hx, ha⟩) hrun, hsays⟩
 
 theorem Stands.who {log : List (Link String Json)} {id : String} {row : Row} (h : Stands law log id row) : row.req.who = row.asked.who := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, hrun, _⟩ := h
-  have := gate_keyed_run_is_a_run _ _ _ _ hrun
-  clear hrun
-  generalize events law id _ = es at this
-  suffices ∀ (es : List (Ev String)) (r r' : Req String), run r es = some r' → r'.who = r.who from this es _ _ ‹_›
-  intro es
-  induction es with
-  | nil => intro r r' h; simp only [run, Option.some.injEq] at h; rw [h]
-  | cons e es ih =>
-    intro r r' h
-    simp only [run] at h
-    cases hs : step r e with
-    | none => simp [hs] at h
-    | some r1 => simp only [hs] at h; rw [ih r1 r' h, (gate_step_keeps_rule r r1 e hs).1]
+  obtain ⟨_, _, _, _, _, _, _, _, _, hh, _⟩ := h.holds
+  exact hh.rule.1
 
 /-- A record that does not name the request leaves it where it is. -/
 theorem Stands.longer {log : List (Link String Json)} {id : String} {row : Row} (h : Stands law log id row) (l : Link String Json)
@@ -105,9 +114,9 @@ theorem Stands.longer {log : List (Link String Json)} {id : String} {row : Row} 
 /-- What `one` does when it takes a record: a request is opened, or the proved step is taken. -/
 theorem one_ok {rows rows' : Rows} {l : Link String Json} (h : one law rows l = .ok rows') :
     (∃ r c, reading law l.entry = .ok (.ask r c) ∧ c.sound = true ∧ askVouched c l.prev r = true ∧ stampFits c r = true ∧
-      rows[l.sealed]? = none ∧ rows' = rows.insert l.sealed ⟨c.rule.opens r.who, c, r, none⟩) ∨
-    (∃ r id e row req checked, reading law l.entry = .ok (.on r id e) ∧ rows[id]? = some row ∧ vouched row.clause r id e = true ∧ fits row.asked.rule r e = true ∧
-      stepKeyed (row.clause.keyOf row.req.who) row.req e = some req ∧ rows' = rows.insert id { row with req, checked }) := by
+      rows[l.sealed]? = none ∧ rows' = rows.insert l.sealed ⟨⟨c.rule.opens r.who, []⟩, c, r, none⟩) ∨
+    (∃ r id x row held checked, reading law l.entry = .ok (.on r id x) ∧ rows[id]? = some row ∧ vouched row.clause r id x.ev = true ∧ fits row.asked.rule r x.ev = true ∧
+      endFits r x.ev = true ∧ stepHeld (row.clause.keyOf row.req.who) row.held x = some held ∧ rows' = rows.insert id { row with held, checked }) := by
   unfold one at h
   split at h
   · cases h
@@ -118,22 +127,22 @@ theorem one_ok {rows rows' : Rows} {l : Link String Json} (h : one law rows l = 
       obtain ⟨h1, h2, h3, h4, _⟩ := hc
       exact Or.inl ⟨r, c, hr, h1, h2, h3, Option.isNone_iff_eq_none.mp h4, (Except.ok.inj h).symm⟩
     · cases h
-  · next r id e hr =>
+  · next r id x hr =>
     split at h
     · cases h
     · next row hrow =>
       split at h
-      · next req hreq =>
+      · next held hheld =>
         dsimp only at h
         split at h
-        · next hc => exact Or.inr ⟨r, id, e, row, req, _, hr, hrow, hc.1, hc.2.1, hreq, (Except.ok.inj h).symm⟩
+        · next hc => exact Or.inr ⟨r, id, x, row, held, _, hr, hrow, hc.1, hc.2.1, hc.2.2.1, hheld, (Except.ok.inj h).symm⟩
         · cases h
       · cases h
 
 theorem one_keeps {log : List (Link String Json)} {rows rows' : Rows} {l : Link String Json}
     (hall : AllStand law log rows) (h : one law rows l = .ok rows') : AllStand law (log ++ [l]) rows' := by
   intro id row hrow
-  rcases one_ok h with ⟨r, c, hr, hs, hv, hf, _, rfl⟩ | ⟨r, j, e, old, req, checked, hr, hold, hv, hfit, hstep, rfl⟩
+  rcases one_ok h with ⟨r, c, hr, hs, hv, hf, _, rfl⟩ | ⟨r, j, x, old, held, checked, hr, hold, hv, hfit, hend, hstep, rfl⟩
   · rw [Std.HashMap.getElem?_insert] at hrow
     split at hrow
     · next hj =>
@@ -149,20 +158,20 @@ theorem one_keeps {log : List (Link String Json)} {rows rows' : Rows} {l : Link 
       have hst := hall j old hold
       have hwho := hst.who
       obtain ⟨before, a, after, hx, hid, ha, hs, hav, hf, hrun, hsays⟩ := hst
-      have hev : events law j [l] = [e] := by simp [events, hr]
+      have hev : events law j [l] = [x] := by simp [events, hr]
       refine ⟨before, a, after ++ [l], by simp [hx], hid, ha, hs, hav, hf, ?_, ?_⟩
-      · rw [events_append, hev, runKeyed_append]
-        show (runKeyed _ _ _).bind _ = _
+      · rw [events_append, hev, runHeld_append]
+        show (runHeld _ _ _).bind _ = _
         rw [hrun]
         rw [hwho] at hstep
-        simp [runKeyed, hstep]
+        simp [runHeld, hstep]
       · intro e' he'
         rw [events_append, hev] at he'
         rcases List.mem_append.mp he' with he' | he'
         · obtain ⟨l', hl', hsay⟩ := hsays e' he'
           exact ⟨l', List.mem_append_left _ hl', hsay⟩
         · cases List.mem_singleton.mp he'
-          exact ⟨l, List.mem_append_right _ List.mem_cons_self, r, hr, hv, hfit⟩
+          exact ⟨l, List.mem_append_right _ List.mem_cons_self, r, hr, hv, hfit, hend⟩
     · next hj =>
       have hj : ¬ j = id := by simpa using hj
       exact (hall id row hrow).longer l (by simp [events, hr, hj])
@@ -308,93 +317,104 @@ theorem judge_ok_the_files_hold (files : List File) (rows : Rows) (h : judge law
 
 /-! ## Nothing runs unearned -/
 
-/-- Whoever decided holds another key than the one who asked. -/
-theorem deciders_hold_another_key {K : Type} [DecidableEq K] (keyOf : String → K) (es : List (Ev String)) :
-    ∀ r r' : Req String, runKeyed keyOf r es = some r' → ∀ e ∈ es, ∀ a, e.decider = some a → keyOf a ≠ keyOf r.who := by
-  induction es with
-  | nil => intro _ _ _ e he; cases he
-  | cons x es ih =>
-    intro r r' h e he a ha
-    simp only [runKeyed] at h
-    cases hs : stepKeyed keyOf r x with
-    | none => simp [hs] at h
-    | some r1 =>
-      simp only [hs] at h
-      rcases List.mem_cons.mp he with rfl | he
-      · intro heq
-        simp [stepKeyed, ha, heq] at hs
-      · rw [← (gate_step_keeps_rule r r1 x (gate_keyed_step_is_a_step keyOf r r1 x hs)).1]
-        exact ih r1 r' h e he a ha
-
-theorem Stands.earned {log : List (Link String Json)} {id : String} {row : Row} (h : Stands law log id row)
-    (hs : row.req.status = .allowed ∨ Past row.req.status) : Earned law log id row.req.who := by
+/-- A request that stands as allowed at a time was earned, and with approvals that are good at that time. -/
+theorem Stands.earned {log : List (Link String Json)} {id : String} {row : Row} (h : Stands law log id row) (t : Nat)
+    (hs : (row.held.at t).status = .allowed) : Earned law log id row.req.who t := by
   have hwho := h.who
-  obtain ⟨before, l, after, hx, hid, hr, hsound, hv, hf, hkeyed, hsays⟩ := h
-  have hrun := gate_keyed_run_is_a_run _ _ _ _ hkeyed
-  have hb0 : Backed (row.clause.rule.opens row.asked.who) := by
-    refine ⟨List.nodup_nil, fun a ha => absurd ha List.not_mem_nil, ?_⟩
-    intro hn hst
-    have hn' : row.clause.rule.approval = true := hn
-    simp [Rule.opens, hn', Past] at hst
-  have hc0 : Checked (row.clause.rule.opens row.asked.who) := by
-    refine ⟨fun a ha => by simp [Rule.opens] at ha, ?_⟩
-    intro hn hst
-    have hn' : row.clause.rule.check = true := hn
-    simp [Rule.opens, hn', Past] at hst
-  obtain ⟨⟨hnd, hmem, hcount⟩, _, hn, hk, hm⟩ := gate_run_keeps_backed _ _ _ hb0 hrun
-  obtain ⟨⟨hby, hneed⟩, _, hnc, hmc⟩ := gate_run_keeps_checked _ _ _ hc0 hrun
-  have hother := deciders_hold_another_key _ _ _ _ hkeyed
+  obtain ⟨before, l, after, hx, hid, hr, hsound, hv, hf, hh, hsays⟩ := h.holds
+  have hl := gate_lapse_keeps_what_holds (row.held.over t) hh
+  have hgood := gate_what_counts_is_good hh t hs
   rw [hwho]
   refine ⟨before, l, after, row.asked, row.clause, hx, hid, hr, rfl, hsound, hv, hf, ?_, ?_⟩
   · intro hρ
-    refine ⟨row.req.approvedBy, hnd, gate_keyed_approvers_hold_different_keys _ _ _ _ (by simp [Rule.opens]) hkeyed, ?_, ?_⟩
-    · have := hcount (hn.trans hρ) hs
-      rw [hk] at this
-      exact this
-    · intro a ha
-      have h1 := hmem a ha
-      rw [hm, hwho] at h1
-      rcases gate_approvers_are_in_the_events _ _ _ hrun a ha with h2 | h2
-      · simp [Rule.opens] at h2
-      · exact ⟨h1.1, hother _ h2 a rfl, h1.2, hsays _ h2⟩
+    refine ⟨(row.held.at t).approvedBy, hl.backed.1, hl.keys, ?_, fun a ha => ?_⟩
+    · have := hl.backed.2.2 (hl.rule.2.1.trans hρ) (Or.inl hs)
+      rwa [hl.rule.2.2.1] at this
+    · have h1 := hl.backed.2.1 a ha
+      rw [hl.rule.1, hl.rule.2.2.2.1] at h1
+      obtain ⟨u, ⟨x, hx, hxa, hxu⟩, hu⟩ := hgood a ha
+      obtain ⟨l', hl', hsay⟩ := hsays x hx
+      exact ⟨h1.1, (hl.said a ha).1, h1.2, l', hl', x, hxa, hsay, fun e he => hu e (hxu ▸ he)⟩
   · intro hρ
-    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (hneed (hnc.trans hρ) hs)
-    have h1 := hby a ha
-    rw [hmc, hwho] at h1
-    rcases gate_the_checker_is_in_the_events _ _ _ hrun a ha with h2 | h2
-    · simp [Rule.opens] at h2
-    · exact ⟨a, h1.1, hother _ h2 a rfl, h1.2, hsays _ h2⟩
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (hl.checked.2 (hl.rule.2.2.2.2.1.trans hρ) (Or.inl hs))
+    have h1 := hl.checked.1 a ha
+    rw [hl.rule.1, hl.rule.2.2.2.2.2] at h1
+    obtain ⟨hk, x, hx, hxa⟩ := hl.seen a ha
+    obtain ⟨l', hl', hsay⟩ := hsays x hx
+    exact ⟨a, h1.1, hk, h1.2, l', hl', x, hxa, hsay⟩
+
+def AllBegan (law : Law) (log : List (Link String Json)) (rows : Rows) : Prop :=
+  ∀ id row, rows[id]? = some row → Past row.req.status → Began law log id row.req.who
+
+theorem Began.longer {log : List (Link String Json)} {id who : String} (h : Began law log id who) (l : Link String Json) :
+    Began law (log ++ [l]) id who := by
+  obtain ⟨before, a, after, r, x, hx, h⟩ := h
+  exact ⟨before, a, after ++ [l], r, x, by simp [hx], h⟩
+
+theorem one_keeps_began {log : List (Link String Json)} {rows rows' : Rows} {l : Link String Json}
+    (hall : AllStand law log rows) (hb : AllBegan law log rows) (h : one law rows l = .ok rows') : AllBegan law (log ++ [l]) rows' := by
+  intro id row hrow hp
+  have hnew := one_keeps hall h id row hrow
+  rcases one_ok h with ⟨r, c, _, _, _, _, _, rfl⟩ | ⟨r, j, x, old, held, checked, hr, hold, _, _, _, hstep, rfl⟩
+  · rw [Std.HashMap.getElem?_insert] at hrow
+    split at hrow
+    · cases Option.some.inj hrow
+      simp only [Row.req, Rule.opens] at hp
+      split at hp <;> simp [Past] at hp
+    · exact (hb id row hrow hp).longer l
+  · rw [Std.HashMap.getElem?_insert] at hrow
+    split at hrow
+    · next hj =>
+      have hj : j = id := by simpa using hj
+      subst hj
+      cases Option.some.inj hrow
+      have hst := hall j old hold
+      have hwho : held.req.who = old.req.who := hnew.who.trans hst.who.symm
+      show Began law _ j held.req.who
+      rw [hwho]
+      by_cases hpo : Past old.req.status
+      · exact (hb j old hold hpo).longer l
+      · obtain ⟨hev, hat⟩ := gate_held_begins hstep hpo hp
+        exact ⟨log, l, [], r, x, rfl, hr, hev, hst.earned x.time hat⟩
+    · exact (hb id row hrow hp).longer l
+
+theorem replay_keeps_began (ls : List (Link String Json)) : ∀ (log : List (Link String Json)) (rows rows' : Rows) (i : Nat),
+    AllStand law log rows → AllBegan law log rows → replay law rows i ls = .ok rows' → AllBegan law (log ++ ls) rows' := by
+  induction ls with
+  | nil => intro log rows rows' i _ hb h; cases Except.ok.inj h; simpa using hb
+  | cons l ls ih =>
+    intro log rows rows' i hall hb h
+    simp only [replay] at h
+    split at h
+    · cases h
+    · next rows1 h1 => have := ih (log ++ [l]) rows1 rows' _ (one_keeps hall h1) (one_keeps_began hall hb h1) h; simpa using this
 
 /-- An accepted log lets nothing run unearned: when a record says that `a` started, ended or failed the request `id`, then
-`a` is who asked for it, and the records before that one hold all that its rule asks for. -/
+`a` is who asked for it, and the records up to that one hold the one with which the action began and before it all that
+the rule asks for, each approval good at the time it began. -/
 theorem judge_ok_nothing_ran_unearned (files : List File) (rows : Rows) (h : judge law files = .ok rows)
     (before after : List (Link String Json)) (l : Link String Json) (hl : history files = before ++ l :: after)
-    (r : Rec) (id a : String) (e : Ev String) (hr : reading law l.entry = .ok (.on r id e)) (he : e = .start a ∨ e = .done a ∨ e = .fail a) :
-    Earned law before id a := by
+    (r : Rec) (id a : String) (x : Dated String) (hr : reading law l.entry = .ok (.on r id x))
+    (hx : x.ev = .start a ∨ x.ev = .done a ∨ x.ev = .fail a) : Began law (before ++ [l]) id a := by
   have hreplay := judge_ok_the_history files rows h
   rw [hl] at hreplay
   obtain ⟨s, hs, j, hj⟩ := replay_split _ _ _ _ _ hreplay
   have hall : AllStand law before s := by simpa using replay_keeps _ _ _ _ _ none_stand hs
+  have hbegan : AllBegan law before s := by simpa using replay_keeps_began _ _ _ _ _ none_stand (fun _ _ h => by simp at h) hs
   simp only [replay] at hj
   split at hj
   · cases hj
   next s1 h1 =>
-    rcases one_ok h1 with ⟨_, _, hr', _⟩ | ⟨r', id', e', row, req, _, hr', hrow, _, _, hstep, _⟩
+    have hnew := one_keeps hall h1 id
+    have hb := one_keeps_began hall hbegan h1 id
+    rcases one_ok h1 with ⟨_, _, hr', _⟩ | ⟨r', id', x', row, held, checked, hr', hrow, _, _, _, hstep, rfl⟩
     · rw [hr] at hr'; cases hr'
     · rw [hr] at hr'
       cases hr'
-      have hstep := gate_keyed_step_is_a_step _ _ _ _ hstep
-      have hst := hall id row hrow
-      have : (row.req.status = .allowed ∨ Past row.req.status) ∧ a = row.req.who := by
-        rcases he with rfl | rfl | rfl <;> simp only [step] at hstep <;> split at hstep
-        · next hc => exact ⟨Or.inl hc.1, hc.2⟩
-        · cases hstep
-        · next hc => exact ⟨hc.1.imp (·) Or.inl, hc.2⟩
-        · cases hstep
-        · next hc => exact ⟨Or.inr (Or.inl hc.1), hc.2⟩
-        · cases hstep
-      rw [this.2]
-      exact hst.earned this.1
+      obtain ⟨hwho, hp⟩ := gate_held_acts hstep hx
+      have hsame : held.req.who = row.req.who := (hnew { row with held, checked } (by simp)).who.trans (hall id row hrow).who.symm
+      have := hb { row with held, checked } (by simp) hp
+      rwa [show Row.req { row with held, checked } = held.req from rfl, hsame, ← hwho] at this
 
 /-! ## Nothing starts twice -/
 
@@ -408,7 +428,7 @@ theorem replay_past_stays (ls : List (Link String Json)) : ∀ (rows t : Rows) (
     split at h
     · cases h
     next rows1 h1 =>
-      rcases one_ok h1 with ⟨_, _, _, _, _, _, hnew, rfl⟩ | ⟨_, j, e, old, req, checked, _, hold, _, _, hstep, rfl⟩
+      rcases one_ok h1 with ⟨_, _, _, _, _, _, hnew, rfl⟩ | ⟨_, j, x, old, held, checked, _, hold, _, _, _, hstep, rfl⟩
       · refine ih _ t _ id row ?_ hp h
         rw [Std.HashMap.getElem?_insert]
         split
@@ -419,8 +439,7 @@ theorem replay_past_stays (ls : List (Link String Json)) : ∀ (rows t : Rows) (
         · subst hj
           rw [hrow] at hold
           cases hold
-          refine ih _ t _ j { row with req, checked } (by simp) ?_ h
-          exact (gate_past_stays _ _ _ hp (gate_keyed_step_is_a_step _ _ _ _ hstep)).1
+          exact ih _ t _ j { row with held, checked } (by simp) (gate_held_past_stays hp hstep).1 h
         · refine ih _ t _ id row ?_ hp h
           rw [Std.HashMap.getElem?_insert]
           simp [hj, hrow]
@@ -428,8 +447,8 @@ theorem replay_past_stays (ls : List (Link String Json)) : ∀ (rows t : Rows) (
 /-- In an accepted log no request is recorded as started twice. -/
 theorem judge_ok_starts_once (files : List File) (rows : Rows) (h : judge law files = .ok rows)
     (before between after : List (Link String Json)) (l l' : Link String Json) (hl : history files = before ++ l :: between ++ l' :: after)
-    (r r' : Rec) (id a a' : String) (hr : reading law l.entry = .ok (.on r id (.start a))) (hr' : reading law l'.entry = .ok (.on r' id (.start a'))) :
-    False := by
+    (r r' : Rec) (id a a' : String) (x x' : Dated String) (hr : reading law l.entry = .ok (.on r id x)) (hx : x.ev = .start a)
+    (hr' : reading law l'.entry = .ok (.on r' id x')) (hx' : x'.ev = .start a') : False := by
   have hreplay := judge_ok_the_history files rows h
   rw [hl] at hreplay
   obtain ⟨s2, hs2, j, hj⟩ := replay_split _ _ _ _ _ hreplay
@@ -441,22 +460,14 @@ theorem judge_ok_starts_once (files : List File) (rows : Rows) (h : judge law fi
     split at hj
     · cases hj
     next s3 h3 =>
-      rcases one_ok h1 with ⟨_, _, he, _⟩ | ⟨_, _, _, row, req, checked, he, hrow, _, _, hstep, rfl⟩ <;> rw [hr] at he <;> cases he
-      rcases one_ok h3 with ⟨_, _, he, _⟩ | ⟨_, _, _, row', _, _, he, hrow', _, _, hstep', _⟩ <;> rw [hr'] at he <;> cases he
-      have hstep := gate_keyed_step_is_a_step _ _ _ _ hstep
-      have hstep' := gate_keyed_step_is_a_step _ _ _ _ hstep'
-      have hp : Past req.status := by
-        simp only [step] at hstep
-        split at hstep
-        · cases hstep; exact Or.inl rfl
-        · cases hstep
-      obtain ⟨row2, hrow2, hp2⟩ := replay_past_stays _ _ _ _ id { row with req, checked } (by simp) hp hk
+      rcases one_ok h1 with ⟨_, _, he, _⟩ | ⟨_, _, _, row, held, checked, he, hrow, _, _, _, hstep, rfl⟩ <;> rw [hr] at he <;> cases he
+      rcases one_ok h3 with ⟨_, _, he, _⟩ | ⟨_, _, _, row', _, _, he, hrow', _, _, _, hstep', _⟩ <;> rw [hr'] at he <;> cases he
+      have hp : Past held.req.status := (gate_held_acts hstep (Or.inl hx)).2
+      obtain ⟨row2, hrow2, hp2⟩ := replay_past_stays _ _ _ _ id { row with held, checked } (by simp) hp hk
       rw [hrow'] at hrow2
       cases hrow2
-      simp only [step] at hstep'
-      split at hstep'
-      · next hc => rw [hc.1] at hp2; simp [Past] at hp2
-      · cases hstep'
+      have := (gate_held_past_stays hp2 hstep').2
+      simp [hx', isStart] at this
 
 end Uncode.Verify
 

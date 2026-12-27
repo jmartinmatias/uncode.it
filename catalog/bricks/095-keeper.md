@@ -21,7 +21,7 @@ update(path, change, rules?)       → log               load, change, save, one
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?, secret?) → request id      signed by the asker when a secret key is given (gate SPEC, "Signed requests")
-answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
+answer(path, rules, kind, id, who, secret?, at?, until?) → request           kind: "approve" or "deny"; signed when a secret key is given; until: the last time an approval is good
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
 resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name; both, or neither, is refused
@@ -31,7 +31,7 @@ slips(inbox)                                            → the slips waiting
 ingest(path, rules, inbox, accept?, at?)                → { taken, refused, known }   the keeper takes the slips into the log
 
 requests(path, rules)              → list of requests  (as level 3 gate `requests`)
-pending(path, rules)               → those waiting, allowed or started
+pending(path, rules, at?)          → those waiting, allowed or started, as they stand now: one whose approval has run out waits again
 find(path, rules, id prefix)       → the one request whose id starts with it (at least 6 characters)
 audit(path, rules)                 → { ok, at, reason }
 
@@ -138,7 +138,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-62 rows in `BUGS.md`: 29 failed the spec as it stood, 17 were choices where the spec was silent, 10 were missing parts, 6 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 851, 854 to 855, 865 to 866.
+64 rows in `BUGS.md`: 29 failed the spec as it stood, 19 were choices where the spec was silent, 10 were missing parts, 6 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 851, 854 to 855, 865 to 866, 873 to 874.
 
 ## Limits and open points
 
