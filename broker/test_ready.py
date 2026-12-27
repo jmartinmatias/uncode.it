@@ -6,6 +6,7 @@
 import http.server
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -13,6 +14,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import broker  # noqa: E402
 import ready  # noqa: E402
 
 SECRET = "a-made-up-token-4711"
@@ -46,6 +48,35 @@ class World(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = do
     go_on = threading.Event()
     log_message = lambda self, *a: None
+
+
+class Page(unittest.TestCase):
+    """broker/README.md, "Rules and tools": until 27 Dec 2026 no page named the fields, and `needs` stood in an example alone."""
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "README.md"), encoding="utf-8") as fh:
+            cls.text = fh.read().split("## Rules and tools")[1].split("\n## ")[0]
+
+    def test_the_tables_name_every_field_and_no_other(self):
+        rules, tools = (set(re.findall(r"^\| `(\w+)` \|", part, re.M)) for part in self.text.split("### A tool"))
+        self.assertEqual((rules, tools), (broker.RULE_FIELDS, broker.TOOL_FIELDS))
+
+    def test_the_example_asks_one_person_for_little_and_two_for_much(self):
+        code = next(block for block in re.findall(r"```python\n(.*?)```", self.text, re.S) if "refund_large" in block)
+        names = {"TOKEN": SECRET, "ANAS_KEY": "a", "BENS_KEY": "b"}
+        with mock.patch.dict(sys.modules, {"uncode": mock.Mock(ready=ready), "uncode.ready": ready}):  # as in the package
+            exec(code, names)
+        may = {name: [euros for euros in (0, 1, 100, 101, 5000, 5001) if self.fits(tool, {"to": "c-17", "euros": euros})] for name, tool in names["TOOLS"].items()}
+        self.assertEqual(may, {"refund": [1, 100], "refund_large": [101, 5000]})
+        needs = {name: broker.gate._count(names["RULES"], tool["rule"]) for name, tool in names["TOOLS"].items()}
+        self.assertEqual(needs, {"refund": 1, "refund_large": 2})
+        self.assertTrue(all(set(rule) <= broker.RULE_FIELDS for rule in names["RULES"].values()) and all(set(tool) <= broker.TOOL_FIELDS for tool in names["TOOLS"].values()))
+
+    def fits(self, tool, args):
+        try:
+            return tool["fits"](args)
+        except ValueError:
+            return False
 
 
 class Ready(unittest.TestCase):

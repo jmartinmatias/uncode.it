@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-213 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+218 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -220,3 +220,8 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 874 | gate, keeper, toolbox, broker, checkers | Python, TypeScript, Go, Rust, lunna, Lean | A yes could not be taken back. A person who saw the mistake a minute later, and whose call had not begun, was told "already decided". A no is accepted now until the action starts, by whoever may say no, and the request is denied. After the start the broker says that the call began before the no. | gate SPEC: "it was already approved or denied (already decided)", which said so without saying why |
 | 875 | broker | Python | `uncode approve` signed first and showed the request after. The README said so and told the person to read `pending` before, but whoever typed the wrong id had signed it by the time they saw it. It shows the request now, asks, and signs only on a `yes`. Where there is no terminal to ask at it signs nothing, unless it is given `--yes`. | broker README: "The person signs what they read", beside a limit that said the opposite |
 | 876 | broker | Python | A request that needs two people looked the same in `pending` before the first yes and after it: the second person could not see that one had been given, nor by whom. It says "1 of 2" now, with each name and until when that yes is good. | broker README: silent |
+| 877 | broker | Python | Whoever called an example tool and then wrote rules of their own over the examples was told "the log and RULES do not fit (record 0: unknown rule)", with advice for a file that is missing or a rule that was changed. `check` names the rules that were used and are gone, and both ways out: put them back beside the new ones, or begin an empty log under new names. | OPERATE.md: silent on the examples' own log |
+| 878 | broker | Python | Over the tool server, a tool that needs both of two people read to the agent like one that needs either: "Needs a yes from A, B first." It says "A or B", "A and B", or how many of whom now. | broker README: silent |
+| 879 | broker | Python | A person's command typed as the agent's user was answered with the names of messages inside the program, and typed with sudo with "user 0 is not known here". The answer names the user now, says whose command it is, and how to type it. | broker README: silent |
+| 880 | uncode | Python | `uncode setup --help`, and `--help` or `-h` after any other command, ended with "there is no option --help". It shows how that command is written now. | no page says it |
+| 881 | checkers | Python | `uncode verify` and `verify/verify.sh` said why a log is refused and not where, though the checkers know the record. Both name it now. | verify README: silent |

@@ -46,7 +46,10 @@ sudo uncode check
 sudo systemctl restart uncode-broker
 ```
 
-`check` also tries which terminal `sudo` gives each agent. After a change of `AGENTS` run `sudo uncode setup` first.
+[Rules and tools](broker/README.md#rules-and-tools) lists every field, and shows how a large amount needs two people. If you
+called an example tool before, `check` names its rule: keep `free` and `money` beside your own rules, or give `LOG` and
+`STARTED` new names for an empty log. `check` also tries which terminal `sudo` gives each agent. After a change of `AGENTS`
+run `sudo uncode setup` first.
 
 Start the agent in a window of its own:
 
@@ -59,6 +62,29 @@ shares your terminal, and can type `uncode approve` in it for you. `sudo` before
 to, in `/etc/sudoers.d/uncode`. On a Mac all three leave the agent in your login, where a script that it opens runs as you
 and can sign with your key; the broker refuses an agent there. Never type your password in the agent's window: a program can
 draw a prompt that looks like yours. An agent that ran before an upgrade keeps what it had, so start it again.
+
+## Move your agent
+
+An agent that runs as you today has to move to `bot`, with its program, its login and its files, and without your passwords.
+
+1. In the window that `sudo uncode as bot` opens, install the agent and log in, as you once did for yourself. For Claude Code:
+
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash
+   ~/.local/bin/claude mcp add -s user uncode -- uncode mcp
+   ~/.local/bin/claude
+   ```
+
+   That window cannot open your browser, so copy the address that it shows into yours. The first two lines were tried on
+   a Mac, and Claude Code then reports the broker as connected. The login was not tried, and none of it on Linux.
+2. Give it a copy of the files that it works on, from your own window. This leaves out every file named `.env`. Add an
+   `--exclude` for each other file with a password, and look for passwords in the history of a repository too. On a Mac the
+   home is `/Users/bot`.
+
+   ```bash
+   tar -C ~ --exclude .env -cf - project | sudo -u bot tar -C /home/bot -xf -
+   ```
+3. Change every password that the agent could read until now, and write the new one into `setup.py` alone.
 
 [How the agent asks](broker/README.md#the-agents-side), and [how to change a rule](broker/README.md#change-a-rule-or-a-tool) that was used.
 
@@ -100,7 +126,8 @@ command, so a secret address belongs in a file.
 ## Watch
 
 `uncode status`, as yourself or as `uncode-broker`, says what waits and for how long, how many calls were left started,
-how long the log is, and its last stamp. A monitor goes by the exit code:
+how long the log is, and its last stamp: a number made from every line of the log, which changes when one of them does.
+A monitor goes by the exit code:
 
 | Code | It means |
 |---|---|
@@ -193,20 +220,6 @@ itself runs on Apple's own Python, which only root can change. Whoever has Homeb
 Then do [Set up](#set-up). It makes `bot` with a home in `/Users/bot`, no password, and out of sight where people log in.
 macOS may tell you that a background item was added: that is the broker. The steps were run on 27 Dec 2026 on macOS 15
 (Intel), 26 and 27 (Apple silicon).
-
-### Claude Code as the agent
-
-It is installed for one user at a time, so `bot` needs its own, and a login of its own. In the window that
-`sudo uncode as bot` opens, type:
-
-```bash
-curl -fsSL https://claude.ai/install.sh | bash
-~/.local/bin/claude mcp add -s user uncode -- uncode mcp
-~/.local/bin/claude
-```
-
-The first two lines were tried on a Mac, and Claude Code then reports the broker as connected. The login was not: that
-window cannot open your browser, so copy the address that it shows into yours.
 
 ### What to type instead
 

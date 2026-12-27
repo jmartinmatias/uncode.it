@@ -263,6 +263,36 @@ def slips():
     ok("a misspelt option is named in one line, for every command", len(commands) > 12 and all(rc == 2 and "no option --foo" in said and said.count("\n") == 1 for rc, said in told.values()), told)
     told = [uncode(*args) for args in (("approve", "1a2b3c"), ("approve", "--key", "x"), ("resolve", "1a2b3c"), ("pending", "x"), ("copy", "x", "--socket"), ("nothing",))]
     ok("and so is what is missing or too much", all(rc == 2 and said.startswith("uncode") and said.count("\n") == 1 for rc, said in told), told)
+    told = {what: (uncode(what, "--help"), uncode(what, "-h")) for what in commands}  # until 27 Dec 2026: there is no option --help
+    ok("--help after a command shows how to write that one", all(long == short and long[0] == 0 and f"  uncode {what}" in long[1] and long[1].count("  uncode ") == 1 for what, (long, short) in told.items()), told)
+
+
+def pages(top):
+    """What the README shows is what the demo says, and verify names the record that does not fit."""
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    typed = re.search(r"^python3 uncode\.it/(command/uncode\.py) (demo)$", text, re.M)
+    rc, said = run(sys.executable, "-B", os.path.join(ROOT, *typed.group(1).split("/")), typed.group(2)) if typed else (1, "the README has no demo to type")
+    ok("the README shows what its demo says, line by line", rc == 0 and said.split("\n\n")[0] in [block.strip() for kind, block in re.findall(r"^```(\w*)\n(.*?)^```$", text, re.M | re.S) if not kind], said)
+    # a checkout as it is cloned, without `npm ci`; until 27 Dec 2026 this example went to the network for a program there
+    os.makedirs(top + "/clone/examples/first-payment")
+    shutil.copy(ROOT + "/examples/first-payment/run.sh", top + "/clone/examples/first-payment")
+    rc, said = run("bash", top + "/clone/examples/first-payment/run.sh", "typescript", env={**os.environ, "npm_config_offline": "true"})
+    ok("an example leaves TypeScript out before npm ci, and does not say that all passed", rc == 2 and said.startswith("typescript skipped: ") and "npm ci" in said and "PASSED" not in said, said)
+    keeper = operate.broker.keeper
+    log, rules = top + "/verify-log.json", {"free": {"approval": False}}
+    keeper.open_log(log)
+    box = operate.broker.box.toolbox(log, rules, "agent:a", {"rate": {"fn": lambda args: 1, "rule": "free"}})
+    for n in range(3):
+        box.call("rate", {"n": n}, key=f"k{n}")
+    with open(top + "/verify-rules.json", "w") as fh:
+        json.dump(rules, fh)
+    with open(log) as fh:
+        text = fh.read()
+    with open(log, "w") as fh:
+        fh.write(text.replace('"n": 1', '"n": 7'))
+    rc, said = run(sys.executable, "-B", ROOT + "/command/uncode.py", "verify", log, top + "/verify-rules.json")
+    ok("verify says which record does not fit", rc == 1 and said == "refused: broken link (record 3, counted from 0)\n", said)
 
 
 def the_notice(top):
@@ -711,6 +741,18 @@ NOTIFY = [{script!r}]
             if line.endswith("  waiting"):
                 run("uncode", "deny", line[:12], "--key", key, by=ANA)
 
+        # whoever tried the examples first and then puts rules of their own in the place of theirs
+        put(operate.SETUP, text.replace('"money"', '"refunds"'), 0o600)
+        rc, said = run("uncode", "check", by=USER)
+        ok("check names the rule that was used and is gone, and both ways out", rc == 1 and all(w in said for w in ("the rule 'money'", "put it back as it was", "give LOG and STARTED new names")), said)
+        put(operate.SETUP, text.replace('"money"', '"refunds"').replace('/log.json"', '/log-2.json"').replace('/calls"', '/calls-2"'), 0o600)
+        rc, said = run("uncode", "check", by=USER)
+        ok("and with new names for LOG and STARTED it has nothing to say", rc == 0 and "nothing unsafe" in said, said)
+        put(operate.SETUP, text, 0o600)
+        told = [run("uncode", "pending", by=BOT)[1], run("uncode", "pending")[1], run("uncode", "mcp", by=ANA, input='{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n')[1]]
+        ok("a person's command, typed as the agent, as root, and the agent's typed as a person: each is told whose it is", f"this is for a person, and {BOT} is agent:{BOT} here" in told[0]
+           and "root is not known here" in told[1] and "without sudo" in told[1] and f"this is for an agent, and {ANA} is person:{ANA} here" in told[2] and f"sudo uncode as {BOT}" in told[2], told)
+
         # a call that is cut short
         before, as_who = become(BOT)
         slow = subprocess.Popen([*before, "uncode", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, cwd="/", env={"PATH": "/usr/local/bin:/usr/bin:/bin"}, **as_who)
@@ -890,6 +932,7 @@ def main():
         no_answer(top)
         a_call_that_ends(top)
         slips()
+        pages(top)
         ok("the agent's file and the broker mean the same socket", agent.SOCKET == operate.SOCKET, agent.SOCKET)
         the_notice(top)
         if os.getuid() != 0:

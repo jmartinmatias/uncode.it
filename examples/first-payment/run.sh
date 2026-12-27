@@ -71,6 +71,8 @@ for lang in ${*:-python typescript go}; do
         *) echo "unknown language: $lang (one of: python typescript go)"; exit 2;;
     esac
     command -v "$tool" >/dev/null 2>&1 || { echo "$lang skipped: no $tool"; continue; }
+    [ "$lang" != typescript ] || [ -d "$ROOT/node_modules" ] || { echo "typescript skipped: type 'npm ci' in the checkout first"; continue; }
     job "$lang"; ran="$ran $lang"
 done
+[ -n "$ran" ] || { echo "nothing ran"; exit 2; }
 printf '\nALL PASSED:%s%s\n' "$ran" "$without"

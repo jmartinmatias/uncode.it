@@ -59,7 +59,7 @@ something to the others.
    - **B**: the spec was silent and a behaviour was chosen. Say which and why.
    - **L**: the spec itself stated something wrong.
    - **C**: a part was missing.
-5. Update the "Running figures" line in `BUGS.md` and the same numbers in `README.md`, then run:
+5. Update the "Running figures" line in `BUGS.md` and the same numbers in `LIBRARY.md` and `README.md`, then run:
 
 ```bash
 python3 scripts/build_changelog.py
@@ -91,7 +91,7 @@ the library had to write it twice. A brick proposed because it seems useful is d
 5. Give the brick a family in `catalog/data/families.json` and a date in
    `catalog/data/introduced.json`. The build then gives it the next catalog number
    and writes it to `catalog/data/register.json`, a chain; commit that file. The number never changes.
-6. Update the counts (`README.md`, `proofs/lean/README.md`), and run the builders:
+6. Update the counts (`LIBRARY.md`, `README.md`, `proofs/lean/README.md`), and run the builders:
 
 ```bash
 python3 scripts/build_lean_index.py

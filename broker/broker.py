@@ -55,6 +55,8 @@ GOOD_FOR = "24h"          # how long a yes is good when --for does not say
 NOTICE_GAP = 300.0        # seconds from one notice to the next
 NOTICE_TIME = 30.0        # seconds a notice may take
 NOT_BEGUN = "the broker could not write down that it starts this, so the tool did not run"
+RULE_FIELDS = {"approval", "approvers", "keys", "needs", "stamped", "log"}  # broker/README.md says what each is for
+TOOL_FIELDS = {"fn", "fits", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"}
 RAN_BEFORE = "this call ran before an older log was put back, and what came of it is not in the log, so it is not run again: a person has to look"
 
 
@@ -461,6 +463,15 @@ def accept_log(s):
     return row["head"], [c for of, c in noted.items() if of not in began]
 
 
+def rules_gone(s):
+    """The rules that calls in the log were made under and that RULES does not have. Whoever tries the example tools
+    and then writes rules of their own over the examples has this log (27 Dec 2026)."""
+    try:
+        return sorted({link["entry"]["rule"] for part in keeper.parts(s.LOG) for link in part if (link["entry"].get("detail") or {}).get("kind") == "request"} - set(s.RULES))
+    except (keeper.KeeperError, OSError):  # a file is missing, and that is what is told
+        return []
+
+
 def problems(s, accepting=False):
     """Everything about a setup that would let an agent past the broker. serve starts only on an
     empty list. A log that is older than the broker's own record is one of them, unless it is being accepted."""
@@ -511,7 +522,7 @@ def problems(s, accepting=False):
     if len(logs) > 1:
         bad.append(f"the rules name more than one log, {', '.join(map(repr, logs))}: every call under them would be refused")
     for name, tool in s.TOOLS.items():
-        odd = sorted(set(tool) - {"fn", "fits", "rule", "about", "args", "attempts", "wait_ms", "repeatable", "only_if"})
+        odd = sorted(set(tool) - TOOL_FIELDS)
         if odd:
             bad.append(f"tool {name!r} has something the broker does not know: {odd}")
         for part in ("fn", "fits"):
@@ -521,8 +532,8 @@ def problems(s, accepting=False):
         if rule is None:
             bad.append(f"tool {name!r} names the rule {tool.get('rule')!r}, which RULES does not have")
             continue
-        if not isinstance(rule, dict) or set(rule) - {"approval", "approvers", "keys", "needs", "stamped", "log"}:
-            odd = sorted(set(rule) - {"approval", "approvers", "keys", "needs", "stamped", "log"}) if isinstance(rule, dict) else rule
+        if not isinstance(rule, dict) or set(rule) - RULE_FIELDS:
+            odd = sorted(set(rule) - RULE_FIELDS) if isinstance(rule, dict) else rule
             bad.append(f"rule {tool['rule']!r} has something the broker does not know, a slip of the pen or a check, which cannot be handed to it yet: {odd}")
             continue
         approvers, keys = rule.get("approvers", []), rule.get("keys", {})
@@ -565,8 +576,11 @@ def problems(s, accepting=False):
         # does not check them again.
         told = keeper.audit(s.LOG, s.RULES)
         if not told["ok"]:
-            bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. If a file of the log is missing or was changed, "
-                       f"put the right one back. If you changed a rule, put it back as it was and give the tool a new rule under another name")
+            gone = rules_gone(s)
+            bad.append(f"the log and RULES do not fit (record {told['at']}: {told['reason']}), so every call would be refused. " + (
+                f"RULES no longer has the rule {', '.join(map(repr, gone))}, which calls in this log were made under: put it back as it was, beside your own. "
+                f"Or, when you need nothing of this log, begin an empty one: give LOG and STARTED new names in the setup" if gone else
+                "If a file of the log is missing or was changed, put the right one back. If you changed a rule, put it back as it was and give the tool a new rule under another name"))
     bad += filter(None, [in_the_way(s), "" if accepting or bad else older(s)])
     return bad
 
@@ -681,7 +695,8 @@ class Broker:
     # what an agent may do
     def tools(self, who, m):
         return [{"name": n, "about": t.get("about", ""), "args": t.get("args", {}),
-                 "approvers": list(self.s.RULES[t["rule"]].get("approvers") or [])} for n, t in self.s.TOOLS.items()]
+                 "approvers": list(self.s.RULES[t["rule"]].get("approvers") or []),
+                 "needs": gate._count(self.s.RULES, t["rule"]) if self.s.RULES[t["rule"]]["approval"] else 0} for n, t in self.s.TOOLS.items()]
 
     def call(self, who, m):
         if not isinstance(m.get("key"), str) or not m["key"]:
@@ -877,7 +892,7 @@ class Broker:
         if who is None and uid == os.getuid():
             may, who = {"status": Broker.status}, "the broker's own user"
         if who is None:
-            raise Refused(f"user {uid} is not known here")
+            raise Refused(f"the user {name_of(uid)} is not known here" + (": type this as yourself, without sudo" if uid == 0 else ", and the setup says who is"))
         if may is self.AGENT:
             with self.lock:
                 seen, now = self.recent[uid], time.monotonic()
@@ -891,6 +906,11 @@ class Broker:
         except (ValueError, RecursionError):
             raise Refused("a message is one line of JSON")
         if not isinstance(m, dict) or not isinstance(m.get("op"), str) or m["op"] not in may:
+            op, here = m.get("op") if isinstance(m, dict) else None, f"and {name_of(uid)} is {who} here"
+            if isinstance(op, str) and op in self.PERSON:
+                raise Refused(f"this is for a person, {here}: type it in a window of your own, as yourself")
+            if isinstance(op, str) and op in self.AGENT:
+                raise Refused(f"this is for an agent, {here}. A shell of the agent's user: {' or '.join(f'sudo uncode as {name_of(u)}' for u in self.s.AGENTS)}")
             raise Refused(f"there is no such thing to ask; there is: {', '.join(may)}")
         if m["op"] in ("call", "answer", "resolve"):
             self.not_older()
