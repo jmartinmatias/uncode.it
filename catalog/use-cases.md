@@ -20,11 +20,11 @@ world is a server on your own machine.
 password of your service: type it, then Enter and Ctrl-D.
 
 ```bash
-sudo install -o uncode-broker -m 600 /dev/stdin /var/lib/uncode/token
+sudo -u uncode-broker sh -c 'umask 077; cat > /var/lib/uncode/token'
 sudo install -o uncode-broker -m 600 examples/production/setup.py /var/lib/uncode/setup.py
 ```
 
-Put in your server, your user and your key with `sudoedit`, and go on in OPERATE.md from there.
+Put in your server, your user and your key with `sudo -e /var/lib/uncode/setup.py`, and go on in OPERATE.md from there.
 
 The tools come from `uncode.ready`: one HTTP request to an address you wrote. Args that do not fit your
 patterns are refused before a person is asked. The password stays with the broker, and is taken out

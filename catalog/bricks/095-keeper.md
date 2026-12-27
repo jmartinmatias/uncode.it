@@ -138,7 +138,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-64 rows in `BUGS.md`: 29 failed the spec as it stood, 19 were choices where the spec was silent, 10 were missing parts, 6 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 851, 854 to 855, 865 to 866, 870 to 871.
+64 rows in `BUGS.md`: 29 failed the spec as it stood, 19 were choices where the spec was silent, 10 were missing parts, 6 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688, 690, 694, 699, 703, 709, 727 to 729, 731 to 734, 737, 752, 767, 839, 848 to 851, 854 to 855, 865 to 866, 873 to 874.
 
 ## Limits and open points
 

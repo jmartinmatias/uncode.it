@@ -135,7 +135,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-23 rows in `BUGS.md`: 6 failed the spec as it stood, 10 were choices where the spec was silent, 1 were missing parts, 6 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701, 704 to 708, 739 to 740, 766, 863 to 864, 870 to 871.
+23 rows in `BUGS.md`: 6 failed the spec as it stood, 10 were choices where the spec was silent, 1 were missing parts, 6 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692, 695, 699, 701, 704 to 708, 739 to 740, 766, 863 to 864, 873 to 874.
 
 ## Limits and open points
 
@@ -177,7 +177,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - Still open: Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Still open: Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Still open: Keeper, toolbox, gate, left at row 865: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
-- Still open: Gate, left at row 871: an approval has an end only when the person gives it one, except at the broker, which takes none without. The keeper's own command and nolo sign approvals without an end. The time of a start is not signed, so whoever writes the log can date a start back to when an approval was still good. The theorems on a whole log of many requests, and on a log in several files, are about approvals without an end; for one request, and for every log the checker compiled from Lean accepts, they hold with ends.
+- Still open: Gate, left at row 874: an approval has an end only when the person gives it one, except at the broker, which takes none without. The keeper's own command and nolo sign approvals without an end. The time of a start is not signed, so whoever writes the log can date a start back to when an approval was still good. The theorems on a whole log of many requests, and on a log in several files, are about approvals without an end; for one request, and for every log the checker compiled from Lean accepts, they hold with ends.
 
 ## Spec
 

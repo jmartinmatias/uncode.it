@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-341 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 174 faults fixed, 88 behaviours chosen where the spec was silent,
+344 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 177 faults fixed, 88 behaviours chosen where the spec was silent,
 42 parts added, 33 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
@@ -34,7 +34,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Signature: since row 843 the TypeScript check no longer answers as the Node it runs on answers; its tests were run by hand on Node 18, 20, 22, 24 and 26. The rest of the suite has run on Node 22 alone, on two machines: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper, toolbox, gate, left at row 865: they are handed the rules as an object, and in an object the last of two rules of one name is all there is. A program that reads a rules file with a JSON reader of its own is not warned; one that uses `read_rules`, `readRules` or `ReadRules` is.
-- Gate, left at row 871: an approval has an end only when the person gives it one, except at the broker, which takes none without. The keeper's own command and nolo sign approvals without an end. The time of a start is not signed, so whoever writes the log can date a start back to when an approval was still good. The theorems on a whole log of many requests, and on a log in several files, are about approvals without an end; for one request, and for every log the checker compiled from Lean accepts, they hold with ends.
+- Gate, left at row 874: an approval has an end only when the person gives it one, except at the broker, which takes none without. The keeper's own command and nolo sign approvals without an end. The time of a start is not signed, so whoever writes the log can date a start back to when an approval was still good. The theorems on a whole log of many requests, and on a log in several files, are about approvals without an end; for one request, and for every log the checker compiled from Lean accepts, they hold with ends.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
 ### Level 0
@@ -252,8 +252,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 ### Level 3, 4, 5, tools, verify
 
 **gate, keeper, toolbox, broker, checkers**
-- chosen (Python, TypeScript, Go, Rust, lunna, Lean): A yes never ended. An agent could ask today, get its yes, and make the call weeks later, when what the person had looked at was no longer so. [870]
-- chosen (Python, TypeScript, Go, Rust, lunna, Lean): A yes could not be taken back. A person who saw the mistake a minute later, and whose call had not begun, was told "already decided". [871]
+- chosen (Python, TypeScript, Go, Rust, lunna, Lean): A yes never ended. An agent could ask today, get its yes, and make the call weeks later, when what the person had looked at was no longer so. [873]
+- chosen (Python, TypeScript, Go, Rust, lunna, Lean): A yes could not be taken back. A person who saw the mistake a minute later, and whose call had not begun, was told "already decided". [874]
 
 ### Level 3, 4, 5
 
@@ -568,8 +568,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): The setup of the broker is a Python file, and Python keeps the last of two of one name in a table: a rule `money` that asks nobody, below one that asks two people, was served, and `check` said that nothing unsafe was found. [867]
 - fixed (the setup, Python): Where sudo gives a program that it starts as another user the person's own terminal, as it does before 1.9.14 unless told otherwise, an agent started with `sudo -u` could type `uncode approve` into it. [868]
 - chosen (Python): Over the tool server, args that stood beside `args` and not in it were dropped without a word, and a person was asked about a call without them. [869]
-- chosen (Python): `uncode approve` signed first and showed the request after. [872]
-- chosen (Python): A request that needs two people looked the same in `pending` before the first yes and after it: the second person could not see that one had been given, nor by whom. [873]
+- fixed (the setup, macOS): On a Mac, `sudo -iu`, which OPERATE.md said to start an agent with, leaves the agent in the login of the person at the screen. macOS runs what is opened in a login, and what is given to launchd there, as the user who logged in: a script of the agent ran as ... [870]
+- fixed (the setup, macOS): On a Mac `uncode setup --agent NAME` wrote over a group that has that name: with `--agent admin` the number of the group of administrators became another. [871]
+- fixed (Python, macOS): On a Mac, `sudo -u uncode-broker uncode check` and `accept-log`, two steps of "Put a log back", ended in `Permission denied` when typed in a folder that the broker's user may not read, such as most homes. [872]
+- chosen (Python): `uncode approve` signed first and showed the request after. [875]
+- chosen (Python): A request that needs two people looked the same in `pending` before the first yes and after it: the second person could not see that one had been given, nor by whom. [876]
 
 ### L3
 

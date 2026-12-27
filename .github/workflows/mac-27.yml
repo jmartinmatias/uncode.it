@@ -1,0 +1,24 @@
+name: macOS 27
+# The job `mac` of the test suite on macOS 27. It is a run of its own because GitHub has few of these machines and
+# cancels a job that none takes (27 Dec 2026, twice): that says nothing about the code.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5  # for the second checker of a log
+        with:
+          go-version: '1.22'
+      - run: sudo env CI=true "$(brew --prefix)/bin/python3" -B broker/test_operate.py
+      - if: always()
+        run: sudo env "PATH=$PATH" CI=true /Library/Developer/CommandLineTools/usr/bin/python3 -B broker/test_broker.py
+      - if: always()
+        run: sudo env CI=true /Library/Developer/CommandLineTools/usr/bin/python3 -B broker/test_ready.py

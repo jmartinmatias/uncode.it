@@ -14,6 +14,7 @@ For the person who decides:
 
 For whoever runs the broker (OPERATE.md):
   uncode setup --agent USER --person USER --key PUBLIC      as root: make the broker's user, folders, code and service (--dry-run: only say so)
+  uncode as USER                            as root: a shell of the agent's user, apart from yours; start the agent there
   uncode check                              say what is unsafe about the setup, and run nothing
   uncode serve                              hold the tools and answer
   uncode accept-log                         go on with a log that is older than what the broker has started
@@ -48,6 +49,7 @@ COMMANDS = {  # how many words each takes besides its options, its options with 
     "keygen": (1, (), ()),
     "status": (0, ("--socket",), ()),
     "setup": (0, ("--agent", "--person", "--key"), ()),
+    "as": (1, (), ()),
     "check": (0, ("--setup",), ()),
     "serve": (0, ("--setup",), ()),
     "accept-log": (0, ("--setup",), ()),
@@ -149,6 +151,8 @@ def main(argv):
         return verify(words, **options)
     if what == "demo":
         options["check"] = checked
+    if what == "as":
+        options["name"] = words[0]
     return part("broker", "operate.py").main(what, **options)
 
 

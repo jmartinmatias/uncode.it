@@ -8,6 +8,7 @@ service and users. They are removed at the end. On a machine that has an uncode 
 cannot run it says NOT RUN, and fails when the variable CI is set. On a Mac start it with a Python of 3.11 or newer.
 """
 import contextlib
+import grp
 import io
 import json
 import os
@@ -101,12 +102,21 @@ def not_run(what, why, there_is_a_way=True):
         failed.append(what)
 
 
-def run(*command, by=None, **more):
+def become(name, apart=True):
+    """What goes before a command, and what Popen is told, to run it as this user. On a Mac an agent gets a login of
+    its own, as uncode as gives it, or not."""
+    who = pwd.getpwnam(name)
+    if MAC and name == BOT and apart:
+        change = f"import os, sys; os.setgroups([]); os.setgid({who.pw_gid}); os.setuid({who.pw_uid}); os.execvp(sys.argv[1], sys.argv[1:])"
+        return ["launchctl", "asuser", str(who.pw_uid), PYTHON, "-c", change], {}
+    return [], dict(user=who.pw_uid, group=who.pw_gid, extra_groups=[])
+
+
+def run(*command, by=None, apart=True, **more):
     """Exit code and output of a command, as this user of the system."""
-    who = pwd.getpwnam(by) if by else None
-    as_who = dict(user=who.pw_uid, group=who.pw_gid, extra_groups=[]) if by else {}
+    before, as_who = become(by, apart) if by else ([], {})
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", **more.pop("env", {})}
-    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd="/", env=env, timeout=110, **as_who, **more)
+    done = subprocess.run([*before, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=more.pop("cwd", "/"), env=env, timeout=110, **as_who, **more)
     return done.returncode, done.stdout
 
 
@@ -333,7 +343,7 @@ def take_away():
 def types_a_yes(top, key):
     """An agent that is started with sudo -u from the person's terminal, and types the person's yes into it."""
     with open(SUDOERS, "w") as fh:  # as a sudo before 1.9.14 is without being told
-        fh.write(f"Defaults !use_pty\n{ANA} ALL=({BOT}) NOPASSWD: ALL\n")
+        fh.write(f"Defaults !use_pty\n{ANA} ALL=({BOT}) NOPASSWD: ALL\n{ANA} ALL=(root) NOPASSWD: {operate.COMMAND} as {BOT}\n")
     os.chmod(SUDOERS, 0o440)
     for name, text in (("terminal.py", TERMINAL), ("keyboard.py", KEYBOARD)):
         with open(f"{top}/{name}", "w") as fh:
@@ -359,6 +369,8 @@ def types_a_yes(top, key):
     print(f"     without setup's line for sudo the agent signs for the person here: {'yes' if signed else 'no'}")
     rc, words = run("uncode", "check")
     ok("without setup's line check says that the agent gets the person's terminal", mine and mine == bots and rc == 1 and f"sudo gives {BOT} the terminal of whoever starts it" in words, (said, words))
+    rc, words = run("uncode", "as", BOT, input="echo it runs\n")
+    ok("and uncode as starts nothing there", rc == 1 and f"sudo gives {BOT} the terminal of whoever starts it" in words and "it runs" not in words, words)
     rc, words = run("uncode", "setup", "--dry-run")
     with open(operate.SUDOERS) as fh:
         ok("setup --dry-run says that it would write the line again, and does not", rc == 0 and f"would make  {operate.SUDOERS}" in words and fh.read() == "# nothing\n", words)
@@ -368,6 +380,13 @@ def types_a_yes(top, key):
     (mine, bots), signed, said = tried("typed-2")
     ok("with it the agent has a terminal of its own", mine and bots and mine != bots, said)
     ok("and what it types does not reach the person's: " + "".join(re.findall("^bot typed.*", said, re.M)), "bot typed" in said and not signed, said)
+    said = run(PYTHON, top + "/terminal.py", ANA, "echo mine: $(tty)", f"sudo -n {operate.COMMAND} as {BOT}", "echo bot: $(tty)",
+               f"{PYTHON} {top}/keyboard.py 'uncode approve {asks('typed-3')} --key {key}'", "echo $(id -un) in $(pwd) finds $(command -v uncode)", "exit", "echo back: $(id -un)")[1]
+    mine, bots = (re.findall(rf"^{who}: (/dev/\S+)", said, re.M) for who in ("mine", "bot"))
+    ok("sudo uncode as gives the agent's user a shell at home, in a terminal of its own", mine and bots and mine != bots and f"{BOT} in {HOME} finds {operate.COMMAND}" in said and f"back: {ANA}" in said, said)
+    ok("and what it types there signs nothing", "bot typed" in said and "signed: approve" not in said, said)
+    told = [run("uncode", "as", BOT, by=ANA)[1], run("uncode", "as", "nobody-here")[1]]
+    ok("uncode as says that it needs root, and names a user that is not there", "with sudo" in told[0] and "no user 'nobody-here'" in told[1], told)
     late = "/etc/sudoers.d/zz-uncode-test"
     try:
         with open(late, "w") as fh:
@@ -379,9 +398,48 @@ def types_a_yes(top, key):
     finally:
         os.remove(late)
         os.remove(SUDOERS)
-    for name in ("typed-1", "typed-2"):  # one that was signed runs now, one that waits gets a no, and nothing is left for what comes after
+    for name in ("typed-1", "typed-2", "typed-3"):  # one that was signed runs now, one that waits gets a no, and nothing is left for what comes after
         run("uncode", "deny", asks(name), "--key", key, by=ANA)
     ok("nothing of this is left waiting", run("uncode", "pending", by=ANA)[1].count("typed-") == 0, run("uncode", "pending", by=ANA)[1])
+
+
+def opens_a_script(top):
+    """On a Mac: whether a script that the agent opens, or a job that it gives to launchd, runs as the person who is
+    logged in at the screen. Both did when the agent was started with sudo -iu alone (27 Dec 2026)."""
+    person = pwd.getpwuid(os.stat("/dev/console").st_uid)
+    if person.pw_uid == 0:
+        not_run("a script that the agent opens", "nobody is logged in at the screen")
+        return
+    who, script = top + "/who", top + "/open-me.command"
+    os.mkdir(who)
+    os.chmod(who, 0o777)
+    with open(script, "w") as fh:
+        fh.write(f"#!/bin/sh\nid -un > {who}/opened-$$\n")
+    os.chmod(script, 0o755)
+    tries = f"""echo "login of $(launchctl manageruid)"
+open {script}
+launchctl submit -l it.uncode.test -- /bin/sh -c 'id -un > {who}/job; sleep 60'
+osascript -e 'the clipboard' > {who}/clipboard 2>/dev/null && echo "bot read the clipboard"
+"""
+
+    def ran_as():
+        soon(lambda: len(os.listdir(who)) > 2, 12)
+        out = {}
+        for name in os.listdir(who):
+            with open(f"{who}/{name}") as fh:
+                out[name.split("-")[0]] = fh.read().strip()
+            os.remove(f"{who}/{name}")
+        for domain in ("gui", "user"):
+            for uid in (person.pw_uid, pwd.getpwnam(BOT).pw_uid):
+                run("launchctl", "bootout", f"{domain}/{uid}/it.uncode.test")
+        out.pop("clipboard", None)
+        return out
+    said, got = run("sudo", "-iu", BOT, input=tries)[1], ran_as()
+    ok(f"with sudo -iu alone, what the agent opens runs as the person at the screen, which this test has to see: {got}", person.pw_name in got.values(), (said, got))
+    rc, said = run("uncode", "as", BOT, input=tries)
+    got = ran_as()
+    ok(f"started with uncode as it opens nothing as the person, gives launchd no job there and does not read the clipboard: {got}",
+       f"login of {pwd.getpwnam(BOT).pw_uid}" in said and set(got.values()) <= {BOT} and "bot read" not in said, (said, got))
 
 
 def operates(top):
@@ -410,6 +468,7 @@ def operates(top):
     def setup(*options, by=None, **more):
         return run(mine, "setup", *options, by=by, **more)
     first = ("--agent", BOT, "--person", ANA, "--key", public)
+    staff = grp.getgrnam("staff").gr_gid
 
     def refused(name, words, *options, by=None):
         rc, said = setup(*options, by=by)
@@ -421,6 +480,10 @@ def operates(top):
     refused("one user as agent and person", "a user each", "--agent", ANA, *first[2:])
     refused("an agent that is root", "may not be root", "--agent", "root", *first[2:])
     refused("the broker's own user as the agent", "a user each", "--agent", USER, *first[2:])
+    refused("an agent called as a group that is there", "a group called staff is there" if MAC else "staff", "--agent", "staff", *first[2:])
+    ok("and leaves that group as it was", grp.getgrnam("staff").gr_gid == staff, grp.getgrnam("staff"))
+    if MAC:
+        refused("a name that is none for a user", "cannot be the name", "--agent", "Bot/two", *first[2:])
     admins = "admin" if MAC else "sudo"
     add_user(BOT, HOME, admins)
     rc, said = setup(*first)
@@ -461,6 +524,14 @@ def operates(top):
        (ends, whose(), half_made(), said))
     ok("and check has nothing to say", run("uncode", "check", by=USER)[0] == 0, run("uncode", "check", by=USER))
     take_away()
+    if MAC:  # where a user is made in many steps
+        ends = []
+        while len(ends) < 30 and ends[-1:] in ([], [-signal.SIGKILL]):
+            rc, said = run(venv + "/bin/python", "-Bc", KILLED, "dscl", str(len(ends) + 1), "setup", *first)
+            ends.append(rc)
+        ids = [(pwd.getpwnam(name).pw_uid, pwd.getpwnam(name).pw_gid, grp.getgrnam(name).gr_gid) for name in (BOT, USER) if there(name)]
+        ok("setup killed before each step of making a user, and run again, makes each once", len(ends) > 10 and ends[-1] == 0 and len(ids) == 2 and all(len(set(i)) == 1 for i in ids) and whose() == want, (ends, ids, said))
+        take_away()
     mounts = not MAC and run("unshare", "--mount", "mount", "-t", "tmpfs", "none", "/mnt")[0] == 0
     if MAC:
         was = os.stat("/opt").st_mode & 0o7777
@@ -641,8 +712,8 @@ NOTIFY = [{script!r}]
                 run("uncode", "deny", line[:12], "--key", key, by=ANA)
 
         # a call that is cut short
-        bot = pwd.getpwnam(BOT)
-        slow = subprocess.Popen(["uncode", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, user=bot.pw_uid, group=bot.pw_gid, extra_groups=[], text=True, cwd="/", env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        before, as_who = become(BOT)
+        slow = subprocess.Popen([*before, "uncode", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, cwd="/", env={"PATH": "/usr/local/bin:/usr/bin:/bin"}, **as_who)
         slow.stdin.write('{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "slow", "arguments": {"args": {}, "key": "s"}}}\n')
         slow.stdin.close()
         ok("status: 0 while a call runs, and it says so", soon(lambda: "1 running now" in status()[1]) and status()[0] == 0, status())
@@ -702,6 +773,8 @@ NOTIFY = [{script!r}]
         run("install", "-o", USER, "-m", "600", home + "/log/log.json", operate.STATE)
         rc, said = run("uncode", "check", by=USER)
         ok("an older log put back is noticed, and check names what ran since", rc == 1 and "rate-1" in said, said)
+        rc, said = run("uncode", "check", by=USER, cwd=home)
+        ok("also from a folder that the broker's user may not read", rc == 1 and "rate-1" in said, said)
         put(operate.STATE + "/log.json", newest, 0o600)
         start()
         put(operate.STATE + "/log.json", older, 0o600)
@@ -766,10 +839,12 @@ NOTIFY = [{script!r}]
             ends += [run("sh", "-c", begin)]
             ok("the page: it starts", soon(lambda: status()[0] == 0, 30), ends)
             ok("the page: what the broker said", "listening" in run("sh", "-c", hear)[1] and not any(rc for rc, _ in ends), ends)
-            rc, said = run("sh", "-c", for_linux["sudoedit FILE"].replace("FILE", operate.SETUP), env={"EDITOR": "/usr/bin/touch"})
+            rc, said = run("sudo", "-e", operate.SETUP, env={"EDITOR": "/usr/bin/touch"})
             ok("the page: the setup can be edited, and stays the broker's", rc == 0 and whose()[operate.SETUP] == want[operate.SETUP], said)
-            rc, said = run("sudo", "-iu", BOT, "sh", "-c", "pwd; id -un; command -v uncode; ls ~ >/dev/null && echo home")
-            ok("the page: sudo -iu gives the agent its home and the command", rc == 0 and said.split() == [HOME, BOT, operate.COMMAND, "home"], said)
+            opens_a_script(top)
+            m = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "rate", "arguments": {"args": {}, "key": "from-the-wrong-place"}}}
+            said = run("uncode", "mcp", by=BOT, apart=False, input=json.dumps(m) + "\n")[1]
+            ok("launchd: the broker refuses an agent that was started in the login of a person, and says how to start it", f"sudo uncode as {BOT}" in said and "1.08" not in said, said)
             st = os.stat("/usr/local/bin")
             print(f"     /usr/local/bin belongs to user {st.st_uid}, group {st.st_gid}, mode {st.st_mode & 0o7777:o}; macOS {run('sw_vers', '-productVersion')[1].strip()}, {os.uname().machine}, sudo {run('sudo', '-V')[1].split()[2]}, installed with Python {sys.version.split()[0]}")
             stop()
