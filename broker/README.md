@@ -34,13 +34,75 @@ and then once. The code is tested, not proved; the rules underneath are proved i
 
 It runs on Linux and macOS. [OPERATE.md](../OPERATE.md) has the steps: install, set up, answer, watch, back up, put a log back, upgrade, take away.
 
+## Rules and tools
+
+They stand in `setup.py`, which `uncode setup` makes with two examples ([its text](example_setup.py)). `check`
+refuses a field that is not in these tables. After every change: `sudo uncode check`, and start the broker again.
+
+### A rule
+
+| Field | What it says |
+|---|---|
+| `approval` | `True`: a person has to say yes. `False`: the call runs at once. |
+| `approvers` | Who may say yes or no: a list of names that `PEOPLE` has. |
+| `keys` | The public key of each approver, as `uncode keygen` printed it. |
+| `needs` | How many different people have to say yes. Without it, 1. |
+| `stamped` | `True`: each request seals the rule as it was when it was asked. |
+| `log` | The name of the one log this rule is for. It needs `stamped`. |
+
+### A tool
+
+| Field | What it says |
+|---|---|
+| `fn` | The function that does the work. It gets the args, and what it gives back is the result. |
+| `rule` | The name of its rule. |
+| `fits` | A function that gives `True` for args that may be asked for, or raises an error that says why not. It is asked before a person is, and again before the tool runs. |
+| `about` | A line for the agent on what the tool does. |
+| `args` | What the args look like, as a JSON Schema, for the agent to read. It checks nothing: that is for `fits`. |
+| `only_if` | A function without args, asked just before the tool runs. `True`: now. A text: not now, and this is why. The yes is kept until its end. |
+| `repeatable` | `True`: a call that a crash cut short runs again when it is asked again. Never for a tool that pays. |
+| `attempts` | How often one call may try when the tool fails. Without it, 1. Never more for a tool that pays. |
+| `wait_ms` | The pause between two tries, in thousandths of a second. |
+
+### Little needs one yes, much needs two
+
+A tool has one rule. So make two tools of one, each for its own amounts:
+
+```python
+from uncode.ready import request
+
+both = {"approval": True, "approvers": ["person:ana", "person:ben"], "keys": {"person:ana": ANAS_KEY, "person:ben": BENS_KEY}}
+RULES = {"one-yes": {**both, "needs": 1}, "two-yeses": {**both, "needs": 2}}
+
+def refund(euros, rule, about):
+    return request("POST", "https://shop.example/refunds", {"to": "[a-z0-9-]{1,40}", "euros": euros},
+                   {"Authorization": "Bearer " + TOKEN}, rule=rule, about=about)
+
+TOOLS = {"refund": refund(range(1, 101), "one-yes", "Refund up to 100 euros."),
+         "refund_large": refund(range(101, 5001), "two-yeses", "Refund 101 to 5000 euros.")}
+```
+
+The agent reads whose yes each one needs. It can still ask for 500 euros in five calls of 100. Each is a
+request of its own that a person reads, so give a tool that pays no rule without a yes.
+
+### One more person
+
+They need a user of their own on this machine, and a key: as themselves, `uncode keygen ~/approver.key`. Then put
+`"ben": "person:ben"` into `PEOPLE`, and `person:ben` with the public half into the `approvers` and `keys` of a rule. If
+that rule was used, make a new one instead, as follows.
+
 ## Change a rule or a tool
 
 The whole log is read under the rules that are in the setup now. So a rule that was used stays in
-`RULES` as it was. For a new key, another approver or a second yes, add a rule under a new name and
-give the tool that one. `check` says so when a file of the log, an older one too, and the rules no longer
-fit; every call would then be refused. Reading them all takes `check`, and the start, about 4 seconds for
-each 1,000 signed yeses in the log. Start the broker again after a change.
+`RULES` as it was. That goes for `free` and `money` too, if you called an example tool before you wrote your
+own: keep them beside yours. Or begin with an empty log: give `LOG` and `STARTED` new names in the setup, such as
+`log-2.json` and `calls-2`. The old files stay where they are. The new log knows nothing of them, so a key that
+was used before counts as new.
+
+For a new key, another approver or a second yes, add a rule under a new name and give the tool that one.
+`check` says so when a file of the log, an older one too, and the rules no longer fit; every call would then be
+refused. Reading them all takes `check`, and the start, about 4 seconds for each 1,000 signed yeses in the log.
+Start the broker again after a change.
 
 What was asked before stays under the old rule and its old key: a yes given then still counts until it
 ends, and a request that waits can still get one. If someone else may have the old key, say no with it to what
@@ -63,10 +125,11 @@ broker = Broker()
 broker.call("pay", {"to": "acme", "euros": 80}, key="invoice-1042")["status"]   # waiting
 ```
 
-An agent that speaks the Model Context Protocol needs no code. Give it this as a tool server, and
-run the agent itself as the user that `uncode setup` was given, in a window of its own as
-[OPERATE.md](../OPERATE.md#set-up) says. Claude Code is told with `claude mcp add -s user uncode -- uncode mcp`, typed in
-that window, where it also needs a login of its own ([on a Mac](../OPERATE.md#claude-code-as-the-agent)).
+An agent that speaks the Model Context Protocol needs no code. Its tool server is the command `uncode mcp`, and
+the agent runs as the user that `uncode setup` was given. [Move your agent](../OPERATE.md#move-your-agent) has the
+steps, also for one that runs as you today. Claude Code is told with `claude mcp add -s user uncode -- uncode mcp`. Most others
+read a file with this in it, and their own pages say where that file is. It belongs in the home of the agent's user,
+not in yours:
 
 ```json
 {"mcpServers": {"uncode": {"command": "uncode", "args": ["mcp"]}}}

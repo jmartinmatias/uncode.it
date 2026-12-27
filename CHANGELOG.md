@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-344 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 177 faults fixed, 88 behaviours chosen where the spec was silent,
-42 parts added, 33 spec statements corrected, 4 found and not fixed.
+352 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule; the broker, and one command, `uncode`, to set it up, answer, watch and check (`OPERATE.md`); four use cases that run (`catalog/use-cases.md`); a checker compiled from the Lean definitions (`verify/lean/`): 178 faults fixed, 93 behaviours chosen where the spec was silent,
+43 parts added, 34 spec statements corrected, 4 found and not fixed.
 
 ### Not in this release
 
@@ -573,6 +573,10 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Python, macOS): On a Mac, `sudo -u uncode-broker uncode check` and `accept-log`, two steps of "Put a log back", ended in `Permission denied` when typed in a folder that the broker's user may not read, such as most homes. [872]
 - chosen (Python): `uncode approve` signed first and showed the request after. [875]
 - chosen (Python): A request that needs two people looked the same in `pending` before the first yes and after it: the second person could not see that one had been given, nor by whom. [876]
+- chosen (Python): Whoever called an example tool and then wrote rules of their own over the examples was told "the log and RULES do not fit (record 0: unknown rule)", with advice for a file that is missing or a rule that was changed. [877]
+- chosen (Python): Over the tool server, a tool that needs both of two people read to the agent like one that needs either: [878]
+- chosen (Python): A person's command typed as the agent's user was answered with the names of messages inside the program, and typed with sudo with "user 0 is not known here". [879]
+- added (pages): No page listed the fields of a rule and of a tool, how a large amount asks for two people, how to add a person, where the lines for the tool server go, or how to move an agent that runs as the person already. [884]
 
 ### L3
 
@@ -594,6 +598,8 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, TypeScript, Go): Words that no stamp covers could be put beside a sealed record, or written as a second `entry` in front of the real one, and all three checkers said "verified" with the head pinned. [738]
 - chosen (Python, TypeScript, Go): A rules file that gives a name twice in one object was taken, and the last one was used without a word: a reader could see a rule that asks for two people while the log was checked under a second one that asks for none. [861]
 - fixed (Python, TypeScript, Go): Given a log through a symbolic link, the three checkers looked for words that no stamp covers in the files beside the link, and not beside the log itself. [862]
+- chosen (Python): `uncode verify` and `verify/verify.sh` said why a log is refused and not where, though the checkers know the record. [881]
+- spec corrected (Python): `verify/verify.sh` ended with exit code 1 for a log that it could not judge, as for a forged one. [882]
 
 ### L5
 
@@ -636,6 +642,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - fixed (Go, TypeScript): Go: `Flush` while others publish ended the program (WaitGroup reused) in 20 of 20 runs; every request left its reply topic behind, so 5,000 requests made `Publish` 1,700 times slower; `Replay` to a one-event subscription gave more than one. [821]
 
 ### Examples
+
+**examples**
+- fixed (bash): `examples/first-payment/run.sh` went to the network for a TypeScript program when `npm ci` had not been done, and failed or hung where that was not to be had. [883]
 
 **examples/agent-harness**
 - fixed (Python): The harness example, which the README names for its first use, gave every tool three tries. [741]
@@ -699,6 +708,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **test suite**
 - added (TypeScript): A test file whose promise never settles ended early with exit code 0, so the group passed with most of its tests not run. [754]
 - added (the lean, verify and go groups): The lean group passed without comparing Go, TypeScript or Rust where their tools were missing, verify left out its writers, and no group ran the test of one log written by Python and Go in turn. [755]
+
+**uncode**
+- chosen (Python): `uncode setup --help`, and `--help` or `-h` after any other command, ended with "there is no option --help". [880]
 
 ### N/a
 

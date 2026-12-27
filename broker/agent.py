@@ -72,6 +72,14 @@ def in_words(s):
     }[s["status"]]
 
 
+def whose_yes(t):
+    """Whose yes a tool needs, for the one who decides whether to ask."""
+    who, needs = t["approvers"], t.get("needs")
+    if needs and 1 < needs < len(who):
+        return f"Needs {needs} yeses first, from different ones of {', '.join(who)}."
+    return f"Needs a yes from {({1: ' or ', len(who): ' and '}.get(needs, ', ')).join(who)} first." if who else ""
+
+
 def mcp(broker, lines, out):
     """The Model Context Protocol, the part a tool server needs: one JSON-RPC message on each line."""
     def tell(rid, **what):
@@ -105,8 +113,7 @@ def mcp(broker, lines, out):
             tell(rid, result={})
         elif method == "tools/list":
             try:
-                tell(rid, result={"tools": [{"name": t["name"], "inputSchema": schema(t), "description": " ".join(filter(None, [
-                    t["about"], f"Needs a yes from {', '.join(t['approvers'])} first." if t["approvers"] else ""]))} for t in broker.tools()]})
+                tell(rid, result={"tools": [{"name": t["name"], "inputSchema": schema(t), "description": " ".join(filter(None, [t["about"], whose_yes(t)]))} for t in broker.tools()]})
             except (BrokerError, OSError) as err:
                 tell(rid, error={"code": -32000, "message": str(err)})
         elif method == "tools/call":

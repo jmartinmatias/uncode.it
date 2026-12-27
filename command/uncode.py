@@ -76,6 +76,9 @@ def read(what, args):
         sys.exit(2)
     while left:
         arg = left.pop(0)
+        if arg in ("--help", "-h"):
+            print("\n".join(line for line in __doc__.splitlines() if line.startswith(f"  uncode {what} ")) + "\n\nuncode help lists every command")
+            sys.exit(0)
         if (arg, what) in (("--dry-run", "setup"), ("--yes", "approve")):
             options[arg] = True
         elif arg in known:
@@ -107,7 +110,7 @@ def verify(files, head=None, kept=None):
         sys.exit("not verified: --head needs a stamp of 64 characters (0-9, a-f)")
     got = checked(files + ([kept] if kept is not None else []))
     if not got["ok"]:
-        print(f"refused: {got['reason']}")
+        print(f"refused: {got['reason']}" + (f" (record {got['at']}, counted from 0)" if "at" in got else ""))
         return 1
     if head is not None and got["head"] != head:
         print(f"refused: the log ends at {got['head'][:16]}, not at the stamp you expected, {head[:16]}: records are missing or added")

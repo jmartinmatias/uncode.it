@@ -1,7 +1,8 @@
-"""The programs of README section 6, word for word, in the order an agent meets them.
+"""The programs of LIBRARY.md, "If you are an AI agent", word for word, in the order an agent meets them.
+They stood in section 6 of the README until 27 Dec 2026.
 
 Until 24 Dec 2026 the first of them began with keeper.init, which refuses a log that is there: a
-program copied from the README stopped at its first restart, which is what the toolbox is for.
+program copied from the page stopped at its first restart, which is what the toolbox is for.
 Each block runs in a process of its own, in one folder, as the agent, the person and the reader would."""
 import json
 import os
@@ -11,7 +12,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON = os.path.join(HERE, "..", "..")
-README = os.path.join(PYTHON, "..", "..", "README.md")
+PAGE = os.path.join(PYTHON, "..", "..", "LIBRARY.md")
 
 # `uncode` as the installed package gives it, from this checkout; and a bank that is one file.
 BEFORE = f"""
@@ -33,9 +34,9 @@ def send_money(args):
 
 
 def blocks(whole=False):
-    with open(README, encoding="utf-8") as f:
+    with open(PAGE, encoding="utf-8") as f:
         text = f.read()
-    section = text[text.index("## 6. If you are an AI agent"):text.index("## 7. ")]
+    section = text[text.index("## If you are an AI agent"):text.index("## The whole shelf")]
     code = re.findall(r"```(python|json)\n(.*?)```", section, re.S)
     rules = next(body for kind, body in code if kind == "json")
     # the two tools of the text are taken out, so that the ones above, with the bank, are called
@@ -53,7 +54,7 @@ def test_the_program_runs_as_it_stands(tmp_path):
     assert (p.returncode, p.stdout) == (0, "done waiting None\n"), p.stderr
 
 
-def test_the_programs_of_the_readme_survive_a_kill_and_answer_the_three_questions(tmp_path):
+def test_the_programs_of_the_page_survive_a_kill_and_answer_the_three_questions(tmp_path):
     rules, code = blocks()
     (tmp_path / "rules.json").write_text(rules)
 

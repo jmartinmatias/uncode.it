@@ -186,7 +186,7 @@ def silent_checker():
         r = subprocess.run([os.path.join(ROOT, "verify", "verify.sh"), os.path.join(FIX, "fixture-log.json"), os.path.join(FIX, "fixture-rules.json")],
                            capture_output=True, text=True, env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]))
     last = r.stdout.strip().splitlines()[-1]
-    results.append(r.returncode == 1 and last.startswith("RESULT not verified"))
+    results.append(r.returncode == 2 and last.startswith("RESULT not verified"))
     print(("ok   " if results[-1] else "FAIL ") + "a good log is not verified when one checker was started and gave no verdict" + ("" if results[-1] else "\n     " + last))
 
 
@@ -198,7 +198,8 @@ def decided(name, lines, expect_ok, says, head="", started=None):
     text = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
     r = subprocess.run([sys.executable, os.path.join(ROOT, "verify", "agree.py"), head, str(started or len(lines))],
                        input=text, capture_output=True, text=True)
-    good = r.returncode == (0 if expect_ok else 1) and says in r.stdout
+    # Row 882 of BUGS.md: 2 for "nothing was shown": until then a good log that one checker had read ended as a forged one did, with 1
+    good = r.returncode == (2 if expect_ok is None else 0 if expect_ok else 1) and says in r.stdout
     results.append(good)
     print(("ok   " if good else "FAIL ") + name + ("" if good else f"\n     exit {r.returncode}: {r.stdout.strip()}{r.stderr.strip()[-120:]}"))
 
@@ -209,15 +210,17 @@ def decisions():
     no = {"ok": False, "reason": "broken link"}
     decided("three verdicts that agree", [py, ts, go], True, "verified by 3 independent checkers")
     decided("two verdicts that agree, where only two could run", [py, ts], True, "verified by 2 independent checkers")
-    decided("one verdict is not enough", [py], False, "not verified: only 1 checker ran")
+    decided("one verdict is not enough, and says what is missing", [py], None, "not verified: only 1 checker ran (python), and two are the minimum. It found nothing wrong. Install Go")
+    decided("one refusal is enough, also when only one could run", [dict(py, **no)], False, "refused by python: broken link")
+    decided("a refusal names the record, where the checker does", [py, dict(ts, at=3, **no), go], False, "refused by typescript: broken link (record 3, counted from 0)")
     for i, lang in enumerate(("python", "typescript", "go")):
         verdicts = [py, ts, go]
         verdicts[i] = dict(verdicts[i], **no)
         decided(f"one refusal is enough: {lang}", verdicts, False, f"refused by {lang}: broken link")
         verdicts[i] = ""  # it was started and stopped without a word
-        decided(f"a checker that gave no verdict: {lang}", verdicts, False, "3 checkers were started and 2 gave a verdict")
+        decided(f"a checker that gave no verdict: {lang}", verdicts, None, "3 checkers were started and 2 gave a verdict")
     decided("a refusal is said even when another gave no verdict", [dict(py, **no), ts, ""], False, "refused by python: broken link")
-    decided("a line that is no verdict", [py, ts, "panic: out of memory"], False, "refused by ?: no verdict")
+    decided("a line that is no verdict", [py, ts, "panic: out of memory"], None, "3 checkers were started and 2 gave a verdict (python, typescript); one said: panic: out of memory")
     decided("another last stamp read by one", [py, ts, dict(go, head="0" * 64)], False, "disagree on what they read")
     decided("another number of records read by one", [py, dict(ts, records=4), go], False, "disagree on what they read")
     decided("the head that was expected", [py, ts, go], True, "verified by 3", head=GOOD["head"])

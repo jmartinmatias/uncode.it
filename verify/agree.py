@@ -3,6 +3,8 @@
 
     agree.py <expected head, or ""> <how many checkers were started> <1 when stamps kept earlier were handed over> <rules.json>
 
+The exit code is 0 for "verified", 1 for "refused", and 2 for "not verified": nothing was shown, for or against the log.
+
 The rules are read only to say which log they name: whether it is the log you were promised is not
 something a checker can know (specs/level-3/gate/SPEC.md, "A rule names its log").
 """
@@ -23,28 +25,31 @@ def names_in(path):
 
 def main(argv):
     want, ran, kept = argv[0], int(argv[1]), argv[2:3] == ["1"]
-    got = []
+    got, odd = [], ""
     for line in sys.stdin:
         if not line.strip():
             continue  # a checker that said nothing: counted below
         try:
             got.append(json.loads(line))
         except ValueError:
-            got.append({"checker": "?", "ok": False, "reason": "no verdict: " + line.strip()[:80], "head": "", "records": -1})
+            odd = odd or "; one said: " + line.strip()[:80]
     names = ", ".join(g["checker"] for g in got)
-    if ran < 2 or len(got) < 2:
-        print(f"RESULT not verified: only {len(got)} checker ran ({names}); two independent ones are the minimum")
-        return 1
     bad = [g for g in got if not g["ok"]]
     if bad:
-        print("RESULT refused by " + ", ".join(g["checker"] for g in bad) + ": " + bad[0]["reason"])
+        print("RESULT refused by " + ", ".join(g["checker"] for g in bad) + ": " + bad[0]["reason"] + (f" (record {bad[0]['at']}, counted from 0)" if "at" in bad[0] else ""))
         return 1
+    # (27 Dec 2026) One checker that found nothing wrong ended as a refusal does, with exit code 1, and
+    # one that did refuse was not heard: a good log and a forged one gave the same answer.
+    if ran < 2:
+        print(f"RESULT not verified: only {ran} checker ran ({names}), and two are the minimum. " + ("It found nothing wrong. " if got else "") +
+              "Install Go, or Node.js and then run 'npm ci' in this checkout")
+        return 2
     if len(got) != ran:
         # (24 Dec 2026) A checker that stops without a word (killed, out of memory, `go` with no HOME to
         # build in) left an empty line, which was passed over: "verified" by the ones that were left.
-        print(f"RESULT not verified: {ran} checkers were started and {len(got)} gave a verdict ({names}); all of them must agree")
-        return 1
-    if len(bad) == 0 and len({(g["head"], g["records"], g.get("kept")) for g in got}) != 1:
+        print(f"RESULT not verified: {ran} checkers were started and {len(got)} gave a verdict ({names}){odd or '; all of them must agree'}")
+        return 2
+    if len({(g["head"], g["records"], g.get("kept")) for g in got}) != 1:
         print("RESULT refused: the checkers disagree on what they read")
         return 1
     head, records = got[0]["head"], got[0]["records"]

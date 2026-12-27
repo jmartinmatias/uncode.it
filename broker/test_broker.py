@@ -435,7 +435,7 @@ def main():
         # a rule changed under the log that used it: every call would be refused, so check says it first
         new = "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"  # the public key of "22" * 32
         for name, words, change in (("a new key in a rule that was used", "bad signature", lambda t: t.replace(pub.strip(), new)),
-                                    ("a used rule that is gone", "unknown rule", lambda t: t.replace('{"pay": {"approval"', '{"pay2": {"approval"').replace('"rule": "pay"', '"rule": "pay2"'))):
+                                    ("a used rule that is gone", "the rule 'pay'", lambda t: t.replace('{"pay": {"approval"', '{"pay2": {"approval"').replace('"rule": "pay"', '"rule": "pay2"'))):
             refused(name, words, change)
         put(setup, text.replace('RULES = {', 'RULES = {"pay2": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": "%s"}}, ' % new).replace('"rule": "pay"', '"rule": "pay2"'))
         rc, said = out_of(BROKER, program, "check", setup)
@@ -450,7 +450,7 @@ def main():
             files, told = len(broker.keeper.parts(s.LOG)), broker.problems(s)
             try: ended = call("rate", "b")
             except broker.box.ToolboxError as err: ended = str(err)
-            print(files > 1, len(told), "unknown rule (in " in told[0], "log.json." in told[0], "nothing was run: unknown rule" in ended)""")
+            print(files > 1, len(told), "the rule 'was'" in told[0], "log.json." in told[0], "nothing was run: unknown rule" in ended)""")
         ok("a rule that is gone and that only an older file of the log used stops every call, and check says so first", rc == 0 and said.strip() == "True 1 True True True", said)
         put(setup, text)
         rc, said = agent(AGENT, 'b.call("leak", {}, key="leak-1")["reason"]')
@@ -1017,6 +1017,14 @@ def main():
         ok("MCP: the tools are listed, and whose yes one needs", [t["name"] for t in got[2]["result"]["tools"]] == ["pay", "rate", "leak", "leave", "loop", "quit"] and "person:ana" in got[2]["result"]["tools"][0]["description"], got[2])
         ok("MCP: a free tool runs, and the agent reads that a new look needs a new key", all(w in got[3]["result"]["content"][0]["text"] for w in ("Result: 7.", "use a new key")), got[3])
         ok("MCP: a payment waits and says what to do", "waits for a person's yes" in got[4]["result"]["content"][0]["text"], got[4])
+        rc, said = out_of(AGENT, "-c", f"""if True:
+            import io, json, sys; sys.path.insert(0, {code + '/broker'!r}); import agent
+            class Some:
+                def tools(self): return [dict(name="t", about="", args={{}}, approvers=list(who), needs=n) for who, n in (("", 0), ("a", 1), ("ab", 1), ("ab", 2), ("abc", 2))]
+            out = io.StringIO()
+            agent.mcp(Some(), ['{{"id": 1, "method": "tools/list"}}'], out)
+            print([t["description"] for t in json.loads(out.getvalue())["result"]["tools"]], [t["needs"] for t in agent.Broker({sock!r}).tools()][:2])""")
+        ok("MCP: one of two reads otherwise than two of two", said.strip() == "['', 'Needs a yes from a first.', 'Needs a yes from a or b first.', 'Needs a yes from a and b first.', 'Needs 2 yeses first, from different ones of a, b, c.'] [1, 0]", said)
         odd = ['{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [1]}', '{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rate", "arguments": [1]}}',
                '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": "rate"}', "[" * 200_000, '{"jsonrpc": "2.0", "id": 5, "method": "ping"}']
         p = as_user(AGENT, code + "/broker/agent.py", "mcp", sock, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
